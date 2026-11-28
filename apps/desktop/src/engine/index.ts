@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
-import { appIconKey, ARCHIVE_AFTER_DAYS, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel } from '@seshboard/protocol/bridge';
+import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
 
 function argValue(name: string): string | undefined {
@@ -266,6 +266,16 @@ process.parentPort.on('message', (event) => {
     const runner = (data as { runner?: { command?: unknown; args?: unknown; env?: unknown } | null }).runner;
     const valid = runner && typeof runner.command === 'string' && Array.isArray(runner.args) && runner.args.every((a) => typeof a === 'string') && runner.env && typeof runner.env === 'object';
     engine.setCanvasRunner(valid ? { command: runner.command as string, args: runner.args as string[], env: runner.env as Record<string, string> } : null);
+    return;
+  }
+  // Settings › Canvases (docs/canvases.md): checked again here, as everything from main is.
+  if (data?.type === 'canvasPrefs') {
+    const message = data as { folder?: unknown; idleMinutes?: unknown; prefs?: unknown };
+    engine.setCanvasPrefs({
+      folder: typeof message.folder === 'string' ? message.folder : '',
+      idleMinutes: (CANVAS_IDLE_MINUTES as readonly unknown[]).includes(message.idleMinutes) ? (message.idleMinutes as CanvasIdleMinutes) : 5,
+      prefs: sanitizeCanvasPrefs(message.prefs),
+    });
     return;
   }
   if (data?.type === 'browser-tool-result' && typeof data.id === 'number') {

@@ -1,4 +1,4 @@
-import type { CanvasListed, CanvasLogLine } from '@seshboard/protocol/client';
+import type { CanvasIdle, CanvasIdleMinutes, CanvasListed, CanvasLogLine } from '@seshboard/protocol/client';
 
 /*
  * A project's canvas in a session's side panel (docs/canvases.md): what the panel shows, as pure functions of what the
@@ -33,6 +33,14 @@ export const toggleCanvas = (open: readonly string[], id: string, on: boolean): 
 export function composeHere(focused: { tagName?: string } | null, page: unknown, active: boolean): boolean {
   if (page !== null && focused === page) return true;
   return active && focused?.tagName !== 'WEBVIEW';
+}
+
+/** A Stop when idle choice in words: "Default (5 minutes)", "15 minutes", "Never (keep running)". */
+export function idleLabel(choice: CanvasIdle, defaultMinutes: CanvasIdleMinutes): string {
+  const words = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
+  if (choice === 'default') return `Default (${words(defaultMinutes)})`;
+  if (choice === 'never') return 'Never (keep running)';
+  return words(choice);
 }
 
 /** The letter on a canvas's rail button. */

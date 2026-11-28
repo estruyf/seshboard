@@ -79,7 +79,9 @@ export interface SessionToolsDeps {
   labels(root: string): Promise<string[]>;
   /** The project's canvases (docs/canvases.md), from the session's folder. `open` also shows it in the session's panel. */
   canvases: {
-    list(cwd: string): Array<{ id: string; name: string; description: string | null; trusted: boolean; state: string; actions: Array<{ name: string; description: string; input?: unknown }> | null }>;
+    list(cwd: string): Array<{ id: string; source: 'project' | 'user'; name: string; description: string | null; trusted: boolean; state: string; actions: Array<{ name: string; description: string; input?: unknown }> | null }>;
+    /** The user's canvases folder on this computer, made if it isn't there; null without one. */
+    myFolder(): string | null;
     /** Shows the canvas in the session's panel and starts it. Throws with the reason, UNTRUSTED among them (`code`). */
     open(sessionId: string, cwd: string, id: string, input: unknown): Promise<{ title: string | null }>;
     action(cwd: string, id: string, name: string, input: unknown): Promise<unknown>;
@@ -145,7 +147,7 @@ export class SessionTools {
       case 'canvas_log':
         return Promise.resolve(this.canvasLog(sessionId, args));
       case 'canvas_guide':
-        return Promise.resolve({ text: CANVAS_GUIDE });
+        return Promise.resolve({ text: this.canvasGuide() });
       case 'list_pipelines':
         return this.listPipelines(sessionId, args);
       case 'get_run':
@@ -220,14 +222,22 @@ export class SessionTools {
     return this.deps.session(sessionId)?.cwd ?? null;
   }
 
+  /** The guide, with where the user's own canvases go on this computer. */
+  private canvasGuide(): string {
+    const folder = this.deps.canvases.myFolder();
+    return folder ? `${CANVAS_GUIDE}\nThe user's canvases folder on this computer: ${folder}\n` : CANVAS_GUIDE;
+  }
+
   private listCanvases(sessionId: string): OrchestratorToolResult {
     const cwd = this.canvasCwd(sessionId);
     const canvases = cwd ? this.deps.canvases.list(cwd) : [];
-    if (canvases.length === 0) return { text: 'This project has no canvases (none in .seshboard/canvases). canvas_guide says how to write one.' };
+    if (canvases.length === 0) return { text: 'This project has no canvases (none in .seshboard/canvases), and the user has none for it. canvas_guide says how to write one.' };
     return {
       text: json(
         canvases.map((c) => ({
           id: c.id,
+          // A project's canvas follows the branch; one of the user's (`~` before its id) lives in their canvases folder.
+          kind: c.source === 'user' ? "the user's own" : "the project's",
           name: c.name,
           ...(c.description ? { description: c.description } : {}),
           trusted: c.trusted,

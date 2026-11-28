@@ -374,6 +374,8 @@ function sendEngineSettings(prefs: Preferences): void {
   // The orchestrator's tools: a session started or resumed as an orchestrator gets its server, whatever its agent.
   engine?.sendStanding({ type: 'orchestratorServer', server: orchestratorMcpServer() });
   engine?.sendStanding({ type: 'canvasRunner', runner: canvasRunner() });
+  // Settings › Canvases: your canvases folder, the idle time and each canvas's choices.
+  engine?.sendStanding({ type: 'canvasPrefs', folder: prefs.canvasesFolder, idleMinutes: prefs.canvasIdleMinutes, prefs: prefs.canvasPrefs });
   // The focus limit: a queued item that starts by itself waits for a free slot instead of asking.
   engine?.sendStanding({ type: 'focus', limit: prefs.focusLimit, countExternal: prefs.focusCountExternal });
   // Settings › Theme › App icon: the colourway paired phones show, or Graphite with "Use it on your phone too" off.
@@ -16455,6 +16457,86 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * Your canvases (#384): one in the demo home's `~/.seshboard/canvases` shows in Settings › Canvases, is trusted there,
+ * shows on the session's rail and opens; turned off it leaves the rail. A project's canvas copied to yours shows in the
+ * list. Only in the demo home: it writes into its `~/.seshboard`.
+ */
+async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
+  const fixture = process.env.SESHBOARD_SMOKE_CANVAS;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !fixture || !existsSync(fixture)) return "ok: skipped, it writes into ~/.seshboard, so only in the demo home (npm run smoke:demo)";
+  if (!smokeSessionId) return 'failed: no session to open';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  // The demo home (the engine's HOME), never the real one: Electron's home path is read before the launcher sets HOME.
+  const home = process.env.HOME ?? process.env.USERPROFILE;
+  if (!home || !home.includes('seshboard-demo')) return 'failed: the demo home is not where HOME points';
+  const mine = join(home, '.seshboard', 'canvases');
+  const dir = join(mine, 'smoke-mine');
+  mkdirSync(dir, { recursive: true });
+  copyFileSync(fixture, join(dir, 'canvas.mjs'));
+  const row = '[data-settings] [data-my-canvas="~smoke-mine"]';
+  const openSettings = async () => {
+    await js("document.querySelector('[data-open-settings]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-settings-section=\"canvases\"]')", 3_000))) return false;
+    await js("document.querySelector('[data-settings-section=\"canvases\"]').click()");
+    return waitInPage(win, "!!document.querySelector('[data-canvases-settings]')", 3_000);
+  };
+  const closeSettings = async () => {
+    await js("document.querySelector('[data-close-settings]')?.click()");
+    await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000);
+  };
+  let projectCopy: string | null = null;
+  try {
+    if (!(await openSettings())) return 'failed: Settings › Canvases did not open';
+    if (!(await waitInPage(win, `!!document.querySelector('${row}')`, 5_000))) return 'failed: your canvas is not listed in Settings › Canvases';
+    const folder = (await js("document.querySelector('[data-canvases-folder]')?.innerText ?? ''")) as string;
+    if (folder.trim() !== mine) return `failed: Settings shows ${folder} as your canvases folder, not ${mine}`;
+    await js(`document.querySelector('${row} [data-my-canvas-trust]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${row} [data-my-canvas-trusted]')`, 5_000))) return 'failed: Trust in Settings did not trust the canvas';
+    await shot(win, 'canvases-settings.png');
+    await closeSettings();
+    openSession(smokeSessionId);
+    if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
+    const button = '[data-current-session] [data-rail-tool="canvas:~smoke-mine"]';
+    const panel = '[data-current-session] [data-canvas-panel="~smoke-mine"]';
+    await js("window.dispatchEvent(new Event('focus'))");
+    if (!(await waitInPage(win, `!!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas has no button on the session\'s rail';
+    await js(`document.querySelector('${button}').click()`);
+    // Trusted in Settings, so it starts at once: no question in the panel.
+    if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: your canvas did not show its page (the panel shows ${await js(`document.querySelector('${panel}')?.dataset.canvasView`)})`;
+    await js(`document.querySelector('${button}').click()`);
+    // Turned off, it leaves the rail.
+    if (!(await openSettings())) return 'failed: Settings › Canvases did not open again';
+    await js(`document.querySelector('${row} [data-my-canvas-on]').click()`);
+    await closeSettings();
+    if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas stayed on the rail after it was turned off';
+    // A project's canvas, copied to yours from its right-click menu.
+    const cwd = (await js("document.querySelector('[data-current-session]')?.dataset.cwd ?? ''")) as string;
+    const projectDir = join(cwd, '.seshboard', 'canvases', 'smoke-copy');
+    mkdirSync(projectDir, { recursive: true });
+    copyFileSync(fixture, join(projectDir, 'canvas.mjs'));
+    projectCopy = projectDir;
+    await js("window.dispatchEvent(new Event('focus'))");
+    const copyButton = '[data-current-session] [data-rail-tool="canvas:smoke-copy"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${copyButton}')`, 5_000))) return "failed: the project's canvas has no button on the rail";
+    await js(`(() => { const b = document.querySelector('${copyButton}'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Copy to my canvases in its menu";
+    await js("document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]').click()");
+    if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Copy to my canvases did not copy it to your canvases folder';
+    return 'ok: your canvas showed in Settings › Canvases, was trusted there, showed on the session\'s rail and opened, left the rail when turned off; a project\'s canvas was copied to yours';
+  } finally {
+    await closeSettings();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(join(mine, 'smoke-copy'), { recursive: true, force: true });
+    if (projectCopy) rmSync(projectCopy, { recursive: true, force: true });
+    // Its choices go with it.
+    const { ['~smoke-mine']: _gone, ...rest } = preferences.get().canvasPrefs;
+    void _gone;
+    updatePreferences({ canvasPrefs: rest });
+    await js("window.dispatchEvent(new Event('focus'))").catch(() => {});
+  }
+}
+
 let smokeFinished = false;
 
 /** The window's size when a scripted run starts, and the screen's, for result.json. */
@@ -16844,6 +16926,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('settings › theme › app icon: Show when Claude is working animates the Dock (Light, Smooth) and stops when off', () => runDockActivityStep(win));
   await step('diagnostics', () => runDiagnosticsStep(win));
   await step('canvas: rail button, trust, page, log, stop, the agent\'s tools, the message box', () => runCanvasStep(win), { timeoutMs: 60_000 });
+  await step('canvas: your canvases in Settings, on the rail, off, and copied from a project', () => runMyCanvasesStep(win), { timeoutMs: 60_000 });
   await step('Claude Code mods: band, pane, status, toast, press, Show mods off', () => runModsStep(win), { timeoutMs: 120_000 });
   rendering = (await js(
     "({ diffs: document.querySelectorAll('[data-diff]').length, highlighted: document.querySelectorAll('.shiki').length, codeBlocks: document.querySelectorAll('.code-block').length, todos: document.querySelectorAll('[data-todos]').length, images: document.querySelectorAll('[data-transcript-image] img').length })",

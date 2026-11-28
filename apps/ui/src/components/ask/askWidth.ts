@@ -64,4 +64,4 @@ export function rightPanel(isOpen: Record<PanelTab, boolean>, tab: RightTab, mod
 
 /** A stored tab, or Changes for anything else. */
 export const readTab = (value: string | null): RightTab =>
-  value === 'files' || value === 'ask' || value === 'agents' || value === 'commands' || value === 'note' || value === 'web' || value === 'terminal' ? value : value && /^mod:[A-Za-z0-9_-]{1,64}$/.test(value) ? (value as ModPaneTab) : value && /^canvas:[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? (value as CanvasTab) : 'changes';
+  value === 'files' || value === 'ask' || value === 'agents' || value === 'commands' || value === 'note' || value === 'web' || value === 'terminal' ? value : value && /^mod:[A-Za-z0-9_-]{1,64}$/.test(value) ? (value as ModPaneTab) : value && /^canvas:~?[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? (value as CanvasTab) : 'changes';

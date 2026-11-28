@@ -1,15 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
-import { canvasPartition, CompanionContextItem, localPreviewUrl, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip } from '@seshboard/protocol';
+import { canvasFolderName, canvasPartition, CanvasSettings, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
 
 /*
- * A project's canvases (docs/canvases.md): web apps in `.seshboard/canvases/<id>/canvas.mjs` that Seshboard shows in a
- * session's rail panel. This lists them without running anything, asks before the first run of each (and again when
- * its file changed), and runs one process per canvas and folder, which every session in that folder shares.
+ * Canvases (docs/canvases.md): web apps that Seshboard shows in a session's rail panel or across the main area. A
+ * project's live in `.seshboard/canvases/<id>/canvas.mjs` in its checkout; yours live in your canvases folder
+ * (`~/.seshboard/canvases`, #384) and have `~` before their id. This lists them without running anything, asks before
+ * the first run of each (and again when its file changed), and runs one process per canvas and folder, which everyone
+ * using that canvas in that folder shares.
  */
 
 /** How Seshboard starts a canvas: the app's own binary as Node, with the runner and the SDK. The canvas's file goes last. */
@@ -34,6 +36,20 @@ export interface CanvasHostDeps {
   branch?(folder: string): string | null;
   /** A canvas's log has new lines (told at most a few times a second). */
   logged?(folder: string, id: string): void;
+  /** The checkout a session's folder is in (its worktree, else its project's root): where one of your canvases runs for it. */
+  checkout?(cwd: string): string;
+  /** A project's git remote (`github.com/owner/name`), or null: how one of your canvases knows its projects. */
+  remote?(root: string): string | null;
+  /** Your canvases folder now. Without it, there are only projects' canvases. */
+  myFolder?(): string;
+  /** One of your canvases' choices: off, or how long it runs with nobody using it (null: it never stops for that). */
+  myPref?(id: string): { on: boolean; idleMs: number | null };
+  /** How long a project's canvas runs with nobody using it (Settings › Canvases). */
+  idleMs?(): number;
+  /** The project's canvases a project turned off (its settings). */
+  projectOff?(projectRoot: string): readonly string[];
+  /** Where canvases keep their data (`ctx.dataDir`) and what Seshboard remembers of each. */
+  dataRoot?: string;
   /** How long a canvas has to register and to answer a call, and how long it runs with no window showing it. */
   timeouts?: { ready: number; call: number; idle?: number };
   home?: string;
@@ -41,6 +57,12 @@ export interface CanvasHostDeps {
 
 /** The folders of a project's canvases, from the checkout's top. */
 export const CANVASES_DIR = join('.seshboard', 'canvases');
+/** Your canvases folder unless you picked another one (Settings › Canvases). */
+export const defaultMyFolder = (home = homedir()): string => join(home, '.seshboard', 'canvases');
+/** Where #59 keeps its sync items: never your canvases folder, nor a folder above or inside it. */
+export const syncFolder = (home = homedir()): string => join(home, '.seshboard', 'sync');
+/** What your canvases are trusted under, in place of a project. */
+export const MY_TRUST = '~mine';
 const ENTRY = 'canvas.mjs';
 const CANVAS_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const LOG_LINES = 200;
@@ -71,16 +93,38 @@ export function canvasFolder(cwd: string, home = homedir()): string | null {
   return null;
 }
 
-/** The canvases in a folder, by name, with each one's file hash. Nothing is run. */
-export function findCanvases(folder: string): Array<{ id: string; dir: string; entry: string; hash: string }> {
-  const root = join(folder, CANVASES_DIR);
+/** A canvas folder found on disk: its folder name, where it is, its file and that file's hash. */
+export interface FoundCanvas {
+  id: string;
+  dir: string;
+  entry: string;
+  hash: string;
+}
+
+/** The canvases in a project's folder (its `.seshboard/canvases`), by name, with each one's file hash. Nothing is run. */
+export const findCanvases = (folder: string): FoundCanvas[] => findCanvasesIn(join(folder, CANVASES_DIR));
+
+/** Whether `inner` is `outer` or inside it, by path. */
+const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+
+/** What is wrong with a folder for your canvases (Settings › Canvases), or null when it is fine. */
+export function myFolderProblem(folder: string, home = homedir()): string | null {
+  if (!isAbsolute(folder)) return 'Pick a folder by its full path.';
+  if (folder === home) return 'Pick a folder inside your home folder, not the home folder itself.';
+  const sync = syncFolder(home);
+  if (within(folder, sync) || within(sync, folder)) return 'Your canvases cannot live in the sync folder, nor hold it.';
+  return null;
+}
+
+/** The canvases straight inside `root`, by name, with each one's file hash. Nothing is run. */
+export function findCanvasesIn(root: string): FoundCanvas[] {
   let names: string[];
   try {
     names = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && CANVAS_ID.test(e.name)).map((e) => e.name);
   } catch {
     return [];
   }
-  const found: Array<{ id: string; dir: string; entry: string; hash: string }> = [];
+  const found: FoundCanvas[] = [];
   for (const id of names.sort().slice(0, 20)) {
     const entry = join(root, id, ENTRY);
     try {
@@ -129,7 +173,32 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/** A canvas resolved for where it is used: what it is, what it is trusted under, and where it runs. */
+interface Target {
+  /** Its id as the app passes it (`~` before one of yours). */
+  id: string;
+  source: 'project' | 'user';
+  canvas: FoundCanvas;
+  trustRoot: string;
+  /** Where it runs, or null when a project must be picked first. */
+  folder: string | null;
+  /** The projects it works on (one of yours with a list): their folders. */
+  projects: string[];
+  settings: CanvasSettings;
+}
+
+/** One of your canvases' settings, next to its `canvas.mjs`. */
+export const SETTINGS_FILE = 'settings.json';
+
 interface Running {
+  /** Its id as the app passes it. */
+  id: string;
+  /** The folder it runs in (`ctx.folder`). */
+  folder: string;
+  /** What it was opened as: its projects and own settings (`ctx.projects`, `ctx.settings`). */
+  target: Target;
+  /** `ctx.dataDir`. */
+  dataDir: string;
   child: ChildProcess;
   /** The file's hash it was started from: a changed file is another canvas, and asks again. */
   hash: string;
@@ -151,7 +220,7 @@ interface Running {
 
 export class CanvasError extends Error {
   constructor(
-    readonly code: 'NOT_FOUND' | 'UNTRUSTED' | 'CHANGED' | 'UNAVAILABLE' | 'FAILED',
+    readonly code: 'NOT_FOUND' | 'UNTRUSTED' | 'CHANGED' | 'UNAVAILABLE' | 'FAILED' | 'NEEDS_PROJECT' | 'INVALID',
     message: string,
   ) {
     super(message);
@@ -176,53 +245,209 @@ export class CanvasHost {
 
   private key = (folder: string, id: string) => `${folder}\0${id}`;
 
-  private find(cwd: string, id: string) {
-    const folder = canvasFolder(cwd, this.deps.home);
-    const canvas = folder ? findCanvases(folder).find((c) => c.id === id) : undefined;
-    if (!folder || !canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in this folder.');
-    return { folder, canvas, projectRoot: this.deps.projectRoot(folder) };
+  /** Your canvases folder now, or null without one. */
+  private myRoot = (): string | null => this.deps.myFolder?.() ?? null;
+
+  /** One of your canvases' settings.json, or the defaults (and why it can't be read). */
+  readSettings(dir: string): { settings: CanvasSettings; error: string | null } {
+    const file = join(dir, SETTINGS_FILE);
+    if (!existsSync(file)) return { settings: CanvasSettings.parse({}), error: null };
+    try {
+      const parsed = CanvasSettings.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+      if (parsed.success) return { settings: parsed.data, error: null };
+      return { settings: CanvasSettings.parse({}), error: `settings.json: ${parsed.error.issues[0]?.message ?? 'not valid'}` };
+    } catch (error) {
+      return { settings: CanvasSettings.parse({}), error: `settings.json: ${error instanceof Error ? error.message : String(error)}` };
+    }
   }
 
-  /** The canvases a session in `cwd` can open, with what each is doing now. */
+  /** Whether a session's folder is one of the projects a canvas of yours lists. */
+  private inProjects(cwd: string, projects: CanvasSettings['projects']): string | null {
+    if (!Array.isArray(projects)) return null;
+    const root = this.deps.projectRoot(cwd);
+    const remote = this.deps.remote?.(root) ?? null;
+    const hit = projects.find((p) => p.folder === root || (remote !== null && p.remote === remote));
+    return hit ? root : null;
+  }
+
+  /**
+   * What `id` is for a session in `cwd` (null: no session, the activity bar): the canvas, what it is trusted under,
+   * and the folder it runs in, or null when a project must be picked first. Throws NOT_FOUND for a canvas that is not
+   * there, is off, or does not work on this project.
+   */
+  private target(cwd: string | null, id: string): Target {
+    if (!isMyCanvas(id)) {
+      const folder = cwd ? canvasFolder(cwd, this.deps.home) : null;
+      const canvas = folder ? findCanvases(folder).find((c) => c.id === id) : undefined;
+      if (!folder || !canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in this folder.');
+      const projectRoot = this.deps.projectRoot(folder);
+      if (this.deps.projectOff?.(projectRoot).includes(id)) throw new CanvasError('NOT_FOUND', "This canvas is off in the project's settings.");
+      return { id, source: 'project', canvas, trustRoot: projectRoot, folder, projects: [], settings: CanvasSettings.parse({}) };
+    }
+    const root = this.myRoot();
+    const canvas = root ? findCanvasesIn(root).find((c) => c.id === canvasFolderName(id)) : undefined;
+    if (!canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in your canvases folder.');
+    if (this.deps.myPref?.(id).on === false) throw new CanvasError('NOT_FOUND', 'This canvas is off in Settings › Canvases.');
+    const { settings } = this.readSettings(canvas.dir);
+    const scope = settings.projects;
+    const projects = Array.isArray(scope) ? scope.map((p) => p.folder) : [];
+    let folder: string | null;
+    if (scope === 'none') folder = canvas.dir;
+    else if (Array.isArray(scope)) {
+      if (cwd) {
+        if (!this.inProjects(cwd, scope)) throw new CanvasError('NOT_FOUND', 'This canvas does not work on this project.');
+        folder = this.checkout(cwd);
+      } else folder = scope.length === 1 ? scope[0]!.folder : null;
+    } else folder = cwd ? this.checkout(cwd) : null;
+    return { id, source: 'user', canvas, trustRoot: MY_TRUST, folder, projects, settings };
+  }
+
+  private checkout = (cwd: string): string => this.deps.checkout?.(cwd) ?? this.deps.projectRoot(cwd);
+
+  /** The target's folder, or NEEDS_PROJECT. */
+  private runFolder(target: Target): string {
+    if (target.folder === null) throw new CanvasError('NEEDS_PROJECT', 'Pick a project for this canvas first.');
+    return target.folder;
+  }
+
+  /** A target's process, or nothing for one that needs a project or does not resolve. */
+  private runOf(cwd: string | null, id: string): { target: Target; folder: string; key: string; run: Running | undefined } | null {
+    let target: Target;
+    try {
+      target = this.target(cwd, id);
+    } catch {
+      return null;
+    }
+    if (target.folder === null) return null;
+    const key = this.key(target.folder, id);
+    return { target, folder: target.folder, key, run: this.running.get(key) };
+  }
+
+  private partition = (trustRoot: string, id: string) => canvasPartition(sha(`${trustRoot}\0${id}`).slice(0, 32));
+  /** What Seshboard keeps for a canvas on this computer: its `ctx.dataDir` and what it said about itself last. */
+  private dataFolder = (trustRoot: string, id: string) => join(this.deps.dataRoot ?? join(this.deps.home ?? homedir(), '.seshboard-data'), sha(`${trustRoot}\0${id}`).slice(0, 16));
+
+  /** What the canvas said about itself when it last ran (its name, description and settings schema), or null. */
+  private lastInfo(trustRoot: string, id: string): CanvasInfo | null {
+    try {
+      return JSON.parse(readFileSync(join(this.dataFolder(trustRoot, id), 'info.json'), 'utf8')) as CanvasInfo;
+    } catch {
+      return null;
+    }
+  }
+
+  private listed(target: Target): CanvasListed {
+    const key = target.folder === null ? null : this.key(target.folder, target.id);
+    const run = key ? this.running.get(key) : undefined;
+    const failure = key ? this.failed.get(key) : undefined;
+    const state: CanvasState = run ? (run.info && run.opened ? 'running' : 'starting') : failure ? 'failed' : 'stopped';
+    const info = run?.info ?? (target.source === 'user' ? this.lastInfo(target.trustRoot, target.id) : null);
+    return {
+      id: target.id,
+      source: target.source,
+      folder: target.folder,
+      name: info?.name ?? canvasNameFromId(target.canvas.id),
+      description: info?.description ?? null,
+      dir: target.canvas.dir,
+      hash: target.canvas.hash,
+      trusted: this.deps.isTrusted(target.trustRoot, canvasTrustKey(target.id, target.canvas.hash)),
+      state,
+      held: key ? this.held.has(key) : false,
+      url: run?.opened?.url ?? null,
+      title: run?.opened?.title ?? null,
+      partition: this.partition(target.trustRoot, target.id),
+      error: failure?.error ?? null,
+    };
+  }
+
+  /**
+   * The canvases a session in `cwd` can open, with what each is doing now: the project's (minus the ones it turned off),
+   * then yours that are on, work on this project and have no project canvas of the same name.
+   */
   list(cwd: string): { folder: string | null; canvases: CanvasListed[] } {
     const folder = canvasFolder(cwd, this.deps.home);
-    if (!folder) return { folder: null, canvases: [] };
-    const projectRoot = this.deps.projectRoot(folder);
-    const canvases = findCanvases(folder).map((canvas): CanvasListed => {
-      const key = this.key(folder, canvas.id);
-      const run = this.running.get(key);
-      const failure = this.failed.get(key);
-      const state: CanvasState = run ? (run.info && run.opened ? 'running' : 'starting') : failure ? 'failed' : 'stopped';
+    const own: CanvasListed[] = [];
+    if (folder) {
+      const off = this.deps.projectOff?.(this.deps.projectRoot(folder)) ?? [];
+      for (const canvas of findCanvases(folder)) if (!off.includes(canvas.id)) own.push(this.listed(this.target(cwd, canvas.id)));
+    }
+    const root = this.myRoot();
+    const mine: CanvasListed[] = [];
+    for (const canvas of root ? findCanvasesIn(root) : []) {
+      if (own.some((c) => c.id === canvas.id)) continue;
+      try {
+        mine.push(this.listed(this.target(cwd, `${MY_CANVAS}${canvas.id}`)));
+      } catch {
+        // Off, or not for this project.
+      }
+    }
+    return { folder, canvases: [...own, ...mine] };
+  }
+
+  /** Your canvases, the ones that are off too, for Settings › Canvases and the activity bar. */
+  listMine(): { folder: string | null; canvases: MyCanvas[] } {
+    const root = this.myRoot();
+    if (!root) return { folder: null, canvases: [] };
+    const canvases = findCanvasesIn(root).map((canvas): MyCanvas => {
+      const id = `${MY_CANVAS}${canvas.id}`;
+      const { settings, error } = this.readSettings(canvas.dir);
+      const info = [...this.running.values()].find((run) => run.id === id)?.info ?? this.lastInfo(MY_TRUST, id);
+      const scope = settings.projects;
       return {
-        id: canvas.id,
-        name: run?.info?.name ?? canvasNameFromId(canvas.id),
-        description: run?.info?.description ?? null,
+        id,
+        name: info?.name ?? canvasNameFromId(canvas.id),
+        description: info?.description ?? null,
         dir: canvas.dir,
         hash: canvas.hash,
-        trusted: this.deps.isTrusted(projectRoot, canvasTrustKey(canvas.id, canvas.hash)),
-        state,
-        held: this.held.has(key),
-        url: run?.opened?.url ?? null,
-        title: run?.opened?.title ?? null,
-        partition: canvasPartition(sha(`${projectRoot}\0${canvas.id}`).slice(0, 32)),
-        error: failure?.error ?? null,
+        trusted: this.deps.isTrusted(MY_TRUST, canvasTrustKey(id, canvas.hash)),
+        running: [...this.running.values()].some((run) => run.id === id),
+        settings,
+        settingsError: error,
+        schema: info?.settings ?? null,
+        folder: scope === 'none' ? canvas.dir : Array.isArray(scope) && scope.length === 1 ? scope[0]!.folder : null,
+        partition: this.partition(MY_TRUST, id),
       };
     });
-    return { folder, canvases };
+    return { folder: root, canvases };
+  }
+
+  /** Creates your canvases folder (the first time a feature needs it) and returns it. */
+  ensureMyFolder(): string | null {
+    const root = this.myRoot();
+    if (root) mkdirSync(root, { recursive: true });
+    return root;
+  }
+
+  /**
+   * Copies a project's canvas into your canvases folder (its right-click menu's Copy to my canvases), under its name or
+   * the first free `name-2`. Without `node_modules`. Returns the new id; the copy asks for trust before it runs.
+   */
+  copyToMine(cwd: string, id: string): string {
+    const target = this.target(cwd, id);
+    if (target.source !== 'project') throw new CanvasError('INVALID', 'This canvas is yours already.');
+    const root = this.ensureMyFolder();
+    if (!root) throw new CanvasError('UNAVAILABLE', 'There is no canvases folder.');
+    let name = target.canvas.id;
+    for (let n = 2; existsSync(join(root, name)); n++) name = `${target.canvas.id.slice(0, 36)}-${n}`;
+    cpSync(target.canvas.dir, join(root, name), { recursive: true, filter: (source) => basename(source) !== 'node_modules' });
+    this.deps.changed(root);
+    return `${MY_CANVAS}${name}`;
   }
 
   /** You read where the canvas comes from and said yes: `seen` is the file's hash the question showed. */
-  trust(cwd: string, id: string, seen: string): void {
-    const { folder, canvas, projectRoot } = this.find(cwd, id);
-    if (canvas.hash !== seen) throw new CanvasError('CHANGED', 'This canvas changed while you were looking at it. Check it again.');
-    this.deps.trust(projectRoot, canvasTrustKey(id, canvas.hash));
-    this.deps.changed(folder);
+  trust(cwd: string | null, id: string, seen: string): void {
+    const target = this.target(cwd, id);
+    if (target.canvas.hash !== seen) throw new CanvasError('CHANGED', 'This canvas changed while you were looking at it. Check it again.');
+    this.deps.trust(target.trustRoot, canvasTrustKey(id, target.canvas.hash));
+    this.deps.changed(target.folder ?? target.canvas.dir);
   }
 
-  /** Starts the canvas if it isn't running and asks it for its page. Every session in the folder gets the same page. */
-  async open(cwd: string, id: string, input?: unknown): Promise<{ url: string; title: string | null }> {
-    const { folder, canvas, projectRoot } = this.find(cwd, id);
-    if (!this.deps.isTrusted(projectRoot, canvasTrustKey(id, canvas.hash))) throw new CanvasError('UNTRUSTED', 'Trust this canvas before it runs.');
+  /** Starts the canvas if it isn't running and asks it for its page. Everyone using it in that folder gets the same page. */
+  async open(cwd: string | null, id: string, input?: unknown): Promise<{ url: string; title: string | null }> {
+    const target = this.target(cwd, id);
+    const folder = this.runFolder(target);
+    const { canvas } = target;
+    if (!this.deps.isTrusted(target.trustRoot, canvasTrustKey(id, canvas.hash))) throw new CanvasError('UNTRUSTED', 'Trust this canvas before it runs.');
     const key = this.key(folder, id);
     let run = this.running.get(key);
     // The file changed since it started (and was trusted again): the old process is the old canvas.
@@ -231,14 +456,14 @@ export class CanvasHost {
       run = undefined;
     }
     this.held.delete(key);
-    if (!run) run = this.start(key, folder, canvas);
+    if (!run) run = this.start(key, target, folder);
     this.touch(key, run);
     if (run.opened && input === undefined) return run.opened;
     if (run.opening && input === undefined) return run.opening;
     const current = run;
     const opening = (async () => {
       await current.ready;
-      const answer = (await this.call(current, { type: 'open', ctx: this.context(folder, id, input) })) as { url?: unknown; title?: unknown } | null;
+      const answer = (await this.call(current, { type: 'open', ctx: this.context(current, input) })) as { url?: unknown; title?: unknown } | null;
       const url = typeof answer?.url === 'string' ? localPreviewUrl(answer.url) : null;
       if (!url) throw new CanvasError('FAILED', 'The canvas answered open() without a page on this computer (http://127.0.0.1 or localhost).');
       current.opened = { url, title: typeof answer?.title === 'string' && answer.title ? answer.title.slice(0, 80) : null };
@@ -263,15 +488,16 @@ export class CanvasHost {
   }
 
   /** Runs one of the canvas's actions, for the agent. The canvas must be open. */
-  async action(cwd: string, id: string, name: string, input: unknown): Promise<unknown> {
-    const { folder } = this.find(cwd, id);
-    const run = this.running.get(this.key(folder, id));
+  async action(cwd: string | null, id: string, name: string, input: unknown): Promise<unknown> {
+    const target = this.target(cwd, id);
+    const key = this.key(this.runFolder(target), id);
+    const run = this.running.get(key);
     if (!run?.info || !run.opened) throw new CanvasError('UNAVAILABLE', 'Open the canvas first.');
     if (!run.info.actions.some((a) => a.name === name)) throw new CanvasError('NOT_FOUND', `This canvas has no action named ${name}.`);
-    this.touch(this.key(folder, id), run);
+    this.touch(key, run);
     const started = Date.now();
     try {
-      const result = await this.call(run, { type: 'action', name, input, ctx: this.context(folder, id) });
+      const result = await this.call(run, { type: 'action', name, input, ctx: this.context(run) });
       run.note(`Action ${name} ran (${Date.now() - started} ms)`, 'info', 'seshboard');
       return result;
     } catch (error) {
@@ -281,20 +507,18 @@ export class CanvasHost {
   }
 
   /**
-   * A window has the canvas open in a session's panel, or no longer (`viewer` is that window's connection). A canvas
-   * nobody has open stops after a while, so canvases you left don't keep running.
+   * A window has the canvas open (in a session's panel, or across the main area), or no longer (`viewer` is that
+   * window's connection). A canvas nobody has open stops after its idle time, so canvases you left don't keep running.
    */
-  view(cwd: string, id: string, viewer: unknown, viewing: boolean): void {
-    const folder = canvasFolder(cwd, this.deps.home);
-    if (!folder) return;
-    const key = this.key(folder, id);
-    const viewers = this.viewers.get(key) ?? new Set();
+  view(cwd: string | null, id: string, viewer: unknown, viewing: boolean): void {
+    const found = this.runOf(cwd, id);
+    if (!found) return;
+    const viewers = this.viewers.get(found.key) ?? new Set();
     if (viewing) viewers.add(viewer);
     else viewers.delete(viewer);
-    if (viewers.size) this.viewers.set(key, viewers);
-    else this.viewers.delete(key);
-    const run = this.running.get(key);
-    if (run) this.touch(key, run);
+    if (viewers.size) this.viewers.set(found.key, viewers);
+    else this.viewers.delete(found.key);
+    if (found.run) this.touch(found.key, found.run);
   }
 
   /** A window went away: it has nothing open any more. */
@@ -307,46 +531,76 @@ export class CanvasHost {
     }
   }
 
+  /** How long a running canvas may sit unused: its own choice, the default, or null for never. */
+  private idleMs(run: Running): number | null {
+    if (isMyCanvas(run.id) && this.deps.myPref) return this.deps.myPref(run.id).idleMs;
+    return this.deps.idleMs?.() ?? this.timeouts.idle;
+  }
+
   /** Starts the wait that stops an unused canvas over, or ends it while a window has the canvas open. */
   private touch(key: string, run: Running): void {
     if (run.idle) clearTimeout(run.idle);
     run.idle = null;
-    if (this.viewers.has(key)) return;
+    const idle = this.idleMs(run);
+    if (this.viewers.has(key) || idle === null) return;
     run.idle = setTimeout(() => {
       if (this.running.get(key) !== run || this.viewers.has(key)) return;
-      run.note('Stopped: no session has it open', 'info', 'seshboard');
-      const [folder] = key.split('\0') as [string, string];
-      void this.stopRun(key, run).then(() => this.deps.changed(folder));
-    }, this.timeouts.idle);
+      run.note('Stopped: nobody has it open', 'info', 'seshboard');
+      void this.stopRun(key, run).then(() => this.deps.changed(run.folder));
+    }, idle);
     run.idle.unref?.();
   }
 
+  /**
+   * Your choices changed (Settings › Canvases): a canvas turned off stops, the idle waits start over with the new
+   * times, and canvases set to never stop start where they need no project picked.
+   */
+  async prefsChanged(): Promise<void> {
+    for (const [key, run] of [...this.running]) {
+      if (isMyCanvas(run.id) && this.deps.myPref?.(run.id).on === false) {
+        run.note('Stopped: turned off in Settings › Canvases', 'info', 'seshboard');
+        await this.stopRun(key, run);
+        this.deps.changed(run.folder);
+      } else this.touch(key, run);
+    }
+    await this.startKept();
+  }
+
+  /** Starts your canvases set to never stop (Stop when idle: Never) that are on, trusted and need no project picked. */
+  async startKept(): Promise<void> {
+    if (!this.deps.runner() || !this.deps.myPref) return;
+    for (const canvas of this.listMine().canvases) {
+      const pref = this.deps.myPref(canvas.id);
+      if (!pref.on || pref.idleMs !== null || !canvas.trusted || canvas.folder === null) continue;
+      if (this.held.has(this.key(canvas.folder, canvas.id)) || this.running.has(this.key(canvas.folder, canvas.id))) continue;
+      await this.open(null, canvas.id).catch(() => {});
+    }
+  }
+
   /** A running canvas's actions, for the agent; null while it isn't open. */
-  actions(cwd: string, id: string): CanvasActionInfo[] | null {
-    const folder = canvasFolder(cwd, this.deps.home);
-    const run = folder ? this.running.get(this.key(folder, id)) : undefined;
+  actions(cwd: string | null, id: string): CanvasActionInfo[] | null {
+    const run = this.runOf(cwd, id)?.run;
     return run?.info && run.opened ? run.info.actions : null;
   }
 
-  /** A window shows the canvas in this session's panel, in this look: the canvas hears it (`host.context()`). */
-  shown(cwd: string, id: string, session: { id: string; title: string }, theme: 'light' | 'dark'): void {
-    const folder = canvasFolder(cwd, this.deps.home);
-    const run = folder ? this.running.get(this.key(folder, id)) : undefined;
-    if (!folder || !run) return;
-    const context: CanvasHostContext = { folder, branch: this.deps.branch?.(folder) ?? null, theme, session };
+  /** A window shows the canvas (for this session, or none on the activity bar), in this look: the canvas hears it (`host.context()`). */
+  shown(cwd: string | null, id: string, session: { id: string; title: string } | null, theme: 'light' | 'dark'): void {
+    const found = this.runOf(cwd, id);
+    if (!found?.run) return;
+    const { run, folder } = found;
+    const context: CanvasHostContext = { folder, branch: this.deps.branch?.(folder) ?? null, theme, session, settings: found.target.settings.values };
     if (JSON.stringify(context) === JSON.stringify(run.context)) return;
     run.context = context;
     if (run.info && run.child.connected) run.child.send({ type: 'context', context } satisfies ToCanvas);
   }
 
-  /** Stops a canvas's process. Opening it again starts it fresh. */
-  async stop(cwd: string, id: string, hold = false): Promise<void> {
-    const folder = canvasFolder(cwd, this.deps.home);
-    if (!folder) return;
-    const key = this.key(folder, id);
+  /** Stops a canvas's process. Opening it again starts it fresh. `hold`: you stopped it, so nothing starts it by itself. */
+  async stop(cwd: string | null, id: string, hold = false): Promise<void> {
+    const found = this.runOf(cwd, id);
+    if (!found) return;
+    const { key, run, folder } = found;
     this.failed.delete(key);
     if (hold) this.held.add(key);
-    const run = this.running.get(key);
     if (run) {
       run.note(hold ? 'Stopped by you' : 'Stopped, to start again', 'info', 'seshboard');
       await this.stopRun(key, run);
@@ -355,10 +609,10 @@ export class CanvasHost {
   }
 
   /** The end of the canvas's log: its stdout, stderr and `host.log`, and what Seshboard did with it. */
-  log(cwd: string, id: string): CanvasLogLine[] {
-    const folder = canvasFolder(cwd, this.deps.home);
-    if (!folder) return [];
-    const key = this.key(folder, id);
+  log(cwd: string | null, id: string): CanvasLogLine[] {
+    const found = this.runOf(cwd, id);
+    if (!found) return [];
+    const { key } = found;
     return [...(this.running.get(key)?.log ?? this.failed.get(key)?.log ?? this.lastLog.get(key) ?? [])];
   }
 
@@ -373,13 +627,24 @@ export class CanvasHost {
     }
   }
 
-  private context = (folder: string, id: string, input?: unknown): CanvasContext => ({ instance: `${id}:${sha(folder).slice(0, 12)}`, folder, ...(input !== undefined ? { input } : {}) });
+  private context = (run: Running, input?: unknown): CanvasContext => ({
+    instance: `${canvasFolderName(run.id)}:${sha(run.folder).slice(0, 12)}`,
+    folder: run.folder,
+    dataDir: run.dataDir,
+    projects: run.target.projects,
+    settings: run.target.settings.values,
+    ...(input !== undefined ? { input } : {}),
+  });
 
-  private start(key: string, folder: string, canvas: { id: string; entry: string; hash: string }): Running {
+  private start(key: string, target: Target, folder: string): Running {
     const runner = this.deps.runner();
     if (!runner) throw new CanvasError('UNAVAILABLE', 'Seshboard is still starting. Try again in a moment.');
+    const { canvas, id } = target;
     this.failed.delete(key);
     this.lastLog.delete(key);
+    const kept = this.dataFolder(target.trustRoot, id);
+    const dataDir = join(kept, 'data');
+    mkdirSync(dataDir, { recursive: true });
     const child = spawn(runner.command, [...runner.args, canvas.entry], { cwd: folder, env: { ...process.env, ...runner.env }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     let registered!: (info: CanvasInfo) => void;
     let refused!: (error: Error) => void;
@@ -395,11 +660,11 @@ export class CanvasHost {
       if (run.log.length > LOG_LINES) run.log.splice(0, run.log.length - LOG_LINES);
       told ??= setTimeout(() => {
         told = null;
-        this.deps.logged?.(folder, canvas.id);
+        this.deps.logged?.(folder, id);
       }, LOG_TOLD_MS);
       told.unref?.();
     };
-    const run: Running = { child, hash: canvas.hash, info: null, ready, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null };
+    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null };
     this.running.set(key, run);
     note(`Started ${canvas.id}`, 'info', 'seshboard');
     const late = setTimeout(() => refused(new CanvasError('FAILED', 'The canvas did not call serve() in time.')), this.timeouts.ready);
@@ -412,7 +677,7 @@ export class CanvasHost {
       if (message.type === 'compose') {
         const text = (message.compose.text ?? '').slice(0, COMPOSE_TEXT);
         const items = composeItems(folder, message.compose.chips);
-        if (text.trim() || items.length) this.deps.compose?.(folder, canvas.id, { text, items });
+        if (text.trim() || items.length) this.deps.compose?.(folder, id, { text, items });
         return;
       }
       if (message.type === 'ready') {
@@ -420,6 +685,11 @@ export class CanvasHost {
         clearTimeout(late);
         if (typeof info === 'string') return refused(new CanvasError('FAILED', info));
         run.info = info;
+        try {
+          writeFileSync(join(kept, 'info.json'), JSON.stringify(info));
+        } catch {
+          // Only the name and the settings form before its next run go without it.
+        }
         if (run.context && child.connected) child.send({ type: 'context', context: run.context } satisfies ToCanvas);
         return registered(info);
       }
@@ -479,8 +749,7 @@ export class CanvasHost {
   private async stopRun(key: string, run: Running, failure?: string): Promise<void> {
     run.stopped = true;
     if (run.info && run.opened && run.child.connected) {
-      const [folder, id] = key.split('\0') as [string, string];
-      await Promise.race([this.call(run, { type: 'close', ctx: this.context(folder, id) }).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2_000))]);
+      await Promise.race([this.call(run, { type: 'close', ctx: this.context(run) }).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2_000))]);
     }
     this.running.delete(key);
     if (run.idle) clearTimeout(run.idle);

@@ -45,6 +45,7 @@ import { Button } from './ui/Button.tsx';
 import { Choice } from './ui/Choice.tsx';
 import { Radio, RadioGroup } from './ui/Radio.tsx';
 import { SegmentedControl } from './ui/SegmentedControl.tsx';
+import { CanvasesSettings } from './canvas/CanvasesSettings.tsx';
 import { Select } from './ui/Select.tsx';
 import { Toggle } from './ui/Toggle.tsx';
 import { clickKeysFor, formatKeys, keysFor, matches } from '../lib/shortcuts.ts';
@@ -659,6 +660,12 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
       return (
         <Section title="Mods" description="Plugins that add UI to your sessions. Claude Code loads them from your enabled plugins. Seshboard only draws what they return.">
           <ModsSettings />
+        </Section>
+      );
+    case 'canvases':
+      return (
+        <Section title="Canvases" description="Web apps that show next to your sessions, or on their own from the activity bar. A canvas is code: it runs only after you trust it.">
+          <CanvasesSettings />
         </Section>
       );
     case 'diagnostics':

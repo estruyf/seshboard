@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atLogEnd, canvasInitial, canvasStartsItself, canvasView, composeHere, logTime, logTone, toggleCanvas } from './canvasPanel.ts';
+import { atLogEnd, idleLabel, canvasInitial, canvasStartsItself, canvasView, composeHere, logTime, logTone, toggleCanvas } from './canvasPanel.ts';
 
 const canvas = (over: Partial<{ trusted: boolean; state: 'stopped' | 'starting' | 'running' | 'failed'; url: string | null; held: boolean }> = {}) => ({ trusted: true, state: 'stopped' as const, url: null, held: false, ...over });
 
@@ -54,6 +54,14 @@ describe('composeHere', () => {
     expect(composeHere(null, page, true)).toBe(true);
     expect(composeHere({ tagName: 'WEBVIEW' }, page, true)).toBe(false);
     expect(composeHere({ tagName: 'TEXTAREA' }, page, false)).toBe(false);
+  });
+});
+
+describe('idleLabel', () => {
+  it('says each choice in words', () => {
+    expect(idleLabel('default', 5)).toBe('Default (5 minutes)');
+    expect(idleLabel(1, 5)).toBe('1 minute');
+    expect(idleLabel('never', 5)).toBe('Never (keep running)');
   });
 });
 

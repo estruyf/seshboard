@@ -85,9 +85,11 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     labels: async () => ['bug'],
     canvases: {
       list: () => [
-        { id: 'notes', name: 'Notes', description: 'The notes', trusted: true, state: 'running', actions: [{ name: 'current', description: 'The open note' }] },
-        { id: 'board', name: 'Board', description: null, trusted: false, state: 'stopped', actions: null },
+        { id: 'notes', source: 'project', name: 'Notes', description: 'The notes', trusted: true, state: 'running', actions: [{ name: 'current', description: 'The open note' }] },
+        { id: 'board', source: 'project', name: 'Board', description: null, trusted: false, state: 'stopped', actions: null },
+        { id: '~prs', source: 'user', name: 'Pull requests', description: null, trusted: true, state: 'stopped', actions: null },
       ],
+      myFolder: () => '/home/me/.seshboard/canvases',
       open: async (_session, _cwd, id) => {
         if (id === 'board') throw Object.assign(new Error('Trust this canvas before it runs.'), { code: 'UNTRUSTED' });
         if (id === 'broken') throw new Error('No page');
@@ -310,8 +312,9 @@ describe('canvases', () => {
     const { tools } = setup();
     const listed = JSON.parse((await tools.run('s1', 'list_canvases', {})).text) as Array<Record<string, unknown>>;
     expect(listed).toEqual([
-      { id: 'notes', name: 'Notes', description: 'The notes', trusted: true, state: 'running', actions: [{ name: 'current', description: 'The open note' }] },
-      { id: 'board', name: 'Board', trusted: false, state: 'stopped', actions: 'open_canvas lists them' },
+      { id: 'notes', kind: "the project's", name: 'Notes', description: 'The notes', trusted: true, state: 'running', actions: [{ name: 'current', description: 'The open note' }] },
+      { id: 'board', kind: "the project's", name: 'Board', trusted: false, state: 'stopped', actions: 'open_canvas lists them' },
+      { id: '~prs', kind: "the user's own", name: 'Pull requests', trusted: true, state: 'stopped', actions: 'open_canvas lists them' },
     ]);
   });
 
@@ -349,5 +352,6 @@ describe('canvases', () => {
     const guide = (await tools.run('s1', 'canvas_guide', {})).text;
     expect(guide).toContain('.seshboard/canvases/<id>/canvas.mjs');
     expect(guide).toContain("import { canvas, serve } from '@seshboard/canvas';");
+    expect(guide).toContain("The user's canvases folder on this computer: /home/me/.seshboard/canvases");
   });
 });

@@ -20,14 +20,22 @@ export interface CanvasInfo {
   name: string;
   description: string;
   actions: CanvasActionInfo[];
+  /** JSON Schema of its own settings, which Seshboard draws as a form (`ctx.settings`). */
+  settings?: unknown;
 }
 
 /** What every handler gets: which instance, and where it runs. */
 export interface CanvasContext {
   /** One per canvas and folder: opening it again shows the same page. */
   instance: string;
-  /** The folder the canvas works in: the session's checkout (a worktree has its own). */
+  /** The folder the canvas works in: the session's checkout (a worktree has its own), or its own folder without a project. */
   folder: string;
+  /** Its own folder for a cache and state, on this computer only. Never write into the canvas's folder. */
+  dataDir: string;
+  /** The projects it works on (one of yours): their folders. Empty for a project's canvas and one with no project. */
+  projects: string[];
+  /** Its own settings, as you set them in Settings › Canvases (one of yours). */
+  settings: Record<string, unknown>;
   /** What `open` was asked to show, when the caller said. */
   input?: unknown;
 }
@@ -44,6 +52,8 @@ export interface CanvasHostContext {
   theme: 'light' | 'dark';
   /** The session whose panel showed the canvas last, or null before any did. */
   session: { id: string; title: string } | null;
+  /** Its own settings now. */
+  settings: Record<string, unknown>;
 }
 
 /**
@@ -91,7 +101,8 @@ export function readCanvasInfo(raw: unknown): CanvasInfo | string {
     if (actions.some((a) => a.name === action.name)) return `Two actions are named ${action.name}.`;
     actions.push({ name: action.name, description: action.description, ...(action.input !== undefined ? { input: action.input } : {}) });
   }
-  return { api: CANVAS_API, name: info.name, description: info.description, actions };
+  const settings = info.settings && typeof info.settings === 'object' && !Array.isArray(info.settings) ? info.settings : undefined;
+  return { api: CANVAS_API, name: info.name, description: info.description, actions, ...(settings ? { settings } : {}) };
 }
 
 /** A message from the canvas's process, or null for anything else. */

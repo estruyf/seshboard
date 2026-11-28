@@ -126,12 +126,13 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, widt
   const readLog = useCallback(() => {
     if (client) void client.call('canvases.log', { cwd, id: canvas.id }).then((r) => setLog(r.lines), () => {});
   }, [client, cwd, canvas.id]);
-  const dir = canvas.dir;
+  // Where it runs for this session: its events name that folder.
+  const runsIn = canvas.folder;
   useEffect(() => {
     if (!logShows || !client) return;
     readLog();
-    return client.on('canvases.logged', (event) => event.id === canvas.id && dir.startsWith(event.folder) && readLog());
-  }, [logShows, client, readLog, canvas.id, dir, canvas.state]);
+    return client.on('canvases.logged', (event) => event.id === canvas.id && event.folder === runsIn && readLog());
+  }, [logShows, client, readLog, canvas.id, runsIn, canvas.state]);
 
   // The canvas hears which session shows it, and the look (`host.context()`), once it runs and when either changes.
   const dark = useDark();
@@ -144,13 +145,13 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, widt
   useEffect(
     () =>
       client?.on('canvases.compose', (event) => {
-        if (event.id !== canvas.id || !dir.startsWith(event.folder)) return;
+        if (event.id !== canvas.id || event.folder !== runsIn) return;
         if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
         if (event.items.length) useDrafts.getState().addContext(sessionId, event.items);
         if (event.text.trim()) useDrafts.getState().requestQuote(sessionId, event.text, { plain: true });
         else useDrafts.getState().requestFocus(sessionId);
       }),
-    [client, canvas.id, dir, sessionId, active, pageKey],
+    [client, canvas.id, runsIn, sessionId, active, pageKey],
   );
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {

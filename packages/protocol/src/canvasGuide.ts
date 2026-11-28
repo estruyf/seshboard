@@ -8,14 +8,16 @@ A canvas is a small web app of this project that Seshboard shows in a session's 
 
 ## Where it lives
 
-One folder per canvas, in the project's checkout:
+A canvas is either the project's or the user's own. Ask the user which one when it is not clear.
 
-    .seshboard/canvases/<id>/canvas.mjs
+- **The project's:** one folder per canvas in the project's checkout, \`.seshboard/canvases/<id>/canvas.mjs\`. It is committed with the project and follows the branch: on a branch without it, it is gone.
+- **The user's own:** one folder per canvas in their canvases folder (\`~/.seshboard/canvases/<id>/canvas.mjs\` unless they picked another; the end of this guide gives the path on this computer). It shows in every project, and the user can pin it to the activity bar to open it without a session. Use this for "a canvas for all my projects", or one the user wants at hand outside a session.
 
 - \`<id>\` is lowercase letters, digits and dashes (at most 40). It is the canvas's id, and its name on the rail until it runs.
 - \`canvas.mjs\` is an ES module. Seshboard starts it as a Node process in the project's folder (Node 24, no install step).
 - Put the rest next to it: \`web/\` for the page, \`lib/\` for the Node side. Use Node's built-ins and browser code that needs no build. Do not add a package.json or node_modules for the SDK.
 - \`@seshboard/canvas\` is resolved by Seshboard. Other packages are resolved as Node does from the canvas's folder, so the project's own node_modules work.
+- Never write data into the canvas's own folder: it holds code and settings only. Keep a cache or state in \`ctx.dataDir\`, and the project's content in the project.
 
 ## The SDK
 
@@ -31,7 +33,7 @@ One folder per canvas, in the project's checkout:
     }));
 
 - \`open(ctx)\` starts (or finds) a web server on 127.0.0.1 and returns \`{ url, title? }\`. The url must be http://127.0.0.1:<port>/ or localhost. Listen on port 0 so the system picks a free port. \`open\` can be called again for the same \`ctx.instance\`: answer with the same server, so unsaved work survives.
-- \`ctx\` is \`{ instance, folder, input, host }\`. \`folder\` is the checkout the canvas works in (a worktree has its own). Read and write the project's files under it.
+- \`ctx\` is \`{ instance, folder, dataDir, projects, settings, input, host }\`. \`folder\` is the checkout the canvas works in (a worktree has its own); for a canvas of the user's with no project it is the canvas's own folder. Read and write the project's files under it. \`dataDir\` is the canvas's own folder for a cache and state, on this computer only. \`projects\` lists the folders of the projects a canvas of the user's works on. \`settings\` holds its own settings (below).
 - \`close(ctx)\` stops the server.
 - An action is \`name: { description, input, run(input, ctx) }\`. \`name\` is lowercase letters, digits and underscores. \`input\` is a JSON Schema. \`run\` returns JSON. Throw an Error with a clear message when it can't.
 - \`host.log(message, level)\` writes to the canvas's log, with level 'info', 'warn' or 'error'. \`console.log\` goes there too, and \`console.error\` as a warning. The user opens the log from the panel's header, and you read it with canvas_log. Log what the user would want to know: what was saved, what was skipped, what failed and why.

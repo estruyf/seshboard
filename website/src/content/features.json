@@ -762,6 +762,11 @@
       "page": "settings"
     },
     {
+      "id": "palette:settings-canvases",
+      "name": "Settings: Canvases",
+      "page": "settings"
+    },
+    {
       "id": "palette:settings-mods",
       "name": "Settings: Mods",
       "page": "settings"
@@ -1995,6 +2000,11 @@
       "id": "settings:diagnostics",
       "name": "Settings: Diagnostics",
       "page": "settings"
+    },
+    {
+      "id": "settings:canvases",
+      "name": "Settings: Canvases",
+      "page": "sessions/tool-rail"
     },
     {
       "id": "settings:mods",
@@ -5835,6 +5845,11 @@
       "id": "feature:canvases",
       "name": "Canvases: a project's own web apps (.seshboard/canvases) on a session's rail, each in a side panel, run after you trust it; the agent lists, opens and uses them, and writes one when asked",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:my-canvases",
+      "name": "Your canvases: canvases in ~/.seshboard/canvases (or a folder you pick) on every project's rail, with Trust, On and Stop when idle in Settings › Canvases, and Copy to my canvases on a project's canvas",
+      "page": "sessions/tool-rail"
     }
   ]
 }

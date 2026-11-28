@@ -224,7 +224,7 @@ describe('a canvas and the session beside it', () => {
     expect(await host.action(project, 'talks', 'context', null)).toBeNull();
     host.shown(project, 'talks', { id: 's1', title: 'Write the post' }, 'dark');
     await settled(() => lines('talks').includes('[info] theme dark'));
-    expect(await host.action(project, 'talks', 'context', null)).toEqual({ folder: project, branch: 'main', theme: 'dark', session: { id: 's1', title: 'Write the post' } });
+    expect(await host.action(project, 'talks', 'context', null)).toEqual({ folder: project, branch: 'main', theme: 'dark', session: { id: 's1', title: 'Write the post' }, settings: {} });
     host.shown(project, 'talks', { id: 's1', title: 'Write the post' }, 'dark');
     host.shown(project, 'talks', { id: 's1', title: 'Write the post' }, 'light');
     await settled(() => lines('talks').includes('[info] theme light'));
@@ -299,7 +299,7 @@ describe('stopping a canvas', () => {
     host.dropViewer(window);
     expect(await until(() => host.list(project).canvases[0]!.state === 'stopped')).toBe(true);
     expect(host.list(project).canvases[0]!.held).toBe(false);
-    expect(host.log(project, 'notes').some((l) => l.text === 'Stopped: no session has it open')).toBe(true);
+    expect(host.log(project, 'notes').some((l) => l.text === 'Stopped: nobody has it open')).toBe(true);
   });
 
   it('counts an agent\'s use: an action starts the wait over', async () => {

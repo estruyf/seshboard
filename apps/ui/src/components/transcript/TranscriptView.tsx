@@ -32,6 +32,7 @@ import { sessionDraftBanner, draftMessage } from '../../state/drafts.ts';
 import { useDrafts, type ComposerDraft } from '../../state/draftsStore.ts';
 import { startFromSelection } from '../../state/startUnderStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import type { MenuEntry } from '../Menu.tsx';
 import { keepAwakeUntilDoneDetail } from '../general/keepAwake.ts';
 import { useUpNext } from '../../state/upNextStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
@@ -1654,6 +1655,25 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** The tool's name where it isn't its own: Web while the browser is off, a mod's pane by its title. */
   const canvasNames = new Map(canvases.map((c) => [canvasTab(c.id), c.name]));
   const railName = (id: RailToolId) => (id === 'web' && !browserPreview ? 'Web' : id === 'web' && browserAway ? 'Browser (own window)' : (modTitles.get(id as `mod:${string}`) ?? canvasNames.get(id as `canvas:${string}`)));
+  /** A canvas button's own right-click entries: a project's canvas can be copied to yours. */
+  const canvasMenu = (canvasId: string): MenuEntry[] => {
+    const canvas = canvases.find((c) => c.id === canvasId);
+    if (!canvas || !cwd || !client) return [];
+    if (canvas.source === 'project') {
+      return [
+        {
+          label: 'Copy to my canvases',
+          data: { 'data-canvas-copy-mine': canvasId },
+          onSelect: () =>
+            void client.call('canvases.copyToMine', { cwd, id: canvasId }).then(
+              ({ id }) => toast(`Copied to your canvases as ${id.slice(1)}. It asks for trust before it runs.`),
+              (e: Error) => toast(`Couldn't copy ${canvas.name}: ${e.message}`),
+            ),
+        },
+      ];
+    }
+    return [];
+  };
   /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
   const toggleCanvasHere = (canvasId: string, state: 'front' | 'behind' | 'closed') => {
     if (state === 'front') return useCanvasPanels.getState().setOpen(sessionId, canvasId, false);
@@ -1689,6 +1709,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       dot: ready || (id === 'web' && !showWeb && serverOffers.length > 0),
       state,
       data: { [`data-toggle-${canvasId !== null ? 'canvas' : pane !== null ? 'mod-pane' : id}`]: true, ...(id === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
+      ...(canvasId !== null ? { menu: () => canvasMenu(canvasId) } : {}),
       onClick: () => {
         if (canvasId !== null) return toggleCanvasHere(canvasId, state);
         if (pane !== null) return state === 'front' ? closeModPane(pane) : pickRightTab(id);

@@ -1,0 +1,269 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { canvasIdleMs, type CanvasPref } from '@seshboard/protocol';
+import { CanvasHost, findCanvasesIn, MY_TRUST, myFolderProblem, syncFolder, type CanvasRunner } from './canvasHost.ts';
+import { normalizeRemote, originRemote } from './originRemote.ts';
+
+const sdk = resolve(import.meta.dirname, '../../../canvas/src');
+const runner: CanvasRunner = { command: process.execPath, args: [join(sdk, 'runner.ts'), join(sdk, 'index.ts')], env: {} };
+
+/** A canvas that says where it runs and what it was given. */
+const WHERE = `
+import { createServer } from 'node:http';
+import { canvas, serve } from '@seshboard/canvas';
+let server = null;
+let seen = null;
+serve(canvas({
+  api: 1,
+  name: 'Where',
+  description: 'Says where it runs',
+  settings: { type: 'object', properties: { tag: { type: 'string', title: 'Default tag' } } },
+  async open(ctx) {
+    seen = { folder: ctx.folder, dataDir: ctx.dataDir, projects: ctx.projects, settings: ctx.settings };
+    if (!server) {
+      server = createServer((req, res) => res.end('where'));
+      await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    }
+    return { url: 'http://127.0.0.1:' + server.address().port + '/' };
+  },
+  close() { server?.close(); },
+  actions: { seen: { description: 'What open was given', run: () => seen } },
+}));
+`;
+
+let home: string;
+let mine: string;
+let blog: string;
+let site: string;
+let host: CanvasHost;
+let trusted: Set<string>;
+let prefs: Record<string, CanvasPref>;
+let off: Record<string, string[]>;
+
+/** One of your canvases, with its settings.json when given. */
+const writeMine = (name: string, source = WHERE, settings?: unknown) => {
+  mkdirSync(join(mine, name), { recursive: true });
+  writeFileSync(join(mine, name, 'canvas.mjs'), source);
+  if (settings !== undefined) writeFileSync(join(mine, name, 'settings.json'), JSON.stringify(settings));
+};
+const writeProject = (root: string, name: string, source = WHERE) => {
+  mkdirSync(join(root, '.seshboard', 'canvases', name), { recursive: true });
+  writeFileSync(join(root, '.seshboard', 'canvases', name, 'canvas.mjs'), source);
+};
+const trustMine = (id: string) => host.trust(null, id, host.listMine().canvases.find((c) => c.id === id)!.hash);
+const projectOf = (folder: string) => (folder.startsWith(blog) ? blog : folder.startsWith(site) ? site : folder);
+
+const make = (idle = 5_000) =>
+  new CanvasHost({
+    runner: () => runner,
+    projectRoot: projectOf,
+    checkout: (cwd) => projectOf(cwd),
+    remote: (root) => (root === blog ? 'github.com/me/blog' : null),
+    isTrusted: (root, hash) => trusted.has(`${root}:${hash}`),
+    trust: (root, hash) => void trusted.add(`${root}:${hash}`),
+    changed: () => {},
+    myFolder: () => mine,
+    myPref: (id) => ({ on: prefs[id]?.on !== false, idleMs: canvasIdleMs(prefs[id], 5) === null ? null : idle }),
+    projectOff: (root) => off[root] ?? [],
+    dataRoot: join(home, 'app-data', 'canvases'),
+    timeouts: { ready: 5_000, call: 5_000, idle },
+    home,
+  });
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-mine-')));
+  mine = join(home, '.seshboard', 'canvases');
+  blog = join(home, 'blog');
+  site = join(home, 'site');
+  for (const folder of [mine, blog, site]) mkdirSync(folder, { recursive: true });
+  trusted = new Set();
+  prefs = {};
+  off = {};
+  host = make();
+});
+
+afterEach(() => {
+  host.dispose();
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe('your canvases on a session\'s rail', () => {
+  it('shows them in every project, after the project\'s own, and the project\'s wins on a name', () => {
+    writeMine('where');
+    writeMine('notes');
+    writeProject(blog, 'notes');
+    const listed = host.list(join(blog, 'src')).canvases.map((c) => [c.id, c.source, c.folder]);
+    expect(listed).toEqual([
+      ['notes', 'project', blog],
+      ['~where', 'user', blog],
+    ]);
+    expect(host.list(site).canvases.map((c) => c.id)).toEqual(['~notes', '~where']);
+  });
+
+  it('leaves out a canvas that is off, and a project canvas its project turned off', () => {
+    writeMine('where');
+    writeProject(blog, 'notes');
+    prefs['~where'] = { on: false };
+    off[blog] = ['notes'];
+    expect(host.list(blog).canvases).toEqual([]);
+    expect(() => host.trust(null, '~where', 'x')).toThrowError(/off in Settings/);
+  });
+
+  it('trusts one of yours once, for every project', async () => {
+    writeMine('where');
+    trustMine('~where');
+    expect(host.list(blog).canvases[0]!.trusted).toBe(true);
+    expect(host.list(site).canvases[0]!.trusted).toBe(true);
+    expect([...trusted][0]!.startsWith(`${MY_TRUST}:`)).toBe(true);
+  });
+
+  it('runs once per project it is opened on, in that checkout, with a data folder outside the canvas', async () => {
+    writeMine('where');
+    trustMine('~where');
+    const first = await host.open(blog, '~where');
+    const second = await host.open(site, '~where');
+    expect(first.url).not.toBe(second.url);
+    const seen = (await host.action(blog, '~where', 'seen', null)) as { folder: string; dataDir: string; projects: string[] };
+    expect(seen.folder).toBe(blog);
+    expect(seen.projects).toEqual([]);
+    expect(seen.dataDir.startsWith(join(home, 'app-data', 'canvases'))).toBe(true);
+    expect(existsSync(seen.dataDir)).toBe(true);
+    expect(seen.dataDir.startsWith(mine)).toBe(false);
+  });
+
+  it('needs a project picked when there is no session', async () => {
+    writeMine('where');
+    trustMine('~where');
+    await expect(host.open(null, '~where')).rejects.toMatchObject({ code: 'NEEDS_PROJECT' });
+  });
+});
+
+describe('which projects one of yours works on', () => {
+  it('runs in its own folder with no project, from anywhere', async () => {
+    writeMine('prs', WHERE, { projects: 'none' });
+    trustMine('~prs');
+    await host.open(null, '~prs');
+    const seen = (await host.action(null, '~prs', 'seen', null)) as { folder: string };
+    expect(seen.folder).toBe(join(mine, 'prs'));
+    // From a session it is the same canvas, in the same folder.
+    expect(host.list(blog).canvases[0]).toMatchObject({ id: '~prs', folder: join(mine, 'prs'), state: 'running' });
+  });
+
+  it('shows only on its projects, found by folder or by remote, and runs on its one project without a session', async () => {
+    writeMine('dash', WHERE, { projects: [{ folder: join(home, 'elsewhere', 'blog'), remote: 'github.com/me/blog' }] });
+    trustMine('~dash');
+    expect(host.list(blog).canvases.map((c) => c.id)).toEqual(['~dash']);
+    expect(host.list(site).canvases).toEqual([]);
+    await expect(host.open(site, '~dash')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    writeMine('one', WHERE, { projects: [{ folder: site, remote: null }] });
+    trustMine('~one');
+    await host.open(null, '~one');
+    expect(((await host.action(null, '~one', 'seen', null)) as { folder: string; projects: string[] })).toMatchObject({ folder: site, projects: [site] });
+  });
+
+  it('asks for a project with several, and passes its own settings', async () => {
+    writeMine('multi', WHERE, { projects: [{ folder: blog }, { folder: site }], values: { tag: 'ai' } });
+    trustMine('~multi');
+    await expect(host.open(null, '~multi')).rejects.toMatchObject({ code: 'NEEDS_PROJECT' });
+    await host.open(site, '~multi');
+    expect(await host.action(site, '~multi', 'seen', null)).toMatchObject({ folder: site, projects: [blog, site], settings: { tag: 'ai' } });
+  });
+
+  it('reads a broken settings.json as the defaults, and says why', () => {
+    writeMine('broken');
+    writeFileSync(join(mine, 'broken', 'settings.json'), '{ nope');
+    const listed = host.listMine().canvases[0]!;
+    expect(listed.settings.projects).toBeUndefined();
+    expect(listed.settingsError).toMatch(/^settings\.json:/);
+  });
+});
+
+describe('Settings › Canvases', () => {
+  it('lists every canvas of yours, off ones too, with its settings schema after a run', async () => {
+    writeMine('where', WHERE, { projects: 'none' });
+    writeMine('quiet');
+    prefs['~quiet'] = { on: false };
+    expect(host.listMine().canvases.map((c) => [c.id, c.schema])).toEqual([
+      ['~quiet', null],
+      ['~where', null],
+    ]);
+    trustMine('~where');
+    await host.open(null, '~where');
+    const where = host.listMine().canvases.find((c) => c.id === '~where')!;
+    expect(where).toMatchObject({ name: 'Where', running: true, folder: join(mine, 'where'), schema: { properties: { tag: { type: 'string' } } } });
+    await host.stop(null, '~where');
+    // What it said about itself is kept for the form.
+    expect(host.listMine().canvases.find((c) => c.id === '~where')!.schema).toMatchObject({ properties: { tag: {} } });
+  });
+
+  it('refuses a canvases folder in or around the sync folder', () => {
+    expect(myFolderProblem(join(home, 'code', 'canvases'), home)).toBeNull();
+    expect(myFolderProblem(join(syncFolder(home), 'canvases'), home)).toMatch(/sync folder/);
+    expect(myFolderProblem(join(home, '.seshboard'), home)).toMatch(/sync folder/);
+    expect(myFolderProblem('canvases', home)).toMatch(/full path/);
+    expect(myFolderProblem(home, home)).toMatch(/home folder/);
+  });
+
+  it('copies a project\'s canvas to yours, without node_modules, under a free name', () => {
+    writeProject(blog, 'notes');
+    mkdirSync(join(blog, '.seshboard', 'canvases', 'notes', 'node_modules', 'x'), { recursive: true });
+    writeMine('notes');
+    expect(host.copyToMine(blog, 'notes')).toBe('~notes-2');
+    expect(existsSync(join(mine, 'notes-2', 'canvas.mjs'))).toBe(true);
+    expect(existsSync(join(mine, 'notes-2', 'node_modules'))).toBe(false);
+    expect(host.listMine().canvases.find((c) => c.id === '~notes-2')!.trusted).toBe(false);
+    expect(() => host.copyToMine(blog, '~notes')).toThrow();
+  });
+});
+
+describe('stopping one of yours', () => {
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 20));
+    return check();
+  };
+
+  it('keeps a canvas set to never stop running, and starts it with the app', async () => {
+    host.dispose();
+    host = make(100);
+    writeMine('prs', WHERE, { projects: 'none' });
+    writeMine('dash', WHERE, { projects: 'none' });
+    prefs['~prs'] = { idle: 'never' };
+    trustMine('~prs');
+    trustMine('~dash');
+    await host.startKept();
+    expect(host.listMine().canvases.map((c) => [c.id, c.running])).toEqual([
+      ['~dash', false],
+      ['~prs', true],
+    ]);
+    await host.open(null, '~dash');
+    expect(await until(() => !host.listMine().canvases.find((c) => c.id === '~dash')!.running)).toBe(true);
+    expect(host.listMine().canvases.find((c) => c.id === '~prs')!.running).toBe(true);
+  });
+
+  it('stops a canvas you turn off', async () => {
+    writeMine('prs', WHERE, { projects: 'none' });
+    trustMine('~prs');
+    await host.open(null, '~prs');
+    prefs['~prs'] = { on: false };
+    await host.prefsChanged();
+    expect(host.listMine().canvases[0]!.running).toBe(false);
+  });
+});
+
+describe('git remotes', () => {
+  it('reads origin from a repository\'s config, a worktree\'s too', () => {
+    const git = join(home, 'repo', '.git');
+    mkdirSync(join(git, 'worktrees', 'w1'), { recursive: true });
+    writeFileSync(join(git, 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:Me/Blog.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n');
+    writeFileSync(join(git, 'worktrees', 'w1', 'commondir'), '../..\n');
+    expect(originRemote(git)).toBe('github.com/Me/Blog');
+    expect(originRemote(join(git, 'worktrees', 'w1'))).toBe('github.com/Me/Blog');
+    expect(originRemote(join(home, 'nothing'))).toBeNull();
+    expect(normalizeRemote('https://GitHub.com/me/blog')).toBe('github.com/me/blog');
+    expect(normalizeRemote('not a remote')).toBeNull();
+    expect(readFileSync(join(git, 'config'), 'utf8')).toContain('origin');
+    expect(findCanvasesIn(join(home, 'none'))).toEqual([]);
+  });
+});

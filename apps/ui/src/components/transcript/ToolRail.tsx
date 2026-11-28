@@ -29,6 +29,8 @@ export interface RailButton {
   state: RailToolState;
   data: Record<`data-${string}`, boolean>;
   onClick(): void;
+  /** Entries of its own at the top of the rail's right-click menu (a canvas: Copy to my canvases), read when it opens. */
+  menu?(): MenuEntry[];
 }
 
 export type RailItem = RailButton | 'divider';
@@ -43,6 +45,7 @@ export function useRailItems(items: readonly RailItem[]): readonly RailItem[] {
     latest.current = items;
   });
   const clicks = useRef(new Map<string, () => void>());
+  const menus = useRef(new Map<string, () => MenuEntry[]>());
   const kept = useRef<readonly RailItem[] | null>(null);
   const next = items.map((item) => {
     if (item === 'divider') return item;
@@ -52,7 +55,14 @@ export function useRailItems(items: readonly RailItem[]): readonly RailItem[] {
       onClick = () => (latest.current.find((i) => i !== 'divider' && i.id === id) as RailButton | undefined)?.onClick();
       clicks.current.set(id, onClick);
     }
-    return { ...item, onClick };
+    if (!item.menu) return { ...item, onClick };
+    let menu = menus.current.get(item.id);
+    if (!menu) {
+      const id = item.id;
+      menu = () => (latest.current.find((i) => i !== 'divider' && i.id === id) as RailButton | undefined)?.menu?.() ?? [];
+      menus.current.set(id, menu);
+    }
+    return { ...item, onClick, menu };
   });
   // Kept during render on purpose: like useMemo, with the rail's own idea of equal.
   if (kept.current && sameRailItems(kept.current, next)) return kept.current;
@@ -80,7 +90,7 @@ export const ToolRail = memo(function ToolRail({ items }: { items: readonly Rail
   const onNewSession = usePreferences((s) => s.prefs.sidePanelOnNewSession);
   const update = usePreferences((s) => s.update);
   const order = usePreferences((s) => s.prefs.railOrder);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; own: MenuEntry[] } | null>(null);
   const [focus, setFocus] = useState(0);
   const buttons = items.filter((item): item is RailButton => item !== 'divider');
   const tabStop = Math.min(focus, buttons.length);
@@ -111,7 +121,7 @@ export const ToolRail = memo(function ToolRail({ items }: { items: readonly Rail
     if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
       event.preventDefault();
       const rect = (document.activeElement as HTMLElement | null)?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
-      setMenu({ x: rect.left - 236, y: rect.top });
+      setMenu({ x: rect.left - 236, y: rect.top, own: ownMenu(focused) });
       return;
     }
     const next = event.key === 'ArrowDown' ? at + 1 : event.key === 'ArrowUp' ? at - 1 : event.key === 'Home' ? 0 : event.key === 'End' ? all.length - 1 : null;
@@ -121,9 +131,15 @@ export const ToolRail = memo(function ToolRail({ items }: { items: readonly Rail
     setFocus(index);
     all[index]?.focus();
   };
+  /** A button's own entries, for the top of the menu. */
+  const ownMenu = (id: string | undefined): MenuEntry[] => {
+    const own = id ? buttons.find((b) => b.id === id)?.menu?.() : undefined;
+    return own?.length ? [...own, 'separator'] : [];
+  };
   const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
-    setMenu({ x: Math.max(8, event.clientX - 236), y: event.clientY });
+    const id = (event.target as HTMLElement).closest<HTMLElement>('[data-rail-tool]')?.dataset.railTool;
+    setMenu({ x: Math.max(8, event.clientX - 236), y: event.clientY, own: ownMenu(id) });
   };
 
   const entries: MenuEntry[] = [
@@ -214,7 +230,7 @@ export const ToolRail = memo(function ToolRail({ items }: { items: readonly Rail
           movable: railGroup(item.id) !== null,
         });
       })}
-      {menu && <Menu x={menu.x} y={menu.y} width={230} label="Tools" entries={entries} onClose={() => setMenu(null)} />}
+      {menu && <Menu x={menu.x} y={menu.y} width={230} label="Tools" entries={[...menu.own, ...entries]} onClose={() => setMenu(null)} />}
     </div>
   );
 });

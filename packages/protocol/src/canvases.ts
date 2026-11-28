@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Effort, PermissionMode } from './host.ts';
 
 /** What a canvas is doing: not started, starting (its process or its page), showing its page, or its last run failed. */
 export const CanvasState = z.enum(['stopped', 'starting', 'running', 'failed']);
@@ -13,10 +14,17 @@ export const CanvasLogLine = z.object({
 });
 export type CanvasLogLine = z.infer<typeof CanvasLogLine>;
 
-/** A project's canvas as a session's rail lists it (docs/canvases.md). */
+/**
+ * A canvas as a session's rail lists it (docs/canvases.md): a project's, from `.seshboard/canvases` in its checkout, or
+ * one of yours, from your canvases folder (`~` before its id).
+ */
 export const CanvasListed = z.object({
-  /** Its folder's name in `.seshboard/canvases`. */
+  /** Its folder's name, with `~` before it for one of yours (`CANVAS_ID`). */
   id: z.string(),
+  /** A project's (it follows the branch), or one of yours (it lives in your canvases folder). */
+  source: z.enum(['project', 'user']),
+  /** The folder it runs in for this session (`ctx.folder`), or null when it needs a project picked first. */
+  folder: z.string().nullable(),
   /** The canvas's own name once it ran, its folder's name in words before. */
   name: z.string(),
   description: z.string().nullable(),
@@ -39,3 +47,67 @@ export const CanvasListed = z.object({
   error: z.string().nullable(),
 });
 export type CanvasListed = z.infer<typeof CanvasListed>;
+
+/** A permission mode a canvas's sessions may start in: never Bypass permissions, as with pipelines and triggers. */
+export const CanvasPermissionMode = PermissionMode.exclude(['bypassPermissions']);
+
+/** A project one of your canvases works on: its folder here, and its git remote, which finds it on another computer. */
+export const CanvasProject = z.object({
+  folder: z.string().min(1).max(1024),
+  /** `github.com/owner/name`, or null for a project without a remote. */
+  remote: z.string().max(300).nullable().default(null),
+});
+export type CanvasProject = z.infer<typeof CanvasProject>;
+
+/**
+ * One of your canvases' `settings.json` (#384): which projects it works on, what the sessions it starts run with, and
+ * the canvas's own settings. Data, not code: a change to it does not ask for trust again.
+ */
+export const CanvasSettings = z.object({
+  version: z.literal(1).default(1),
+  /**
+   * `none`: it works on no project, and runs in its own folder. A list: it works on those projects, one process each.
+   * Left out (a canvas without settings): it works on whichever project you open it on.
+   */
+  projects: z.union([z.literal('none'), z.array(CanvasProject).min(1).max(20)]).optional(),
+  /** What the sessions it starts run with. Left out: the project's defaults. */
+  session: z
+    .object({
+      /** A Claude profile or another provider's profile (Copilot, Codex). */
+      profileId: z.string().max(200).nullable().default(null),
+      model: z.string().max(200).nullable().default(null),
+      effort: Effort.nullable().default(null),
+      workspace: z.enum(['current', 'worktree']).nullable().default(null),
+      permissionMode: CanvasPermissionMode.nullable().default(null),
+      /** Sent with the first message of every session it starts. */
+      instructions: z.string().max(4000).default(''),
+    })
+    .default({ profileId: null, model: null, effort: null, workspace: null, permissionMode: null, instructions: '' }),
+  /** The canvas's own settings, as its `settings` schema describes them (`ctx.settings`). */
+  values: z.record(z.string(), z.unknown()).default({}),
+});
+export type CanvasSettings = z.infer<typeof CanvasSettings>;
+export type CanvasSettingsInput = z.input<typeof CanvasSettings>;
+
+/** One of your canvases as Settings › Canvases and the activity bar list it. */
+export const MyCanvas = z.object({
+  /** `~` and its folder's name. */
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  dir: z.string(),
+  hash: z.string(),
+  trusted: z.boolean(),
+  /** It runs somewhere now. */
+  running: z.boolean(),
+  settings: CanvasSettings,
+  /** What is wrong with its settings.json, when it can't be read. */
+  settingsError: z.string().nullable(),
+  /** The JSON Schema of its own settings, from its last run; null before it ran or without one. */
+  schema: z.unknown().nullable(),
+  /** The folder it runs in when it needs no project picked: no project, or one. Null otherwise. */
+  folder: z.string().nullable(),
+  /** The partition its page lives in. */
+  partition: z.string(),
+});
+export type MyCanvas = z.infer<typeof MyCanvas>;

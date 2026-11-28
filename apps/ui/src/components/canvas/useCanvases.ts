@@ -30,8 +30,8 @@ export function useCanvases(cwd: string | null): { canvases: CanvasListed[]; rel
     };
   }, [client, cwd, version]);
 
-  const folder = state.folder;
-  useEffect(() => client?.on('canvases.changed', (event) => (folder === null || event.folder === folder) && reload()), [client, folder, reload]);
+  // A canvas of this project or one of yours started, stopped or was trusted, or Settings › Canvases changed: read again.
+  useEffect(() => client?.on('canvases.changed', () => reload()), [client, reload]);
   useEffect(() => {
     window.addEventListener('focus', reload);
     return () => window.removeEventListener('focus', reload);

@@ -1,6 +1,6 @@
 # Canvases (plan)
 
-Status: phases 1 to 5 are built (2026-11-28, #382). What is left is under Later.
+Status: phases 1 to 5 of #382 are built (2026-11-28). Your canvases (#384) are being built: see Your canvases.
 
 A canvas is a web app from a project that Seshboard shows in a session's rail panel. The canvas does the work you see (a content dashboard, an editor, a media library), and the session beside it helps: the agent reads what you have open, runs the canvas's actions and edits the same files. Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the same canvas.
 
@@ -116,6 +116,18 @@ None of them raises an approval card: the trust question is the gate, and only y
 
 - **`host.compose({ text, chips })`** goes to the engine, which checks the chips (`composeItems`: a file with lines, or text under a title, at most 10) and tells the windows (`canvases.compose`). The panel whose page has the keyboard takes it, else the one in the active pane (`composeHere`): the chips go into the message box's tray and the text into the box, which takes the focus. Nothing is sent.
 - **`host.context()`** is `{ folder, branch, theme, session }`. The panel that shows the canvas tells the engine its session and the look (`canvases.shown`), and again when either changes; the engine passes it on only when it differs. `host.onContext(fn)` hears each change.
+
+## Your canvases (#384)
+
+A project's canvas follows the branch: on a branch without it, it is gone. Your canvases live outside any repository, in your canvases folder, and have `~` before their id (`~prs`) everywhere the app passes one (`CANVAS_ID`, `isMyCanvas` in `packages/protocol/src/canvasPrefs.ts`).
+
+**The folder.** Seshboard owns `~/.seshboard` (`%USERPROFILE%\.seshboard` on Windows) and creates `canvases/` in it the first time a feature needs it: Show in the file manager in Settings, Copy to my canvases, or an agent reading `canvas_guide`. Settings › Canvases › Change picks another folder (`canvasesFolder`); `myFolderProblem` refuses the home folder itself, and anything in or around `~/.seshboard/sync/`, where #59 will keep its sync items. The app's own data stays in its support folder: a canvas's `ctx.dataDir` is `<app data>/canvases/<hash>/data`, next to `info.json`, what the canvas said about itself on its last run (its name, description and settings schema), so Settings shows them while it is stopped.
+
+**Where it runs.** `CanvasHost.target` resolves a canvas for where it is used: a session's folder (`cwd`), or none (the activity bar). A project's canvas runs in the checkout that holds it. One of yours runs by the projects in its `settings.json` (Settings per canvas, below): with none, in its own folder; with a list, in the session's checkout when the session's project is on it (by folder, or by git remote, `originRemote`), and on its only project without a session; without settings, in whichever project's checkout it is opened from. A canvas that needs a project picked answers `NEEDS_PROJECT`. One process runs per canvas and folder, as before.
+
+**On a session's rail.** `canvases.list` gives the project's canvases (less the ones its settings turned off, `ProjectDefaults.canvasesOff`), then yours that are on and work on this project, leaving out one with the name of a project canvas: the project's wins. Your canvases are trusted once for the computer (under `MY_TRUST`), not per project. A project canvas's right-click menu has **Copy to my canvases** (`canvases.copyToMine`): it copies the folder without `node_modules`, under a free name, and the copy asks for trust.
+
+**Settings › Canvases** (`CanvasesSettings.tsx`): the folder, **Stop a canvas after it is idle for** (`canvasIdleMinutes`, 1, 5, 15 or 60, default 5; it replaces the fixed `CANVAS_IDLE_MS`), and each of your canvases, off ones too (`canvases.mine`), with Trust, an On switch and **Stop when idle** (Default, a time, or Never). Off, a canvas runs nowhere, shows on no rail and the agent does not list it; a running one stops. Never keeps it running and starts it with the app (`startKept`) where it needs no project picked. The choices are preferences (`canvasPrefs`, by id), sent to the engine as the `canvasPrefs` standing message; trust stays in the engine. A project's settings have an On switch for each of its canvases.
 
 ## The Front Matter canvas (the first test)
 

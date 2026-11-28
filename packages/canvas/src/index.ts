@@ -61,6 +61,11 @@ export interface CanvasDefinition {
   close?(ctx: CanvasHandlerContext): void | Promise<void>;
   /** By name: lowercase letters, digits and underscores. */
   actions?: Record<string, CanvasAction>;
+  /**
+   * JSON Schema (an object with `properties`) of the canvas's own settings: Seshboard draws it as a form in
+   * Settings › Canvases and passes the values in `ctx.settings`. Strings, numbers, booleans and enums.
+   */
+  settings?: Record<string, unknown>;
 }
 
 /** Declares a canvas. It only checks what would fail later anyway, with a message that says where. */
@@ -74,6 +79,7 @@ const describe = (definition: CanvasDefinition): CanvasInfo => ({
   name: definition.name,
   description: definition.description,
   actions: Object.entries(definition.actions ?? {}).map(([name, action]) => ({ name, description: action.description, ...(action.input !== undefined ? { input: action.input } : {}) })),
+  ...(definition.settings ? { settings: definition.settings } : {}),
 });
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -99,7 +105,7 @@ export function serve(definition: CanvasDefinition): CanvasHost {
   const context = (ctx: CanvasContext): CanvasHandlerContext => ({ ...ctx, host });
 
   if (!process.send) {
-    void Promise.resolve(definition.open(context({ instance: 'standalone', folder: process.cwd() }))).then(
+    void Promise.resolve(definition.open(context({ instance: 'standalone', folder: process.cwd(), dataDir: process.cwd(), projects: [], settings: {} }))).then(
       (opened) => console.log(opened.url),
       (error) => {
         console.error(errorText(error));

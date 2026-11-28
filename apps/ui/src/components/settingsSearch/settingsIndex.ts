@@ -269,6 +269,11 @@ export function settingsIndex(): SettingEntry[] {
       fallback: '[data-mods-settings]',
     },
 
+    // Canvases
+    { id: 'canvases-folder', page: 'canvases', label: 'Your canvases folder', detail: 'Where your canvases live: ~/.seshboard/canvases unless you pick another folder.', keywords: 'canvas canvases folder apps dashboard seshboard', target: '[data-canvases-folder-change]' },
+    { id: 'canvas-idle', page: 'canvases', label: 'Stop a canvas after it is idle for', detail: 'A canvas nobody has open stops after this long.', keywords: 'canvas idle stop minutes keep running resources', target: '[data-canvas-idle-default]' },
+    { id: 'my-canvases', page: 'canvases', label: 'Your canvases', detail: 'Each canvas with Trust, On, Offer on the activity bar and Stop when idle.', keywords: 'canvas canvases trust on off activity bar pin', target: '[data-my-canvases]', fallback: '[data-canvases-settings]' },
+
     // Conversation
     {
       id: 'tool-activity',
