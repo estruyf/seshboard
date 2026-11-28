@@ -70,7 +70,7 @@ function CanvasLog({ lines, tall }: { lines: CanvasLogLine[]; tall: boolean }) {
         <p className="text-muted">Nothing in the log yet.</p>
       ) : (
         lines.map((line, index) => (
-          <p key={`${line.at}-${index}`} className={`break-words whitespace-pre-wrap ${TONE[logTone(line)]}`} data-canvas-log-line={line.from}>
+          <p key={`${line.at}-${index}`} className={`break-words whitespace-pre-wrap ${TONE[logTone(line)]}`} data-canvas-log-line={line.from} data-canvas-log-level={line.level}>
             <span className="text-muted">{logTime(line.at)}</span> {line.from === 'seshboard' ? <span className="text-muted">Seshboard: </span> : line.level !== 'info' ? `${line.level}: ` : ''}
             {line.text}
           </p>

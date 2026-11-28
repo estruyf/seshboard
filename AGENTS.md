@@ -109,6 +109,8 @@ Opt-in and only in a throwaway git repository:
 ```bash
 SESHBOARD_LIVE_CWD=/path/to/throwaway-repo npx vitest run claude.live
 SESHBOARD_SMOKE_LIVE_CWD=/path/to/throwaway-repo npm run smoke
+# Canvases: an agent builds one of your canvases, then the message box beside it starts a Haiku session
+SESHBOARD_SMOKE_LIVE_CANVAS_CWD=/path/to/throwaway-repo SESHBOARD_SMOKE_LIVE_CANVASES=/path/to/throwaway-canvases npm run smoke -- --only "live canvas"
 ```
 
 **Never point these at a real project.** The live smoke step refuses to submit unless the folder field shows the sandbox; keep that guard.

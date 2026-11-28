@@ -10,7 +10,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, i
 import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
-import { fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { AppIcon } from './appIcon.ts';
@@ -16724,6 +16724,156 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * Optional live step for canvases (SESHBOARD_SMOKE_LIVE_CANVAS_CWD, a throwaway git repository, and
+ * SESHBOARD_SMOKE_LIVE_CANVASES, a throwaway canvases folder): a real session in the sandbox builds one of your canvases
+ * from a plain request; it is trusted and opened across the main area; then the message box beside it starts a real
+ * Haiku session in the sandbox. Uses the real Claude Code login, so it costs a little. Never outside the sandbox: the
+ * folder field must show it before anything is sent, and the canvases folder must be the throwaway one.
+ */
+async function runLiveCanvasStep(win: BrowserWindow, cwd: string, canvasesFolder: string): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  if (!existsSync(join(cwd, '.git'))) return `aborted: ${cwd} is not a git repository`;
+  if (!canvasesFolder.includes('/scratchpad/') && !canvasesFolder.includes('seshboard-live')) return `aborted: ${canvasesFolder} is not a throwaway canvases folder`;
+  mkdirSync(canvasesFolder, { recursive: true });
+  const before = new Set(readdirSync(canvasesFolder));
+  updatePreferences({ canvasesFolder });
+  if (!(await until(() => preferences.get().canvasesFolder === canvasesFolder, 3_000))) return 'the canvases folder setting did not save';
+  const approvals: string[] = [];
+  /** Waits for the session's turn to end, allowing each permission and approval card on the way (it runs in the sandbox). */
+  const finishTurn = async (scope: string, limitMs: number): Promise<boolean> => {
+    const end = Date.now() + limitMs;
+    let quietSince = 0;
+    let ran = false;
+    while (Date.now() < end) {
+      const state = (await js(`(() => {
+        const s = document.querySelector(${JSON.stringify(scope)});
+        const allow = s?.querySelector('[data-permission-allow]');
+        return { allow: allow ? (allow.closest('[data-permission-card], [data-approval-card], section, div')?.innerText ?? '').slice(0, 160) : null, running: !!s?.querySelector('[data-composer-stop]') };
+      })()`)) as { allow: string | null; running: boolean };
+      if (state.allow !== null) {
+        approvals.push(state.allow.replace(/\s+/g, ' '));
+        await js(`document.querySelector(${JSON.stringify(scope)}).querySelector('[data-permission-allow]').click()`);
+        quietSince = 0;
+      } else if (state.running) {
+        ran = true;
+        quietSince = 0;
+      } else if (ran) {
+        quietSince ||= Date.now();
+        if (Date.now() - quietSince > 4_000) return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return false;
+  };
+  try {
+    // 1. A session in the sandbox, on Sonnet, with the plain request.
+    await click('[data-new-session]');
+    await openFolderFilter(win);
+    if (!(await waitInPage(win, "document.querySelector('[data-folder-list] input')", 3_000))) return 'failed: the folder picker did not open';
+    const suggestion = `document.querySelector(${JSON.stringify(`[data-path-suggestion=${JSON.stringify(cwd)}]`)})`;
+    await setFieldValue(win, '[data-folder-list] input', cwd);
+    if (!(await waitInPage(win, suggestion, 5_000))) return 'failed: the sandbox folder was not offered';
+    await js(`${suggestion}.click()`);
+    await click('[data-model-select]');
+    if (await waitInPage(win, "document.querySelector('[data-menu=\"model\"] [data-choice=\"sonnet\"]')", 3_000)) await click('[data-menu="model"] [data-choice="sonnet"]');
+    else pressKey(win, 'Escape');
+    await setFieldValue(win, '[data-composer]', "Build a canvas for this project that lists its Markdown files and shows the one I click. Make it one of my canvases, for this project only, with an icon. Don't ask me questions.");
+    if (!(await waitInPage(win, "!document.querySelector('[data-composer-submit]').disabled", 5_000))) return 'failed: Start stayed disabled';
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const chosen = await js("document.querySelector('[data-folder-select]').dataset.value");
+    if (chosen !== cwd) return `aborted: folder field shows ${chosen}, not the sandbox`;
+    await click('[data-composer-submit]');
+    if (!(await waitInPage(win, "!!document.querySelector('[data-current-session]')", 30_000))) return 'failed: the session did not open';
+    const buildId = (await js("document.querySelector('[data-current-session]').dataset.currentSession")) as string;
+    if (!(await finishTurn(`[data-current-session="${buildId}"]`, 420_000))) return `failed: the agent did not finish building the canvas in 7 minutes (approved: ${approvals.join(' | ')})`;
+    await shot(win, 'live-canvas-build.png');
+    const results: string[] = [];
+    // 2. The canvas folder, in the throwaway canvases folder.
+    const made = readdirSync(canvasesFolder).filter((name) => !before.has(name) && existsSync(join(canvasesFolder, name, 'canvas.mjs')));
+    if (made.length !== 1) return `failed: ${made.length} new canvases in ${canvasesFolder} (${readdirSync(canvasesFolder).join(', ')}); approved: ${approvals.join(' | ')}`;
+    const name = made[0]!;
+    const dir = join(canvasesFolder, name);
+    const id = `~${name}`;
+    results.push(`canvas ${id} in the throwaway folder`);
+    // 3. canvas_guide and save_canvas in the transcript (read from Claude Code's own file, read-only).
+    const configDir = process.env.CLAUDE_CONFIG_DIR ?? join(app.getPath('home'), '.claude');
+    const projectsDir = join(configDir, 'projects');
+    const file = readdirSync(projectsDir).map((folder) => join(projectsDir, folder, `${buildId}.jsonl`)).find((path) => existsSync(path));
+    const transcript = file ? readFileSync(file, 'utf8') : '';
+    const called = (tool: string) => transcript.includes(`"name":"mcp__seshboard__${tool}"`);
+    if (!called('canvas_guide') || !called('save_canvas')) return `failed: the transcript ${file ? '' : '(not found) '}calls canvas_guide ${called('canvas_guide')}, save_canvas ${called('save_canvas')}`;
+    results.push('canvas_guide and save_canvas called');
+    // 4. Its settings: this project only.
+    const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { projects?: unknown; icon?: string };
+    const projects = Array.isArray(settings.projects) ? (settings.projects as Array<{ folder: string }>).map((p) => p.folder) : settings.projects;
+    if (JSON.stringify(projects) !== JSON.stringify([cwd])) return `failed: its projects are ${JSON.stringify(projects)}, not this project only`;
+    // 5. Its icon passes the check: an icon.svg, or a name the app ships.
+    const svgPath = join(dir, 'icon.svg');
+    const source = readFileSync(join(dir, 'canvas.mjs'), 'utf8');
+    const namedInCode = /\bicon\s*:\s*['"]([a-z0-9-]+)['"]/.exec(source)?.[1];
+    let icon: string;
+    if (existsSync(svgPath)) {
+      const checked = checkCanvasIcon(readFileSync(svgPath, 'utf8'));
+      if ('problem' in checked) return `failed: its icon.svg fails the check: ${checked.problem}`;
+      icon = 'icon.svg passes the check';
+    } else if (isCanvasIconName(settings.icon) || isCanvasIconName(namedInCode)) icon = `the lucide icon ${settings.icon ?? namedInCode}`;
+    else return `failed: it has no icon (no icon.svg, settings icon ${settings.icon}, definition icon ${namedInCode})`;
+    results.push(icon);
+    // 6. From the Canvases list, across the main area: trust shows its page, and its log has no errors.
+    await js("window.dispatchEvent(new Event('focus'))");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-nav-rail] [data-nav=\"canvases\"]')", 10_000))) return 'failed: no Canvases item on the activity bar';
+    if (!(await js("!!document.querySelector('[data-panel-canvases]')"))) await click('[data-nav-rail] [data-nav="canvases"]');
+    const row = `[data-panel-canvases] [data-canvas-list-row="${id}"]`;
+    if (!(await waitInPage(win, `!!document.querySelector('${row}')`, 5_000))) return `failed: ${id} is not in the Canvases list`;
+    if (!(await js(`!!document.querySelector('${row} [data-canvas-icon]:not([data-canvas-icon="letter"])')`))) return 'failed: the Canvases list shows its letter, not its icon';
+    await click(`${row} button`);
+    const view = `[data-canvas-panel="${id}"][data-canvas-variant="view"]`;
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'trust'`, 10_000))) return `failed: it did not ask for trust across the main area (${await js(`document.querySelector('${view}')?.dataset.canvasView`)})`;
+    await click(`${view} [data-canvas-trust]`);
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 30_000))) {
+      await click(`${view} [data-canvas-log-toggle]`).catch(() => {});
+      return `failed: its page did not show (${await js(`document.querySelector('${view}')?.dataset.canvasView + ': ' + (document.querySelector('${view} [data-canvas-error]')?.innerText ?? '') + ' ' + (document.querySelector('${view} [data-canvas-log]')?.innerText ?? '')`)})`;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await shot(win, 'live-canvas.png');
+    await click(`${view} [data-canvas-log-toggle]`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} [data-canvas-log]')`, 3_000))) return 'failed: its log did not open';
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const errors = (await js(`[...document.querySelectorAll('${view} [data-canvas-log-level="error"]')].map((l) => l.innerText)`)) as string[];
+    if (errors.length) return `failed: its log has errors: ${errors.join(' | ')}`;
+    await click(`${view} [data-canvas-log-toggle]`);
+    results.push('trusted, its page showed, no errors in its log');
+    // 7. The message box beside it starts a Haiku session in the sandbox.
+    const pane = `[data-canvas-chat-pane="${id}"]`;
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box] textarea[data-composer]')`, 5_000))) return 'failed: no message box beside the canvas';
+    if (!(await js(`(document.querySelector('${pane} [data-canvas-start-box]')?.innerText ?? '').includes(${JSON.stringify(basename(cwd))})`))) return 'aborted: the message box is not for the sandbox';
+    if (!(await chooseChoice(win, 'canvas-model', 'haiku', pane))) return 'failed: Haiku could not be picked in the message box';
+    await setFieldValue(win, `${pane} textarea[data-composer]`, 'Reply with the word ok.');
+    if (!(await waitInPage(win, `!document.querySelector('${pane} [data-composer-submit]')?.disabled`, 5_000))) return 'failed: Start stayed disabled beside the canvas';
+    await click(`${pane} [data-composer-submit]`);
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id]')`, 30_000))) return 'failed: no session started from the message box';
+    const chatId = (await js(`document.querySelector('${pane} [data-canvas-chat-session-id]').dataset.canvasChatSessionId`)) as string;
+    if (!(await finishTurn(`${pane} [data-canvas-chat-session-id]`, 120_000))) return 'failed: the Haiku session did not finish';
+    await shot(win, 'live-canvas-chat.png');
+    const firstMessage = (await js(`document.querySelector('${pane} [data-item-kind="user"]')?.innerText ?? ''`)) as string;
+    if (!firstMessage.includes('(Seshboard: I have the canvas')) return `failed: its first message has no line about the canvas: ${JSON.stringify(firstMessage.slice(0, 200))}`;
+    const reply = (await js(`[...document.querySelectorAll('${pane} [data-item-kind="text"]')].map((t) => t.innerText).join(' ')`)) as string;
+    if (!/\bok\b/i.test(reply)) return `failed: no reply with ok: ${JSON.stringify(reply.slice(0, 200))}`;
+    const chatCwd = (await js(`document.querySelector('${pane} [data-current-session]')?.dataset.cwd ?? ''`)) as string;
+    if (chatCwd && chatCwd !== cwd && !chatCwd.startsWith(join(cwd, '.claude', 'worktrees'))) return `failed: the session runs in ${chatCwd}, not the sandbox`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${chatId}"]')`, 10_000))) return 'failed: the session is not in the sidebar';
+    if (!(preferences.get().canvasSessions[`${id}\n${cwd}`] ?? []).includes(chatId)) return `failed: the canvas does not remember the session (${JSON.stringify(preferences.get().canvasSessions)})`;
+    if (!(await js(`(document.querySelector('${pane} [data-canvas-chat-session]')?.innerText ?? '').trim().length > 0 && document.querySelector('${pane} [data-canvas-chat-session]')?.innerText !== 'New session'`))) return "failed: the pane's session picker does not show the session";
+    results.push(`the message box started ${chatId} in the sandbox on Haiku, with the canvas line, in the sidebar and the pane's picker`);
+    console.log(`[smoke] live canvas: ${results.join('; ')}; approved: ${approvals.join(' | ')}`);
+    return `ok: ${results.join('; ')}`;
+  } finally {
+    updatePreferences({ canvasesFolder: '' });
+  }
+}
+
 let smokeFinished = false;
 
 /** The window's size when a scripted run starts, and the screen's, for result.json. */
@@ -17121,6 +17271,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   )) as Record<string, number>;
   const liveCwd = process.env.SESHBOARD_SMOKE_LIVE_CWD;
   if (liveCwd) await step('live session through the UI', () => runLiveSessionStep(win, liveCwd), { timeoutMs: 180_000 });
+  const liveCanvasCwd = process.env.SESHBOARD_SMOKE_LIVE_CANVAS_CWD;
+  const liveCanvases = process.env.SESHBOARD_SMOKE_LIVE_CANVASES;
+  if (liveCanvasCwd && liveCanvases) await step('live canvas: an agent builds one of your canvases, the message box starts a session', () => runLiveCanvasStep(win, liveCanvasCwd, liveCanvases), { timeoutMs: 660_000 });
   // With --only, the engine restart runs only when it is picked.
   if (smokeOnly && !smokeOnly.test(RESTART_STEP)) {
     writeSmokeResult();
@@ -17238,7 +17391,7 @@ app.whenReady().then(() => {
   // finished for a while, and still writes what ran. Not a limit on the whole run: as steps were added, a slow CI
   // runner needed more than three minutes for all of them and was stopped halfway, every step after it failing.
   if (smokeOutDir) {
-    const quietMs = process.env.SESHBOARD_SMOKE_LIVE_CWD ? 300_000 : 180_000;
+    const quietMs = process.env.SESHBOARD_SMOKE_LIVE_CANVAS_CWD ? 720_000 : process.env.SESHBOARD_SMOKE_LIVE_CWD ? 300_000 : 180_000;
     let finished = -1;
     let since = Date.now();
     setInterval(() => {
