@@ -2,7 +2,7 @@
 
 Sync keeps a person's setup the same on every device (Macs, Windows PCs, Linux): Claude Code's, Codex's and Copilot's settings, instructions, skills and memory, and Seshboard's own settings. It is local-first: no Seshboard server, off by default. Issue [#59](https://github.com/estruyf/seshboard/issues/59) holds the design discussion and its comments; the screens are on the design canvas linked there. This note is the design as it is built.
 
-> Status: being built on `feat/device-sync`. Slices 1 to 5 are in: the engine (see [As built](#as-built-slices-1-to-3)), Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)) and the notices (see [Notices](#notices-slice-5)). Each later slice updates this note when it lands. The app offers the Git backend only.
+> Status: being built on `feat/device-sync`. Slices 1 to 6 are in (6: shared memory, below): the engine (see [As built](#as-built-slices-1-to-3)), Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)) and the notices (see [Notices](#notices-slice-5)). Each later slice updates this note when it lands. The app offers the Git backend only.
 
 Sync works through the sync location alone (a folder or a Git repository). It never depends on Remote or paired computers.
 
@@ -53,6 +53,17 @@ The personal memory folder is the one source that reaches every tool. Seshboard 
 | Copilot CLI | The appended system message (`copilotDriver.ts`), plus the personal folder allowed by Seshboard's own permission answer | Seshboard's own file `~/.copilot/instructions/seshboard-memory.instructions.md` (under `COPILOT_HOME`) |
 
 Size: Claude Code loads the first 200 lines or 25 KB of `MEMORY.md`; Codex stops adding instruction files at `project_doc_max_bytes` (32 KiB by default). The memory meter shows the smallest limit.
+
+**As built (slice 6):** `packages/engine/src/memory/sharedMemory.ts`, the switches in Settings › Memory (`SharedMemoryTools.tsx`), requests `memory.shared`, `memory.sharedPreview` and `memory.setShared`.
+
+- **What they read** (`memoryInstructions`): where the folder is, how to add a memory (a file with `name`, `description` and `metadata.type`, and one line in `MEMORY.md`), and the index with each `~/…` link written as a full path (Codex and Copilot don't expand `~`).
+- **Codex, sessions Seshboard starts** (`codexDriver.ts`): the text joins the thread's `developerInstructions`, and the folder is a writable root: `sandbox_workspace_write.writable_roots` in the thread's `config` (the same key as in Codex's `config.toml`) on `thread/start` and `thread/resume`, and `sandboxPolicy.writableRoots` on each `turn/start`. The read-only sandbox (Ask first, Plan) has no writable roots: a write there asks, as anywhere.
+- **Codex, terminal sessions:** a block between `<!-- seshboard:memory start -->` and `<!-- seshboard:memory end -->` in each Codex profile's `AGENTS.md` (its `CODEX_HOME`), with `withBlock`/`withoutBlock` from `personal.ts` (now taking the markers): the preview first, and turning it off gives the file back as it was. Sync strips the block on the way out and keeps this device's own on the way in (format `codex-md`).
+- **Copilot, sessions Seshboard starts** (`copilotDriver.ts`): the text joins the appended system message; Seshboard answers reads (and, unless the session only reads, writes) of paths inside the folder itself (`inPersonalMemory`, `copilotPermissions.ts`). Nothing else is approved that way.
+- **Copilot, terminal sessions:** `<COPILOT_HOME>/instructions/seshboard-memory.instructions.md` (`applyTo: "**"`), never synced. Turning it off moves it to the Trash, through a scope of its own in `trashGuard.ts` (`isTrashableCopilotMemoryFile`: that one file, nothing else).
+- **Kept current:** the files are written again a moment after the personal index changes (Seshboard's own writes, the folder watcher, a sync). Copilot reads its instructions on the next prompt and Codex at its next start, so neither needs the restart banner.
+- **The switches:** Claude Code's is the CLAUDE.md block (on as before); Codex and Copilot are off until turned on (`memory.shared.codex`, `memory.shared.copilot` in app state), and show only with a profile of theirs. The meter under them is the smallest limit among the tools on: Claude Code's 200 lines or 25 KB, or Codex's `project_doc_max_bytes` (read from the top level of `config.toml`, 32 KiB by default) less the rest of its `AGENTS.md` and the text around the index.
+
 
 ## Phases 2 and 3
 

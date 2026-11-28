@@ -56,7 +56,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -724,6 +724,13 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
   if (request?.type !== 'trash' || typeof request.id !== 'number' || !Array.isArray(request.paths)) return undefined;
   // Always answer: the engine waits for a reply to every trash request.
   try {
+    if (typeof (request as { copilotMemoryFile?: unknown }).copilotMemoryFile === 'string') {
+      const home = (request as { copilotMemoryFile: string }).copilotMemoryFile;
+      const paths = request.paths.filter((p): p is string => typeof p === 'string');
+      if (paths.length !== request.paths.length || paths.some((p) => !isTrashableCopilotMemoryFile(p, home))) return { type: 'trash-result', id: request.id, error: `Refusing to move these to the Trash: ${paths.join(', ')}` };
+      for (const path of paths) await shell.trashItem(path);
+      return { type: 'trash-result', id: request.id };
+    }
     if (typeof (request as { syncFolder?: unknown }).syncFolder === 'string') return await trashSyncForEngine(request.id, request.paths, (request as { syncFolder: string }).syncFolder, (request as { syncKind?: unknown }).syncKind);
     if (typeof request.memoryDir === 'string' || typeof request.instructionsRoot === 'string') return await trashMemoryForEngine(request.id, request.paths, request.memoryDir, request.instructionsRoot);
     if (typeof request.copilotHome === 'string') return await trashCopilotForEngine(request.id, request.paths, request.copilotHome);
@@ -6725,6 +6732,42 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
   if (existsSync(join(app.getPath('userData'), 'backups'))) return 'a backup was written without importing';
   if (!disabled) return `importing the file just exported would change something: ${summary}`;
   return `ok (${summary})`;
+}
+
+/**
+ * Settings › Memory's "Use your personal memory in …": a switch for Claude Code, and for Codex and Copilot when they have
+ * a profile here. In the demo home it turns each of those on (the preview first), checks the file it wrote (Codex's
+ * AGENTS.md block, Copilot's own instructions file) and turns it off again, which leaves AGENTS.md as it was.
+ */
+async function runSharedMemoryStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  if (!(await d.js("Boolean(document.querySelector('[data-settings]'))"))) await d.click('[data-open-settings]');
+  if (!(await d.wait(d.has('[data-settings-section="memory"]'), 3_000))) return 'Settings has no Memory section';
+  await d.click('[data-settings-section="memory"]');
+  if (!(await d.wait(d.has('[data-memory-shared-tool="claude"] [data-memory-shared-on="claude"]'), 5_000))) return 'Settings › Memory has no switch for Claude Code';
+  const tools = (await d.js("[...document.querySelectorAll('[data-memory-shared-tool]')].map((e) => e.getAttribute('data-memory-shared-tool'))")) as string[];
+  const done: string[] = [];
+  if (process.env.SESHBOARD_SMOKE_DEMO) {
+    for (const tool of tools.filter((t) => t !== 'claude')) {
+      const on = (await d.js(`document.querySelector('[data-memory-shared-on="${tool}"]').getAttribute('aria-checked') === 'true'`)) as boolean;
+      if (on) continue;
+      await d.click(`[data-memory-shared-on="${tool}"]`);
+      if (!(await d.wait(d.has(`[data-memory-shared-dialog="${tool}"] [data-memory-shared-apply]:not([disabled])`), 5_000))) return `turning on ${tool} showed no preview`;
+      await shot(win, `memory-shared-${tool}.png`);
+      await d.click('[data-memory-shared-apply]');
+      if (!(await d.wait(`document.querySelector('[data-memory-shared-on="${tool}"]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return `${tool} did not turn on`;
+      const home = process.env.HOME ?? '';
+      const file = tool === 'codex' ? join(home, '.codex', 'AGENTS.md') : join(home, '.copilot', 'instructions', 'seshboard-memory.instructions.md');
+      const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+      if (!text.includes('## Personal memory')) return `${tool}'s file has no personal memory: ${file}`;
+      await d.click(`[data-memory-shared-on="${tool}"]`);
+      if (!(await d.wait(`document.querySelector('[data-memory-shared-on="${tool}"]')?.getAttribute('aria-checked') === 'false'`, 5_000))) return `${tool} did not turn off`;
+      if (tool === 'codex' && readFileSync(file, 'utf8').includes('seshboard:memory')) return 'turning Codex off left its block in AGENTS.md';
+      done.push(tool);
+    }
+  }
+  await d.click('[data-close-settings]');
+  return `ok (${tools.join(', ')}${done.length ? `; turned on and off: ${done.join(', ')}` : ''})`;
 }
 
 /** A picture in light mode as well (the sync screens must read in both), then the scheme as it was. */
@@ -16980,6 +17023,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('new session project list: one column of nine, as many as fit, two and eight stacked, one and six, ⌘F finds, ⌘2 picks the second row, a picked effort stays', () => runProjectListStep(win), { timeoutMs: 90_000 });
   await step('about', () => runAboutStep(win));
   await step('backup', () => runBackupStep(win));
+  await step('settings › memory: use your personal memory in each tool', () => runSharedMemoryStep(win));
   await step('sync: set up', () => runSyncSetupStep(win), { timeoutMs: 120_000 });
   // Needs "sync: set up" (its repository and its passphrase).
   await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });

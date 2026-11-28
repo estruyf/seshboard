@@ -70,6 +70,26 @@ export const PersonalMemory = z.object({
 });
 export type PersonalMemory = z.infer<typeof PersonalMemory>;
 
+/**
+ * Settings › Memory's "Use your personal memory in …" (docs/device-sync.md, Shared memory for every tool): each tool,
+ * whether it uses the personal memory, the file each of its profiles reads it from (Claude Code's CLAUDE.md, Codex's
+ * AGENTS.md, Copilot's instructions file), and the smallest limit on the index among the tools that use it.
+ */
+export const SharedMemoryStatus = z.object({
+  tools: z.array(
+    z.object({
+      tool: z.enum(['claude', 'codex', 'copilot']),
+      enabled: z.boolean(),
+      /** It has a profile here. */
+      available: z.boolean(),
+      files: z.array(z.object({ profileId: z.string(), name: z.string(), path: z.string(), installed: z.boolean(), upToDate: z.boolean() })),
+    }),
+  ),
+  /** `lines` null: no line limit (Codex counts bytes only). `by`: the tool whose limit it is. Null while no tool uses it. */
+  limit: z.object({ lines: z.number().int().nullable(), bytes: z.number().int(), by: z.string() }).nullable(),
+});
+export type SharedMemoryStatus = z.infer<typeof SharedMemoryStatus>;
+
 /** `claude-md`: CLAUDE.md at the root or in `.claude/`. `local`: a CLAUDE.local.md. `rule`: a file in `.claude/rules/`. `subfolder`: CLAUDE.md in a subfolder. `agent-memory`: a subagent's memory in `.claude/agent-memory/`. */
 export const InstructionKind = z.enum(['claude-md', 'local', 'rule', 'subfolder', 'agent-memory']);
 export type InstructionKind = z.infer<typeof InstructionKind>;

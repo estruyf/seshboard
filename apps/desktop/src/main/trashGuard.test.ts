@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile } from './trashGuard.ts';
 
 // In this platform's form (C:Usersme.claude on Windows): the guard only takes normalised absolute paths.
 const config = resolve('/Users/me/.claude');
@@ -343,6 +343,25 @@ describe('isTrashableSyncPath', () => {
       expect(isTrashableSyncPath(join(claude, 'CLAUDE.md'), claude, 'claude', join(root, 'home'))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isTrashableCopilotMemoryFile', () => {
+  it("allows only Seshboard's own Copilot memory file", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'trash-copilot-memory-')));
+    try {
+      mkdirSync(join(home, 'instructions'), { recursive: true });
+      const own = join(home, 'instructions', 'seshboard-memory.instructions.md');
+      writeFileSync(own, 'x');
+      writeFileSync(join(home, 'instructions', 'mine.instructions.md'), 'x');
+      writeFileSync(join(home, 'copilot-instructions.md'), 'x');
+      expect(isTrashableCopilotMemoryFile(own, home)).toBe(true);
+      expect(isTrashableCopilotMemoryFile(join(home, 'instructions', 'mine.instructions.md'), home)).toBe(false);
+      expect(isTrashableCopilotMemoryFile(join(home, 'copilot-instructions.md'), home)).toBe(false);
+      expect(isTrashableCopilotMemoryFile(join(home, 'instructions'), home)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

@@ -240,3 +240,18 @@ export function isTrashableSyncPath(path: string, folder: string, kind: 'claude'
     return false;
   }
 }
+
+/**
+ * Seshboard's own instructions file for Copilot CLI's personal memory (`<COPILOT_HOME>/instructions/seshboard-memory.instructions.md`),
+ * when Copilot stops using the personal memory: that file and nothing else, a real file, not reached through a link.
+ */
+export function isTrashableCopilotMemoryFile(path: string, copilotHome: string): boolean {
+  if (resolve(path) !== path || resolve(copilotHome) !== copilotHome || copilotHome === sep) return false;
+  if (path !== join(copilotHome, 'instructions', 'seshboard-memory.instructions.md')) return false;
+  try {
+    if (realpathSync(dirname(path)) !== join(realpathSync(copilotHome), 'instructions')) return false;
+    return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}

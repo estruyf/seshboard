@@ -99,6 +99,21 @@ const binary = async () => ({ path: '/usr/local/bin/copilot', version: '1.0.90' 
 const env = async () => ({ PATH: '/usr/bin' });
 
 describe('copilotDriver', () => {
+  it('gives a session the personal memory: in its system message, and reads and writes in its folder answered by Seshboard', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default', personalMemory: { text: '## Personal memory', dir: '/m' } }, recorder().events);
+    expect(sdk.options().systemMessage).toEqual({ mode: 'append', content: '## Personal memory' });
+    await expect(sdk.options().onPermissionRequest({ kind: 'write', fileName: '/m/new.md' }, { sessionId: 's' })).resolves.toEqual({ kind: 'approve-once' });
+    await expect(sdk.options().onPermissionRequest({ kind: 'read', path: '/m/MEMORY.md' }, { sessionId: 's' })).resolves.toEqual({ kind: 'approve-once' });
+    // Outside the folder, or climbing out of it, asks as before.
+    let asked = false;
+    void sdk.options().onPermissionRequest({ kind: 'write', fileName: '/m/../etc/x' }, { sessionId: 's' }).then(() => (asked = true));
+    void sdk.options().onPermissionRequest({ kind: 'shell', fullCommandText: 'rm -rf /m' }, { sessionId: 's' }).then(() => (asked = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(asked).toBe(false);
+  });
+
   it('runs a turn: streams, asks before a tool, and ends with complete messages', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

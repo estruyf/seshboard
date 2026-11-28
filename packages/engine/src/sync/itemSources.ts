@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { findSecrets } from '../memory/secrets.ts';
-import { blockLine, withBlock, withoutBlock } from '../memory/personal.ts';
+import { blockBody, blockLine, withBlock, withoutBlock } from '../memory/personal.ts';
+import { CODEX_MARKERS } from '../memory/sharedMemory.ts';
 import type { ItemFiles, SyncItem } from './itemFormat.ts';
 import type { LocalItem } from './reconcile.ts';
 import { fillJson, fillToml, serverOf, stripJson, stripToml } from './syncSecrets.ts';
@@ -110,7 +111,7 @@ export function writeSynced(path: string, text: string, at: number): void {
 /** What one entry of a tool's folder syncs. */
 export type ToolEntry =
   /** One file. `json` and `toml` have their tokens taken out; `claude-md` leaves Seshboard's memory block here. */
-  | { type: 'file'; path: string; format: 'text' | 'json' | 'toml' | 'claude-md'; restart: boolean }
+  | { type: 'file'; path: string; format: 'text' | 'json' | 'toml' | 'claude-md' | 'codex-md'; restart: boolean }
   /** Each matching file in a folder (a few levels down) is an item: rules, agents, commands, memories. */
   | { type: 'tree'; dir: string; ext: readonly string[]; depth: number; restart: boolean; deferWhenBusy?: boolean; exclude?: readonly string[] }
   /** Each folder in a folder is one item with all its text files: skills. */
@@ -220,7 +221,7 @@ export class ToolFilesSource implements ItemSource {
           this.o.vault.keep(id, stripped.secrets);
           if (stripped.secrets.length) (out.tokens ??= []).push({ id, label: entry.path, servers: [...new Set(stripped.secrets.map((s) => serverOf(s.pointer) ?? s.pointer.split(/[/.]/).filter(Boolean).pop() ?? s.pointer))] });
           out.items.push({ id, label: entry.path, files: { [name]: stripped.text }, modified: mtime(path) });
-        } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : text }, mtime(path));
+        } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : entry.format === 'codex-md' ? withoutBlock(text, CODEX_MARKERS) : text }, mtime(path));
       } else if (entry.type === 'tree') {
         for (const [rel, path] of walk(join(this.o.home, entry.dir), entry.depth, (n) => entry.ext.some((ext) => n.endsWith(ext)) && !entry.exclude?.includes(n))) {
           const text = readTextFile(path);
@@ -277,7 +278,9 @@ export class ToolFilesSource implements ItemSource {
         return { ...restart, ...(filled.missing.length ? { missingSecrets: filled.missing.map((p) => serverOf(p) ?? p) } : {}) };
       }
       const line = entry.format === 'claude-md' && current !== null ? blockLine(current) : null;
-      writeSynced(path, line ? withBlock(incoming, line) : incoming, item.updatedAt);
+      // Codex's AGENTS.md keeps this device's own personal memory block (its own paths), as CLAUDE.md keeps its line.
+      const codexBlock = entry.format === 'codex-md' && current !== null ? blockBody(current, CODEX_MARKERS) : null;
+      writeSynced(path, line ? withBlock(incoming, line) : codexBlock !== null ? withBlock(incoming, codexBlock, CODEX_MARKERS) : incoming, item.updatedAt);
       return restart;
     }
     if (entry.type === 'tree') {
@@ -381,7 +384,7 @@ export const CLAUDE_ENTRIES: readonly ToolEntry[] = [
 /** Codex's `CODEX_HOME`. Its memories are its own generated state: written only while no Codex session runs. */
 export const CODEX_ENTRIES: readonly ToolEntry[] = [
   { type: 'file', path: 'config.toml', format: 'toml', restart: true },
-  { type: 'file', path: 'AGENTS.md', format: 'text', restart: true },
+  { type: 'file', path: 'AGENTS.md', format: 'codex-md', restart: true },
   { type: 'tree', dir: 'rules', ext: ['.rules', '.md'], depth: 4, restart: true },
   { type: 'file', path: 'hooks.json', format: 'json', restart: true },
   { type: 'tree', dir: 'agents', ext: ['.toml'], depth: 2, restart: true },

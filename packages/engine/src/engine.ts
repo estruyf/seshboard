@@ -149,6 +149,7 @@ import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
 import { MemoryWatcher } from './memory/watcher.ts';
+import { SharedMemory } from './memory/sharedMemory.ts';
 import { MemorySearch, type IndexedFolder } from './memory/memorySearch.ts';
 import { candidatesFromPaste, candidatesOf } from './memory/claudeExport.ts';
 import { readExport } from './memory/memoryImport.ts';
@@ -428,7 +429,9 @@ export type TrashScope =
   | { repoRoot: string }
   | MemoryTrashScope
   /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
-  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' };
+  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' }
+  /** Seshboard's own Copilot instructions file for the personal memory, when Copilot stops using it. */
+  | { copilotMemoryFile: string };
 
 export interface Engine {
   /** Serves the contract over a transport (one per window). Returns a detach function. */
@@ -1750,7 +1753,10 @@ export function createEngine(options: EngineOptions): Engine {
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
   /** Main sends Settings › Conversation › Let the agent mark its key sentences at start and after each change. */
   let skimMarksOn = true;
+  /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
+  let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
+    personalMemory: (provider) => personalMemoryFor(provider),
     providers: () => providerProfiles.adapters(),
     browserServer,
     orchestratorServer,
@@ -2795,13 +2801,47 @@ export function createEngine(options: EngineOptions): Engine {
   memoryChangedHook = () => {
     // A burst of changes (Claude writing a memory and its index line) is indexed once.
     clearTimeout(memorySyncTimer);
-    memorySyncTimer = setTimeout(() => syncMemorySearch(), 500);
+    memorySyncTimer = setTimeout(() => {
+      syncMemorySearch();
+      // What Codex and Copilot read of the personal memory follows its index.
+      sharedMemory.refresh();
+    }, 500);
     memorySyncTimer.unref?.();
   };
   const startupMemorySync = setTimeout(() => syncMemorySearch(), 2_000);
   startupMemorySync.unref?.();
   /** Claude writes memory during sessions, and sync tools bring in other Macs': follow the folders that are on screen. */
-  const memoryWatcher = new MemoryWatcher((root) => broadcast('memory.changed', { root }));
+  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex and Copilot too ---------------
+  const sharedMemory = new SharedMemory({
+    appState,
+    personalDir: () => memory.personal().dir,
+    home: homedir(),
+    homes: (tool) => profiles.exportEntries().flatMap((e) => (e.provider === tool && e.dir ? [{ profileId: e.id, name: e.name, home: e.dir }] : [])),
+    trashCopilotFile: (path, copilotHome) => trash([path], { copilotMemoryFile: copilotHome }),
+  });
+  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' ? sharedMemory.forDriver(provider) : null);
+  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex and Copilot read follows it.
+  const sharedRefresh = setTimeout(() => sharedMemory.refresh(), 2_500);
+  sharedRefresh.unref?.();
+  /** Settings › Memory's switches: each tool, whether it uses the personal memory, and the smallest limit on the index. */
+  const sharedStatus = () => {
+    const claude = memory.personal().profiles;
+    const claudeOn = claude.some((p) => p.installed);
+    return {
+      tools: [
+        { tool: 'claude' as const, enabled: claudeOn, available: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
+        ...(['codex', 'copilot'] as const).map((tool) => {
+          const files = sharedMemory.files(tool);
+          return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, files };
+        }),
+      ],
+      limit: sharedMemory.limit(claudeOn),
+    };
+  };
+  const memoryWatcher = new MemoryWatcher((root) => {
+    if (root === null) sharedMemory.refresh();
+    broadcast('memory.changed', { root });
+  });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
@@ -5227,6 +5267,14 @@ export function createEngine(options: EngineOptions): Engine {
       broadcast('memory.changed', { root: null });
       return memory.personal();
     },
+    'memory.shared': () => sharedStatus(),
+    'memory.sharedPreview': ({ tool }) => ({ files: sharedMemory.preview(tool) }),
+    'memory.setShared': async ({ tool, enabled }) => {
+      await sharedMemory.set(tool, enabled);
+      log('info', `${enabled ? 'Gave' : 'Took'} ${tool === 'codex' ? 'Codex' : 'GitHub Copilot'} ${enabled ? '' : 'away '}the personal memory`);
+      broadcast('memory.changed', { root: null });
+      return sharedStatus();
+    },
     'memory.removeBlock': () => {
       memory.removeBlock();
       log('info', 'Removed the personal memory block from CLAUDE.md');
@@ -5642,6 +5690,7 @@ export function createEngine(options: EngineOptions): Engine {
     deleteArchivedNow: runCleanup,
     close() {
       clearTimeout(syncStart);
+      clearTimeout(sharedRefresh);
       sync.service.close();
       clearInterval(dailyCleanup);
       search.stop();

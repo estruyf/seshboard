@@ -8,7 +8,7 @@ import type { CopilotEvent } from './copilotEvents.ts';
 import { CopilotLive } from './copilotLive.ts';
 import { commandList, commandOutcome, parseCommand, type CopilotCommand } from './copilotCommands.ts';
 import { copilotCapabilities, type CopilotMcpServer, type CopilotSkill } from './copilotCapabilities.ts';
-import { toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
+import { inPersonalMemory, toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
 import { copilotModel, fusionModels, isTierModel, modelOfChange, withFusion, type CopilotAutoTier } from './copilotFusion.ts';
 
 /** The subset of the Copilot SDK's `CopilotSession` the driver uses (tests fake it). */
@@ -372,7 +372,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       // A read-only step: Accept edits and Auto mode approve only reads by themselves; every other request is asked.
       // Seshboard's own `visualize` server only draws in the conversation: its tools never ask.
       const ownTool = (request: Record<string, unknown>) => request.kind === 'mcp' && typeof request.serverName === 'string' && config.mcpServers?.[request.serverName] !== undefined;
-      const approves = (request: Record<string, unknown>) => ownTool(request) || (approvesItself(mode, request) && (!config.readOnly || request.kind === 'read'));
+      const approves = (request: Record<string, unknown>) => ownTool(request) || inPersonalMemory(request, config.personalMemory?.dir ?? null, config.readOnly === true) || (approvesItself(mode, request) && (!config.readOnly || request.kind === 'read'));
       const sessionOptions: CopilotSessionOptions = {
         workingDirectory: config.cwd,
         ...modelOptions(config.model),
@@ -382,7 +382,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         ...(config.mcpServers ? { mcpServers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { type: 'local' as const, ...server, tools: ['*'] }])) } : {}),
         // For Rewind. On a resume it starts only when the session still has a baseline: earlier turns can't be restored.
         enableFileChangeTracking: true,
-        ...(config.appendSystem || config.instructions ? { systemMessage: { mode: 'append' as const, content: [config.appendSystem, config.instructions].filter(Boolean).join('\n\n') } } : {}),
+        ...(config.appendSystem || config.instructions || config.personalMemory ? { systemMessage: { mode: 'append' as const, content: [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n') } } : {}),
         onPermissionRequest: (request) =>
           approves(request)
             ? Promise.resolve<PermissionAnswer>({ kind: 'approve-once' })

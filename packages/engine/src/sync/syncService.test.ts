@@ -9,6 +9,7 @@ import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { memoryDirFor } from '../memory/folders.ts';
 import { importLine, tildePath, withBlock } from '../memory/personal.ts';
+import { CODEX_MARKERS } from '../memory/sharedMemory.ts';
 import { PipelineStore } from '../pipelines/pipelineStore.ts';
 import { ProfileStore } from '../profiles/profileStore.ts';
 import { ProjectRegistry } from '../projects/projectRegistry.ts';
@@ -464,6 +465,25 @@ describe('projects in sync', () => {
     expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
     expect(a.stores.schedules.list()).toHaveLength(2);
     expect(statSync(shared).isDirectory()).toBe(true);
+  });
+});
+
+describe('shared memory and sync', () => {
+  it('never syncs the personal memory block of Codex’s AGENTS.md: each device keeps its own', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const aCodex = join(tempDir('codex-a'), '.codex');
+    const bCodex = join(tempDir('codex-b'), '.codex');
+    const a = device('A', { codex: { syncAs: 'codex', home: aCodex, busy: () => false } });
+    const b = device('B', { codex: { syncAs: 'codex', home: bCodex, busy: () => false } });
+    write(join(aCodex, 'AGENTS.md'), withBlock('# Rules\n', '## Personal memory\n- [A](/Users/a/memory/a.md)', CODEX_MARKERS));
+    write(join(bCodex, 'AGENTS.md'), withBlock('# Old\n', '## Personal memory\n- [A](C:\\Users\\b\\memory\\a.md)', CODEX_MARKERS), 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(allText(shared)).not.toContain('Personal memory');
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    const text = read(join(bCodex, 'AGENTS.md'));
+    expect(text).toContain('# Rules');
+    expect(text).toContain('C:\\Users\\b\\memory\\a.md');
+    expect(text).not.toContain('/Users/a/');
   });
 });
 

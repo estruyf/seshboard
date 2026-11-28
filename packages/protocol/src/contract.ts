@@ -97,7 +97,7 @@ import {
   ModStatus,
   ModToast,
 } from './mods.ts';
-import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
+import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SharedMemoryStatus, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
 
 export const ClaudeInstall = z.object({
   path: z.string(),
@@ -1739,6 +1739,15 @@ export const contract = {
     },
     /** Adds (or updates) the marked block that loads the personal folder in every profile's CLAUDE.md. */
     'memory.installBlock': { params: z.object({}), result: PersonalMemory },
+    /** Each tool's use of the personal memory, and the smallest limit on its index (Settings › Memory). */
+    'memory.shared': { params: z.object({}), result: SharedMemoryStatus },
+    /** What turning a tool's use of the personal memory on would change in each of its profiles' files, before anything is written. */
+    'memory.sharedPreview': {
+      params: z.object({ tool: z.enum(['codex', 'copilot']) }),
+      result: z.object({ files: z.array(z.object({ profileId: z.string(), path: z.string(), exists: z.boolean(), diff: z.string() })) }),
+    },
+    /** Codex or Copilot uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
+    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot']), enabled: z.boolean() }), result: SharedMemoryStatus },
     /** Remove from Claude Code: takes only the marked block out of every profile's CLAUDE.md; the memory files stay. */
     'memory.removeBlock': { params: z.object({}), result: PersonalMemory },
     /** Moves a memory between the project's folder and the personal one, with both MEMORY.md lines. NAME_TAKEN when the name is. */
