@@ -5,7 +5,7 @@ import { conflictBase, tildePath } from '../memory/personal.ts';
 import { findSecrets } from '../memory/secrets.ts';
 import { appendIndexLine, parseIndexLine, removeIndexLine, styledIndexLine } from '../memory/textEdit.ts';
 import type { SyncItem } from './itemFormat.ts';
-import { moveAside, readTextFile, writeSynced, MAX_FILE_BYTES, type ItemSource, type LocalRead, type WatchedDir, type WriteOutcome } from './itemSources.ts';
+import { readTextFile, writeSynced, MAX_FILE_BYTES, type ItemSource, type LocalRead, type SyncTrash, type WatchedDir, type WriteOutcome } from './itemSources.ts';
 
 /**
  * Memory as sync items (docs/device-sync.md): every memory file of the personal folder, and of each linked project's
@@ -82,7 +82,7 @@ export interface MemoryFolderOptions {
   /** Links in MEMORY.md: the personal index uses `~/…` paths, a project's the file name. */
   personal: boolean;
   home: string;
-  removedDir: string;
+  trash: SyncTrash;
 }
 
 /** One memory folder as sync items, `<prefix><file>.md`. A memory with a token in it is held back here. */
@@ -133,7 +133,7 @@ export class MemoryFolderSource implements ItemSource {
     const dir = this.o.dir();
     const file = id.slice(this.prefix.length);
     if (!dir || !VALID_FILE.test(file) || file.toLowerCase() === INDEX.toLowerCase()) return {};
-    moveAside(join(dir, file), this.o.removedDir);
+    if (existsSync(join(dir, file))) await this.o.trash([join(dir, file)], { syncFolder: dir, syncKind: 'memory' });
     refreshIndex(dir, this.linkOf(dir));
     return {};
   }

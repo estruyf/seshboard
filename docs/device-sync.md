@@ -129,7 +129,7 @@ Every file is written whole (to a hidden file, then renamed). A file that is mis
 - **First sync** on a device: Merge takes the newer of two and keeps what is only here; Replace takes the synced version, takes what is only here off this device, and writes a backup of every item first (`<data>/sync/backups/before-replace-<time>.json`).
 - **Scope**: only what this device syncs now is compared (its tools and profiles, its linked projects, the groups turned on). An item out of scope (a project not here, an entry for a folder that isn't a synced project) is left alone, never read as deleted.
 - **Deferred**: an item that can't be written now (a Codex session runs on the profile; a schedule's project isn't linked here) keeps its old base and is tried on the next sync.
-- **Deleting here**: a tombstone from another device moves the files to `<data>/sync/removed/<time>/` (never deleted; the sync's history has the version too).
+- **Deleting here**: a tombstone from another device moves the files to the Trash through main (`shell.trashItem`), behind the Trash guard's sync scope (`isTrashableSyncPath` in `apps/desktop/src/main/trashGuard.ts`): only a file sync owns in that tool's config folder (settings, instructions, rules, agents, commands, hooks, Codex memories, a skill's folder or a file in it) or a memory file directly in a memory folder, never `MEMORY.md`, the folder itself, the home folder, a hidden file or anything through a link. The sync's history keeps the version too.
 - **The device record** is written when a sync changed something, when the name or version changed, and otherwise at most every 15 minutes, so an idle device doesn't make a Git commit every five minutes.
 - **When**: on launch (3 seconds after the engine starts), every 5 minutes (the overdue tick after sleep syncs on wake), 5 seconds after a change here (the sources' folders are watched one level deep; the config folder only for the files that sync, as Claude Code writes its state there all the time; and after Seshboard saves memory, actions, profiles, schedules or triggers), when a sync folder changes (Folder backend), and before a session starts when the last pull is over two minutes old (`createSession` waits 3 seconds at most).
 
@@ -138,7 +138,7 @@ Every file is written whole (to a hidden file, then renamed). A file that is mis
 `GitBackend` in `backends.ts`, with the engine's `git()` (never a shell) and the user's own sign-in.
 
 - The clone is `<data>/sync/repo`. A clone of another repository there (sync was moved) is renamed aside, never deleted. An empty repository's first device names the branch `main`.
-- The clone's own Git settings, over the user's: `user.name Seshboard`, `user.email sync@seshboard.invalid`, `commit.gpgsign false`, `core.hooksPath` an empty folder in `.git`, `core.autocrlf false`. Git runs with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: a missing sign-in fails and says so.
+- The clone's own Git settings, over the user's: `user.name Seshboard (<device name>)` (this device's name from the registry, set again before each commit, so a rename applies to the next one), `user.email sync@seshboard.invalid`, `commit.gpgsign false`, `core.hooksPath` an empty folder in `.git`, `core.autocrlf false`. Git runs with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: a missing sign-in fails and says so.
 - Pull: `fetch --prune origin`, then `rebase origin/<branch>` (this device's commits on top). A clash on a file is settled without a conflict: an item file by `isNewer`, the loser written into `history/` in the same step; `keyfile.json` by its `updatedAt`; this device's own record by this device; anything else by the repository's side. Then `rebase --continue` (or `--skip` when nothing is left), until done; `rebase --abort` if it can't.
 - Publish: `add --all`, `commit --no-verify`, pull as above, push; a push refused because another device pushed first fetches, rebases and tries again (three times).
 - Offline (`Could not resolve host`, connection refused, timed out): commits wait, the status is `offline` with how many wait, and the next sync pushes them. A sign-in failure is an issue to fix (`signIn`), and sync is `paused`.
@@ -192,6 +192,5 @@ These go past what the design said; each is small, and open to change.
 
 - File names when encrypted are a keyed hash of the id, not random per item (see above), and the id is bound through the name.
 - Seshboard's settings sync per entry, not per backup section, so a schedule for a project not on a device never pauses it on the others.
-- A delete from another device moves files aside into the app's data folder instead of the Trash: the Trash guard in main only lets session files and a revert's files through.
 - Entries without their own timestamp (projects, actions, choices) count as changed at time 0 in a first-sync clash: the synced version wins over them.
-- The commit author in the sync repository is `Seshboard <sync@seshboard.invalid>`.
+- The commit author in the sync repository is `Seshboard (<device name>) <sync@seshboard.invalid>`.

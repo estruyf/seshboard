@@ -120,7 +120,15 @@ export class GitBackend implements SyncBackend {
     /** The clone. */
     readonly root: string,
     private readonly git: GitRunner = runGit,
+    /** This device's name from the registry: commits are `Seshboard (<name>)`. Read for every commit, so a rename applies to the next one. */
+    private readonly deviceName: () => string = () => 'this device',
   ) {}
+
+  /** Who the clone's commits are by: Seshboard on this device. */
+  private author(): string {
+    const name = this.deviceName().replace(/[\r\n<>]/g, ' ').trim();
+    return name ? `Seshboard (${name})` : 'Seshboard';
+  }
 
   private run(args: string[], options: { allowExitCodes?: number[]; timeout?: number } = {}) {
     return this.git(this.root, args, { env: QUIET_ENV, timeout: 30_000, ...options });
@@ -146,7 +154,7 @@ export class GitBackend implements SyncBackend {
     const hooks = join(this.root, '.git', 'seshboard-no-hooks');
     mkdirSync(hooks, { recursive: true });
     const settings: Array<[string, string]> = [
-      ['user.name', 'Seshboard'],
+      ['user.name', this.author()],
       ['user.email', 'sync@seshboard.invalid'],
       ['commit.gpgsign', 'false'],
       ['core.hooksPath', hooks],
@@ -253,6 +261,8 @@ export class GitBackend implements SyncBackend {
   }
 
   async publish(message: string, resolve: ClashResolver): Promise<BackendState> {
+    // The name as it is now (a renamed device): for this commit, and the ones a rebase writes again.
+    await this.run(['config', 'user.name', this.author()]);
     await this.run(['add', '--all']);
     const staged = (await this.run(['diff', '--cached', '--name-only'])).trim();
     if (staged) await this.run(['commit', '--quiet', '--no-verify', '-m', message]);

@@ -10,7 +10,7 @@ import type { GhCommand } from '../git/pullRequest.ts';
 import { PERSONAL_MEMORY, projectMemoryPrefix, toolPrefix } from './itemIds.ts';
 import { CLAUDE_ENTRIES, CODEX_ENTRIES, COPILOT_ENTRIES, ToolFilesSource, type ItemSource } from './itemSources.ts';
 import { MemoryFolderSource } from './memoryItems.ts';
-import { ProjectLinker } from './projectLinker.ts';
+import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { SecretVault, memoryBridge, type SyncSecretBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SyncService } from './syncService.ts';
@@ -40,6 +40,8 @@ export interface SyncDeps {
     /** Projects, actions, schedules or triggers came in: views read them again. */
     settingsChanged(): void;
   };
+  /** Takes a synced file off this device: main's Trash, checked by its sync scope. */
+  trash: import('./itemSources.ts').SyncTrash;
   /** Seshboard can't be asked whether a session of this profile runs, so Codex says: its thread locks. */
   codexBusy?(home: string): boolean;
 }
@@ -53,6 +55,45 @@ const groupOf = (prefix: string): SyncGroup => {
   if (prefix.startsWith('memory/')) return 'memory';
   return 'seshboard';
 };
+
+/**
+ * The kind of item an id is, for What to sync's lines ("Skills", "CLAUDE.md and rules"): its key and its label. Pure.
+ */
+export function partOf(id: string): { key: string; label: string } {
+  const [tool = '', , ...rest] = id.split('/');
+  const path = rest.join('/');
+  const top = rest[0] ?? '';
+  if (tool === 'claude') {
+    if (path === 'settings.json') return { key: 'claude:settings', label: 'settings.json' };
+    if (path === 'CLAUDE.md' || top === 'rules') return { key: 'claude:instructions', label: 'CLAUDE.md and rules' };
+    if (top === 'skills') return { key: 'claude:skills', label: 'Skills' };
+    if (top === 'agents') return { key: 'claude:agents', label: 'Agents' };
+    if (top === 'commands') return { key: 'claude:commands', label: 'Commands' };
+    if (top === 'plugins') return { key: 'claude:plugins', label: 'Plugin marketplaces' };
+  }
+  if (tool === 'codex') {
+    if (path === 'config.toml') return { key: 'codex:config', label: 'config.toml' };
+    if (path === 'AGENTS.md' || top === 'rules') return { key: 'codex:instructions', label: 'AGENTS.md and rules' };
+    if (top === 'skills' || top === 'agents') return { key: 'codex:skills', label: 'Skills and agents' };
+    if (path === 'hooks.json') return { key: 'codex:hooks', label: 'Hooks' };
+    if (top === 'memories') return { key: 'codex:memories', label: 'Memories' };
+  }
+  if (tool === 'copilot') {
+    if (path === 'settings.json') return { key: 'copilot:settings', label: 'settings.json' };
+    if (path === 'mcp-config.json') return { key: 'copilot:mcp', label: 'MCP servers, without tokens' };
+    if (path === 'copilot-instructions.md' || top === 'instructions') return { key: 'copilot:instructions', label: 'Instructions' };
+    if (top === 'agents' || top === 'skills') return { key: 'copilot:skills', label: 'Agents and skills' };
+    if (top === 'hooks') return { key: 'copilot:hooks', label: 'Hooks' };
+  }
+  if (tool === 'memory') return { key: 'memory', label: 'Personal memory' };
+  if (tool === 'project-memory') return { key: 'projectMemory', label: 'Project memory' };
+  if (tool === 'seshboard') {
+    const kind = id.split('/')[1] ?? '';
+    const labels: Record<string, string> = { preferences: 'Preferences', themes: 'Themes', choices: 'App choices', project: 'Project defaults', action: 'Actions', schedule: 'Schedules', trigger: 'Triggers', pipeline: 'Pipelines' };
+    return { key: `seshboard:${kind}`, label: labels[kind] ?? 'Seshboard' };
+  }
+  return { key: `${tool}:other`, label: 'Other files' };
+}
 
 /** A Codex thread is open while its writer lock file is there (see codexInUse.ts): its memories must not change then. */
 const codexLocked = (home: string) => {
@@ -70,7 +111,7 @@ export function createSync(deps: SyncDeps) {
   const state = new SyncStateStore(deps.db);
   const vault = new SecretVault(deps.secrets ?? memoryBridge());
   const linker = new ProjectLinker({ state, knownFolders: deps.knownFolders });
-  const removedDir = join(deps.dataDir, 'sync', 'removed');
+  const trash = deps.trash;
 
   /** Each profile's "Sync as" name: what What to sync set, else the profile's own name; null leaves it out. */
   const syncAsOf = (id: string, name: string): string | null => {
@@ -116,15 +157,15 @@ export function createSync(deps: SyncDeps) {
           home,
           entries: tool === 'claude' ? CLAUDE_ENTRIES : tool === 'codex' ? CODEX_ENTRIES : COPILOT_ENTRIES,
           vault,
-          removedDir,
+          trash,
           marketplaces: tool === 'claude',
           ...(tool === 'codex' ? { busy: async () => (deps.codexBusy ?? codexLocked)(home) } : {}),
         }),
       );
     }
-    if (on('memory')) out.push(new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => deps.personalMemoryDir(), personal: true, home: deps.home, removedDir }));
+    if (on('memory')) out.push(new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => deps.personalMemoryDir(), personal: true, home: deps.home, trash }));
     if (on('projectMemory')) {
-      for (const [projectId, root] of linker.linked()) out.push(new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, removedDir }));
+      for (const [projectId, root] of linker.linked()) out.push(new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, trash }));
     }
     if (on('seshboard')) out.push(seshboard);
     return out;
@@ -150,19 +191,35 @@ export function createSync(deps: SyncDeps) {
     const what = state.what();
     const counts = await service.counts();
     const groups = SYNC_GROUPS.map((group) => {
+      const parts = new Map<string, { key: string; label: string; count: number; bytes: number }>();
       let items = 0;
       let bytes = 0;
       let held = 0;
       for (const [prefix, c] of counts) {
         if (groupOf(prefix) !== group) continue;
-        items += c.items;
-        bytes += c.bytes;
-        held += c.held;
+        items += c.items.length;
+        held += c.held.length;
+        for (const item of c.items) {
+          bytes += item.bytes;
+          const { key, label } = partOf(item.id);
+          const part = parts.get(key) ?? { key, label, count: 0, bytes: 0 };
+          part.count++;
+          part.bytes += item.bytes;
+          parts.set(key, part);
+        }
       }
-      return { group, enabled: what.groups[group], items, bytes, held };
+      return { group, enabled: what.groups[group], items, bytes, held, parts: [...parts.values()] };
     });
-    const profiles = deps.profiles.exportEntries().map((e) => ({ profileId: e.id, provider: e.provider, name: e.name, syncAs: e.provider === 'antigravity' ? null : syncAsOf(e.id, e.name) }));
-    return { groups, profiles };
+    const profiles = deps.profiles.exportEntries().map((e) => ({
+      profileId: e.id,
+      provider: e.provider,
+      name: e.name,
+      syncAs: e.provider === 'antigravity' ? null : syncAsOf(e.id, e.name),
+      folder: e.provider === 'claude' ? deps.profiles.runtime(e.id).configDir : e.dir,
+      builtIn: e.dir === null,
+    }));
+    const all = [...counts.values()];
+    return { groups, profiles, held: all.flatMap((c) => c.held), tokens: all.flatMap((c) => c.tokens) };
   };
 
   const handlers: Pick<
@@ -189,6 +246,9 @@ export function createSync(deps: SyncDeps) {
     | 'sync.what'
     | 'sync.setWhat'
     | 'sync.setAppSettings'
+    | 'sync.prepareEncryption'
+    | 'sync.newRecoveryKey'
+    | 'sync.restoreMine'
   > = {
     'sync.status': () => service.status(),
     'sync.checkFolder': ({ path }) => service.checkFolder(path),
@@ -210,9 +270,9 @@ export function createSync(deps: SyncDeps) {
       service.renameDevice(name);
       return {};
     },
-    'sync.projects': () => ({ projects: service.projects() }),
-    'sync.linkProject': ({ projectId, path }) => {
-      linker.link(projectId, path);
+    'sync.projects': async ({ scan }) => ({ projects: scan ? await service.scanProjects() : service.projects() }),
+    'sync.linkProject': async ({ projectId, path }) => {
+      linker.link(projectId, await folderForProject(projectId, path));
       service.queue('link', 0);
       return {};
     },
@@ -230,6 +290,12 @@ export function createSync(deps: SyncDeps) {
       const projectId = linker.syncWithoutRemote(path);
       service.queue('link', 0);
       return { projectId };
+    },
+    'sync.prepareEncryption': ({ passphrase }) => service.prepareEncryption(passphrase),
+    'sync.newRecoveryKey': ({ current }) => service.newRecoveryKey(current),
+    'sync.restoreMine': async ({ itemId }) => {
+      await service.restoreMine(itemId);
+      return {};
     },
     'sync.activity': ({ limit }) => ({ entries: service.activity(limit) }),
     'sync.history': ({ itemId }) => ({ versions: service.history(itemId) }),

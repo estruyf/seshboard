@@ -702,6 +702,11 @@ export const contract = {
     /** Stops the Claude Code process behind a session (the transcript stays; sending resumes it). */
     'session.close': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /**
+     * Stops the process behind a session and starts it again on the same session, so it reads new settings, skills and
+     * MCP servers (after a sync brought them). The conversation stays. Refused (SESSION_BUSY) during a turn.
+     */
+    'session.restart': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /**
      * After Claude Code failed to start: starts it again and sends the messages it never got (`SessionHostInfo.unsent`).
      * Fails with START_FAILED when it fails again before it starts.
      */
@@ -1499,14 +1504,22 @@ export const contract = {
     'sync.turnOff': { params: z.object({}), result: SyncStatus },
     /** Opens an encrypted sync this device has no key for any more (after a keychain reset). */
     'sync.unlock': { params: z.object({ unlock: SyncUnlock }), result: SyncStatus },
+    /** Setup's Protect step: the keys for this passphrase, made before Start syncing writes them, so the recovery key shows first. */
+    'sync.prepareEncryption': { params: z.object({ passphrase: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }), result: z.object({ recoveryKey: z.string() }) },
+    /** A new recovery key (the old one stops working), opened with the passphrase or the old key. Shown once. */
+    'sync.newRecoveryKey': { params: z.object({ current: SyncUnlock }), result: z.object({ recoveryKey: z.string() }) },
     /** A new passphrase: the same data key wrapped again; the recovery key stays the same. */
     'sync.changePassphrase': { params: z.object({ current: SyncUnlock, next: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }), result: z.object({}) },
     /** The devices in the sync, from the device registry: name, OS, Seshboard version, last sync. */
     'sync.devices': { params: z.object({}), result: z.object({ devices: z.array(SyncDevice) }) },
     'sync.renameDevice': { params: z.object({ name: z.string().trim().min(1).max(60) }), result: z.object({}) },
     /** Synced projects and how each stands here (linked, two clones, not here, moved, kept here, no remote). */
-    'sync.projects': { params: z.object({}), result: z.object({ projects: z.array(SyncProject) }) },
-    /** Links a project id to a folder here (pick one of two clones, a moved folder, a repository without a remote). */
+    /** With `scan`, git is asked about the folders this device knows first (setup's Projects step). */
+    'sync.projects': { params: z.object({ scan: z.boolean().default(false) }), result: z.object({ projects: z.array(SyncProject) }) },
+    /**
+     * Links a project id to a folder here (pick one of two clones, a moved folder, a repository without a remote).
+     * Refused (PROJECT_MISMATCH) for a folder whose remote is another repository's, with why.
+     */
     'sync.linkProject': { params: z.object({ projectId: z.string().min(1).max(1000), path: AbsolutePath }), result: z.object({}) },
     /** A synced project that isn't to be on this device: its items stay in the sync, untouched here. */
     'sync.unlinkProject': { params: z.object({ projectId: z.string().min(1).max(1000) }), result: z.object({}) },
@@ -1518,6 +1531,8 @@ export const contract = {
     'sync.activity': { params: z.object({ limit: z.number().int().min(1).max(500).default(100) }), result: z.object({ entries: z.array(SyncActivityEntry) }) },
     /** An item's versions, newest first: the current one and its history. */
     'sync.history': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({ versions: z.array(SyncHistoryEntry) }) },
+    /** Brings back this device's own last version of an item another device's newer change replaced (Restore mine). */
+    'sync.restoreMine': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({}) },
     /** Makes an older version the current one again, on every device. */
     'sync.restore': { params: z.object({ itemId: z.string().min(1).max(2000), version: z.string().min(1).max(100) }), result: z.object({}) },
     /** What to sync: each group with its items, size and held items here, and each profile's "Sync as" name. */

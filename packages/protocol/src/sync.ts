@@ -109,6 +109,8 @@ export const SyncDevice = z.object({
   appVersion: z.string(),
   /** When that device last finished a sync (it writes this itself). */
   lastSyncedAt: z.number(),
+  /** How many tool profiles it syncs; null when its record doesn't say. */
+  profiles: z.number().int().nullable(),
   thisDevice: z.boolean(),
   /** It reads an older format than the sync now has: it needs a Seshboard update to read the newer items. */
   needsUpdate: z.boolean(),
@@ -152,8 +154,22 @@ export type SyncHistoryEntry = z.infer<typeof SyncHistoryEntry>;
 
 /** Settings › Sync › What to sync: each group with what it holds here, and each profile's "Sync as" name. */
 export const SyncWhatInfo = z.object({
-  groups: z.array(z.object({ group: SyncGroupSchema, enabled: z.boolean(), items: z.number().int(), bytes: z.number().int(), held: z.number().int() })),
-  profiles: z.array(z.object({ profileId: z.string(), provider: z.enum(['claude', 'codex', 'copilot', 'antigravity']), name: z.string(), syncAs: z.string().nullable() })),
+  groups: z.array(
+    z.object({
+      group: SyncGroupSchema,
+      enabled: z.boolean(),
+      items: z.number().int(),
+      bytes: z.number().int(),
+      held: z.number().int(),
+      /** What the group holds, by kind ("Skills", "settings.json"), with how many and their size. */
+      parts: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), bytes: z.number().int() })),
+    }),
+  ),
+  profiles: z.array(z.object({ profileId: z.string(), provider: z.enum(['claude', 'codex', 'copilot', 'antigravity']), name: z.string(), syncAs: z.string().nullable(), folder: z.string().nullable(), builtIn: z.boolean() })),
+  /** Items held back on this device: a token in their text. */
+  held: z.array(z.object({ id: z.string(), label: z.string(), reason: z.string() })),
+  /** Settings files whose tokens stay on this device (they sync without them). */
+  tokens: z.array(z.object({ id: z.string(), label: z.string(), servers: z.array(z.string()) })),
 });
 export type SyncWhatInfo = z.infer<typeof SyncWhatInfo>;
 

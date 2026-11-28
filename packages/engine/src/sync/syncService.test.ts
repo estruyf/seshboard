@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProjectAction, type SyncApplied } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
@@ -17,7 +17,8 @@ import { TriggerStore } from '../triggers/triggerStore.ts';
 import { PERSONAL_MEMORY, projectMemoryPrefix, toolPrefix } from './itemIds.ts';
 import { CLAUDE_ENTRIES, CODEX_ENTRIES, ToolFilesSource, type ItemSource } from './itemSources.ts';
 import { MemoryFolderSource } from './memoryItems.ts';
-import { ProjectLinker } from './projectLinker.ts';
+import { folderForProject, ProjectLinker } from './projectLinker.ts';
+import { partOf } from './syncWiring.ts';
 import { SecretVault, memoryBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
@@ -88,7 +89,12 @@ function device(name: string, options: DeviceOptions = {}) {
   const linker = new ProjectLinker({ state, knownFolders: () => folders });
   const bridge = memoryBridge();
   const vault = new SecretVault(bridge);
-  const removedDir = join(data, 'sync', 'removed');
+  // The Trash, as main's shell.trashItem would: moved out of the way.
+  const removedDir = join(data, 'Trash');
+  const trash = async (paths: string[]) => {
+    mkdirSync(removedDir, { recursive: true });
+    for (const p of paths) renameSync(p, join(removedDir, `${Date.now()}-${basename(p)}`));
+  };
   const appState = createAppStateStore(cache.db);
   const stores = {
     db: cache.db,
@@ -103,13 +109,13 @@ function device(name: string, options: DeviceOptions = {}) {
   const claudeProfiles: Record<string, string> = { personal: claude, ...(options.claudeProfiles ?? {}) };
   const sources = (): ItemSource[] => [
     ...Object.entries(claudeProfiles).map(
-      ([syncAs, dir]) => new ToolFilesSource({ prefix: toolPrefix('claude', syncAs), provider: 'claude', profileId: syncAs, home: dir, entries: CLAUDE_ENTRIES, vault, removedDir, marketplaces: true }),
+      ([syncAs, dir]) => new ToolFilesSource({ prefix: toolPrefix('claude', syncAs), provider: 'claude', profileId: syncAs, home: dir, entries: CLAUDE_ENTRIES, vault, trash, marketplaces: true }),
     ),
     ...(options.codex
-      ? [new ToolFilesSource({ prefix: toolPrefix('codex', options.codex.syncAs), provider: 'codex', profileId: 'codex', home: options.codex.home, entries: CODEX_ENTRIES, vault, removedDir, busy: async () => options.codex!.busy() })]
+      ? [new ToolFilesSource({ prefix: toolPrefix('codex', options.codex.syncAs), provider: 'codex', profileId: 'codex', home: options.codex.home, entries: CODEX_ENTRIES, vault, trash, busy: async () => options.codex!.busy() })]
       : []),
-    new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => personal, personal: true, home, removedDir }),
-    ...[...linker.linked()].map(([id, path]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(id), dir: () => memoryDirFor(claude, path), personal: false, home, removedDir })),
+    new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => personal, personal: true, home, trash }),
+    ...[...linker.linked()].map(([id, path]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(id), dir: () => memoryDirFor(claude, path), personal: false, home, trash })),
     ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: () => {}, appVersion: '1.6.0', changed: () => {} })] : []),
   ];
   const applied: SyncApplied[] = [];
@@ -201,7 +207,7 @@ describe('device sync through a folder', () => {
     await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
     expect(existsSync(join(b.claude, 'agents', 'helper.md'))).toBe(true);
 
-    // Deleted on A: taken off B (moved aside, never deleted outright).
+    // Deleted on A: taken off B, to the Trash (never deleted outright).
     rmSync(join(a.claude, 'agents', 'helper.md'));
     await a.service.syncNow();
     await b.service.syncNow();
@@ -331,7 +337,12 @@ describe('device sync through Git', () => {
     await a.service.syncNow();
     expect(read(join(a.personal, 'prefs.md'))).toContain('from A, later');
     // Only Seshboard commits there, as itself.
-    expect(gitIn(url, 'log', '--format=%an <%ae>', '--all').trim().split('\n')).toEqual(expect.arrayContaining(['Seshboard <sync@seshboard.invalid>']));
+    expect(gitIn(url, 'log', '--format=%an <%ae>', '--all').trim().split('\n')).toEqual(expect.arrayContaining(['Seshboard (A) <sync@seshboard.invalid>', 'Seshboard (B) <sync@seshboard.invalid>']));
+    // A rename applies to the next commit.
+    b.service.renameDevice('B renamed');
+    write(join(b.personal, 'more.md'), memory('more', 'd', 'x'));
+    await b.service.syncNow();
+    expect(gitIn(url, 'log', '-1', '--format=%an', '--all').trim()).toBe('Seshboard (B renamed)');
   });
 
   it('encrypts every item, names files randomly, and opens with the passphrase or the recovery key', async () => {
@@ -450,5 +461,59 @@ describe('projects in sync', () => {
     expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
     expect(a.stores.schedules.list()).toHaveLength(2);
     expect(statSync(shared).isDirectory()).toBe(true);
+  });
+});
+
+describe('setup helpers', () => {
+  it('makes the keys at Protect, uses them at Start syncing, and gives a new recovery key later', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'hidden'));
+    const { recoveryKey } = a.service.prepareEncryption('correct horse battery');
+    const setup = await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge', encryption: { passphrase: 'correct horse battery' } });
+    expect(setup.recoveryKey).toBe(recoveryKey);
+    const b = device('B');
+    const fresh = await a.service.newRecoveryKey({ passphrase: 'correct horse battery' });
+    expect(fresh.recoveryKey).not.toBe(recoveryKey);
+    await expect(b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge', unlock: { recoveryKey } })).rejects.toMatchObject({ code: 'WRONG_PASSPHRASE' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge', unlock: { recoveryKey: fresh.recoveryKey } });
+    expect(read(join(b.personal, 'prefs.md'))).toContain('hidden');
+  });
+
+  it('brings back this device’s version that a newer change replaced (Restore mine)', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'mine on A'), 5_000);
+    write(join(b.personal, 'prefs.md'), memory('prefs', 'd', 'newer on B'), 9_000);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    await a.service.syncNow();
+    expect(read(join(a.personal, 'prefs.md'))).toContain('newer on B');
+    await a.service.restoreMine('memory/personal/prefs.md');
+    expect(read(join(a.personal, 'prefs.md'))).toContain('mine on A');
+  });
+
+  it('refuses to link a folder whose remote is another repository’s, and saying why', async () => {
+    const other = repo({ origin: 'git@github.com:estruyf/fm-docs.git' });
+    await expect(folderForProject('github.com/estruyf/vscode-front-matter', other)).rejects.toThrow(`${other} has the remote github.com/estruyf/fm-docs. Pick the folder of github.com/estruyf/vscode-front-matter.`);
+    const loose = repo({});
+    await expect(folderForProject('github.com/acme/app', loose)).rejects.toThrow(/has no Git remote/);
+    const mono = repo({ origin: 'https://github.com/acme/app' });
+    expect(await folderForProject('github.com/acme/app', mono)).toBe(mono);
+    // A monorepo project picked by its repository: the folder inside it.
+    expect(await folderForProject('github.com/acme/app#apps/web', mono)).toBe(join(mono, 'apps', 'web'));
+  });
+
+  it('names what each item is for What to sync', () => {
+    expect(partOf('claude/personal/skills/review')).toEqual({ key: 'claude:skills', label: 'Skills' });
+    expect(partOf('claude/work/rules/a.md')).toEqual({ key: 'claude:instructions', label: 'CLAUDE.md and rules' });
+    expect(partOf('codex/codex/memories/x.md')).toEqual({ key: 'codex:memories', label: 'Memories' });
+    expect(partOf('copilot/copilot/mcp-config.json').label).toBe('MCP servers, without tokens');
+    expect(partOf('seshboard/schedule/abc')).toEqual({ key: 'seshboard:schedule', label: 'Schedules' });
+    expect(partOf('project-memory/github.com%2Facme%2Fapp/arch.md').label).toBe('Project memory');
   });
 });

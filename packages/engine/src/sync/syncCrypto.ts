@@ -149,6 +149,13 @@ export function unlockKeyfile(keyfile: Keyfile, secret: { passphrase: string } |
   return 'passphrase' in secret ? unwrap(keyfile.passphrase, secret.passphrase, cost) : unwrap(keyfile.recovery, normalizeRecoveryKey(secret.recoveryKey), cost);
 }
 
+/** The keyfile with the same data key wrapped by a new recovery key (the old one stops working), and that key, to show once. */
+export function changeRecoveryKey(keyfile: Keyfile, dataKey: Buffer, now = Date.now()): { keyfile: Keyfile; recoveryKey: string } {
+  const cost = { N: keyfile.kdf.N, r: keyfile.kdf.r, p: keyfile.kdf.p };
+  const recoveryKey = newRecoveryKey();
+  return { recoveryKey, keyfile: { ...keyfile, updatedAt: now, recovery: wrap(dataKey, recoveryKey, cost) } };
+}
+
 /** The keyfile with the same data key wrapped by a new passphrase; the recovery key stays as it was. */
 export function changePassphrase(keyfile: Keyfile, dataKey: Buffer, next: string, now = Date.now()): Keyfile {
   const cost = { N: keyfile.kdf.N, r: keyfile.kdf.r, p: keyfile.kdf.p };

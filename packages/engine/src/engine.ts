@@ -420,7 +420,15 @@ export interface ArchivedCleanup {
  * What may go to the Trash, which main checks again: a Claude profile's session files, a Copilot profile's session
  * folders, a Codex profile's rollout files, new files in a repository, memory.
  */
-export type TrashScope = { configDir: string } | { copilotHome: string } | { codexHome: string } | { agyHome: string } | { repoRoot: string } | MemoryTrashScope;
+export type TrashScope =
+  | { configDir: string }
+  | { copilotHome: string }
+  | { codexHome: string }
+  | { agyHome: string }
+  | { repoRoot: string }
+  | MemoryTrashScope
+  /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
+  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' };
 
 export interface Engine {
   /** Serves the contract over a transport (one per window). Returns a detach function. */
@@ -3006,6 +3014,7 @@ export function createEngine(options: EngineOptions): Engine {
     projectMemoryDir: (root) => memory.dirs(root)[0] ?? null,
     knownFolders: () => listProjects().filter((p) => p.exists).map((p) => p.root),
     settingsStores,
+    trash: (paths, scope) => trash(paths, scope),
     appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
     ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
     gh: defaultGh(),
@@ -4271,6 +4280,12 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'session.close': ({ sessionId }) => {
       hosts.close(sessionId);
+      return {};
+    },
+    'session.restart': async ({ sessionId }) => {
+      const state = hosts.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+      if (state === 'running' || state === 'needs-you' || state === 'starting') throw new RpcError('SESSION_BUSY', 'It restarts after this turn.');
+      await hosts.restart(sessionId);
       return {};
     },
     'session.retry': async ({ sessionId }) => {

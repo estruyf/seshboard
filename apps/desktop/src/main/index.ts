@@ -56,7 +56,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -724,6 +724,7 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
   if (request?.type !== 'trash' || typeof request.id !== 'number' || !Array.isArray(request.paths)) return undefined;
   // Always answer: the engine waits for a reply to every trash request.
   try {
+    if (typeof (request as { syncFolder?: unknown }).syncFolder === 'string') return await trashSyncForEngine(request.id, request.paths, (request as { syncFolder: string }).syncFolder, (request as { syncKind?: unknown }).syncKind);
     if (typeof request.memoryDir === 'string' || typeof request.instructionsRoot === 'string') return await trashMemoryForEngine(request.id, request.paths, request.memoryDir, request.instructionsRoot);
     if (typeof request.copilotHome === 'string') return await trashCopilotForEngine(request.id, request.paths, request.copilotHome);
     if (typeof request.codexHome === 'string') return await trashCodexForEngine(request.id, request.paths, request.codexHome);
@@ -778,6 +779,21 @@ async function trashAgyForEngine(id: number, requested: unknown[], agyHome: stri
   const refused = paths.filter((p) => !isTrashableAgySession(p, agyHome));
   if (refused.length > 0 || paths.length !== requested.length) {
     return { type: 'trash-result', id, error: `Refusing to move files outside Antigravity's conversation folders: ${refused.join(', ')}` };
+  }
+  for (const path of paths) await shell.trashItem(path);
+  return { type: 'trash-result', id };
+}
+
+/**
+ * Device sync took an item off this device (deleted on another one): its files to the Trash, after checking each is a
+ * file sync owns in that tool's config folder or memory folder (`isTrashableSyncPath`).
+ */
+async function trashSyncForEngine(id: number, requested: unknown[], folder: string, kind: unknown): Promise<unknown> {
+  const paths = requested.filter((p): p is string => typeof p === 'string');
+  const syncKind = kind === 'claude' || kind === 'codex' || kind === 'copilot' || kind === 'memory' ? kind : null;
+  const refused = paths.filter((p) => !syncKind || !isTrashableSyncPath(p, folder, syncKind, homedir()));
+  if (refused.length > 0 || paths.length !== requested.length) {
+    return { type: 'trash-result', id, error: `Refusing to move files sync doesn't own to the Trash: ${refused.join(', ')}` };
   }
   for (const path of paths) await shell.trashItem(path);
   return { type: 'trash-result', id };

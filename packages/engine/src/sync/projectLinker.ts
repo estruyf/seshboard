@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { isSameOrInside, joinPath, pathInside } from '@seshboard/protocol';
+import { isSameOrInside, joinPath, pathInside, RpcError } from '@seshboard/protocol';
 import { git as runGit } from '../git/gitChanges.ts';
 import type { GitRunner } from './backends.ts';
-import { candidateIds, LOCAL_PREFIX, matchFolders, projectLabel, subfolderOf, type FolderFacts } from './projectIds.ts';
+import { candidateIds, LOCAL_PREFIX, matchFolders, parseProjectId, projectLabel, subfolderOf, type FolderFacts } from './projectIds.ts';
 import type { ProjectLink, SyncStateStore } from './syncState.ts';
 
 /**
@@ -42,6 +42,21 @@ export async function folderFacts(root: string, git: GitRunner = runGit): Promis
   // The main checkout itself keeps the spelling Seshboard knows it by.
   const projectPath = mainTop !== topHere ? (subfolder ? joinPath(mainTop, subfolder) : mainTop) : subfolder ? resolve(root) : real === resolve(root) ? mainTop : resolve(root);
   return { root: resolve(root), repoTop: mainTop, subfolder, remotes, projectPath };
+}
+
+/**
+ * The folder a project id links to here, checked by git: its remote must be the project's (or, for a monorepo project,
+ * the repository's, and then the folder inside it is used). Refused with why otherwise (Locate… shows it).
+ */
+export async function folderForProject(projectId: string, path: string, git: GitRunner = runGit): Promise<string> {
+  if (projectId.startsWith(LOCAL_PREFIX)) return path;
+  const facts = await folderFacts(path, git);
+  const ids = facts ? candidateIds(facts) : [];
+  if (ids.includes(projectId)) return path;
+  const { remote, subfolder } = parseProjectId(projectId);
+  if (subfolder && facts?.subfolder === '' && ids.includes(remote)) return joinPath(path, subfolder);
+  const has = ids[0] ? `has the remote ${parseProjectId(ids[0]).remote}` : 'has no Git remote';
+  throw new RpcError('PROJECT_MISMATCH', `${path} ${has}. Pick the folder of ${remote}.`);
 }
 
 /** A synced project as Settings › Sync › Projects lists it. */

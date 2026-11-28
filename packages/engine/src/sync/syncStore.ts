@@ -42,6 +42,8 @@ export interface DeviceRecord {
   readsFormat: number;
   /** When this device last finished a sync (ms). */
   lastSyncedAt: number;
+  /** How many tool profiles it syncs (for "macOS · 4 profiles"); null from a record written before it said. */
+  profiles: number | null;
 }
 
 /** How files are named and sealed: readable JSON, or encrypted with the data key. */
@@ -285,6 +287,7 @@ export class SyncStore {
             appVersion: typeof raw.appVersion === 'string' ? raw.appVersion : 'unknown',
             readsFormat: typeof raw.readsFormat === 'number' ? raw.readsFormat : ITEM_FORMAT,
             lastSyncedAt: typeof raw.lastSyncedAt === 'number' ? raw.lastSyncedAt : 0,
+            profiles: typeof raw.profiles === 'number' ? raw.profiles : null,
           },
         ];
       } catch {

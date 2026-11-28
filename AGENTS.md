@@ -137,4 +137,4 @@ The steps to prepare and publish a release, a hotfix or a beta, the release work
 
 - Commit, push, tag or publish only when the user asks.
 - Never handle passwords, certificates or app-specific passwords, and never change keychain or system settings. The user runs `notarytool store-credentials` and adds CI secrets themselves.
-- Deleting is always to the Trash (`shell.trashItem` in main), guarded by `apps/desktop/src/main/trashGuard.ts`: session files only, or new files inside a git repository for a revert.
+- Deleting is always to the Trash (`shell.trashItem` in main), guarded by `apps/desktop/src/main/trashGuard.ts`: session files only, new files inside a git repository for a revert, memory files, and (device sync's scope, `isTrashableSyncPath`) only the files sync owns in a tool's config folder or a memory folder, when an item deleted on another device comes off this one.

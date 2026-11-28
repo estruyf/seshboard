@@ -29,7 +29,7 @@ import type { ProjectLinker } from './projectLinker.ts';
 import { firstSyncGroups, reconcile, type FirstSync, type LocalItem } from './reconcile.ts';
 import type { SecretVault } from './secretVault.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
-import { changePassphrase, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
+import { changePassphrase, changeRecoveryKey, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
 import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, type DeviceRecord } from './syncStore.ts';
 import type { SyncStateStore } from './syncState.ts';
 
@@ -100,6 +100,8 @@ export class SyncService {
   private lastScan = 0;
   private lastPullAt = 0;
   private closed = false;
+  /** A keyfile made for setup's Protect step, before Start syncing writes it (so the recovery key can be shown first). */
+  private pendingKeys: ReturnType<typeof createKeyfile> | null = null;
 
   constructor(private readonly o: SyncServiceOptions) {}
 
@@ -199,7 +201,7 @@ export class SyncService {
   // --- Opening a location --------------------------------------------------------------------------------------------
 
   private makeBackend(config: SyncBackendInput): SyncBackend {
-    return config.kind === 'git' ? new GitBackend(config.url, join(this.o.dataDir, 'sync', 'repo'), this.git) : new FolderBackend(config.path);
+    return config.kind === 'git' ? new GitBackend(config.url, join(this.o.dataDir, 'sync', 'repo'), this.git, () => this.deviceName()) : new FolderBackend(config.path);
   }
 
   /** Makes the backend ready and opens the store with the data key this device keeps (locked without it). */
@@ -377,8 +379,9 @@ export class SyncService {
 
       // This device's record: when something changed, else now and then (an idle device doesn't commit every few minutes).
       const mine = store.readDevices().find((d) => d.id === deviceId);
-      if (wrote || applied.items.length || !mine || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
-        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now });
+      const profileCount = new Set(sources.flatMap((s) => (/^(claude|codex|copilot)\//.test(s.prefix) ? [s.prefix] : []))).size;
+      if (wrote || applied.items.length || !mine || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || mine.profiles !== profileCount || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
+        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now, profiles: profileCount });
         wrote = true;
       }
       if (wrote) {
@@ -585,7 +588,10 @@ export class SyncService {
       if (!isEmptyFolder(opened.backend.root)) throw new RpcError('INVALID', config.kind === 'git' ? 'This repository has other files in it. Use an empty repository for sync.' : 'This folder has other files in it. Choose an empty folder.');
       if (input.encryption) {
         if (input.encryption.passphrase.length < SYNC_PASSPHRASE_MIN) throw new RpcError('INVALID', `Use a passphrase of at least ${SYNC_PASSPHRASE_MIN} characters.`);
-        const made = createKeyfile(input.encryption.passphrase, this.o.scryptCost);
+        // The keys made for the Protect step, when the passphrase is the same: their recovery key was shown there.
+        const pending = this.pendingKeys && this.opensWith(this.pendingKeys.keyfile, input.encryption.passphrase) ? this.pendingKeys : null;
+        const made = pending ?? createKeyfile(input.encryption.passphrase, this.o.scryptCost);
+        this.pendingKeys = null;
         writeKeyfile(opened.backend.root, made.keyfile);
         dataKey = made.dataKey;
         recoveryKey = made.recoveryKey;
@@ -616,6 +622,63 @@ export class SyncService {
     this.arm();
     await this.syncNow('setup');
     return { status: this.status(), recoveryKey };
+  }
+
+  private opensWith(keyfile: Keyfile, passphrase: string): boolean {
+    try {
+      unlockKeyfile(keyfile, { passphrase });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Setup's Protect step: makes the data key and its keyfile for this passphrase now, so the recovery key can be shown
+   * (and saved) before Start syncing, which writes them. Nothing is written yet.
+   */
+  prepareEncryption(passphrase: string): { recoveryKey: string } {
+    if (passphrase.length < SYNC_PASSPHRASE_MIN) throw new RpcError('INVALID', `Use a passphrase of at least ${SYNC_PASSPHRASE_MIN} characters.`);
+    this.pendingKeys = createKeyfile(passphrase, this.o.scryptCost);
+    return { recoveryKey: this.pendingKeys.recoveryKey };
+  }
+
+  /** A new recovery key (the old one stops working), with the passphrase or the old recovery key. Shown once. */
+  async newRecoveryKey(current: SyncUnlock): Promise<{ recoveryKey: string }> {
+    const config = this.o.state.backend();
+    if (!config || !this.backend || !this.o.state.encrypted()) throw new RpcError('INVALID', 'Sync isn’t encrypted.');
+    await this.running?.catch(() => {});
+    const keyfile = readKeyfile(this.backend.root);
+    if (!keyfile || keyfile.format > KEYFILE_FORMAT) throw new RpcError('INVALID', 'keyfile.json can’t be changed by this Seshboard.');
+    let dataKey: Buffer;
+    try {
+      dataKey = unlockKeyfile(keyfile, current);
+    } catch (error) {
+      throw new RpcError('WRONG_PASSPHRASE', (error as Error).message);
+    }
+    const next = changeRecoveryKey(keyfile, dataKey, this.now);
+    writeKeyfile(this.backend.root, next.keyfile);
+    this.o.state.log({ kind: 'setup', itemId: null, label: 'New recovery key', device: this.deviceName(), detail: null });
+    this.lastBackend = await this.backend.publish(`${this.deviceName()}: new recovery key`, this.resolver());
+    this.emit();
+    return { recoveryKey: next.recoveryKey };
+  }
+
+  /** Projects as `projects`, after asking git about the folders this device knows (setup's Projects step). */
+  async scanProjects(): Promise<SyncProject[]> {
+    this.lastScan = this.now;
+    await this.o.linker.scan(this.syncedProjects());
+    return this.projects();
+  }
+
+  /** Brings back this device's own last version of an item that another device's newer change replaced. */
+  async restoreMine(itemId: string): Promise<void> {
+    const store = this.requireStore();
+    const deviceId = this.o.state.deviceId();
+    const current = store.readItems().items.get(itemId);
+    const mine = store.history(itemId).find((v) => v.deviceId === deviceId && v.version !== current?.version);
+    if (!mine) throw new RpcError('NOT_FOUND', 'This device’s version isn’t in the history any more.');
+    await this.restore(itemId, mine.version);
   }
 
   /** Turns sync off on this device. The sync location and other devices are left as they are. */
@@ -689,7 +752,7 @@ export class SyncService {
     const deviceId = this.o.state.deviceId();
     return store
       .readDevices()
-      .map((d) => ({ id: d.id, name: d.name, os: d.os, appVersion: d.appVersion, lastSyncedAt: d.lastSyncedAt, thisDevice: d.id === deviceId, needsUpdate: d.readsFormat < newest }))
+      .map((d) => ({ id: d.id, name: d.name, os: d.os, appVersion: d.appVersion, lastSyncedAt: d.lastSyncedAt, profiles: d.profiles, thisDevice: d.id === deviceId, needsUpdate: d.readsFormat < newest }))
       .sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || b.lastSyncedAt - a.lastSyncedAt);
   }
 
@@ -741,15 +804,18 @@ export class SyncService {
     return this.store;
   }
 
-  /** Items and bytes per source prefix (for What to sync), from every source whatever is chosen. */
-  async counts(): Promise<Map<string, { items: number; bytes: number; held: number }>> {
-    const out = new Map<string, { items: number; bytes: number; held: number }>();
+  /**
+   * What each source holds here, by prefix (What to sync), from every source whatever is chosen: its items with their
+   * sizes, what is held back, and the settings whose tokens are taken out.
+   */
+  async counts(): Promise<Map<string, { items: Array<{ id: string; bytes: number }>; held: LocalRead['held']; tokens: NonNullable<LocalRead['tokens']> }>> {
+    const out = new Map<string, { items: Array<{ id: string; bytes: number }>; held: LocalRead['held']; tokens: NonNullable<LocalRead['tokens']> }>();
     for (const source of this.o.allSources?.() ?? this.o.sources()) {
       const read = await source.read().catch(() => ({ items: [], held: [], skipped: [] }) as LocalRead);
-      const entry = out.get(source.prefix) ?? { items: 0, bytes: 0, held: 0 };
-      entry.items += read.items.length;
-      entry.bytes += read.items.reduce((n, i) => n + itemBytes(i.files), 0);
-      entry.held += read.held.length;
+      const entry = out.get(source.prefix) ?? { items: [], held: [], tokens: [] };
+      entry.items.push(...read.items.map((i) => ({ id: i.id, bytes: itemBytes(i.files) })));
+      entry.held.push(...read.held);
+      entry.tokens.push(...(read.tokens ?? []));
       out.set(source.prefix, entry);
     }
     return out;

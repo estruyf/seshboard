@@ -1,4 +1,4 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { findSecrets } from '../memory/secrets.ts';
 import { blockLine, withBlock, withoutBlock } from '../memory/personal.ts';
@@ -28,6 +28,8 @@ export interface LocalRead {
   held: Array<{ id: string; label: string; reason: string }>;
   /** Items here that this source can't sync now (a project not linked here): left out, never read as deleted. */
   skipped: string[];
+  /** Settings files whose tokens were taken out before they sync, with the MCP servers (or settings) they belong to. */
+  tokens?: Array<{ id: string; label: string; servers: string[] }>;
 }
 
 /** A folder to watch, and (when given) the only files in it whose changes count. */
@@ -87,23 +89,11 @@ const mtime = (path: string) => {
 const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.venv', 'venv', 'dist', 'build', '.cache']);
 
 /**
- * Moves a file or folder out of the way into Seshboard's own folder of things sync took off this device
- * (`<data>/sync/removed/<time>/…`), so nothing is ever deleted; the sync's history holds the version too.
+ * How sync takes a file or a skill's folder off this device: to the Trash, through main (`trashGuard.ts`'s sync scope
+ * checks it is a file sync owns in that folder). Never deleted outright; the sync's history keeps the version too.
+ * `folder` is the tool's config folder or the memory folder the path is in, `kind` says which.
  */
-export function moveAside(path: string, removedDir: string, now = Date.now()): void {
-  if (!existsSync(path)) return;
-  const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
-  let target = join(removedDir, stamp, basename(path));
-  for (let n = 2; existsSync(target); n++) target = join(removedDir, stamp, `${basename(path)} ${n}`);
-  mkdirSync(dirname(target), { recursive: true });
-  try {
-    renameSync(path, target);
-  } catch {
-    // Another disk: copied, then the original taken away (it is in the copy).
-    cpSync(path, target, { recursive: true });
-    rmSync(path, { recursive: true, force: true });
-  }
-}
+export type SyncTrash = (paths: string[], scope: { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' }) => Promise<void>;
 
 /** Writes a file and gives it the change's time, so the next read sees the time it was made, not when it came in. */
 export function writeSynced(path: string, text: string, at: number): void {
@@ -135,7 +125,7 @@ export interface ToolFilesOptions {
   home: string;
   entries: readonly ToolEntry[];
   vault: SecretVault;
-  removedDir: string;
+  trash: SyncTrash;
   /** Whether writing `deferWhenBusy` entries must wait (a Codex session runs on the profile). */
   busy?: () => Promise<boolean>;
   /** Claude Code's plugin marketplaces (`plugins/known_marketplaces.json`) as an item of their own. */
@@ -183,6 +173,10 @@ export class ToolFilesSource implements ItemSource {
     return [{ dir: this.o.home, files: [...files, ...this.o.entries.flatMap((e) => (e.type === 'file' ? [] : [e.dir]))] }, ...this.o.entries.flatMap((e) => (e.type === 'file' ? [] : [{ dir: join(this.o.home, e.dir) }]))];
   }
 
+  private trash(path: string): Promise<void> {
+    return this.o.trash([path], { syncFolder: this.o.home, syncKind: this.o.provider });
+  }
+
   private restart(): RestartScope {
     return { provider: this.o.provider, profileId: this.o.profileId, projectRoot: null };
   }
@@ -224,6 +218,7 @@ export class ToolFilesSource implements ItemSource {
             continue;
           }
           this.o.vault.keep(id, stripped.secrets);
+          if (stripped.secrets.length) (out.tokens ??= []).push({ id, label: entry.path, servers: [...new Set(stripped.secrets.map((s) => serverOf(s.pointer) ?? s.pointer.split(/[/.]/).filter(Boolean).pop() ?? s.pointer))] });
           out.items.push({ id, label: entry.path, files: { [name]: stripped.text }, modified: mtime(path) });
         } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : text }, mtime(path));
       } else if (entry.type === 'tree') {
@@ -293,7 +288,7 @@ export class ToolFilesSource implements ItemSource {
     const root = join(this.o.home, entry.dir, rel);
     for (const [path] of walk(root, 4, () => true)) {
       const full = join(root, ...path.split('/'));
-      if (!(path in item.files) && readTextFile(full) !== null) moveAside(full, this.o.removedDir);
+      if (!(path in item.files) && readTextFile(full) !== null) await this.trash(full);
     }
     for (const [path, text] of Object.entries(item.files)) {
       if (path.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) continue;
@@ -309,7 +304,7 @@ export class ToolFilesSource implements ItemSource {
     const { entry, rel } = where;
     if (entry.type === 'tree' && entry.deferWhenBusy && (await this.o.busy?.())) return { deferred: 'A session uses these files now' };
     const path = entry.type === 'file' ? join(this.o.home, entry.path) : join(this.o.home, entry.dir, ...rel.split('/'));
-    moveAside(path, this.o.removedDir);
+    if (existsSync(path)) await this.trash(path);
     return entry.restart ? { restart: this.restart() } : {};
   }
 
