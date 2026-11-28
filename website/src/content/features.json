@@ -5865,6 +5865,16 @@
       "id": "palette:settings-sync",
       "name": "Settings: Sync",
       "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-restart",
+      "name": "New settings from another device: a banner above the message box of each running session they reach, Restart (after the turn for a busy session, which its row says) or Later, and Restart idle sessions in Settings › Sync",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-needs-you",
+      "name": "Sync needs you: a notification once per thing to fix on this device, the card on Home, and the sync state in the sidebar footer (Synced, Syncing, Offline, N to fix, Sync paused), which opens Settings › Sync",
+      "page": "settings"
     }
   ]
 }

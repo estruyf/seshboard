@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
@@ -1448,7 +1448,7 @@ const quitApp = () => (smokeOutDir ? (quitRecorded = true) : app.quit());
 /** Set once the app is quitting, so closing its windows on the way out doesn't ask again. */
 let quitting = false;
 
-function openSettings(section: 'about' | null = null): void {
+function openSettings(section: 'about' | 'sync' | null = null): void {
   sendToWindow(showWindow(), IpcChannel.openSettings, section, { latestOnly: true });
 }
 
@@ -4450,10 +4450,10 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   if (order !== 'app:App, claude:Claude, work:Your work, connect:Connect, bottom:More') return `the groups were ${order}`;
   if (layout.some((g) => g.role !== 'group')) return 'a group is not a role="group"';
   const bottom = layout.at(-1)!;
-  if (bottom.pages.join(',') !== 'backup,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
+  if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  if (pageCount !== 20) return `the menu lists ${pageCount} pages, not 20`;
+  if (pageCount !== 21) return `the menu lists ${pageCount} pages, not 21`;
 
   // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);
@@ -6839,6 +6839,72 @@ async function runSyncJoinStep(win: BrowserWindow): Promise<string> {
   if (!(await d.turnOff())) return 'Turn off sync… did not turn it off at the end';
   await d.click('[data-close-settings]');
   return `ok (${devices} ${devices === 1 ? 'device' : 'devices'})`;
+}
+
+/**
+ * The sync's notices: sets sync up (not encrypted) on a fresh bare repository in the throwaway profile, then plays
+ * another device by writing its record and a project's memory into the repository (a project that isn't on this
+ * device), and syncs. The sidebar footer goes from Synced to "1 to fix" (caution), Home shows Sync needs you, Settings ›
+ * Sync lists the issue with Locate… and Ignore, the other device is in Devices with when it last synced, and Ignore
+ * clears it all. Turns sync off at the end.
+ */
+async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-notices');
+  const repo = join(root, 'notices.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  if (!(await d.openSync())) return 'Settings has no Sync section';
+  if (await d.wait(d.has('[data-sync-on]'), 500)) await d.turnOff();
+  await d.click('[data-sync-setup]');
+  if (!(await d.wait(d.has('[data-sync-url]')))) return 'the setup dialog did not open';
+  await d.type('[data-sync-url]', repo);
+  if (!(await d.wait(d.has('[data-sync-check="ok"]'), 30_000))) return 'the repository check did not pass';
+  for (const step of ['This device', 'What', 'Projects', 'Protect', 'Review']) {
+    // Continue waits for what the step reads (the projects are asked of git).
+    if (!(await d.wait("document.querySelector('[data-sync-setup-continue]')?.disabled === false", 30_000))) return `Continue stayed off before ${step}`;
+    await d.click('[data-sync-setup-continue]');
+    if (!(await d.wait(d.has(`[data-sync-setup-step="${step}"]`), 30_000))) return `Continue did not reach ${step}`;
+  }
+  await d.click('[data-sync-start]');
+  if (!(await d.wait(`${d.has('[data-sync-status="idle"]')} && ${d.has('[data-footer-sync="synced"]')}`, 60_000))) return `sync did not settle, or the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
+
+  // Another device: its record, and memory of a project that isn't on this one.
+  const work = join(root, 'other');
+  const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  execFileSync('git', ['clone', '--quiet', repo, work]);
+  const now = Date.now();
+  const id = `project-memory/${encodeURIComponent('github.com/acme/elsewhere')}/notes.md`;
+  const name = `${id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(id).digest('hex').slice(0, 10)}`;
+  writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id, kind: 'project-memory', version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: { 'notes.md': '---\nname: notes\ndescription: From the other device\n---\n\nHello.\n' }, label: 'notes.md' })}\n`);
+  writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2 })}\n`);
+  gitIn('add', '--all');
+  gitIn('-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'Smoke PC: 1 change');
+  gitIn('push', '--quiet', 'origin', 'HEAD');
+
+  await d.click('[data-sync-now]');
+  if (!(await d.wait(`${d.has('[data-footer-sync="fix"]')} && document.querySelector('[data-footer-sync]').textContent === '1 to fix'`, 30_000))) return `the footer doesn't say 1 to fix: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'none'"))}`;
+  const caution = (await d.js("getComputedStyle(document.querySelector('[data-footer-sync]')).color === getComputedStyle(document.documentElement).getPropertyValue('--sb-caution').trim() || document.querySelector('[data-footer-sync]').className.includes('text-caution')")) as boolean;
+  if (!caution) return 'the footer state is not in the caution colour';
+  if (!(await d.wait(`${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-locate]')} && ${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]')}`, 5_000))) return 'Settings › Sync lists no project to fix with Locate… and Ignore';
+  if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke PC') && /Last synced [34] min ago/.test(r.textContent))`, 5_000))) return 'Devices does not list the other device with when it last synced';
+  await shot(win, 'sync-needs-you-settings.png');
+  await d.click('[data-close-settings]');
+  await d.click('[data-nav-rail] [data-nav-item="home"]');
+  // Home with projects, or the first-project page of the demo home (which shows the card too).
+  if (!(await d.wait(d.has('[data-home], [data-onboarding]'), 3_000))) return 'Home did not open';
+  if (!(await d.wait(d.has('[data-home-sync-needs-you="1"] [data-home-sync-issue="projectNotHere"]'), 5_000))) return 'Home shows no Sync needs you';
+  await shot(win, 'sync-needs-you-home.png');
+  await d.click('[data-home-sync-open]');
+  if (!(await d.wait(d.has('[data-settings-page="sync"]'), 3_000))) return 'Open Sync did not open Settings › Sync';
+  if (!(await d.wait(d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]'), 5_000))) return 'Settings › Sync from Home shows no Ignore on the issue';
+  await d.click('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]');
+  if (!(await d.wait(`!${d.has('[data-sync-issues]')} && ${d.has('[data-footer-sync="synced"]')}`, 30_000))) return `Ignore did not clear the issue: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? ''"))}`;
+  if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  if (await d.js(`Boolean(${d.has('[data-footer-sync]')})`)) return 'the footer still shows a sync state with sync off';
+  await d.click('[data-close-settings]');
+  return 'ok (Synced, 1 to fix, Home card, Ignore)';
 }
 
 /** `#rrggbb` as the page reports a computed colour. */
@@ -16828,6 +16894,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: set up', () => runSyncSetupStep(win), { timeoutMs: 120_000 });
   // Needs "sync: set up" (its repository and its passphrase).
   await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
+  await step('sync: notices (footer, Home, Settings)', () => runSyncNoticesStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
@@ -16928,6 +16995,22 @@ app.whenReady().then(() => {
     focusedSession: sessionOnScreen,
     openSession,
     openUpcoming: (scheduleId) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'upcoming', filter: null, scheduleId } satisfies MainWindowRequest),
+    openSyncSettings: () => openSettings('sync'),
+    // Which sync issues were notified, so a restart doesn't notify them again (a scripted run keeps them in memory).
+    syncNotified: {
+      load: () => {
+        if (scripted) return [];
+        try {
+          const keys = JSON.parse(readFileSync(join(app.getPath('userData'), 'sync-notified.json'), 'utf8')) as unknown;
+          return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string') : [];
+        } catch {
+          return [];
+        }
+      },
+      save: (keys) => {
+        if (!scripted) writeFileSync(join(app.getPath('userData'), 'sync-notified.json'), JSON.stringify(keys));
+      },
+    },
     openTriggers: (root) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'project', root, tab: 'triggers' } satisfies MainWindowRequest),
     showAllSessions: () => preferences.get().sessionScope === 'all',
     alerts: () => preferences.get(),
