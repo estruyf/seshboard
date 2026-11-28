@@ -13,6 +13,12 @@ interface CanvasView {
   folder: string | null | undefined;
   /** The view's pages (`viewPageKey`) kept alive. */
   pages: ReadonlySet<string>;
+  /** The canvases whose message box beside them is hidden. */
+  paneHidden: ReadonlySet<string>;
+  /** The session the pane shows per canvas and project (`canvasSessionKey`): a session's id, or `new`. */
+  chat: ReadonlyMap<string, string>;
+  setPaneHidden(id: string, hidden: boolean): void;
+  setChat(key: string, session: string): void;
   setProject(id: string, project: string): void;
   /** The view shows a canvas for a project (`folder`), with its page under `page`. */
   showing(folder: string | null | undefined, page: string | null): void;
@@ -25,6 +31,16 @@ export const useCanvasView = create<CanvasView>()((set) => ({
   projects: new Map(),
   folder: undefined,
   pages: new Set(),
+  paneHidden: new Set(),
+  chat: new Map(),
+  setPaneHidden: (id, hidden) =>
+    set((s) => {
+      const next = new Set(s.paneHidden);
+      if (hidden) next.add(id);
+      else next.delete(id);
+      return { paneHidden: next };
+    }),
+  setChat: (key, session) => set((s) => ({ chat: new Map(s.chat).set(key, session) })),
   setProject: (id, project) => set((s) => ({ projects: new Map(s.projects).set(id, project) })),
   showing: (folder, page) => set((s) => (s.folder === folder && (!page || s.pages.has(page)) ? s : { folder, pages: page ? new Set([...s.pages, page]) : s.pages })),
   dropPage: (page) =>

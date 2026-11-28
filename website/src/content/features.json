@@ -5855,6 +5855,11 @@
       "id": "feature:canvases-activity-bar",
       "name": "Your canvases on the activity bar: offered in Settings › Canvases, shown from the bar's right-click menu or pinned from a session's rail, opened across the main area with a project picker",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-message-box",
+      "name": "The message box beside a canvas on the activity bar: starts a session for the canvas's project when you send, then shows it; a picker switches between the sessions the canvas started",
+      "page": "sessions/rail"
     }
   ]
 }

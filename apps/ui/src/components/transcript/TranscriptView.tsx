@@ -437,7 +437,7 @@ function useGitChanges(cwd: string | null, base: ChangesBase, activity: string, 
 const NO_FEATURES: readonly ProviderFeature[] = [];
 const NO_MESSAGES: ReadonlySet<string> = new Set();
 
-export function TranscriptView({ sessionId, tiled = false, active = true, leading = true }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean }) {
+export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -2144,7 +2144,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             className="no-drag shrink-0"
           />
         )}
-        {!tiled && !inPopout && (
+        {!tiled && !inPopout && !embedded && (
           <Button
             variant="quiet"
             iconOnly

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pickedProject, pickerProjects, viewPageKey } from './canvasView.ts';
+import { canvasFirstMessage, canvasLine, canvasSessions, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -32,5 +32,28 @@ describe('the canvas view\'s project picker', () => {
   it('keys the view\'s page apart from a session\'s', () => {
     expect(viewPageKey('~a', '/blog')).not.toBe(viewPageKey('~a', '/site'));
     expect(viewPageKey('~a', null)).toBe('view\n~a\n');
+  });
+});
+
+describe('the sessions a canvas starts', () => {
+  it('starts with a line about the canvas, then its instructions and what you typed', () => {
+    const line = canvasLine('Blog', '~blog', '/blog');
+    expect(line).toBe('(Seshboard: I have the canvas "Blog" (~blog) open on /blog. Use canvas_action to read what I picked in it.)');
+    expect(canvasFirstMessage(line, ' Write in my voice. ', 'A post about XYZ')).toBe(`${line}\n\nWrite in my voice.\n\nA post about XYZ`);
+    expect(canvasFirstMessage('l', '', 't')).toBe('l\n\nt');
+  });
+
+  it('lists the ones still here and not done, newest first', () => {
+    const here = (id: string) => ({ a: { title: 'A', archivedAt: null }, b: { title: 'B', archivedAt: 5 }, c: { title: 'C', archivedAt: null } })[id];
+    expect(canvasSessions(['a', 'b', 'c', 'gone'], here)).toEqual([
+      { id: 'c', title: 'C' },
+      { id: 'a', title: 'A' },
+    ]);
+    expect(canvasSessions(undefined, here)).toEqual([]);
+  });
+
+  it('remembers each once, at most 20', () => {
+    expect(withCanvasSession(['a', 'b'], 'a')).toEqual(['b', 'a']);
+    expect(withCanvasSession(Array.from({ length: 20 }, (_, i) => `s${i}`), 'new')).toHaveLength(20);
   });
 });

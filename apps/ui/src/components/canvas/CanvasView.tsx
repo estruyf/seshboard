@@ -1,4 +1,14 @@
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
+import { PanelRightOpen } from 'lucide-react';
+import { canvasSessionKey } from '@seshboard/protocol/client';
+import { newDraftKey } from '../../state/drafts.ts';
+import { useDrafts } from '../../state/draftsStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
+import { Button } from '../ui/Button.tsx';
+import { CanvasChatPane, chatShown } from './CanvasChatPane.tsx';
+import { canvasSessions } from './canvasView.ts';
+import type { CanvasComposed } from './CanvasPanel.tsx';
 import { useCanvasView } from '../../state/canvasViewStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
@@ -38,6 +48,26 @@ export function CanvasView() {
     if (canvas && canvas.state !== 'running' && canvas.state !== 'starting') useCanvasView.getState().dropPage(viewPageKey(canvas.id, project));
   }, [canvas, project]);
 
+  // The message box beside it: hidden by you, or shown; for a canvas without a project, once one is picked (phase 5).
+  const hidden = useCanvasView((s) => (id ? s.paneHidden.has(id) : false));
+  const chatKey = id ? canvasSessionKey(id, project) : '';
+  const picked = useCanvasView((s) => s.chat.get(chatKey));
+  const started = usePreferences((s) => s.prefs.canvasSessions[chatKey]);
+  const sessions = useSessions((s) => s.sessions);
+  /** `host.compose`: into the session the pane shows, or the new session's box; the pane shows if hidden. Nothing is sent. */
+  const onCompose = useCallback(
+    (composed: CanvasComposed) => {
+      if (!id || !project) return;
+      useCanvasView.getState().setPaneHidden(id, false);
+      const shown = chatShown(picked, canvasSessions(started, (s) => sessions.get(s)));
+      const key = shown === 'new' ? newDraftKey(project) : shown;
+      if (composed.items.length) useDrafts.getState().addContext(key, composed.items);
+      if (composed.text.trim()) useDrafts.getState().requestQuote(key, composed.text, { plain: true });
+      else useDrafts.getState().requestFocus(key);
+    },
+    [id, project, picked, started, sessions],
+  );
+
   if (!id) return null;
   if (loaded && !mine) {
     return (
@@ -69,10 +99,29 @@ export function CanvasView() {
           <Notice tone="error">{error}</Notice>
         </div>
       ) : canvas ? (
-        <CanvasPanel key={`${id}\n${project ?? ''}`} variant="view" sessionId={null} sessionTitle="" active cwd={project} canvas={canvas} pageKey={viewPageKey(id, project)} headerExtra={picker} />
+        <CanvasPanel
+          key={`${id}\n${project ?? ''}`}
+          variant="view"
+          sessionId={null}
+          sessionTitle=""
+          active
+          cwd={project}
+          canvas={canvas}
+          pageKey={viewPageKey(id, project)}
+          onCompose={onCompose}
+          headerExtra={
+            <>
+              {picker}
+              {hidden && project && (
+                <Button variant="quiet" size="sm" iconOnly icon={<PanelRightOpen size={14} aria-hidden />} aria-label="Show the message box" data-tooltip="Show the message box" onClick={() => useCanvasView.getState().setPaneHidden(id, false)} data-canvas-chat-show />
+              )}
+            </>
+          }
+        />
       ) : (
         <p className="m-auto text-ui text-muted">Reading…</p>
       )}
+      {mine && canvas && project && !hidden && <CanvasChatPane canvas={mine} project={project} onHide={() => useCanvasView.getState().setPaneHidden(id, true)} />}
     </div>
   );
 }

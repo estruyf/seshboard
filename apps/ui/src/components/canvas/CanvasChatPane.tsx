@@ -1,0 +1,207 @@
+import { PanelRightClose } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { canvasSessionKey, type MyCanvas, type PermissionMode } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { AUTO_MODEL } from '@seshboard/protocol/client';
+import { effectiveModel, modelChoices, modelLabel } from '../../lib/autoModel.ts';
+import { nextMode } from '../../lib/modes.ts';
+import { newDraftKey } from '../../state/drafts.ts';
+import { useDrafts } from '../../state/draftsStore.ts';
+import { passFocusGate } from '../../state/focusGate.ts';
+import { useHosts } from '../../state/hostsStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
+import { useProfiles } from '../../state/profilesStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { trustRepository } from '../../state/repoTrust.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
+import { useCanvasView } from '../../state/canvasViewStore.ts';
+import { Composer } from '../composer/Composer.tsx';
+import { AutoWand, ComposerChipRow } from '../composer/ComposerChips.tsx';
+import { globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, newSessionChoices, readLastMode, type Choices } from '../newSession/choices.ts';
+import { startNewSession } from '../newSession/startSession.ts';
+import { TranscriptView } from '../transcript/TranscriptView.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Select } from '../ui/Select.tsx';
+import { canvasFirstMessage, canvasLine, canvasSessions, withCanvasSession } from './canvasView.ts';
+
+/** The pane's width beside the canvas. */
+export const CHAT_PANE_WIDTH = 440;
+const NEW = 'new';
+
+/** The session the pane shows: the one picked while it is still listed, else the newest, else a new one. */
+export const chatShown = (picked: string | undefined, listed: ReadonlyArray<{ id: string }>): string => (picked === NEW || (picked && listed.some((s) => s.id === picked)) ? picked : (listed[0]?.id ?? NEW));
+
+/**
+ * The New session message box for a canvas's project (#384): no session until you send, the agent and options from
+ * the canvas's settings over the project's defaults, and a first message that says which canvas is open.
+ */
+function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; project: string; onStarted(sessionId: string): void }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const info = useProjects((s) => s.projects.get(project));
+  const profiles = useProfiles((s) => s.profiles);
+  const defaultProfile = useProfiles((s) => s.defaultId);
+  const models = useHosts((s) => s.models);
+  const prefs = usePreferences((s) => s.prefs);
+  const session = canvas.settings.session;
+  const wanted = session.profileId && profiles.some((p) => p.id === session.profileId) ? session.profileId : null;
+  const projectProfile = info?.profileId && profiles.some((p) => p.id === info.profileId) ? info.profileId : null;
+  const [profileOverride, setProfileOverride] = useState<string | null>(null);
+  const profileId = profileOverride ?? wanted ?? projectProfile ?? defaultProfile;
+  const profile = profiles.find((p) => p.id === profileId);
+  const [lastMode, setLastMode] = useState<PermissionMode>(INITIAL_CHOICES.permissionMode);
+  useEffect(() => {
+    if (!client) return;
+    void client.call('appState.get', { key: LAST_MODE_KEY }).then(({ value }) => setLastMode(readLastMode(value)), () => {});
+  }, [client]);
+  // The canvas's settings over the project's and the profile's defaults, over Settings'.
+  const base = useMemo((): Choices => {
+    const choices = newSessionChoices(layeredDefaults(info?.added ? info.defaults : null, profile?.defaults), prefs.newSessionMode, lastMode, globalChoices(prefs));
+    return {
+      ...choices,
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+      ...(session.permissionMode ? { permissionMode: session.permissionMode } : {}),
+      ...(session.workspace ? { workspace: session.workspace } : {}),
+    };
+  }, [info, profile, prefs, lastMode, session]);
+  const [changes, setChanges] = useState<Partial<Choices>>({});
+  const d = { ...base, ...changes };
+  const update = (patch: Partial<Choices>) => setChanges((c) => ({ ...c, ...patch }));
+  const [git, setGit] = useState<{ current: string | null; checkedOutElsewhere?: string[] } | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    let cancelled = false;
+    client.call('git.branches', { cwd: project }).then((r) => !cancelled && setGit(r), () => !cancelled && setGit(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [client, project]);
+  const worktree = d.workspace === 'worktree' && git !== null;
+  const [error, setError] = useState<string | null>(null);
+
+  const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = []): Promise<void | false> => {
+    if (!client) return false;
+    setError(null);
+    const prompt = canvasFirstMessage(canvasLine(canvas.name, canvas.id, project), session.instructions, text);
+    try {
+      const outcome = await startNewSession(
+        {
+          cwd: project,
+          prompt,
+          attachments,
+          choices: { ...d, branch: '' },
+          worktree,
+          currentBranch: git?.current ?? null,
+          checkedOutElsewhere: git?.checkedOutElsewhere,
+          profileId,
+          autoEnabled: prefs.autoModel.enabled,
+          provider: profile && profile.provider !== 'claude' ? { model: d.model && d.model !== AUTO_MODEL ? d.model : null, permissionMode: d.permissionMode } : null,
+        },
+        {
+          createSession: (params) => client.call('session.create', params),
+          gate: passFocusGate,
+          trust: (needed) => trustRepository(client, needed),
+          addProject: async () => {},
+          keep: useDrafts.getState().keepFirstPrompt,
+          // It stays beside the canvas: the pane shows it.
+          open: onStarted,
+        },
+      );
+      if (outcome.kind === 'stopped') return false;
+    } catch (e) {
+      setError(`Couldn't start the session: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-3" data-canvas-start-box>
+      <p className="text-meta text-muted">{`A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
+      {error && (
+        <p role="alert" className="text-meta text-error">
+          {error}
+        </p>
+      )}
+      <Composer
+        draftKey={newDraftKey(project)}
+        cwd={project}
+        commands={[]}
+        placeholder={`What should the session do with ${canvas.name}?`}
+        submitLabel="Start"
+        disabledReason={!client ? 'Connecting to the engine…' : null}
+        onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
+        controls={
+          <ComposerChipRow
+            names={{ profile: 'canvas-profile', model: 'canvas-model', effort: 'canvas-effort', mode: 'canvas-mode' }}
+            profile={{ value: profileId, onChange: (id) => setProfileOverride(id) }}
+            model={{ value: effectiveModel(d.model, prefs.autoModel.enabled), label: modelLabel(models, effectiveModel(d.model, prefs.autoModel.enabled)), onChange: (model) => update({ model }), choices: modelChoices(models, prefs.autoModel, <AutoWand />) }}
+            effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
+            mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
+          />
+        }
+        above={
+          git ? (
+            <Select<'current' | 'worktree'>
+              label="Where it works"
+              value={d.workspace}
+              onChange={(workspace) => update({ workspace })}
+              options={[
+                { value: 'current', label: 'This folder' },
+                { value: 'worktree', label: 'New worktree' },
+              ]}
+              menuWidth={160}
+              className="h-6 px-1.5 text-meta text-muted outline-none"
+              dataAttrs={{ 'data-canvas-start-workspace': true }}
+            />
+          ) : null
+        }
+        onSubmit={(text, attachments) => start(text, attachments)}
+      />
+    </div>
+  );
+}
+
+/**
+ * The pane beside one of your canvases across the main area (#384): the New session message box for its project, then
+ * the session it started. Its header picks one of the sessions this canvas started for the project, or a new one.
+ */
+export function CanvasChatPane({ canvas, project, onHide }: { canvas: MyCanvas; project: string; onHide(): void }) {
+  const prefs = usePreferences((s) => s.prefs);
+  const update = usePreferences((s) => s.update);
+  const sessions = useSessions((s) => s.sessions);
+  const key = canvasSessionKey(canvas.id, project);
+  const started = prefs.canvasSessions[key];
+  const listed = useMemo(() => canvasSessions(started, (id) => sessions.get(id)), [started, sessions]);
+  const picked = useCanvasView((s) => s.chat.get(key));
+  const setPicked = (session: string) => useCanvasView.getState().setChat(key, session);
+  const shown = chatShown(picked, listed);
+  const remember = (sessionId: string) => {
+    const now = usePreferences.getState().prefs.canvasSessions;
+    update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key], sessionId) } });
+    setPicked(sessionId);
+  };
+  return (
+    <aside aria-label={`Sessions with ${canvas.name}`} className="flex min-h-0 shrink-0 flex-col border-l border-border bg-sidebar forced-colors:border-l" style={{ width: CHAT_PANE_WIDTH }} data-canvas-chat-pane={canvas.id}>
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <Select<string>
+          label="Session"
+          value={shown}
+          onChange={setPicked}
+          options={[...listed.map((s) => ({ value: s.id, label: s.title })), { value: NEW, label: 'New session' }]}
+          menuWidth={300}
+          className="field h-7 min-w-0 flex-1 px-2.5 text-ui outline-none"
+          dataAttrs={{ 'data-canvas-chat-session': true }}
+        />
+        <Button variant="quiet" size="sm" iconOnly icon={<PanelRightClose size={14} aria-hidden />} aria-label="Hide the message box" data-tooltip="Hide the message box" onClick={onHide} data-canvas-chat-hide />
+      </header>
+      {shown === NEW ? (
+        <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} onStarted={remember} />
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>
+          <TranscriptView key={shown} sessionId={shown} embedded />
+        </div>
+      )}
+    </aside>
+  );
+}

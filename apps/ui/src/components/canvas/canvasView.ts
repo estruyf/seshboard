@@ -34,3 +34,30 @@ export function pickedProject(scope: CanvasSettings['projects'], offered: readon
 
 /** The key of the view's page for a canvas and project, apart from a session's pages. */
 export const viewPageKey = (id: string, project: string | null): string => `view\n${id}\n${project ?? ''}`;
+
+/** The line a canvas's first message starts with: which canvas is open, so the agent reads it with `canvas_action`. */
+export function canvasLine(name: string, id: string, project: string | null): string {
+  const where = project ? ` on ${project}` : '';
+  return `(Seshboard: I have the canvas "${name}" (${id}) open${where}. Use canvas_action to read what I picked in it.)`;
+}
+
+/** The first message of a session the canvas starts: the canvas's line, its instructions, then what you typed. */
+export function canvasFirstMessage(line: string, instructions: string, typed: string): string {
+  return [line, instructions.trim(), typed].filter(Boolean).join('\n\n');
+}
+
+/**
+ * The sessions a canvas started for a project, newest first, that are still here and not done (archived): the pane's
+ * session picker.
+ */
+export function canvasSessions(started: readonly string[] | undefined, here: (id: string) => { title: string; archivedAt: number | null } | undefined): Array<{ id: string; title: string }> {
+  return [...(started ?? [])]
+    .reverse()
+    .flatMap((id) => {
+      const session = here(id);
+      return session && session.archivedAt === null ? [{ id, title: session.title }] : [];
+    });
+}
+
+/** The sessions a canvas started after one more, newest last, at most 20. */
+export const withCanvasSession = (started: readonly string[] | undefined, id: string): string[] => [...(started ?? []).filter((other) => other !== id), id].slice(-20);

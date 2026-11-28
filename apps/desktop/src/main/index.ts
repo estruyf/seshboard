@@ -16619,6 +16619,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // Pinned from a session's rail: one that works on any project shows the project picker.
     openSession(smokeSessionId);
     if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
+    const root = (await js("document.querySelector('[data-current-session]')?.dataset.projectRoot ?? ''")) as string;
     await js("window.dispatchEvent(new Event('focus'))");
     const railButton = '[data-current-session] [data-rail-tool="canvas:~smoke-any"]';
     if (!(await waitInPage(win, `!!document.querySelector('${railButton}')`, 5_000))) return "failed: the canvas has no button on the session's rail";
@@ -16629,7 +16630,44 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!document.querySelector('${anyButton}')`, 3_000))) return 'failed: Pin to the activity bar did not put it there';
     await js(`document.querySelector('${anyButton}').click()`);
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-view-project]')", 5_000))) return 'failed: a canvas for any project has no project picker across the main area';
-    return 'ok: offered in Settings, shown from the bar\'s menu, opened across the main area and kept alive behind Home, unpinned; pinned from a session\'s rail, with a project picker';
+    // The session's project, picked in the header.
+    await js("document.querySelector('[data-canvas-view-project]').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('[role=option][data-option-value=${JSON.stringify(root)}]')`, 3_000))) return `failed: the picker does not offer the session's project ${root}`;
+    await js(`document.querySelector('[role=option][data-option-value=${JSON.stringify(root)}]').click()`);
+    const anyView = '[data-canvas-panel="~smoke-any"][data-canvas-variant="view"]';
+    if (!(await waitInPage(win, `document.querySelector('${anyView}')?.dataset.canvasView === 'trust'`, 5_000))) return 'failed: an untrusted canvas did not ask across the main area';
+    await js(`document.querySelector('${anyView} [data-canvas-trust]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${anyView}')?.dataset.canvasView === 'page'`, 20_000))) return 'failed: the canvas did not run after Trust and run across the main area';
+    // The message box beside it: a new session's, with nothing started.
+    const pane = '[data-canvas-chat-pane="~smoke-any"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box] textarea[data-composer]')`, 5_000))) return 'failed: no message box beside the canvas';
+    if (!(await js(`[...document.querySelectorAll('${pane} [data-canvas-chat-session] , ${pane} button[data-canvas-chat-session]')].length > 0`))) return 'failed: the pane has no session picker';
+    await js(`document.querySelector('${pane} [data-canvas-chat-hide]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${pane}') && !!document.querySelector('${anyView} [data-canvas-chat-show]')`, 3_000))) return 'failed: Hide did not hide the message box';
+    await js(`document.querySelector('${anyView} [data-canvas-chat-show]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box]')`, 3_000))) return 'failed: Show did not bring the message box back';
+    // host.compose goes into that box, and nothing is sent.
+    const logFile = join(app.getPath('userData'), 'smoke-session-tools.jsonl');
+    const asked = () => {
+      try {
+        return readFileSync(logFile, 'utf8').split('\n').filter((line) => line.includes('"canvas_action"') && line.includes(smokeSessionId!)).length;
+      } catch {
+        return 0;
+      }
+    };
+    const before = asked();
+    engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text: 'From the bar canvas' } } });
+    if (!(await until(() => asked() > before, 8_000))) return 'failed: canvas_action did not answer';
+    {
+      const box = `document.querySelector('${pane} textarea[data-composer]')`;
+      if (!(await waitInPage(win, `(${box}?.value ?? '').includes('From the bar canvas') && !!document.querySelector('${pane} [data-context-chip="selection"]')`, 5_000))) return "failed: host.compose did not fill the message box beside the canvas";
+      await shot(win, 'canvas-chat.png');
+      await js(`(() => { document.querySelectorAll('${pane} [data-context-chip-remove]').forEach((b) => b.click()); const t = ${box}; if (t) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+    }
+    // A session this canvas started shows in the pane, with its conversation.
+    updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
+    return 'ok: offered in Settings, shown from the bar\'s menu, opened across the main area and kept alive behind Home, unpinned; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed, and showed the session the canvas started';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();
@@ -16637,7 +16675,9 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     const { ['~smoke-bar']: _bar, ['~smoke-any']: _any, ...rest } = preferences.get().canvasPrefs;
     void _bar;
     void _any;
-    updatePreferences({ canvasPrefs: rest, navCanvases: preferences.get().navCanvases.filter((id) => id !== '~smoke-bar' && id !== '~smoke-any') });
+    const { [`~smoke-any\n${(await js("document.querySelector('[data-current-session]')?.dataset.projectRoot ?? ''").catch(() => '')) as string}`]: _sessions, ...keptSessions } = preferences.get().canvasSessions;
+    void _sessions;
+    updatePreferences({ canvasPrefs: rest, canvasSessions: Object.fromEntries(Object.entries(keptSessions).filter(([key]) => !key.startsWith('~smoke-'))), navCanvases: preferences.get().navCanvases.filter((id) => id !== '~smoke-bar' && id !== '~smoke-any') });
     openSession(smokeSessionId!);
     await js("window.dispatchEvent(new Event('focus'))").catch(() => {});
   }
