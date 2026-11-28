@@ -61,3 +61,19 @@ export function canvasSessions(started: readonly string[] | undefined, here: (id
 
 /** The sessions a canvas started after one more, newest last, at most 20. */
 export const withCanvasSession = (started: readonly string[] | undefined, id: string): string[] => [...(started ?? []).filter((other) => other !== id), id].slice(-20);
+
+/** Where a canvas's composed message goes. */
+export type ComposeRoute =
+  /** The box beside it (the session's, or the pane's for its project). */
+  | { kind: 'here' }
+  /** A new session in another project of yours. */
+  | { kind: 'project'; folder: string }
+  /** A repository that is none of your projects: offer to clone it. */
+  | { kind: 'clone'; repo: string };
+
+/** Where `host.compose` with this target goes, from a box for `here` (null: no project yet). */
+export function composeRoute(target: { folder: string | null; repo: string | null } | null | undefined, here: string | null): ComposeRoute {
+  if (!target) return { kind: 'here' };
+  if (target.folder) return target.folder === here ? { kind: 'here' } : { kind: 'project', folder: target.folder };
+  return target.repo ? { kind: 'clone', repo: target.repo } : { kind: 'here' };
+}

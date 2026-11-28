@@ -23,6 +23,7 @@ import { TranscriptView } from '../transcript/TranscriptView.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
 import { canvasFirstMessage, canvasLine, canvasSessions, withCanvasSession } from './canvasView.ts';
+import { prBranch } from '../github/githubStart.ts';
 
 /** The pane's width beside the canvas. */
 export const CHAT_PANE_WIDTH = 440;
@@ -77,13 +78,21 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
       cancelled = true;
     };
   }, [client, project]);
-  const worktree = d.workspace === 'worktree' && git !== null;
+  // A pull request in the box (Start review from a canvas): its own branch, in a new worktree unless you change it.
+  const pr = useDrafts((s) => s.drafts[newDraftKey(project)]?.context?.find((item) => item.kind === 'github' && item.type === 'pr'));
+  const workspace = changes.workspace ?? (pr && git ? 'worktree' : d.workspace);
+  const worktree = workspace === 'worktree' && git !== null;
   const [error, setError] = useState<string | null>(null);
 
   const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = []): Promise<void | false> => {
     if (!client) return false;
     setError(null);
     const prompt = canvasFirstMessage(canvasLine(canvas.name, canvas.id, project), session.instructions, text);
+    let github: Parameters<typeof startNewSession>[0]['github'];
+    if (pr?.kind === 'github' && worktree) {
+      const found = await client.call('github.pr', { root: project, ref: pr.url }).catch(() => null);
+      if (found?.pr) github = { origin: { type: 'pr', repo: pr.repo, number: pr.number, readOnly: false }, worktreeFrom: { branch: prBranch(found.pr), pullRequest: found.pr.number, fork: found.pr.isCrossRepository } };
+    }
     try {
       const outcome = await startNewSession(
         {
@@ -96,6 +105,7 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
           checkedOutElsewhere: git?.checkedOutElsewhere,
           profileId,
           autoEnabled: prefs.autoModel.enabled,
+          ...(github ? { github } : {}),
           provider: profile && profile.provider !== 'claude' ? { model: d.model && d.model !== AUTO_MODEL ? d.model : null, permissionMode: d.permissionMode } : null,
         },
         {
@@ -144,7 +154,7 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
           git ? (
             <Select<'current' | 'worktree'>
               label="Where it works"
-              value={d.workspace}
+              value={workspace}
               onChange={(workspace) => update({ workspace })}
               options={[
                 { value: 'current', label: 'This folder' },
@@ -166,7 +176,7 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
  * The pane beside one of your canvases across the main area (#384): the New session message box for its project, then
  * the session it started. Its header picks one of the sessions this canvas started for the project, or a new one.
  */
-export function CanvasChatPane({ canvas, project, onHide }: { canvas: MyCanvas; project: string; onHide(): void }) {
+export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: { canvas: MyCanvas; project: string; /** A project picker for the pane (a canvas with no project). */ choices?: ReadonlyArray<{ root: string; name: string }>; onProject?(root: string): void; onHide(): void }) {
   const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
   const sessions = useSessions((s) => s.sessions);
@@ -184,6 +194,17 @@ export function CanvasChatPane({ canvas, project, onHide }: { canvas: MyCanvas; 
   return (
     <aside aria-label={`Sessions with ${canvas.name}`} className="flex min-h-0 shrink-0 flex-col border-l border-border bg-sidebar forced-colors:border-l" style={{ width: CHAT_PANE_WIDTH }} data-canvas-chat-pane={canvas.id}>
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        {choices && onProject && (
+          <Select<string>
+            label="Project for its sessions"
+            value={project}
+            onChange={onProject}
+            options={(choices.some((c) => c.root === project) ? choices : [...choices, { root: project, name: project }]).map((c) => ({ value: c.root, label: c.name }))}
+            menuWidth={220}
+            className="field h-7 max-w-36 shrink-0 px-2.5 text-ui outline-none"
+            dataAttrs={{ 'data-canvas-chat-project': true }}
+          />
+        )}
         <Select<string>
           label="Session"
           value={shown}

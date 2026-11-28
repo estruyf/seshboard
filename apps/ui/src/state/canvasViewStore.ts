@@ -17,6 +17,9 @@ interface CanvasView {
   paneHidden: ReadonlySet<string>;
   /** The session the pane shows per canvas and project (`canvasSessionKey`): a session's id, or `new`. */
   chat: ReadonlyMap<string, string>;
+  /** The project the pane starts sessions in, where it is not the canvas's (one with no project, or a compose for another). */
+  paneProjects: ReadonlyMap<string, string>;
+  setPaneProject(id: string, project: string): void;
   setPaneHidden(id: string, hidden: boolean): void;
   setChat(key: string, session: string): void;
   setProject(id: string, project: string): void;
@@ -33,6 +36,8 @@ export const useCanvasView = create<CanvasView>()((set) => ({
   pages: new Set(),
   paneHidden: new Set(),
   chat: new Map(),
+  paneProjects: new Map(),
+  setPaneProject: (id, project) => set((s) => ({ paneProjects: new Map(s.paneProjects).set(id, project) })),
   setPaneHidden: (id, hidden) =>
     set((s) => {
       const next = new Set(s.paneHidden);

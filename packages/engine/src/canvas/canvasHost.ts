@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
-import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
-import { canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
+import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
+import { canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, type ContextItem, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
 
 /*
  * Canvases (docs/canvases.md): web apps that Seshboard shows in a session's rail panel or across the main area. A
@@ -30,8 +30,15 @@ export interface CanvasHostDeps {
   trust(projectRoot: string, hash: string): void;
   /** A canvas of this folder started, stopped, failed or was trusted. */
   changed(folder: string): void;
-  /** A canvas asked for text and chips in the message box of the session that shows it (`host.compose`). */
-  compose?(folder: string, id: string, message: { text: string; items: ContextChip[] }): void;
+  /**
+   * A canvas asked for text and chips in a message box (`host.compose`): the one beside it, or a new session's for
+   * `target` (a project's folder, or a repository not among your projects, by `repo`).
+   */
+  compose?(folder: string, id: string, message: { text: string; items: ContextItem[]; target: ComposeTarget | null }): void;
+  /** Your project whose origin is this GitHub repository (`owner/name`), or null. */
+  projectByRepo?(repo: string): string | null;
+  /** A pull request's or issue's title, link and kind, for its chip; null when gh can't say. */
+  githubItem?(repo: string, number: number, type: 'pr' | 'issue' | null): Promise<{ type: 'pr' | 'issue'; title: string; url: string } | null>;
   /** The folder's git branch, for `host.context()`. */
   branch?(folder: string): string | null;
   /** A canvas's log has new lines (told at most a few times a second). */
@@ -162,6 +169,25 @@ export function composeItems(folder: string, chips: readonly CanvasChip[] | unde
     if (parsed?.success && items.length < 10) items.push(parsed.data);
   }
   return items;
+}
+
+/** Where a canvas's composed message goes, when not to the box beside it: a project's folder, or a repository to clone. */
+export interface ComposeTarget {
+  folder: string | null;
+  /** The repository asked for (`owner/name`), kept when none of your projects is it. */
+  repo: string | null;
+}
+
+/** The GitHub chips of a canvas's compose: repository and number (and the kind when the canvas says). At most 10. */
+export function githubChips(chips: readonly CanvasChip[] | undefined): Array<{ repo: string; number: number; type: 'pr' | 'issue' | null }> {
+  const found: Array<{ repo: string; number: number; type: 'pr' | 'issue' | null }> = [];
+  for (const raw of chips ?? []) {
+    const github = (raw as { github?: { repo?: unknown; number?: unknown; type?: unknown } } | null)?.github;
+    if (!github || typeof github.repo !== 'string' || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(github.repo)) continue;
+    if (typeof github.number !== 'number' || !Number.isInteger(github.number) || github.number < 1) continue;
+    if (found.length < 10) found.push({ repo: github.repo, number: github.number, type: github.type === 'pr' || github.type === 'issue' ? github.type : null });
+  }
+  return found;
 }
 
 /** The longest text a canvas puts in the message box. */
@@ -668,6 +694,21 @@ export class CanvasHost {
     }
   }
 
+  /** A canvas's `host.compose`, with its GitHub chips looked up and its target found among your projects. */
+  private async composed(folder: string, id: string, compose: CanvasCompose): Promise<void> {
+    const text = (compose.text ?? '').slice(0, COMPOSE_TEXT);
+    const items: ContextItem[] = composeItems(folder, compose.chips);
+    for (const chip of githubChips(compose.chips)) {
+      const found = (await this.deps.githubItem?.(chip.repo, chip.number, chip.type).catch(() => null)) ?? null;
+      const type = found?.type ?? chip.type ?? 'pr';
+      items.push({ kind: 'github', type, repo: chip.repo, number: chip.number, title: found?.title ?? `${chip.repo}#${chip.number}`, url: found?.url ?? `https://github.com/${chip.repo}/${type === 'pr' ? 'pull' : 'issues'}/${chip.number}` });
+    }
+    let target: ComposeTarget | null = null;
+    if (compose.target?.folder && isAbsolute(compose.target.folder)) target = { folder: this.deps.projectRoot(compose.target.folder), repo: compose.target.repo ?? null };
+    else if (compose.target?.repo) target = { folder: this.deps.projectByRepo?.(compose.target.repo) ?? null, repo: compose.target.repo };
+    if (text.trim() || items.length) this.deps.compose?.(folder, id, { text, items: items.slice(0, 10), target });
+  }
+
   private context = (run: Running, input?: unknown): CanvasContext => ({
     instance: `${canvasFolderName(run.id)}:${sha(run.folder).slice(0, 12)}`,
     folder: run.folder,
@@ -716,9 +757,7 @@ export class CanvasHost {
       if (!message) return;
       if (message.type === 'log') return note(message.message, message.level);
       if (message.type === 'compose') {
-        const text = (message.compose.text ?? '').slice(0, COMPOSE_TEXT);
-        const items = composeItems(folder, message.compose.chips);
-        if (text.trim() || items.length) this.deps.compose?.(folder, id, { text, items });
+        void this.composed(folder, id, message.compose).catch((error: Error) => note(`host.compose failed: ${error.message}`, 'error', 'seshboard'));
         return;
       }
       if (message.type === 'ready') {

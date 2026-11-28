@@ -2053,6 +2053,10 @@ export function createEngine(options: EngineOptions): Engine {
   let canvasPrefs: CanvasPrefsMessage = { folder: '', idleMinutes: 5, prefs: {} };
   /** Each project's git remote, read once: one of your canvases knows its projects by it. */
   const remotes = new Map<string, string | null>();
+  const remoteOf = (root: string): string | null => {
+    if (!remotes.has(root)) remotes.set(root, originRemote(resolver.resolve(root).gitDir));
+    return remotes.get(root) ?? null;
+  };
   const canvases = new CanvasHost({
     runner: () => canvasRunner,
     projectRoot: (folder) => resolver.resolve(folder).root,
@@ -2060,10 +2064,7 @@ export function createEngine(options: EngineOptions): Engine {
       const location = resolver.resolve(cwd);
       return location.worktree?.path ?? location.root;
     },
-    remote: (root) => {
-      if (!remotes.has(root)) remotes.set(root, originRemote(resolver.resolve(root).gitDir));
-      return remotes.get(root) ?? null;
-    },
+    remote: (root) => remoteOf(root),
     myFolder: () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder) ? canvasPrefs.folder : defaultMyFolder()),
     myPref: (id) => ({ on: canvasPrefs.prefs[id]?.on !== false, idleMs: canvasIdleMs(canvasPrefs.prefs[id], canvasPrefs.idleMinutes) }),
     idleMs: () => canvasPrefs.idleMinutes * 60_000,
@@ -2075,6 +2076,17 @@ export function createEngine(options: EngineOptions): Engine {
     compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
     branch: (folder) => resolver.branch(resolver.resolve(folder)),
     logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
+    projectByRepo: (repo) => {
+      const wanted = `github.com/${repo}`.toLowerCase();
+      return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
+    githubItem: async (repo, number, type) => {
+      for (const kind of type ? [type] : (['pr', 'issue'] as const)) {
+        const found = await github.detail(kind, repo, number).catch(() => null);
+        if (found) return { type: kind, title: found.title, url: found.url };
+      }
+      return null;
+    },
   });
   /** A canvas's refusal as the window reads it (UNTRUSTED, CHANGED, NOT_FOUND), anything else as it is. */
   const canvasViewers = new WeakSet<object>();

@@ -1978,7 +1978,14 @@ export const contract = {
     /** A canvas's log has new lines. */
     'canvases.logged': z.object({ folder: z.string(), id: z.string() }),
     /** A canvas asked for text and chips in the message box of the session that shows it (`host.compose`). Nothing is sent. */
-    'canvases.compose': z.object({ folder: z.string(), id: z.string(), text: z.string(), items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS) }),
+    'canvases.compose': z.object({
+      folder: z.string(),
+      id: z.string(),
+      text: z.string(),
+      items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS),
+      /** For a new session in another project (its folder), or a repository none of your projects is (`repo`, to clone). */
+      target: z.object({ folder: z.string().nullable(), repo: z.string().nullable() }).nullable().default(null),
+    }),
     /** Settings were imported: reload projects and actions. */
     'settings.imported': z.object({}),
     /** A clone (`projects.clone`) moved on: its progress, then done, failed or cancelled. */

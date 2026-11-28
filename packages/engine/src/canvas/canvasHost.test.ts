@@ -42,7 +42,7 @@ let project: string;
 let host: CanvasHost;
 let trusted: Set<string>;
 let changes: string[];
-let composed: Array<{ folder: string; id: string; text: string; items: unknown[] }>;
+let composed: Array<{ folder: string; id: string; text: string; items: unknown[]; target: unknown }>;
 
 const write = (id: string, source: string, root = project) => {
   mkdirSync(join(root, '.seshboard', 'canvases', id), { recursive: true });
@@ -248,6 +248,7 @@ describe('a canvas and the session beside it', () => {
           { kind: 'file', path: join(project, 'notes', 'a.md'), directory: false, range: { start: 2, end: 4 } },
           { kind: 'text', source: 'selection', label: 'Selection', text: 'some words' },
         ],
+        target: null,
       },
     ]);
   });
@@ -321,5 +322,42 @@ describe('stopping a canvas', () => {
     write('notes', PAGE);
     await host.open(project, 'notes');
     expect(await until(() => logged.includes('notes'))).toBe(true);
+  });
+});
+
+describe('host.compose for another project', () => {
+  const ASKS = `
+import { canvas, serve } from '@seshboard/canvas';
+const host = serve(canvas({
+  api: 1,
+  name: 'Reviews',
+  description: 'Pull requests',
+  open: () => ({ url: 'http://127.0.0.1:9/' }),
+  actions: {
+    review: { description: 'Start review', run: (input) => (host.compose({ text: 'Review it.', chips: [{ github: { repo: input.repo, number: 12 } }, { github: { repo: 'bad repo', number: 1 } }], target: { repo: input.repo } }), 'ok') },
+  },
+}));
+`;
+  it('finds the repository among your projects and looks the pull request up', async () => {
+    host.dispose();
+    host = new CanvasHost({
+      runner: () => runner,
+      projectRoot: () => project,
+      isTrusted: () => true,
+      trust: () => {},
+      changed: () => {},
+      compose: (folder, id, message) => void composed.push({ folder, id, ...message }),
+      projectByRepo: (repo) => (repo === 'me/blog' ? '/code/blog' : null),
+      githubItem: async (repo, number) => (repo === 'me/blog' ? { type: 'pr', title: 'Add a post', url: `https://github.com/${repo}/pull/${number}` } : null),
+      home,
+    });
+    write('reviews', ASKS);
+    await host.open(project, 'reviews');
+    await host.action(project, 'reviews', 'review', { repo: 'me/blog' });
+    await host.action(project, 'reviews', 'review', { repo: 'me/elsewhere' });
+    for (let i = 0; i < 100 && composed.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(composed[0]).toMatchObject({ text: 'Review it.', items: [{ kind: 'github', type: 'pr', repo: 'me/blog', number: 12, title: 'Add a post' }], target: { folder: '/code/blog', repo: 'me/blog' } });
+    // Not among your projects: the repository is kept, to offer a clone; gh did not know it, so its chip is a guess.
+    expect(composed[1]).toMatchObject({ items: [{ kind: 'github', type: 'pr', repo: 'me/elsewhere', number: 12, title: 'me/elsewhere#12', url: 'https://github.com/me/elsewhere/pull/12' }], target: { folder: null, repo: 'me/elsewhere' } });
   });
 });

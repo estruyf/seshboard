@@ -28,8 +28,9 @@ const host = serve(
       where: { description: 'Where the canvas shows', run: () => host.context() },
       ask: {
         description: 'Fills the message box',
-        input: { type: 'object', properties: { text: { type: 'string' } } },
-        run: (input) => (host.compose({ text: input?.text ?? 'From the smoke canvas', chips: [{ title: 'Smoke selection', text: 'picked in the canvas' }] }), { asked: true }),
+        input: { type: 'object', properties: { text: { type: 'string' }, repo: { type: 'string' } } },
+        // With `repo`, the message is for another project (#384): Seshboard finds it, or offers to clone it.
+        run: (input) => (host.compose({ text: input?.text ?? 'From the smoke canvas', chips: [{ title: 'Smoke selection', text: 'picked in the canvas' }], ...(input?.repo ? { target: { repo: input.repo } } : {}) }), { asked: true }),
       },
     },
   }),

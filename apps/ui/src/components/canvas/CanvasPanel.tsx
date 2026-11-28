@@ -8,11 +8,15 @@ import { useDark } from '../transcript/VisualBlock.tsx';
 import { Button } from '../ui/Button.tsx';
 import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from './canvasPages.ts';
 import { atLogEnd, canvasStartsItself, canvasView, composeHere, logTime, logTone } from './canvasPanel.ts';
+import { composeRoute } from './canvasView.ts';
+import { composeElsewhere } from './composeElsewhere.ts';
 
 /** What a canvas asked to put in a message box (`host.compose`). */
 export interface CanvasComposed {
   text: string;
   items: ContextItem[];
+  /** For another project (its folder), or a repository none of your projects is (`repo`). */
+  target: { folder: string | null; repo: string | null } | null;
 }
 
 interface CanvasPanelProps {
@@ -24,6 +28,8 @@ interface CanvasPanelProps {
   active: boolean;
   /** The folder it is used from: the session's (the canvas runs in its checkout), the project picked, or null. */
   cwd: string | null;
+  /** The session's project, which a composed message for another project is told apart from. */
+  projectRoot?: string | null;
   canvas: CanvasListed;
   /** `panel`: in a session's side panel. `view`: across the main area, from the activity bar. */
   variant?: 'panel' | 'view';
@@ -80,7 +86,7 @@ function CanvasLog({ lines, tall }: { lines: CanvasLogLine[]; tall: boolean }) {
  * changed) it asks, because a canvas is the project's code running with your rights. Its page lives outside the panel
  * (`canvasPages.ts`), so it is as you left it when the panel comes back to the front.
  */
-export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, variant = 'panel', pageKey: givenKey, headerExtra, onCompose, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
+export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot, canvas, variant = 'panel', pageKey: givenKey, headerExtra, onCompose, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [opening, setOpening] = useState(false);
@@ -163,13 +169,16 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, vari
       client?.on('canvases.compose', (event) => {
         if (event.id !== canvas.id || event.folder !== runsIn) return;
         if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
-        if (onCompose) return onCompose({ text: event.text, items: event.items });
+        if (onCompose) return onCompose({ text: event.text, items: event.items, target: event.target });
         if (!sessionId) return;
+        // For another project: a new session there, as the VS Code companion sends one; a stranger's repository: clone it.
+        const route = composeRoute(event.target, projectRoot ?? null);
+        if (route.kind !== 'here') return composeElsewhere(route, { text: event.text, items: event.items });
         if (event.items.length) useDrafts.getState().addContext(sessionId, event.items);
         if (event.text.trim()) useDrafts.getState().requestQuote(sessionId, event.text, { plain: true });
         else useDrafts.getState().requestFocus(sessionId);
       }),
-    [client, canvas.id, runsIn, sessionId, active, pageKey, onCompose],
+    [client, canvas.id, runsIn, sessionId, active, pageKey, onCompose, projectRoot],
   );
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {

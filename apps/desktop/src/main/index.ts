@@ -16615,6 +16615,8 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       if (heading !== 'Smoke canvas page') await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (heading !== 'Smoke canvas page') return 'failed: the view does not show the canvas page';
+    // With no project, the message box beside it picks the project its sessions start in.
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-chat-pane=\"~smoke-bar\"] [data-canvas-chat-project]')", 5_000))) return 'failed: the message box beside a canvas with no project has no project picker';
     await shot(win, 'canvas-view.png');
     // Another view in front, then back: the same page, not a new load.
     await js("document.querySelector('[data-nav=\"home\"]').click()");
@@ -16675,10 +16677,15 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
       await shot(win, 'canvas-chat.png');
       await js(`(() => { document.querySelectorAll('${pane} [data-context-chip-remove]').forEach((b) => b.click()); const t = ${box}; if (t) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
     }
+    // For a repository that is none of your projects: an offer to clone it, and nothing else.
+    const beforeClone = asked();
+    engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'canvas_action', args: { canvas: '~smoke-any', action: 'ask', input: { text: 'Review it', repo: 'someone/not-here' } } });
+    if (!(await until(() => asked() > beforeClone, 8_000))) return 'failed: canvas_action did not answer the second time';
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-compose-clone=\"someone/not-here\"]')", 5_000))) return 'failed: a compose for a repository you do not have did not offer to clone it';
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
-    return 'ok: offered in Settings, shown from the bar\'s menu, opened across the main area and kept alive behind Home, unpinned; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed, and showed the session the canvas started';
+    return 'ok: offered in Settings, shown from the bar\'s menu, opened across the main area and kept alive behind Home, unpinned; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();

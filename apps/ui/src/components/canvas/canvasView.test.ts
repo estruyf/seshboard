@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasFirstMessage, canvasLine, canvasSessions, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
+import { canvasFirstMessage, canvasLine, canvasSessions, composeRoute, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -55,5 +55,16 @@ describe('the sessions a canvas starts', () => {
   it('remembers each once, at most 20', () => {
     expect(withCanvasSession(['a', 'b'], 'a')).toEqual(['b', 'a']);
     expect(withCanvasSession(Array.from({ length: 20 }, (_, i) => `s${i}`), 'new')).toHaveLength(20);
+  });
+});
+
+describe('composeRoute', () => {
+  it('keeps a message for this project here, sends one for another to a new session there, and offers a clone for a stranger', () => {
+    expect(composeRoute(null, '/blog')).toEqual({ kind: 'here' });
+    expect(composeRoute({ folder: '/blog', repo: 'me/blog' }, '/blog')).toEqual({ kind: 'here' });
+    expect(composeRoute({ folder: '/site', repo: null }, '/blog')).toEqual({ kind: 'project', folder: '/site' });
+    expect(composeRoute({ folder: '/site', repo: null }, null)).toEqual({ kind: 'project', folder: '/site' });
+    expect(composeRoute({ folder: null, repo: 'me/other' }, '/blog')).toEqual({ kind: 'clone', repo: 'me/other' });
+    expect(composeRoute({ folder: null, repo: null }, '/blog')).toEqual({ kind: 'here' });
   });
 });

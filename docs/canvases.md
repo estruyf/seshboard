@@ -1,6 +1,6 @@
 # Canvases (plan)
 
-Status: phases 1 to 5 of #382 are built (2026-11-28). Your canvases (#384) are being built: see Your canvases.
+Status: phases 1 to 5 of #382 and of #384 are built (2026-11-28). Sync with #59 (#384's phase 6) waits for #59.
 
 A canvas is a web app from a project that Seshboard shows in a session's rail panel. The canvas does the work you see (a content dashboard, an editor, a media library), and the session beside it helps: the agent reads what you have open, runs the canvas's actions and edits the same files. Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the same canvas.
 
@@ -142,6 +142,8 @@ A project's canvas follows the branch: on a branch without it, it is gone. Your 
 - `values`: the canvas's own settings, as the JSON Schema in its definition (`settings`) describes them. Seshboard keeps that schema from its last run (`info.json`) and draws it as a form (`canvasSettingsForm.ts`: strings, numbers, booleans, string enums). The canvas gets them in `ctx.settings`, and a running one hears a change through `host.onContext` at once.
 
 Settings › Canvases › **Settings…** edits it as a form (`CanvasSettingsEditor.tsx`, `canvases.saveSettings`). The agent saves it with **`save_canvas`** (in the `seshboard` server): the projects (`"this"`, `"none"` or names), the agent (`"this"` or a profile's name) and the rest, on an approval card that shows the projects, agent, options and instructions before anything is written. `canvas_guide` tells it to ask you which projects first.
+
+**A message for another project** (`host.compose` with `target`, and GitHub chips). A canvas with no project, such as one that lists the pull requests waiting for you, composes for the project the message is about: `target: { repo: 'owner/name' }` (or `{ folder }`), and `{ github: { repo, number, type? } }` chips, which the engine looks up with `gh` (`githubItem`: title, link, kind; a guess when gh can't say) and turns into the same chip `#` makes. The engine finds the repository among your projects by their origin (`projectByRepo`) and sends `target` with the event. `composeRoute` then decides: the box beside it for its own project; across the main area, the pane switches to the other project on a new session (a pull request chip makes that a new worktree on its branch, `prBranch`); in a session's panel, New session opens on that project with the chips, as the VS Code companion's do (`composeElsewhere`); a repository that is none of your projects gets a toast with **Clone…** (`cloneInNewSession`). Nothing is sent. A canvas with no project picks the project its sessions start in from a picker in the pane's header (`paneProjects`).
 
 ## The Front Matter canvas (the first test)
 

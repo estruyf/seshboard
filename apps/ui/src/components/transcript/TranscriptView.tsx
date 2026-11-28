@@ -2644,6 +2644,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             sessionTitle={title}
             active={active}
             cwd={cwd}
+            projectRoot={projectRoot}
             canvas={frontCanvas}
             width={panelWidth}
             onWidth={setRightWidth}

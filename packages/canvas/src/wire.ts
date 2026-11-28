@@ -60,12 +60,21 @@ export interface CanvasHostContext {
  * Something for the message box, next to the text: a file (with lines `[start, end]`, counted from 1), or text that is
  * not a file on disk, under a title. Paths are absolute, or from the canvas's folder.
  */
-export type CanvasChip = { file: string; lines?: [number, number] } | { title: string; text: string; file?: string; lines?: [number, number]; language?: string };
+export type CanvasChip =
+  | { file: string; lines?: [number, number] }
+  | { title: string; text: string; file?: string; lines?: [number, number]; language?: string }
+  /** A pull request or issue on GitHub, as `#` adds it: the agent gets its title, branch and review comments. */
+  | { github: { repo: string; number: number; type?: 'pr' | 'issue' } };
 
 /** What `host.compose` puts in the message box of the session that shows the canvas. Nothing is sent. */
 export interface CanvasCompose {
   text?: string;
   chips?: CanvasChip[];
+  /**
+   * The project the message is for, when it is not the one the canvas shows: a GitHub repository (`owner/name`), which
+   * Seshboard finds among your projects (and offers to clone when it is not there), or a project's folder.
+   */
+  target?: { repo?: string; folder?: string };
 }
 
 /** Seshboard to the canvas. Each gets one `result` with the same `id`. */
@@ -116,7 +125,17 @@ export function readFromCanvas(raw: unknown): FromCanvas | null {
   }
   if (message.type === 'compose' && message.compose && typeof message.compose === 'object') {
     const compose = message.compose as Record<string, unknown>;
-    return { type: 'compose', compose: { ...(typeof compose.text === 'string' ? { text: compose.text } : {}), ...(Array.isArray(compose.chips) ? { chips: compose.chips.slice(0, 20) as CanvasChip[] } : {}) } };
+    const target = compose.target && typeof compose.target === 'object' ? (compose.target as Record<string, unknown>) : null;
+    const repo = typeof target?.repo === 'string' && /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(target.repo) ? target.repo : undefined;
+    const folder = typeof target?.folder === 'string' && target.folder.length <= 1024 ? target.folder : undefined;
+    return {
+      type: 'compose',
+      compose: {
+        ...(typeof compose.text === 'string' ? { text: compose.text } : {}),
+        ...(Array.isArray(compose.chips) ? { chips: compose.chips.slice(0, 20) as CanvasChip[] } : {}),
+        ...(repo || folder ? { target: { ...(repo ? { repo } : {}), ...(folder ? { folder } : {}) } } : {}),
+      },
+    };
   }
   if (message.type === 'result' && typeof message.id === 'number') {
     return message.ok === true ? { type: 'result', id: message.id, ok: true, value: message.value } : { type: 'result', id: message.id, ok: false, error: typeof message.error === 'string' ? message.error.slice(0, 2000) : 'The canvas failed.' };
