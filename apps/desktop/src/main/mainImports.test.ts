@@ -80,6 +80,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'bridge.ts',
   'browserProfiles.ts',
   'browserSites.ts',
+  'canvasPrefs.ts',
   'catchUpRules.ts',
   'client.ts',
   'color.ts',
