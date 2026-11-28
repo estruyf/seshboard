@@ -4548,6 +4548,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (create) canvases.ensureMyFolder();
       return canvases.listMine();
     },
+    'canvases.get': ({ cwd, id }) => canvasCall(() => canvases.get(cwd, id)),
     'canvases.ofProject': ({ root }) => ({ canvases: findCanvases(root).map((c) => ({ id: c.id, name: canvasNameFromId(c.id) })) }),
     'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
     'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder) : null }),

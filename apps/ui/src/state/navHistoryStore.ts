@@ -9,6 +9,7 @@ import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { leafIds, removeLeaves } from './tiling.ts';
 import { openUsage, useUsageView } from './usageViewStore.ts';
+import { openCanvasView, useCanvasView } from './canvasViewStore.ts';
 
 export const useNavHistory = create<{ history: NavHistory }>()(() => ({ history: emptyHistory }));
 
@@ -26,6 +27,10 @@ function currentPlace(): NavPlace {
     }
     case 'usage':
       return { view: 'usage', profileId: useUsageView.getState().profileId };
+    case 'canvas': {
+      const { id } = useCanvasView.getState();
+      return id ? { view: 'canvas', id } : { view: 'session', layout: s.layout, active: s.selectedId };
+    }
     case 'remote': {
       const { pageId } = useComputers.getState();
       return pageId ? { view: 'remote', computerId: pageId } : { view: 'session', layout: s.layout, active: s.selectedId };
@@ -76,6 +81,9 @@ function show(place: NavPlace) {
       break;
     case 'remote':
       useComputers.getState().openPage(place.computerId);
+      break;
+    case 'canvas':
+      openCanvasView(place.id);
       break;
     default:
       useSessions.getState().setView(place.view);
@@ -129,7 +137,10 @@ export function startRecording(): () => void {
   const stopUsage = useUsageView.subscribe(note);
   // So is the computer page on screen.
   const stopComputers = useComputers.subscribe(note);
+  // And the canvas on screen.
+  const stopCanvas = useCanvasView.subscribe(note);
   return () => {
+    stopCanvas();
     stopSessions();
     stopProject();
     stopUsage();

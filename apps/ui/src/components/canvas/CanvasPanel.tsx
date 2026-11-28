@@ -1,6 +1,6 @@
 import { AppWindow, RotateCw, ScrollText, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { CanvasListed, CanvasLogLine } from '@seshboard/protocol/client';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { CanvasListed, CanvasLogLine, ContextItem } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
@@ -9,21 +9,36 @@ import { Button } from '../ui/Button.tsx';
 import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from './canvasPages.ts';
 import { atLogEnd, canvasStartsItself, canvasView, composeHere, logTime, logTone } from './canvasPanel.ts';
 
+/** What a canvas asked to put in a message box (`host.compose`). */
+export interface CanvasComposed {
+  text: string;
+  items: ContextItem[];
+}
+
 interface CanvasPanelProps {
-  sessionId: string;
+  /** The session beside it, or null (the activity bar's canvas view before a session started). */
+  sessionId: string | null;
   /** The session's title, which the canvas hears (`host.context()`). */
   sessionTitle: string;
   /** This session's pane is the active one: what a canvas composes goes to its message box. */
   active: boolean;
-  /** The session's folder: the canvas runs in its checkout. */
-  cwd: string;
+  /** The folder it is used from: the session's (the canvas runs in its checkout), the project picked, or null. */
+  cwd: string | null;
   canvas: CanvasListed;
-  width: number;
-  onWidth(width: number): void;
+  /** `panel`: in a session's side panel. `view`: across the main area, from the activity bar. */
+  variant?: 'panel' | 'view';
+  /** The page's key (`canvasPageKey`); by default the session's. */
+  pageKey?: string;
+  /** More in the header, before its buttons (the view's project picker). */
+  headerExtra?: ReactNode;
+  /** Where `host.compose` goes, in place of the session's message box. */
+  onCompose?(composed: CanvasComposed): void;
+  width?: number;
+  onWidth?(width: number): void;
   /** Full: the panel takes the whole session area (`useRightPanel().full`). */
   full?: boolean;
   onFull?(full: boolean): void;
-  onClose(): void;
+  onClose?(): void;
 }
 
 const TONE = { quiet: 'text-muted', plain: 'text-text', warn: 'text-caution', error: 'text-error' } as const;
@@ -65,7 +80,7 @@ function CanvasLog({ lines, tall }: { lines: CanvasLogLine[]; tall: boolean }) {
  * changed) it asks, because a canvas is the project's code running with your rights. Its page lives outside the panel
  * (`canvasPages.ts`), so it is as you left it when the panel comes back to the front.
  */
-export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, width, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
+export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, variant = 'panel', pageKey: givenKey, headerExtra, onCompose, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [opening, setOpening] = useState(false);
@@ -75,7 +90,8 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, widt
   const slot = useRef<HTMLDivElement>(null);
   const view = canvasView(canvas, opening, error);
   const title = canvas.title ?? canvas.name;
-  const pageKey = canvasPageKey(sessionId, canvas.id);
+  const pageKey = givenKey ?? canvasPageKey(sessionId ?? '', canvas.id);
+  const asView = variant === 'view';
 
   const open = useCallback(async () => {
     if (!client) return;
@@ -147,31 +163,43 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, canvas, widt
       client?.on('canvases.compose', (event) => {
         if (event.id !== canvas.id || event.folder !== runsIn) return;
         if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
+        if (onCompose) return onCompose({ text: event.text, items: event.items });
+        if (!sessionId) return;
         if (event.items.length) useDrafts.getState().addContext(sessionId, event.items);
         if (event.text.trim()) useDrafts.getState().requestQuote(sessionId, event.text, { plain: true });
         else useDrafts.getState().requestFocus(sessionId);
       }),
-    [client, canvas.id, runsIn, sessionId, active, pageKey],
+    [client, canvas.id, runsIn, sessionId, active, pageKey, onCompose],
   );
 
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || view === 'page') return;
+    if (event.key !== 'Escape' || view === 'page' || !onClose) return;
     if (event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
     event.preventDefault();
     onClose();
   };
 
   return (
-    <aside aria-label={title} tabIndex={-1} onKeyDown={onKey} className={sidePanelClass(full)} style={full ? undefined : { width }} data-canvas-panel={canvas.id} data-canvas-view={view}>
-      {!full && <PanelResizeEdge width={width} onWidth={onWidth} label={`${title} panel width`} />}
+    <aside
+      aria-label={title}
+      tabIndex={-1}
+      onKeyDown={onKey}
+      className={asView ? 'relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg outline-none' : sidePanelClass(full)}
+      style={full || asView ? undefined : { width }}
+      data-canvas-panel={canvas.id}
+      data-canvas-view={view}
+      data-canvas-variant={variant}
+    >
+      {!full && !asView && onWidth && <PanelResizeEdge width={width} onWidth={onWidth} label={`${title} panel width`} />}
       <header className="@container/toolbar flex h-10 shrink-0 items-center gap-1 border-b border-border px-3">
         <AppWindow size={14} aria-hidden className="mr-1 shrink-0 text-muted" />
-        <h2 className="min-w-0 flex-1 truncate text-ui font-semibold text-text">{title}</h2>
+        <h2 className={`min-w-0 flex-1 truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
+        {headerExtra}
         {view === 'page' && <Button variant="quiet" size="sm" iconOnly icon={<RotateCw size={14} aria-hidden />} aria-label="Reload the page" data-tooltip="Reload the page" onClick={() => canvasPageElement(pageKey)?.reload()} data-canvas-reload />}
         {canvas.trusted && <Button variant="quiet" size="sm" iconOnly icon={<ScrollText size={14} aria-hidden />} aria-label="Log" aria-pressed={showLog} data-tooltip={showLog ? 'Hide the log' : 'Show the log'} onClick={() => setShowLog((on) => !on)} data-canvas-log-toggle />}
         {(view === 'page' || view === 'starting') && <Button variant="quiet" size="sm" iconOnly icon={<Square size={13} aria-hidden />} aria-label={`Stop ${canvas.name}`} data-tooltip="Stop the canvas" onClick={stop} disabled={!client} data-canvas-stop />}
         {onFull && <PanelSize full={full} onChange={onFull} />}
-        <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label={`Close ${title}`} onClick={onClose} data-canvas-close />
+        {onClose && <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label={`Close ${title}`} onClick={onClose} data-canvas-close />}
       </header>
       {view === 'page' ? (
         <div ref={slot} className="min-h-0 flex-1 bg-white" data-canvas-slot />

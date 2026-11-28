@@ -32,6 +32,10 @@ import { Popover } from '../ui/Popover.tsx';
 import { FOCUS_RAIL_TEXT } from '../focus/FocusCounter.tsx';
 import { Badged } from '../ui/Badged.tsx';
 import { Button } from '../ui/Button.tsx';
+import { navCanvasIds, offeredCanvasIds, toggleNavCanvas, unpinCanvas } from '../canvas/canvasNav.ts';
+import { canvasInitial } from '../canvas/canvasPanel.ts';
+import { useMyCanvases } from '../canvas/useMyCanvases.ts';
+import { openCanvasView, useCanvasView } from '../../state/canvasViewStore.ts';
 import { moveNavItem, NAV_RAIL_NAMES, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem } from './navRail.ts';
 import { NavPeek, usePeek } from './NavPeek.tsx';
 
@@ -126,6 +130,13 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const idsRef = useRef(ids);
   idsRef.current = ids;
   const menu = useNavRailMenu((s) => s.at);
+  // Your canvases on the bar (#384): Settings › Canvases offers them, this rail's menu shows them.
+  const { canvases: myCanvases } = useMyCanvases();
+  const canvasView = useCanvasView((s) => s.id);
+  const myIds = myCanvases.map((c) => c.id);
+  const shownCanvases = navCanvasIds(prefs.navCanvases, prefs.canvasPrefs, myIds).map((id) => myCanvases.find((c) => c.id === id)!);
+  const offeredCanvases = offeredCanvasIds(prefs.canvasPrefs, myIds).map((id) => myCanvases.find((c) => c.id === id)!);
+  const [canvasMenu, setCanvasMenu] = useState<string | null>(null);
   const [focused, setFocused] = useState(0);
   const peek = usePeek(!panelOpen);
   // Computers holds too little for a list: a menu that opens as the pointer rests on it, or on a click.
@@ -256,7 +267,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   };
 
   // New session is button 0, the items follow, Settings is last.
-  const tabStop = Math.min(focused, ids.length + 1);
+  const tabStop = Math.min(focused, ids.length + shownCanvases.length + 1);
   const roving = (index: number) => ({ tabIndex: index === tabStop ? 0 : -1, onFocus: () => setFocused(index), 'data-nav-button': true });
 
   /**
@@ -302,17 +313,55 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     );
   };
 
+  /** One of your canvases on the bar: a click shows it across the main area. */
+  const canvasButton = (canvas: (typeof shownCanvases)[number], at: number) => {
+    const current = behind === 'canvas' && canvasView === canvas.id;
+    return (
+      <button
+        key={canvas.id}
+        type="button"
+        {...roving(at)}
+        aria-label={canvas.name}
+        aria-current={current ? 'page' : undefined}
+        data-tooltip={canvas.name}
+        data-tooltip-placement="right"
+        data-nav-canvas={canvas.id}
+        data-selected={current || undefined}
+        onClick={() => {
+          peek.close();
+          openCanvasView(canvas.id);
+        }}
+        onContextMenu={() => setCanvasMenu(canvas.id)}
+        className={`relative flex size-9 shrink-0 items-center justify-center rounded-[9px] ${current ? 'bg-selected text-text' : 'text-muted hover:bg-border/50 hover:text-text'}`}
+      >
+        {current && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
+        <span className="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-current text-[10px] leading-none font-bold" aria-hidden>
+          {canvasInitial(canvas.name)}
+        </span>
+      </button>
+    );
+  };
+
   let index = 0;
-  const rows = entries.map((entry, i) => {
-    if (entry.kind === 'divider') return <span key={`divider-${i}`} aria-hidden className="my-0.5 h-px w-5.5 shrink-0 bg-border" data-nav-divider />;
-    if (entry.kind === 'spacer') return <span key={`spacer-${i}`} aria-hidden className="min-h-2 flex-1" data-nav-spacer />;
+  let canvasesPlaced = false;
+  /** Your canvases go in a group of their own, above the space that pushes the rest down. */
+  const canvasGroup = () => {
+    if (canvasesPlaced || shownCanvases.length === 0) return [];
+    canvasesPlaced = true;
+    return [<span key="canvases-divider" aria-hidden className="my-0.5 h-px w-5.5 shrink-0 bg-border" data-nav-divider />, ...shownCanvases.map((canvas) => canvasButton(canvas, ++index))];
+  };
+  const rows = entries.flatMap((entry, i) => {
+    if (entry.kind === 'divider') return [<span key={`divider-${i}`} aria-hidden className="my-0.5 h-px w-5.5 shrink-0 bg-border" data-nav-divider />];
+    if (entry.kind === 'spacer') return [...canvasGroup(), <span key={`spacer-${i}`} aria-hidden className="min-h-2 flex-1" data-nav-spacer />];
     index++;
-    return itemButton(entry.id, looks[entry.id], index, true);
+    return [itemButton(entry.id, looks[entry.id], index, true)];
   });
 
   const onContextMenu = (event: MouseEvent<HTMLElement>) => {
     if (!own(event)) return;
     event.preventDefault();
+    // A canvas button sets which one first (its own onContextMenu); anywhere else has none.
+    if (!(event.target as HTMLElement).closest('[data-nav-canvas]')) setCanvasMenu(null);
     useNavRailMenu.getState().open({ x: event.clientX, y: event.clientY });
   };
 
@@ -321,7 +370,9 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     computers: available.computers ? undefined : 'Shows with Remote on or a paired computer',
     running: available.running ? undefined : 'Shows while the focus limit is on',
   };
+  const pointed = canvasMenu ? myCanvases.find((c) => c.id === canvasMenu) : undefined;
   const menuEntries: MenuEntry[] = [
+    ...(pointed ? ([{ label: `Unpin ${pointed.name}`, data: { 'data-nav-canvas-unpin': pointed.id }, onSelect: () => update({ navCanvases: unpinCanvas(prefs.navCanvases, pointed.id) }) }, 'separator'] as MenuEntry[]) : []),
     { heading: 'Customize the rail' },
     ...prefs.navRailOrder.map(
       (id): MenuEntry => ({
@@ -335,6 +386,22 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         onSelect: () => update({ navRailHidden: toggleNavItem(prefs.navRailHidden, id) }),
       }),
     ),
+    ...(offeredCanvases.length
+      ? ([
+          'separator',
+          { heading: 'Canvases' },
+          ...offeredCanvases.map(
+            (canvas): MenuEntry => ({
+              label: canvas.name,
+              checkbox: true,
+              checked: prefs.navCanvases.includes(canvas.id),
+              keepOpen: true,
+              data: { 'data-nav-menu-canvas': canvas.id },
+              onSelect: () => update({ navCanvases: toggleNavCanvas(prefs.navCanvases, canvas.id) }),
+            }),
+          ),
+        ] as MenuEntry[])
+      : []),
     'separator',
     { label: 'Reset to default', data: { 'data-nav-menu-reset': true }, onSelect: () => update(resetNav()) },
     { note: 'Always shown: New session, Settings', tone: 'faint' },
@@ -374,7 +441,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         )}
       </span>
       {rows}
-      {itemButton('settings', settings, ids.length + 1, false)}
+      {itemButton('settings', settings, index + 1, false)}
 
       {peek.open && <NavPeek peek={peek} onShowAll={() => select('sessions')} />}
       {computers.open && computers.at && (
@@ -397,7 +464,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
           <ComputersStrip localWaiting={needsYou.local} joined={remoteFooterShown} />
         </Popover>
       )}
-      {menu && <Menu x={menu.x} y={menu.y} width={240} label="Customize the rail" entries={menuEntries} onClose={() => useNavRailMenu.getState().close()} />}
+      {menu && <Menu x={menu.x} y={menu.y} width={240} label="Customize the rail" entries={menuEntries} onClose={() => (useNavRailMenu.getState().close(), setCanvasMenu(null))} />}
     </nav>
   );
 }

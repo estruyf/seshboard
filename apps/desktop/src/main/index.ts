@@ -16537,6 +16537,112 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * Your canvases on the activity bar (#384): offered in Settings › Canvases, shown from the bar's menu, opened across the
+ * main area and kept alive while another view is in front, and unpinned; a canvas pinned from a session's rail shows
+ * there too, with the project picker of one that works on any project. Only in the demo home.
+ */
+async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
+  const fixture = process.env.SESHBOARD_SMOKE_CANVAS;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !fixture || !existsSync(fixture)) return 'ok: skipped, it writes into ~/.seshboard, so only in the demo home (npm run smoke:demo)';
+  if (!smokeSessionId) return 'failed: no session to open';
+  const home = process.env.HOME ?? process.env.USERPROFILE;
+  if (!home || !home.includes('seshboard-demo')) return 'failed: the demo home is not where HOME points';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const mine = join(home, '.seshboard', 'canvases');
+  const made = ['smoke-bar', 'smoke-any'].map((name) => join(mine, name));
+  for (const dir of made) {
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(fixture, join(dir, 'canvas.mjs'));
+  }
+  writeFileSync(join(made[0]!, 'settings.json'), JSON.stringify({ projects: 'none' }));
+  const guestIds = () => electronWebContents.getAllWebContents().filter((c) => c.getType() === 'webview' && c.hostWebContents === win.webContents && c.session.storagePath?.includes('canvas-')).map((c) => c.id);
+  const openSettings = async () => {
+    await js("document.querySelector('[data-open-settings]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-settings-section=\"canvases\"]')", 3_000))) return false;
+    await js("document.querySelector('[data-settings-section=\"canvases\"]').click()");
+    return waitInPage(win, "!!document.querySelector('[data-my-canvas=\"~smoke-bar\"]')", 5_000);
+  };
+  const closeSettings = async () => {
+    await js("document.querySelector('[data-close-settings]')?.click()");
+    await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000);
+  };
+  const barMenu = async (target = '[data-nav-rail]') => {
+    await js(`(() => { const el = document.querySelector('${target}'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 6, clientY: r.top + 6 })); })()`);
+    return waitInPage(win, "!!document.querySelector('[role=menu]')", 3_000);
+  };
+  const closeMenu = async () => {
+    pressKey(win, 'Escape');
+    await waitInPage(win, "!document.querySelector('[role=menu]')", 2_000);
+  };
+  const barButton = '[data-nav-rail] [data-nav-canvas="~smoke-bar"]';
+  const view = '[data-canvas-panel="~smoke-bar"][data-canvas-variant="view"]';
+  try {
+    if (!(await openSettings())) return 'failed: your canvas is not in Settings › Canvases';
+    await js("document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-trust]')?.click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-trusted]')", 5_000))) return 'failed: Trust in Settings did not trust the canvas';
+    await js("document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-offer]').click()");
+    await closeSettings();
+    // Offered is not shown: the bar's menu shows it.
+    if (await js(`!!document.querySelector('${barButton}')`)) return 'failed: an offered canvas showed on the activity bar by itself';
+    if (!(await barMenu())) return "failed: the activity bar's menu did not open";
+    if (!(await waitInPage(win, "!!document.querySelector('[data-nav-menu-canvas=\"~smoke-bar\"]')", 2_000))) return "failed: the activity bar's menu does not list the offered canvas";
+    await js("document.querySelector('[data-nav-menu-canvas=\"~smoke-bar\"]').click()");
+    await closeMenu();
+    if (!(await waitInPage(win, `!!document.querySelector('${barButton}')`, 3_000))) return 'failed: the canvas did not show on the activity bar after its menu ticked it';
+    await js(`document.querySelector('${barButton}').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: the canvas did not show across the main area (${await js(`document.querySelector('${view}')?.dataset.canvasView ?? document.querySelector('[data-canvas-view-id]')?.innerText`)})`;
+    if (!(await until(() => guestIds().length > 0, 5_000))) return 'failed: no page of the canvas attached';
+    const pages = guestIds();
+    if (!(await js(`document.querySelector('${barButton}').getAttribute('aria-current') === 'page'`))) return 'failed: the canvas button is not marked as the page on screen';
+    // The page sits over the view, not parked, and shows the canvas.
+    if (!(await waitInPage(win, `(() => { const p = document.querySelector('webview[data-canvas-page="~smoke-bar"]'); const s = document.querySelector('${view} [data-canvas-slot]')?.getBoundingClientRect(); return !!p && !!s && Math.abs(parseFloat(p.style.left) - s.left) < 2 && Math.abs(parseFloat(p.style.width) - s.width) < 2; })()`, 5_000))) return 'failed: the page is not over the view';
+    const shown = electronWebContents.fromId(pages[0]!);
+    let heading = '';
+    for (const end = Date.now() + 8_000; Date.now() < end && heading !== 'Smoke canvas page'; ) {
+      heading = ((await shown?.executeJavaScript("document.querySelector('[data-smoke-canvas]')?.innerText ?? ''").catch(() => '')) ?? '') as string;
+      if (heading !== 'Smoke canvas page') await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (heading !== 'Smoke canvas page') return 'failed: the view does not show the canvas page';
+    await shot(win, 'canvas-view.png');
+    // Another view in front, then back: the same page, not a new load.
+    await js("document.querySelector('[data-nav=\"home\"]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('${view}')`, 3_000))) return 'failed: Home did not replace the canvas';
+    await js(`document.querySelector('${barButton}').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 5_000))) return 'failed: the canvas did not come back';
+    if (JSON.stringify(guestIds()) !== JSON.stringify(pages)) return 'failed: the canvas page loaded again when it came back to the front';
+    // Unpin from its own right-click.
+    if (!(await barMenu(barButton))) return "failed: the canvas button's menu did not open";
+    if (!(await waitInPage(win, "!!document.querySelector('[data-nav-canvas-unpin=\"~smoke-bar\"]')", 2_000))) return 'failed: the canvas button has no Unpin';
+    await js("document.querySelector('[data-nav-canvas-unpin=\"~smoke-bar\"]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('${barButton}')`, 3_000))) return 'failed: Unpin left the canvas on the activity bar';
+    // Pinned from a session's rail: one that works on any project shows the project picker.
+    openSession(smokeSessionId);
+    if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
+    await js("window.dispatchEvent(new Event('focus'))");
+    const railButton = '[data-current-session] [data-rail-tool="canvas:~smoke-any"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${railButton}')`, 5_000))) return "failed: the canvas has no button on the session's rail";
+    await js(`(() => { const b = document.querySelector('${railButton}'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-pin=\"~smoke-any\"]')", 2_000))) return "failed: your canvas has no Pin to the activity bar on the session's rail";
+    await js("document.querySelector('[data-canvas-pin=\"~smoke-any\"]').click()");
+    const anyButton = '[data-nav-rail] [data-nav-canvas="~smoke-any"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${anyButton}')`, 3_000))) return 'failed: Pin to the activity bar did not put it there';
+    await js(`document.querySelector('${anyButton}').click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-view-project]')", 5_000))) return 'failed: a canvas for any project has no project picker across the main area';
+    return 'ok: offered in Settings, shown from the bar\'s menu, opened across the main area and kept alive behind Home, unpinned; pinned from a session\'s rail, with a project picker';
+  } finally {
+    await closeMenu().catch(() => {});
+    await closeSettings();
+    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+    const { ['~smoke-bar']: _bar, ['~smoke-any']: _any, ...rest } = preferences.get().canvasPrefs;
+    void _bar;
+    void _any;
+    updatePreferences({ canvasPrefs: rest, navCanvases: preferences.get().navCanvases.filter((id) => id !== '~smoke-bar' && id !== '~smoke-any') });
+    openSession(smokeSessionId!);
+    await js("window.dispatchEvent(new Event('focus'))").catch(() => {});
+  }
+}
+
 let smokeFinished = false;
 
 /** The window's size when a scripted run starts, and the screen's, for result.json. */
@@ -16927,6 +17033,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('diagnostics', () => runDiagnosticsStep(win));
   await step('canvas: rail button, trust, page, log, stop, the agent\'s tools, the message box', () => runCanvasStep(win), { timeoutMs: 60_000 });
   await step('canvas: your canvases in Settings, on the rail, off, and copied from a project', () => runMyCanvasesStep(win), { timeoutMs: 60_000 });
+  await step('canvas: your canvases on the activity bar, across the main area', () => runCanvasBarStep(win), { timeoutMs: 60_000 });
   await step('Claude Code mods: band, pane, status, toast, press, Show mods off', () => runModsStep(win), { timeoutMs: 120_000 });
   rendering = (await js(
     "({ diffs: document.querySelectorAll('[data-diff]').length, highlighted: document.querySelectorAll('.shiki').length, codeBlocks: document.querySelectorAll('.code-block').length, todos: document.querySelectorAll('[data-todos]').length, images: document.querySelectorAll('[data-transcript-image] img').length })",

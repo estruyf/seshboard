@@ -384,6 +384,11 @@ export class CanvasHost {
     return { folder, canvases: [...own, ...mine] };
   }
 
+  /** One canvas as it is for `cwd` (null: no session). Throws NOT_FOUND when it is not there, is off, or is not for that project. */
+  get(cwd: string | null, id: string): CanvasListed {
+    return this.listed(this.target(cwd, id));
+  }
+
   /** Your canvases, the ones that are off too, for Settings › Canvases and the activity bar. */
   listMine(): { folder: string | null; canvases: MyCanvas[] } {
     const root = this.myRoot();

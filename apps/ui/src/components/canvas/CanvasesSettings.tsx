@@ -11,6 +11,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMyCanvases } from './useMyCanvases.ts';
+import { offerCanvas } from './canvasNav.ts';
 import { idleLabel } from './canvasPanel.ts';
 
 const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
@@ -63,6 +64,10 @@ function CanvasRow({ canvas }: { canvas: MyCanvas }) {
             {busy ? 'Trusting…' : 'Trust'}
           </Button>
         )}
+        <label className="flex items-center gap-2">
+          <Switch checked={pref.offered === true} onChange={(offered) => update(offerCanvas(prefs.canvasPrefs, prefs.navCanvases, canvas.id, offered))} disabled={!on} label={`Offer ${canvas.name} on the activity bar`} dataAttrs={{ 'data-my-canvas-offer': true }} />
+          <span className="text-meta text-muted" data-tooltip="Then right-click the activity bar to show it there">Offer on the activity bar</span>
+        </label>
         <label className="flex items-center gap-2">
           <span className="text-meta text-muted">Stop when idle</span>
           <Select<string>

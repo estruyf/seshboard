@@ -1010,6 +1010,8 @@ export const contract = {
     /** Your canvases (the ones that are off too), for Settings › Canvases and the activity bar. `create` makes the folder first. */
     'canvases.mine': { params: z.object({ create: z.boolean().optional() }), result: z.object({ folder: z.string().nullable(), canvases: z.array(MyCanvas) }) },
     /** A project's own canvases on disk (`.seshboard/canvases` in its root), the ones it turned off too, for its settings. */
+    /** One canvas as it is for `cwd` (a session's folder, a project picked on the activity bar, or null): NOT_FOUND when it is not there, off, or not for that project. */
+    'canvases.get': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: CanvasListed },
     'canvases.ofProject': { params: z.object({ root: AbsolutePath }), result: z.object({ canvases: z.array(z.object({ id: z.string(), name: z.string() })) }) },
     /** Copies a project's canvas into your canvases folder (Copy to my canvases); the copy's id. It asks for trust before it runs. */
     'canvases.copyToMine': { params: z.object({ cwd: AbsolutePath, id: CanvasId }), result: z.object({ id: z.string() }) },

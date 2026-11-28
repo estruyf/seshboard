@@ -52,6 +52,7 @@ import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
 import { CanvasPanel } from '../canvas/CanvasPanel.tsx';
 import { canvasInitial } from '../canvas/canvasPanel.ts';
+import { pinCanvas, unpinCanvas } from '../canvas/canvasNav.ts';
 import { useCanvases } from '../canvas/useCanvases.ts';
 import { useCanvasPanels, useOpenCanvases } from '../../state/canvasPanelStore.ts';
 import { ModFooterChips } from '../mods/ModFooterChips.tsx';
@@ -1672,7 +1673,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         },
       ];
     }
-    return [];
+    const { canvasPrefs, navCanvases } = usePreferences.getState().prefs;
+    const pinned = navCanvases.includes(canvasId) && canvasPrefs[canvasId]?.offered === true;
+    return [
+      pinned
+        ? { label: 'Unpin from the activity bar', data: { 'data-canvas-unpin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: unpinCanvas(navCanvases, canvasId) }) }
+        : { label: 'Pin to the activity bar', data: { 'data-canvas-pin': canvasId }, onSelect: () => usePreferences.getState().update(pinCanvas(canvasPrefs, navCanvases, canvasId)) },
+    ];
   };
   /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
   const toggleCanvasHere = (canvasId: string, state: 'front' | 'behind' | 'closed') => {
