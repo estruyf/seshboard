@@ -52,7 +52,7 @@ import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
 import { ClaudeUpdateState, ProviderUpdateState } from './claudeUpdate.ts';
 import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from './backup.ts';
-import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncFolderCheck, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
+import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
 import { Trigger, TriggerEvent, TriggerNotice, TriggerRepoInfo, TriggerSave, TriggersState } from './triggerSchema.ts';
@@ -1477,14 +1477,12 @@ export const contract = {
     // --- Device sync (docs/device-sync.md) ------------------------------------------------------------------------
     /** Where sync stands on this device: on or off, the location, the last sync, what needs the person. */
     'sync.status': { params: z.object({}), result: SyncStatus },
-    /** Checks a folder before it is used: there, writable, empty or holding a sync, and which cloud drive syncs it. */
-    'sync.checkFolder': { params: z.object({ path: AbsolutePath }), result: SyncFolderCheck },
     /** Checks a Git repository with this device's own Git sign-in: reachable, empty or holding a sync, public or private. */
     'sync.checkGit': { params: z.object({ url: z.string().trim().min(1).max(2048) }), result: SyncGitCheck },
     /** The first sync on this device, before it is set up: what is different, new, only here and the same. */
     'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }), result: SyncPreview },
     /**
-     * Turns sync on: a new sync in an empty folder or repository (`encryption` sets a passphrase), or joining one
+     * Turns sync on: a new sync in an empty repository (`encryption` sets a passphrase), or joining one
      * another device made (`unlock` opens an encrypted one). `mode` settles what both sides have. A public repository
      * is refused unless the sync is encrypted. `recoveryKey` is set once, for a new encrypted sync: show it then.
      */

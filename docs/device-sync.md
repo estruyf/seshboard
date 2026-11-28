@@ -2,7 +2,7 @@
 
 Sync keeps a person's setup the same on every device (Macs, Windows PCs, Linux): Claude Code's, Codex's and Copilot's settings, instructions, skills and memory, and Seshboard's own settings. It is local-first: no Seshboard server, off by default. Issue [#59](https://github.com/estruyf/seshboard/issues/59) holds the design discussion and its comments; the screens are on the design canvas linked there. This note is the design as it is built.
 
-> Status: being built on `feat/device-sync`. Slices 1 to 3 (the engine: core, item sources, encryption) are in; see [As built](#as-built-slices-1-to-3). Each later slice updates this note when it lands.
+> Status: being built on `feat/device-sync`. Slices 1 to 4 are in: the engine (see [As built](#as-built-slices-1-to-3)) and Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)). Each later slice updates this note when it lands. The app offers the Git backend only.
 
 Sync works through the sync location alone (a folder or a Git repository). It never depends on Remote or paired computers.
 
@@ -14,7 +14,7 @@ These were settled in the discussion on #59. Don't reopen them without asking.
 - **One file per item** (a skill, an agent, a command, a setting file, a memory, a Seshboard preset) with its id, timestamp, device id and schema version. Different items never conflict. For the same item the newest wins, and the older version stays in history ("restore previous version").
 - **Tombstones** for deletes, so a delete on one device isn't read as a missing file on another.
 - **Whitelist only.** Never synced: logins and credentials (`.credentials.json`, Codex's `auth.json`, Copilot's `config.json`), `~/.claude.json`, transcripts, databases (`*.sqlite`), project trust (kept by absolute path), Copilot's `permissions-config.json`.
-- **Two backends.** Folder (iCloud Drive, Dropbox, OneDrive, Syncthing: the cloud does transport, Seshboard watches the folder) and Git (Seshboard runs the loop).
+- **Two backends.** Folder (iCloud Drive, Dropbox, OneDrive, Syncthing: the cloud does transport, Seshboard watches the folder) and Git (Seshboard runs the loop). **For now the app offers Git only:** the Folder backend's code and tests stay in the engine (they test the shared parts), but no request the app calls reaches it (the contract's `SyncBackendInput` is a Git URL, and `sync.checkFolder` is gone).
 - **Git: the user's own `git`**, shelled out through the engine's `git()` helper, never a bundled library. Auth is the user's Git setup (SSH agent, credential helper, `gh`, Git Credential Manager on Windows). Seshboard never stores a Git token.
   - Its own clone in the app's data folder, never inside `~/.claude`.
   - On a local change: debounce a few seconds, write item files, commit, `pull --rebase`, push.
@@ -194,3 +194,14 @@ These go past what the design said; each is small, and open to change.
 - Seshboard's settings sync per entry, not per backup section, so a schedule for a project not on a device never pauses it on the others.
 - Entries without their own timestamp (projects, actions, choices) count as changed at time 0 in a first-sync clash: the synced version wins over them.
 - The commit author in the sync repository is `Seshboard (<device name>) <sync@seshboard.invalid>`.
+
+## Settings › Sync (slice 4)
+
+`apps/ui/src/components/sync/`, with the state in `state/syncStore.ts`, `state/useSyncSync.ts` and the wording and rules in `state/syncView.ts` (pure, tested).
+
+- **Off:** what sync covers and **Set up sync…**. The setup dialog (`SyncSetup.tsx`) asks for a private Git repo and checks it as you type (`sync.checkGit`: reachable with your Git login, private or public, empty or holding sync data). An empty repo goes through Where, This device (its name; each profile's Sync as name and switch), What (`sync.what`: a group per tool with its parts, sizes, the tokens that stay here and the files held back), Projects (`sync.projects` with `scan`: matched by remote, two clones to pick from, folders without a remote to keep here or sync and link by hand), Protect (optional; required for a public repo: the passphrase, then **Make the recovery key** runs `sync.prepareEncryption` so the key shows with Copy and Save as .txt before anything is written, and Continue waits for the tick) and Review (Start syncing: the choices, then `sync.setUp`).
+- **Joining:** a repo that has sync data switches the dialog to Join sync: the passphrase or Use the recovery key and the device's name; then Profiles and first sync (`sync.preview`: Different, New, Only here, Same, and Merge or Replace with synced); Join runs `sync.setUp`; then the projects not matched here, with Clone here (GitHub, through Clone from GitHub), Locate… (`sync.linkProject`, refused with the reason when the folder's remote is another repository's) and Ignore.
+- **On:** the status line with Sync now, what needs you (each issue with its fix), the restart notice with Restart idle sessions, the devices from the registry (name, OS, profiles, Seshboard's version, last synced; never online or offline), the projects (those not here; Show all), the activity (Restore mine on a clash this device lost, `sync.restoreMine`), and What to sync…, Profiles…, Change passphrase…, Recovery key… (`sync.newRecoveryKey`: a key is shown once, so this makes a new one) and Turn off sync….
+- **Seshboard's preferences and themes:** the main window reports them (`sync.setAppSettings`, preferences without `notificationsPausedUntil`, `fileLinkClickRevision` and `updateChannel`, themes sorted by name) a second after a change while sync is on, and applies `sync.appSettings` (preferences through `usePreferences.update`, themes added or replaced by name).
+- **Smoke:** `sync: set up` (a bare repository inside the throwaway profile, every step, encrypted, checks the repository has `keyfile.json`, item files with random names and the device as the commit author) and `sync: join` (turns sync off, joins the same repository with a wrong then the right passphrase, Merge, Join, Done, turns it off).
+- What to sync turns whole groups on or off, not the single lines the design shows (Triggers off while the rest of Seshboard syncs): the lines are what the group holds.

@@ -225,7 +225,6 @@ export function createSync(deps: SyncDeps) {
   const handlers: Pick<
     Handlers<Contract>,
     | 'sync.status'
-    | 'sync.checkFolder'
     | 'sync.checkGit'
     | 'sync.preview'
     | 'sync.setUp'
@@ -251,7 +250,6 @@ export function createSync(deps: SyncDeps) {
     | 'sync.restoreMine'
   > = {
     'sync.status': () => service.status(),
-    'sync.checkFolder': ({ path }) => service.checkFolder(path),
     'sync.checkGit': ({ url }) => service.checkGit(url),
     'sync.preview': ({ backend, unlock }) => service.preview(backend, unlock),
     'sync.setUp': (params) => service.setUp({ backend: params.backend, mode: params.mode, encryption: params.encryption, unlock: params.unlock, ...(params.deviceName ? { deviceName: params.deviceName } : {}) }),

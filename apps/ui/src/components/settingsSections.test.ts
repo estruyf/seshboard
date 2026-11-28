@@ -14,7 +14,7 @@ describe('navGroups', () => {
       ['claude', ['conversation', 'profiles', 'usage', 'memory']],
       ['work', ['projects', 'sessions', 'prompts', 'pipelines']],
       ['connect', ['vscode', 'browserExtension', 'remote', 'mods']],
-      ['bottom', ['backup', 'diagnostics', 'about']],
+      ['bottom', ['backup', 'sync', 'diagnostics', 'about']],
     ]);
   });
 

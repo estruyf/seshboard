@@ -6727,6 +6727,120 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
   return `ok (${summary})`;
 }
 
+/** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
+const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
+
+/** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
+function syncDriver(win: BrowserWindow) {
+  const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const type = (selector: string, text: string) =>
+    js(`(() => { const f = document.querySelector(${JSON.stringify(selector)}); if (!f) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, ${JSON.stringify(text)}); f.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const wait = (expr: string, ms = 5_000) => waitInPage(win, expr, ms);
+  const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+  const openSync = async () => {
+    if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+    if (!(await wait(has('[data-settings-section="sync"]'), 3_000))) return false;
+    await click('[data-settings-section="sync"]');
+    return wait(has('[data-settings-page="sync"]'), 3_000);
+  };
+  const turnOff = async () => {
+    await click('[data-sync-open-turn-off]');
+    if (!(await wait(has('[data-sync-turn-off-dialog] [data-confirm]'), 2_000))) return false;
+    await click('[data-sync-turn-off-dialog] [data-confirm]');
+    return wait(has('[data-sync-off]'), 10_000);
+  };
+  return { js, click, type, wait, has, openSync, turnOff };
+}
+
+/**
+ * Settings › Sync, set up on the first device: a bare Git repository in the throwaway profile, every step (Where with
+ * its live check, This device, What, Projects, Protect with a passphrase and the recovery key, Review), then Start
+ * syncing pushes encrypted data there. Leaves sync on for the next step (join), which turns it off.
+ */
+async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const repo = smokeSyncRepo();
+  rmSync(join(app.getPath('userData'), 'smoke-sync'), { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  if (!(await d.openSync())) return 'Settings has no Sync section';
+  if (!(await d.wait(d.has('[data-sync-off] [data-sync-setup]')))) return 'Sync is not off with Set up sync…';
+  await d.click('[data-sync-setup]');
+  if (!(await d.wait(d.has('[data-sync-setup-dialog="create"] [data-sync-url]')))) return 'the setup dialog did not open on Where';
+  await d.type('[data-sync-url]', repo);
+  if (!(await d.wait(`${d.has('[data-sync-check="ok"]')} && document.querySelector('[data-sync-check]').textContent.includes('Empty repo')`, 30_000))) return `the repository check did not pass: ${String(await d.js("document.querySelector('[data-sync-check]')?.textContent ?? document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  await shot(win, 'sync-setup-where.png');
+  const next = async (step: string) => {
+    await d.click('[data-sync-setup-continue]');
+    return d.wait(d.has(`[data-sync-setup-dialog][data-sync-setup-step="${step}"]`), 5_000);
+  };
+  if (!(await next('This device'))) return 'Continue did not go to This device';
+  if (!(await d.wait(d.has('[data-sync-profiles] [data-sync-profile-as]'), 10_000))) return 'This device lists no profiles';
+  if (!(await next('What'))) return 'Continue did not go to What';
+  if (!(await d.wait(d.has('[data-sync-what] [data-sync-group="claude"]'), 20_000))) return 'What lists no groups';
+  if (!(await next('Projects'))) return 'Continue did not go to Projects';
+  if (!(await d.wait(d.has('[data-sync-step="projects"]'), 30_000))) return 'the projects were not listed';
+  if (!(await next('Protect'))) return 'Continue did not go to Protect';
+  await d.click('[data-sync-encrypt]');
+  if (!(await d.wait(d.has('[data-sync-passphrase]'), 2_000))) return 'turning on encryption shows no passphrase';
+  await d.type('[data-sync-passphrase]', 'smoke passphrase only');
+  await d.type('[data-sync-passphrase-again]', 'smoke passphrase only');
+  if (!(await d.wait(`${d.has('[data-sync-make-key]')} && !document.querySelector('[data-sync-make-key]').disabled`, 2_000))) return 'Make the recovery key stayed off with matching passphrases';
+  if (!(await d.js("document.querySelector('[data-sync-setup-continue]').disabled"))) return 'Continue was on before the recovery key';
+  await d.click('[data-sync-make-key]');
+  if (!(await d.wait(d.has('[data-sync-recovery-key]'), 15_000))) return 'no recovery key was shown';
+  if (!(await d.js("document.querySelector('[data-sync-setup-continue]').disabled"))) return 'Continue was on before the tick';
+  await d.click('[data-sync-key-saved]');
+  await shot(win, 'sync-setup-protect.png');
+  if (!(await next('Review'))) return 'Continue did not go to Review';
+  await d.click('[data-sync-start]');
+  if (!(await d.wait(`${d.has('[data-sync-on]')} && !${d.has('[data-sync-setup-dialog]')}`, 60_000))) return `Start syncing did not turn sync on: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  if (!(await d.wait(`${d.has('[data-sync-status="idle"]')} && ${d.has('[data-sync-device]')}`, 60_000))) return `sync did not settle: ${String(await d.js("document.querySelector('[data-sync-status]')?.textContent ?? ''"))}`;
+  await shot(win, 'sync-on.png');
+  const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n');
+  if (!files.includes('seshboard-sync.json') || !files.includes('keyfile.json')) return `the repository has no sync data: ${files.slice(0, 5).join(', ')}`;
+  const items = files.filter((f) => f.startsWith('items/'));
+  if (items.some((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))) return `an item file has a readable name: ${items.find((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))}`;
+  const author = execFileSync('git', ['--git-dir', repo, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim();
+  if (!/^Seshboard \(.+\) <sync@seshboard\.invalid>$/.test(author)) return `the commit is by ${author}`;
+  return `ok (${items.length} items, encrypted)`;
+}
+
+/**
+ * Settings › Sync, joining: turns sync off on this device (the repository stays), then sets it up again on the same
+ * repository, which now has sync data, so the dialog joins it: the passphrase, Profiles and first sync with Merge, Join,
+ * and the projects. Needs "sync: set up" first. Turns sync off again at the end.
+ */
+async function runSyncJoinStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const repo = smokeSyncRepo();
+  if (!existsSync(repo)) return 'needs the step "sync: set up" first';
+  if (!(await d.openSync())) return 'Settings has no Sync section';
+  if (!(await d.wait(d.has('[data-sync-on]')))) return 'sync is not on';
+  if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  await d.click('[data-sync-setup]');
+  if (!(await d.wait(d.has('[data-sync-url]')))) return 'the setup dialog did not open';
+  await d.type('[data-sync-url]', repo);
+  if (!(await d.wait(d.has('[data-sync-setup-dialog="join"] [data-sync-unlock-field="passphrase"]'), 30_000))) return 'a repository with sync data did not switch to joining it with a passphrase';
+  await d.type('[data-sync-unlock-field="passphrase"]', 'not the passphrase');
+  await d.click('[data-sync-setup-continue]');
+  if (!(await d.wait(d.has('[data-sync-setup-error]'), 20_000))) return 'a wrong passphrase was not refused';
+  await d.type('[data-sync-unlock-field="passphrase"]', 'smoke passphrase only');
+  await d.click('[data-sync-setup-continue]');
+  if (!(await d.wait(d.has('[data-sync-setup-step="Profiles and first sync"] [data-sync-preview]'), 30_000))) return `the first sync preview did not open: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  if (!(await d.js("document.querySelector('[data-sync-mode=\"merge\"]').getAttribute('aria-checked') === 'true'"))) return 'Merge is not the default';
+  await shot(win, 'sync-join-merge.png');
+  await d.click('[data-sync-join]');
+  if (!(await d.wait(d.has('[data-sync-setup-step="Projects"] [data-sync-step="projects"]'), 60_000))) return `Join did not reach Projects: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  await d.click('[data-sync-setup-done]');
+  if (!(await d.wait(`${d.has('[data-sync-on]')} && ${d.has('[data-sync-status="idle"]')}`, 60_000))) return 'sync is not on and idle after joining';
+  const devices = (await d.js("document.querySelectorAll('[data-sync-device]').length")) as number;
+  if (!(await d.turnOff())) return 'Turn off sync… did not turn it off at the end';
+  await d.click('[data-close-settings]');
+  return `ok (${devices} ${devices === 1 ? 'device' : 'devices'})`;
+}
+
 /** `#rrggbb` as the page reports a computed colour. */
 const rgbOf = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
 
@@ -16711,6 +16825,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('new session project list: one column of nine, as many as fit, two and eight stacked, one and six, ⌘F finds, ⌘2 picks the second row, a picked effort stays', () => runProjectListStep(win), { timeoutMs: 90_000 });
   await step('about', () => runAboutStep(win));
   await step('backup', () => runBackupStep(win));
+  await step('sync: set up', () => runSyncSetupStep(win), { timeoutMs: 120_000 });
+  // Needs "sync: set up" (its repository and its passphrase).
+  await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });

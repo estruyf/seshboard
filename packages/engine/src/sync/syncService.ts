@@ -7,9 +7,7 @@ import {
   SYNC_PASSPHRASE_MIN,
   type SyncActivityEntry,
   type SyncApplied,
-  type SyncBackendInput,
   type SyncDevice,
-  type SyncFolderCheck,
   type SyncGitCheck,
   type SyncHistoryEntry,
   type SyncIssue,
@@ -31,7 +29,7 @@ import type { SecretVault } from './secretVault.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { changePassphrase, changeRecoveryKey, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
 import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, type DeviceRecord } from './syncStore.ts';
-import type { SyncStateStore } from './syncState.ts';
+import type { SyncBackendConfig as SyncBackendInput, SyncStateStore } from './syncState.ts';
 
 /** How often sync looks for other devices' changes when nothing tells it sooner. */
 export const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -492,7 +490,11 @@ export class SyncService {
 
   // --- Setup ---------------------------------------------------------------------------------------------------------
 
-  checkFolder(path: string): SyncFolderCheck {
+  /**
+   * A folder before it is used (the Folder backend, which the app doesn't offer yet: tests and a later slice): there,
+   * writable, empty or holding a sync, and which cloud drive syncs it.
+   */
+  checkFolder(path: string): { path: string; exists: boolean; writable: boolean; empty: boolean; hasSync: boolean; encrypted: boolean; syncedBy: string | null; problem: string | null } {
     const exists = existsSync(path);
     let writable = false;
     try {

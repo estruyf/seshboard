@@ -11,11 +11,11 @@ export { SYNC_GROUPS, SYNC_PASSPHRASE_MIN } from './syncConstants.ts';
 export const SyncGroupSchema = z.enum(SYNC_GROUPS);
 export type SyncGroup = z.infer<typeof SyncGroupSchema>;
 
-/** Where sync goes: a folder a cloud drive syncs, or a Git repository (any URL `git clone` takes). */
-export const SyncBackendInput = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('folder'), path: z.string().min(1).max(4096) }),
-  z.object({ kind: z.literal('git'), url: z.string().trim().min(1).max(2048) }),
-]);
+/**
+ * Where sync goes: a private Git repository (any URL `git clone` takes). The engine also has a Folder backend (a folder
+ * a cloud drive syncs), which the app doesn't offer yet: nothing here reaches it.
+ */
+export const SyncBackendInput = z.object({ kind: z.literal('git'), url: z.string().trim().min(1).max(2048) });
 export type SyncBackendInput = z.infer<typeof SyncBackendInput>;
 
 /** What opens an encrypted sync: its passphrase, or the recovery key shown at setup. */
@@ -57,22 +57,6 @@ export const SyncStatus = z.object({
   issues: z.array(SyncIssue),
 });
 export type SyncStatus = z.infer<typeof SyncStatus>;
-
-/** Settings › Sync's check of a folder before it is used. */
-export const SyncFolderCheck = z.object({
-  path: z.string(),
-  exists: z.boolean(),
-  writable: z.boolean(),
-  empty: z.boolean(),
-  /** It already holds a sync (another device set it up): join it. */
-  hasSync: z.boolean(),
-  encrypted: z.boolean(),
-  /** The cloud drive that syncs it ("iCloud Drive", "Dropbox"), or null for a folder that stays on this device. */
-  syncedBy: z.string().nullable(),
-  /** Why it can't be used, or null. */
-  problem: z.string().nullable(),
-});
-export type SyncFolderCheck = z.infer<typeof SyncFolderCheck>;
 
 /** Settings › Sync's check of a Git repository before it is used. */
 export const SyncGitCheck = z.object({
