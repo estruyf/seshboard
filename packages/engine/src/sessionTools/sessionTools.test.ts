@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule, Trigger } from '@seshboard/protocol';
+import { CanvasSettings } from '@seshboard/protocol';
 import { NOTIFY_PER_HOUR, SessionTools, type SessionToolsDeps } from './sessionTools.ts';
 
 // The tools check paths with this platform's AbsolutePath, which takes only a drive path on Windows.
@@ -90,6 +91,12 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
         { id: '~prs', source: 'user', name: 'Pull requests', description: null, trusted: true, state: 'stopped', actions: null },
       ],
       myFolder: () => '/home/me/.seshboard/canvases',
+      mine: () => [{ id: '~prs', name: 'Pull requests', settings: CanvasSettings.parse({ session: { instructions: 'Keep it short.' }, values: { tag: 'ai' } }) }],
+      saveSettings: async (id, settings) => void savedCanvases.push({ id, settings }),
+      profiles: () => [
+        { id: 'default', name: 'Main' },
+        { id: 'work', name: 'Work' },
+      ],
       open: async (_session, _cwd, id) => {
         if (id === 'board') throw Object.assign(new Error('Trust this canvas before it runs.'), { code: 'UNTRUSTED' });
         if (id === 'broken') throw new Error('No page');
@@ -307,6 +314,8 @@ describe('the helpers', () => {
   });
 });
 
+const savedCanvases: Array<{ id: string; settings: unknown }> = [];
+
 describe('canvases', () => {
   it('lists the project\'s canvases, with the actions of the open ones', async () => {
     const { tools } = setup();
@@ -353,5 +362,41 @@ describe('canvases', () => {
     expect(guide).toContain('.seshboard/canvases/<id>/canvas.mjs');
     expect(guide).toContain("import { canvas, serve } from '@seshboard/canvas';");
     expect(guide).toContain("The user's canvases folder on this computer: /home/me/.seshboard/canvases");
+  });
+});
+
+describe('save_canvas', () => {
+  it('shows the projects, agent and instructions on a card, and saves only after Allow', async () => {
+    savedCanvases.length = 0;
+    const { tools, asks, answer } = setup();
+    answer({ allowed: false, message: 'Not now' });
+    const denied = await tools.run('s1', 'save_canvas', { canvas: 'prs', projects: 'this', agent: 'Work', instructions: 'Review it.' });
+    expect(denied.text).toContain('did not save these canvas settings');
+    expect(savedCanvases).toEqual([]);
+    const card = asks[0]!.card;
+    expect(card.kind).toBe('canvas');
+    expect(card.lines.map((l) => [l.text, l.detail])).toEqual([
+      ['Canvas', 'Pull requests (~prs)'],
+      ['Projects', 'app'],
+      ['Agent', 'Work'],
+      ['Its own settings', '{"tag":"ai"}'],
+    ]);
+    expect(card.blocks).toEqual([{ label: 'Instructions for its sessions', text: 'Review it.' }]);
+    answer({ allowed: true });
+    await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', workspace: 'worktree' });
+    expect(savedCanvases[0]).toMatchObject({ id: '~prs', settings: { projects: 'none', session: { profileId: null, workspace: 'worktree', instructions: 'Keep it short.' }, values: { tag: 'ai' } } });
+  });
+
+  it('takes projects by name, and refuses what it cannot save', async () => {
+    savedCanvases.length = 0;
+    const { tools, answer } = setup();
+    answer({ allowed: true });
+    await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: ['site', 'app', 'site'] });
+    expect(savedCanvases[0]).toMatchObject({ settings: { projects: [{ folder: OTHER }, { folder: ROOT }] } });
+    expect((await tools.run('s1', 'save_canvas', { canvas: '~nope', projects: 'none' })).text).toContain('no canvas ~nope');
+    expect((await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: ['gone'] })).text).toContain('No project called "gone"');
+    expect((await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', agent: 'Nobody' })).text).toContain('No profile called');
+    expect((await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', permission_mode: 'bypassPermissions' })).error).toBe(true);
+    expect((await tools.run('s1', 'save_canvas', { canvas: '~prs' })).error).toBe(true);
   });
 });

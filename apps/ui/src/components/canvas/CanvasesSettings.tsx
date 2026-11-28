@@ -12,6 +12,8 @@ import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMyCanvases } from './useMyCanvases.ts';
 import { offerCanvas } from './canvasNav.ts';
+import { CanvasSettingsEditor } from './CanvasSettingsEditor.tsx';
+import { useProjects } from '../../state/projectsStore.ts';
 import { idleLabel } from './canvasPanel.ts';
 
 const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
@@ -25,6 +27,10 @@ function CanvasRow({ canvas }: { canvas: MyCanvas }) {
   const pref = prefs.canvasPrefs[canvas.id] ?? {};
   const on = pref.on !== false;
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const listed = useProjects((s) => s.listed);
+  const scope = canvas.settings.projects;
+  const scopeText = scope === undefined ? 'Whichever project you open it on' : scope === 'none' ? 'No project' : scope.map((p) => listed.find((l) => l.root === p.folder)?.name ?? p.folder).join(', ');
   const set = (change: Parameters<typeof withCanvasPref>[2]) => update({ canvasPrefs: withCanvasPref(prefs.canvasPrefs, canvas.id, change) });
   const trust = async () => {
     if (!client || busy) return;
@@ -81,7 +87,16 @@ function CanvasRow({ canvas }: { canvas: MyCanvas }) {
             dataAttrs={{ 'data-my-canvas-idle': true }}
           />
         </label>
+        <span className="min-w-0 flex-1 truncate text-meta text-muted" data-canvas-scope-summary>
+          {`Works on: ${scopeText}`}
+        </span>
+        {!editing && (
+          <Button size="sm" onClick={() => setEditing(true)} data-my-canvas-settings>
+            Settings…
+          </Button>
+        )}
       </div>
+      {editing && <CanvasSettingsEditor canvas={canvas} onDone={() => setEditing(false)} />}
     </li>
   );
 }

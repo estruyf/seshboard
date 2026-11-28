@@ -187,7 +187,7 @@ export type SessionHostInfo = z.infer<typeof SessionHostInfo>;
  * Seshboard's approval card (docs/seshboard-tools.md): a tool on a session's `seshboard` server wants to save or start
  * something. The card shows what matters for its kind, in full, and you allow, deny or open it in the editor.
  */
-export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone'] as const;
+export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone', 'canvas'] as const;
 export const APPROVAL_EDITORS = ['pipeline', 'trigger', 'schedule', 'action'] as const;
 export type ApprovalEditor = (typeof APPROVAL_EDITORS)[number];
 export const ApprovalCard = z.object({

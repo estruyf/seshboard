@@ -267,3 +267,34 @@ describe('git remotes', () => {
     expect(findCanvasesIn(join(home, 'none'))).toEqual([]);
   });
 });
+
+describe('saving one of your canvases\' settings', () => {
+  /** A canvas that reads its settings from what it hears. */
+  const HEARS = WHERE.replace("actions: { seen: { description: 'What open was given', run: () => seen } },", "actions: { seen: { description: 'What open was given', run: () => seen }, heard: { description: 'Its settings now', run: () => host.context()?.settings ?? null } },").replace('serve(canvas({', 'const host = serve(canvas({');
+
+  it('writes settings.json with each project\'s remote, and refuses a project\'s canvas', async () => {
+    writeMine('dash');
+    await host.saveSettings('~dash', { projects: [{ folder: blog }], session: { instructions: 'Short posts.' } });
+    const saved = JSON.parse(readFileSync(join(mine, 'dash', 'settings.json'), 'utf8'));
+    expect(saved).toMatchObject({ version: 1, projects: [{ folder: blog, remote: 'github.com/me/blog' }], session: { instructions: 'Short posts.', permissionMode: null } });
+    await expect(host.saveSettings('~dash', { session: { permissionMode: 'bypassPermissions' } } as never)).rejects.toMatchObject({ code: 'INVALID' });
+    writeProject(blog, 'notes');
+    await expect(host.saveSettings('notes', {})).rejects.toMatchObject({ code: 'INVALID' });
+  });
+
+  it('passes its own settings to it while it runs, and stops it when its projects change', async () => {
+    writeMine('dash', HEARS, { projects: 'none' });
+    trustMine('~dash');
+    await host.open(null, '~dash');
+    host.shown(null, '~dash', null, 'light');
+    await host.saveSettings('~dash', { projects: 'none', values: { tag: 'ai' } });
+    let heard: unknown = null;
+    for (let i = 0; i < 100 && JSON.stringify(heard) !== '{"tag":"ai"}'; i++) {
+      heard = await host.action(null, '~dash', 'heard', null);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(heard).toEqual({ tag: 'ai' });
+    await host.saveSettings('~dash', { projects: [{ folder: site }], values: { tag: 'ai' } });
+    expect(host.listMine().canvases[0]!.running).toBe(false);
+  });
+});

@@ -16494,6 +16494,17 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${row} [data-my-canvas-trust]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('${row} [data-my-canvas-trusted]')`, 5_000))) return 'failed: Trust in Settings did not trust the canvas';
     await shot(win, 'canvases-settings.png');
+    // Its settings, from the form: no project, and instructions for the sessions it starts.
+    await js(`document.querySelector('${row} [data-my-canvas-settings]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${row} [data-canvas-settings-editor]')`, 3_000))) return 'failed: Settings… did not open the canvas\'s settings';
+    await js(`document.querySelector('${row} [data-canvas-scope="none"]').click()`);
+    await js(`(() => { const t = document.querySelector('${row} [data-canvas-setting-instructions]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'Keep it short.'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await js(`document.querySelector('${row} [data-canvas-settings-save]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${row} [data-canvas-settings-editor]') && (document.querySelector('${row} [data-canvas-scope-summary]')?.innerText ?? '').includes('No project')`, 5_000))) return 'failed: Save did not save the canvas\'s settings';
+    const written = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8')) as { projects?: unknown; session?: { instructions?: string } };
+    if (written.projects !== 'none' || written.session?.instructions !== 'Keep it short.') return `failed: settings.json says ${JSON.stringify(written)}`;
+    // Back to any project, so it shows on the session's rail below.
+    rmSync(join(dir, 'settings.json'));
     await closeSettings();
     openSession(smokeSessionId);
     if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
@@ -16523,7 +16534,7 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Copy to my canvases in its menu";
     await js("document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]').click()");
     if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Copy to my canvases did not copy it to your canvases folder';
-    return 'ok: your canvas showed in Settings › Canvases, was trusted there, showed on the session\'s rail and opened, left the rail when turned off; a project\'s canvas was copied to yours';
+    return 'ok: your canvas showed in Settings › Canvases, was trusted there, saved its settings from the form, showed on the session\'s rail and opened, left the rail when turned off; a project\'s canvas was copied to yours';
   } finally {
     await closeSettings();
     rmSync(dir, { recursive: true, force: true });

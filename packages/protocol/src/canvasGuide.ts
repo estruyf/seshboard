@@ -19,6 +19,14 @@ A canvas is either the project's or the user's own. Ask the user which one when 
 - \`@seshboard/canvas\` is resolved by Seshboard. Other packages are resolved as Node does from the canvas's folder, so the project's own node_modules work.
 - Never write data into the canvas's own folder: it holds code and settings only. Keep a cache or state in \`ctx.dataDir\`, and the project's content in the project.
 
+## Which projects one of the user's works on
+
+Ask the user before you save it: one project (a dashboard for this blog), several (a dashboard for three sites), or none (open pull requests across all their repositories). Then call save_canvas with \`projects\`: "this", a list of project names, or "none". It also takes the agent, model, effort, workspace and permission mode for the sessions the canvas starts, and instructions sent with their first message. The user sees it all on a card and can change it later in Settings › Canvases.
+
+- With no project, the canvas runs in its own folder: \`ctx.folder\` is that folder and \`ctx.projects\` is empty. Work on other projects through their paths or \`gh\`.
+- With one or more, it runs once per project it is opened on: \`ctx.folder\` is that project's checkout and \`ctx.projects\` lists their folders.
+- The user can pin one of their canvases to the activity bar and open it without a session. Beside it, a message box starts a session for its project; \`host.compose\` fills that box.
+
 ## The SDK
 
     import { canvas, serve } from '@seshboard/canvas';
@@ -30,6 +38,7 @@ A canvas is either the project's or the user's own. Ask the user which one when 
       async open(ctx) { ... return { url, title }; },
       async close(ctx) { ... },    // optional
       actions: { ... },            // optional
+      settings: { type: 'object', properties: { ... } },   // optional: its own settings, drawn as a form
     }));
 
 - \`open(ctx)\` starts (or finds) a web server on 127.0.0.1 and returns \`{ url, title? }\`. The url must be http://127.0.0.1:<port>/ or localhost. Listen on port 0 so the system picks a free port. \`open\` can be called again for the same \`ctx.instance\`: answer with the same server, so unsaved work survives.
@@ -38,7 +47,8 @@ A canvas is either the project's or the user's own. Ask the user which one when 
 - An action is \`name: { description, input, run(input, ctx) }\`. \`name\` is lowercase letters, digits and underscores. \`input\` is a JSON Schema. \`run\` returns JSON. Throw an Error with a clear message when it can't.
 - \`host.log(message, level)\` writes to the canvas's log, with level 'info', 'warn' or 'error'. \`console.log\` goes there too, and \`console.error\` as a warning. The user opens the log from the panel's header, and you read it with canvas_log. Log what the user would want to know: what was saved, what was skipped, what failed and why.
 - \`host.compose({ text, chips })\` puts text and chips in the message box of the session beside the canvas. It never sends: the user reads it and presses Send. A chip is \`{ file, lines: [start, end] }\` (a file by reference, lines optional) or \`{ title, text, file?, lines?, language? }\` (text that is not on disk as it is, such as a selection with unsaved edits).
-- \`host.context()\` is \`{ folder, branch, theme, session }\` or null, and \`host.onContext(fn)\` is called when it changes. \`theme\` is 'light' or 'dark'.
+- \`host.context()\` is \`{ folder, branch, theme, session, settings }\` or null, and \`host.onContext(fn)\` is called when it changes. \`theme\` is 'light' or 'dark'. \`session\` is null when it shows on the activity bar.
+- \`settings\` in the definition is a JSON Schema (\`{ type: 'object', properties: { tag: { type: 'string', title: 'Default tag' } } }\`): strings, numbers, booleans and string enums, with a \`title\` and \`description\` each. Settings › Canvases draws it as a form for one of the user's canvases; the values arrive in \`ctx.settings\` and, after a change, in \`host.onContext\`.
 
 ## The page
 

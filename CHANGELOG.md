@@ -10,6 +10,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 - **Your canvases.** Canvases in `~/.seshboard/canvases` are yours: they show on the rail of every session, in every project. Settings › Canvases lists them, with Trust, an On switch and how long each runs when nobody uses it, and picks another folder. Right-click a project's canvas to copy it to yours, and turn a project's canvases off in its settings.
 - **Canvases on the activity bar.** Offer one of your canvases in Settings › Canvases, then tick it in the activity bar's right-click menu, or pin it from a session's rail. A click opens it across the main area, with no session needed, and a project picker when it works on several projects. Beside it, the message box starts a session for that project when you send, and shows that session afterwards; the canvas remembers the sessions it started.
+- **Settings for your canvases.** Each of your canvases has settings: which projects it works on (one, several or none), the agent, model and mode of the sessions it starts with instructions for them, and the canvas's own settings as a form. Change them in Settings › Canvases, or let the agent save them after you allow it on a card.
 
 ### Fixed
 

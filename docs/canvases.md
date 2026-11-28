@@ -135,6 +135,14 @@ A project's canvas follows the branch: on a branch without it, it is gone. Your 
 
 **The message box beside it** (`CanvasChatPane.tsx`). Across the main area, a pane on the right holds the New session message box for the canvas's project (its draft is New session's for that project). There is no session until you send: the first message starts one through `startNewSession`, with the agent, model, effort, mode and workspace from the canvas's settings over the project's defaults, and it starts with a line that says which canvas is open, on which project (`canvasLine`), then the canvas's instructions. The session is a normal one in the sidebar, and it stays in the pane. Seshboard remembers the sessions each canvas started, per canvas and project (`canvasSessions` in the preferences, at most 20), and the pane's header picks one of them (the newest by default, while it is not done) or **New session**. `host.compose` goes into the session the pane shows, or the new session's box, and shows a hidden pane; nothing is sent. The pane hides from its header, and the canvas's header shows it again.
 
+**Settings per canvas** (`settings.json` next to `canvas.mjs`, `CanvasSettings` in `packages/protocol/src/canvases.ts`). Data, not code: a change does not ask for trust again.
+
+- `projects`: `"none"`, a list of `{ folder, remote }` (the remote is filled in on save, `originRemote`, so #59 can find the project on another computer), or left out (whichever project it is opened on). A change stops the canvas where it runs.
+- `session`: the profile (Claude Code's, Copilot's or Codex's), model, effort, workspace and permission mode the sessions it starts run with (never Bypass permissions, `CanvasPermissionMode`), and instructions sent with their first message. Left out, the project's defaults.
+- `values`: the canvas's own settings, as the JSON Schema in its definition (`settings`) describes them. Seshboard keeps that schema from its last run (`info.json`) and draws it as a form (`canvasSettingsForm.ts`: strings, numbers, booleans, string enums). The canvas gets them in `ctx.settings`, and a running one hears a change through `host.onContext` at once.
+
+Settings › Canvases › **Settings…** edits it as a form (`CanvasSettingsEditor.tsx`, `canvases.saveSettings`). The agent saves it with **`save_canvas`** (in the `seshboard` server): the projects (`"this"`, `"none"` or names), the agent (`"this"` or a profile's name) and the rest, on an approval card that shows the projects, agent, options and instructions before anything is written. `canvas_guide` tells it to ask you which projects first.
+
 ## The Front Matter canvas (the first test)
 
 A personal canvas for the blog: `.seshboard/canvases/frontmatter/` in `web-eliostruyf-astro`, so it follows the branch. It is not a copy of the VS Code extension: its dashboard sends about 70 kinds of messages to listeners built on the `vscode` API. A new, smaller app that reads the same configuration:

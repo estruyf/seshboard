@@ -1599,6 +1599,9 @@ export function createEngine(options: EngineOptions): Engine {
     catchUp: (id) => catchUpStore.get(id),
     canvases: {
       myFolder: () => canvases.ensureMyFolder(),
+      mine: () => canvases.listMine().canvases,
+      saveSettings: (id, settings) => canvases.saveSettings(id, settings),
+      profiles: () => profiles.snapshot().profiles.map((p) => ({ id: p.id, name: p.name })),
       list: (cwd) => canvases.list(cwd).canvases.map((c) => ({ id: c.id, source: c.source, name: c.name, description: c.description, trusted: c.trusted, state: c.state, actions: canvases.actions(cwd, c.id) })),
       open: (sessionId, cwd, id, input) => {
         // The panel shows first: an untrusted canvas asks there.
@@ -4549,6 +4552,7 @@ export function createEngine(options: EngineOptions): Engine {
       return canvases.listMine();
     },
     'canvases.get': ({ cwd, id }) => canvasCall(() => canvases.get(cwd, id)),
+    'canvases.saveSettings': ({ id, settings }) => canvasCall(async () => (await canvases.saveSettings(id, settings), {})),
     'canvases.ofProject': ({ root }) => ({ canvases: findCanvases(root).map((c) => ({ id: c.id, name: canvasNameFromId(c.id) })) }),
     'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
     'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder) : null }),

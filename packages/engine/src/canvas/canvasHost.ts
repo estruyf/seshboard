@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, wri
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
-import { canvasFolderName, canvasPartition, CanvasSettings, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
+import { canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
 
 /*
  * Canvases (docs/canvases.md): web apps that Seshboard shows in a session's rail panel or across the main area. A
@@ -414,6 +414,42 @@ export class CanvasHost {
       };
     });
     return { folder: root, canvases };
+  }
+
+  /**
+   * Saves one of your canvases' settings.json (Settings › Canvases, or the agent's `save_canvas` after you allowed it).
+   * Each project gets its git remote when it has one, so another computer finds it. A change of projects stops the
+   * canvas where it runs (it starts again where it now belongs); its own settings reach it at once (`host.onContext`).
+   */
+  async saveSettings(id: string, input: CanvasSettingsInput): Promise<CanvasSettings> {
+    if (!isMyCanvas(id)) throw new CanvasError('INVALID', "Only your canvases have settings: a project's canvas follows its repository.");
+    const root = this.myRoot();
+    const canvas = root ? findCanvasesIn(root).find((c) => c.id === canvasFolderName(id)) : undefined;
+    if (!canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in your canvases folder.');
+    const parsed = CanvasSettings.safeParse(input);
+    if (!parsed.success) throw new CanvasError('INVALID', `Those settings are not valid: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
+    const settings = parsed.data;
+    if (Array.isArray(settings.projects)) {
+      settings.projects = settings.projects.map((p) => ({ folder: p.folder, remote: p.remote ?? this.deps.remote?.(this.deps.projectRoot(p.folder)) ?? null }));
+    }
+    const before = this.readSettings(canvas.dir).settings;
+    writeFileSync(join(canvas.dir, SETTINGS_FILE), `${JSON.stringify(settings, null, 2)}\n`);
+    const moved = JSON.stringify(before.projects) !== JSON.stringify(settings.projects);
+    for (const [key, run] of [...this.running]) {
+      if (run.id !== id) continue;
+      if (moved) {
+        run.note('Stopped: its projects changed', 'info', 'seshboard');
+        await this.stopRun(key, run);
+        continue;
+      }
+      run.target = { ...run.target, settings };
+      if (run.context && run.info && run.child.connected) {
+        run.context = { ...run.context, settings: settings.values };
+        run.child.send({ type: 'context', context: run.context } satisfies ToCanvas);
+      }
+    }
+    this.deps.changed(canvas.dir);
+    return settings;
   }
 
   /** Creates your canvases folder (the first time a feature needs it) and returns it. */

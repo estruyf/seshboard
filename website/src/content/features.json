@@ -5860,6 +5860,11 @@
       "id": "feature:canvas-message-box",
       "name": "The message box beside a canvas on the activity bar: starts a session for the canvas's project when you send, then shows it; a picker switches between the sessions the canvas started",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-settings",
+      "name": "Settings for your canvases: the projects each works on, the agent, model, mode and instructions of the sessions it starts, and its own settings as a form; the agent saves them with save_canvas after you allow it",
+      "page": "sessions/seshboard-tools"
     }
   ]
 }

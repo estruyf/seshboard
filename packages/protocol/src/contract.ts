@@ -44,7 +44,7 @@ import { LimitsState } from './usageLimit.ts';
 import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
-import { CanvasListed, CanvasLogLine, MyCanvas } from './canvases.ts';
+import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
@@ -1009,6 +1009,8 @@ export const contract = {
     'canvases.shown': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, sessionId: SessionId.nullable(), title: z.string().max(300), theme: z.enum(['light', 'dark']) }), result: z.object({}) },
     /** Your canvases (the ones that are off too), for Settings › Canvases and the activity bar. `create` makes the folder first. */
     'canvases.mine': { params: z.object({ create: z.boolean().optional() }), result: z.object({ folder: z.string().nullable(), canvases: z.array(MyCanvas) }) },
+    /** Saves one of your canvases' settings.json (Settings › Canvases): its projects, what its sessions start with, its own settings. */
+    'canvases.saveSettings': { params: z.object({ id: CanvasId, settings: CanvasSettings }), result: z.object({}) },
     /** A project's own canvases on disk (`.seshboard/canvases` in its root), the ones it turned off too, for its settings. */
     /** One canvas as it is for `cwd` (a session's folder, a project picked on the activity bar, or null): NOT_FOUND when it is not there, off, or not for that project. */
     'canvases.get': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: CanvasListed },
