@@ -6727,6 +6727,15 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
   return `ok (${summary})`;
 }
 
+/** A picture in light mode as well (the sync screens must read in both), then the scheme as it was. */
+async function lightShot(win: BrowserWindow, name: string): Promise<void> {
+  const before = preferences.get().colorScheme;
+  await setColorScheme(win, 'light');
+  await shot(win, name);
+  updatePreferences({ colorScheme: before });
+  await settle(win);
+}
+
 /** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
 const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
 
@@ -6750,7 +6759,103 @@ function syncDriver(win: BrowserWindow) {
     await click('[data-sync-turn-off-dialog] [data-confirm]');
     return wait(has('[data-sync-off]'), 10_000);
   };
-  return { js, click, type, wait, has, openSync, turnOff };
+  /** Sets sync up, not encrypted, on `repo` through every step of the dialog; an error to report, or null. */
+  const setUpPlain = async (repo: string): Promise<string | null> => {
+    if (!(await openSync())) return 'Settings has no Sync section';
+    if (await wait(has('[data-sync-on]'), 500)) await turnOff();
+    await click('[data-sync-setup]');
+    if (!(await wait(has('[data-sync-url]')))) return 'the setup dialog did not open';
+    await type('[data-sync-url]', repo);
+    if (!(await wait(has('[data-sync-check="ok"]'), 30_000))) return 'the repository check did not pass';
+    for (const step of ['This device', 'What', 'Projects', 'Protect', 'Review']) {
+      // Continue waits for what the step reads (the projects are asked of git).
+      if (!(await wait("document.querySelector('[data-sync-setup-continue]')?.disabled === false", 30_000))) return `Continue stayed off before ${step}`;
+      await click('[data-sync-setup-continue]');
+      if (!(await wait(has(`[data-sync-setup-step="${step}"]`), 30_000))) return `Continue did not reach ${step}`;
+    }
+    await click('[data-sync-start]');
+    if (!(await wait(has('[data-sync-status="idle"]'), 60_000))) return 'sync did not settle after Start syncing';
+    return null;
+  };
+  return { js, click, type, wait, has, openSync, turnOff, setUpPlain };
+}
+
+/**
+ * Plays another device in a smoke sync repository: clones it aside, writes that device's record and the items given
+ * (in the format the engine reads), and pushes. Only ever a bare repository inside the throwaway profile.
+ */
+function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string }>): void {
+  const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  rmSync(work, { recursive: true, force: true });
+  execFileSync('git', ['clone', '--quiet', repo, work]);
+  const now = Date.now();
+  mkdirSync(join(work, 'items'), { recursive: true });
+  mkdirSync(join(work, 'devices'), { recursive: true });
+  for (const item of items) {
+    const name = `${item.id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(item.id).digest('hex').slice(0, 10)}`;
+    writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label })}\n`);
+  }
+  writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2 })}\n`);
+  gitIn('add', '--all');
+  gitIn('-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'Smoke PC: changes');
+  gitIn('push', '--quiet', 'origin', 'HEAD');
+}
+
+/**
+ * The restart banner, end to end: sync is set up on a sandbox repository, the session on screen runs as the engine's
+ * stand-in (never Claude Code), and another device sends a skill for this profile. The banner shows on the session;
+ * Restart while it works waits for the turn ("Restarts after this turn", and the same on its sidebar row); when the
+ * turn ends it restarts (the engine stops and starts the stand-in) and the banner and the row's mark go. Only in the
+ * demo home: the skill lands in its ~/.claude. Turns sync off at the end.
+ */
+async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped outside the demo home (it writes a skill into ~/.claude)';
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-restart');
+  const repo = join(root, 'restart.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  const failed = await d.setUpPlain(repo);
+  if (failed) return failed;
+  // This profile's items in the sync: their prefix is its Sync as name.
+  const listed = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith('items/'));
+  const ids = listed.map((f) => (JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${f}`], { encoding: 'utf8' })) as { id: string }).id);
+  const prefix = ids.find((id) => id.startsWith('claude/'))?.split('/').slice(0, 2).join('/');
+  if (!prefix) return `no Claude Code item was synced to learn the profile's name from: ${ids.join(', ')}`;
+  await d.click('[data-close-settings]');
+  // A session on screen (the demo home's sessions are made up): the one open, or the first in the sidebar.
+  if (!(await d.wait(d.has('[data-current-session]'), 500))) {
+    await d.click('[data-session-id]');
+    await d.wait(d.has('[data-current-session]'), 3_000);
+  }
+  const session = (await d.js("(() => { const v = document.querySelector('[data-current-session]'); return v ? { id: v.getAttribute('data-current-session'), cwd: v.dataset.cwd ?? '' } : null; })()")) as { id: string; cwd: string } | null;
+  if (!session?.id) return 'no session on screen';
+  const host = (state: 'running' | 'idle' | 'closed') => engine?.send({ type: 'smokeQueueHost', sessionId: session.id, cwd: session.cwd || app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) });
+  host('running');
+  try {
+    pushAsOtherDevice(repo, join(root, 'other'), [{ id: `${prefix}/skills/smoke-skill`, kind: 'claude', files: { 'SKILL.md': '---\nname: smoke-skill\ndescription: A skill from the smoke test\n---\n\nNothing to do.\n' }, label: 'skills/smoke-skill' }]);
+    if (!(await d.openSync())) return 'Settings has no Sync section';
+    await d.click('[data-sync-now]');
+    if (!(await d.wait(d.has('[data-sync-restart-notice]'), 30_000))) return 'Settings › Sync says no new settings reached a running session';
+    await d.click('[data-close-settings]');
+    const banner = `[data-sync-restart-banner="${session.id}"]`;
+    if (!(await d.wait(`document.querySelector(${JSON.stringify(banner)})?.textContent.includes('New settings from Smoke PC: a skill. Restart to use them.')`, 5_000))) return `the session shows no restart banner: ${String(await d.js(`document.querySelector(${JSON.stringify(banner)})?.textContent ?? 'none'`))}`;
+    const label = (await d.js(`document.querySelector('${banner} [data-sync-restart-session]')?.textContent ?? ''`)) as string;
+    if (label !== 'Restart after this turn') return `a working session offers "${label}"`;
+    await shot(win, 'sync-restart-banner.png');
+  await lightShot(win, 'sync-restart-banner-light.png');
+    await d.click(`${banner} [data-sync-restart-session]`);
+    if (!(await d.wait(d.has(`${banner} [data-sync-restart-after-turn]`), 3_000))) return 'Restart on a working session does not wait for its turn';
+    if (!(await d.wait(d.has(`[data-session-id="${session.id}"] [data-row-sync-restart="restarts after this turn"]`), 3_000))) return 'the sidebar row does not say it restarts after this turn';
+    host('idle');
+    if (!(await d.wait(`!${d.has(banner)} && !${d.has(`[data-session-id="${session.id}"] [data-row-sync-restart]`)}`, 10_000))) return 'the session did not restart once its turn ended';
+  } finally {
+    host('closed');
+  }
+  if (!(await d.openSync()) || !(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  await d.click('[data-close-settings]');
+  return 'ok (banner, restart after the turn, restarted)';
 }
 
 /**
@@ -6771,6 +6876,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   await d.type('[data-sync-url]', repo);
   if (!(await d.wait(`${d.has('[data-sync-check="ok"]')} && document.querySelector('[data-sync-check]').textContent.includes('Empty repo')`, 30_000))) return `the repository check did not pass: ${String(await d.js("document.querySelector('[data-sync-check]')?.textContent ?? document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
   await shot(win, 'sync-setup-where.png');
+  await lightShot(win, 'sync-setup-where-light.png');
   const next = async (step: string) => {
     await d.click('[data-sync-setup-continue]');
     return d.wait(d.has(`[data-sync-setup-dialog][data-sync-setup-step="${step}"]`), 5_000);
@@ -6779,6 +6885,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(d.has('[data-sync-profiles] [data-sync-profile-as]'), 10_000))) return 'This device lists no profiles';
   if (!(await next('What'))) return 'Continue did not go to What';
   if (!(await d.wait(d.has('[data-sync-what] [data-sync-group="claude"]'), 20_000))) return 'What lists no groups';
+  await lightShot(win, 'sync-setup-what-light.png');
   if (!(await next('Projects'))) return 'Continue did not go to Projects';
   if (!(await d.wait(d.has('[data-sync-step="projects"]'), 30_000))) return 'the projects were not listed';
   if (!(await next('Protect'))) return 'Continue did not go to Protect';
@@ -6793,11 +6900,13 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   if (!(await d.js("document.querySelector('[data-sync-setup-continue]').disabled"))) return 'Continue was on before the tick';
   await d.click('[data-sync-key-saved]');
   await shot(win, 'sync-setup-protect.png');
+  await lightShot(win, 'sync-setup-protect-light.png');
   if (!(await next('Review'))) return 'Continue did not go to Review';
   await d.click('[data-sync-start]');
   if (!(await d.wait(`${d.has('[data-sync-on]')} && !${d.has('[data-sync-setup-dialog]')}`, 60_000))) return `Start syncing did not turn sync on: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
   if (!(await d.wait(`${d.has('[data-sync-status="idle"]')} && ${d.has('[data-sync-device]')}`, 60_000))) return `sync did not settle: ${String(await d.js("document.querySelector('[data-sync-status]')?.textContent ?? ''"))}`;
   await shot(win, 'sync-on.png');
+  await lightShot(win, 'sync-on-light.png');
   const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n');
   if (!files.includes('seshboard-sync.json') || !files.includes('keyfile.json')) return `the repository has no sync data: ${files.slice(0, 5).join(', ')}`;
   const items = files.filter((f) => f.startsWith('items/'));
@@ -6831,6 +6940,7 @@ async function runSyncJoinStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(d.has('[data-sync-setup-step="Profiles and first sync"] [data-sync-preview]'), 30_000))) return `the first sync preview did not open: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
   if (!(await d.js("document.querySelector('[data-sync-mode=\"merge\"]').getAttribute('aria-checked') === 'true'"))) return 'Merge is not the default';
   await shot(win, 'sync-join-merge.png');
+  await lightShot(win, 'sync-join-merge-light.png');
   await d.click('[data-sync-join]');
   if (!(await d.wait(d.has('[data-sync-setup-step="Projects"] [data-sync-step="projects"]'), 60_000))) return `Join did not reach Projects: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
   await d.click('[data-sync-setup-done]');
@@ -6855,33 +6965,11 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
   execFileSync('git', ['init', '--quiet', '--bare', repo]);
-  if (!(await d.openSync())) return 'Settings has no Sync section';
-  if (await d.wait(d.has('[data-sync-on]'), 500)) await d.turnOff();
-  await d.click('[data-sync-setup]');
-  if (!(await d.wait(d.has('[data-sync-url]')))) return 'the setup dialog did not open';
-  await d.type('[data-sync-url]', repo);
-  if (!(await d.wait(d.has('[data-sync-check="ok"]'), 30_000))) return 'the repository check did not pass';
-  for (const step of ['This device', 'What', 'Projects', 'Protect', 'Review']) {
-    // Continue waits for what the step reads (the projects are asked of git).
-    if (!(await d.wait("document.querySelector('[data-sync-setup-continue]')?.disabled === false", 30_000))) return `Continue stayed off before ${step}`;
-    await d.click('[data-sync-setup-continue]');
-    if (!(await d.wait(d.has(`[data-sync-setup-step="${step}"]`), 30_000))) return `Continue did not reach ${step}`;
-  }
-  await d.click('[data-sync-start]');
-  if (!(await d.wait(`${d.has('[data-sync-status="idle"]')} && ${d.has('[data-footer-sync="synced"]')}`, 60_000))) return `sync did not settle, or the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
-
+  const failed = await d.setUpPlain(repo);
+  if (failed) return failed;
+  if (!(await d.wait(d.has('[data-footer-sync="synced"]'), 10_000))) return `the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
   // Another device: its record, and memory of a project that isn't on this one.
-  const work = join(root, 'other');
-  const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  execFileSync('git', ['clone', '--quiet', repo, work]);
-  const now = Date.now();
-  const id = `project-memory/${encodeURIComponent('github.com/acme/elsewhere')}/notes.md`;
-  const name = `${id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(id).digest('hex').slice(0, 10)}`;
-  writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id, kind: 'project-memory', version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: { 'notes.md': '---\nname: notes\ndescription: From the other device\n---\n\nHello.\n' }, label: 'notes.md' })}\n`);
-  writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2 })}\n`);
-  gitIn('add', '--all');
-  gitIn('-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'Smoke PC: 1 change');
-  gitIn('push', '--quiet', 'origin', 'HEAD');
+  pushAsOtherDevice(repo, join(root, 'other'), [{ id: `project-memory/${encodeURIComponent('github.com/acme/elsewhere')}/notes.md`, kind: 'project-memory', files: { 'notes.md': '---\nname: notes\ndescription: From the other device\n---\n\nHello.\n' }, label: 'notes.md' }]);
 
   await d.click('[data-sync-now]');
   if (!(await d.wait(`${d.has('[data-footer-sync="fix"]')} && document.querySelector('[data-footer-sync]').textContent === '1 to fix'`, 30_000))) return `the footer doesn't say 1 to fix: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'none'"))}`;
@@ -6896,6 +6984,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(d.has('[data-home], [data-onboarding]'), 3_000))) return 'Home did not open';
   if (!(await d.wait(d.has('[data-home-sync-needs-you="1"] [data-home-sync-issue="projectNotHere"]'), 5_000))) return 'Home shows no Sync needs you';
   await shot(win, 'sync-needs-you-home.png');
+  await lightShot(win, 'sync-needs-you-home-light.png');
   await d.click('[data-home-sync-open]');
   if (!(await d.wait(d.has('[data-settings-page="sync"]'), 3_000))) return 'Open Sync did not open Settings › Sync';
   if (!(await d.wait(d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]'), 5_000))) return 'Settings › Sync from Home shows no Ignore on the issue';
@@ -16895,6 +16984,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs "sync: set up" (its repository and its passphrase).
   await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
   await step('sync: notices (footer, Home, Settings)', () => runSyncNoticesStep(win), { timeoutMs: 120_000 });
+  await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });

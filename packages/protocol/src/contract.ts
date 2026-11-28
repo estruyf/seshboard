@@ -1537,7 +1537,12 @@ export const contract = {
     'sync.what': { params: z.object({}), result: SyncWhatInfo },
     /** Turns groups on or off, and sets profiles' "Sync as" names (null leaves a profile out). */
     'sync.setWhat': {
-      params: z.object({ groups: z.partialRecord(SyncGroupSchema, z.boolean()).default({}), profiles: z.record(z.string(), z.string().trim().min(1).max(60).nullable()).default({}) }),
+      params: z.object({
+        groups: z.partialRecord(SyncGroupSchema, z.boolean()).default({}),
+        profiles: z.record(z.string(), z.string().trim().min(1).max(60).nullable()).default({}),
+        /** What to sync's single lines, by part key (`seshboard:trigger`): false turns one off. */
+        parts: z.record(z.string().max(100), z.boolean()).default({}),
+      }),
       result: SyncWhatInfo,
     },
     /** Seshboard's preferences and imported themes, which main keeps: the renderer reports them so they sync. */

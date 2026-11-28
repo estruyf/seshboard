@@ -394,6 +394,24 @@ const base = { attachments: [], model: null, permissionMode: 'default' as const,
 const lastState = (infos: SessionHostInfo[], id: string) => infos.filter((i) => i.sessionId === id).at(-1)?.state;
 
 describe('HostManager', () => {
+  it('restarts a session on the same id after a sync, sending nothing: the conversation stays', async () => {
+    const t = setup({ cwds: { old: '/work/app' } });
+    await t.manager.send({ sessionId: 'old', text: 'Say hi', attachments: [], fork: false });
+    await until(() => lastState(t.infos, 'old') === 'idle');
+    await t.manager.restart('old');
+    // The first process let go; a second one resumes the same session, with nothing sent to it.
+    await until(() => t.queries.length === 2);
+    expect(t.queries[0]!.inputEnded || t.queries[0]!.closed).toBe(true);
+    expect(t.queries[1]!.options).toMatchObject({ resume: 'old', cwd: '/work/app' });
+    expect(t.queries[1]!.received).toEqual([]);
+    expect(t.manager.has('old')).toBe(true);
+    // The next message goes to the restarted process.
+    await t.manager.send({ sessionId: 'old', text: 'And again', attachments: [], fork: false });
+    await until(() => t.queries[1]!.received.length === 1);
+    expect(t.queries).toHaveLength(2);
+    t.manager.closeAll();
+  });
+
   it('creates a session, shows the prompt at once and streams the reply', async () => {
     const t = setup();
     const id = await t.manager.create({ ...base, cwd: '/work/app', prompt: 'Say hi' });

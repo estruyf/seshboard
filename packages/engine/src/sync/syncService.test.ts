@@ -72,6 +72,8 @@ interface DeviceOptions {
   claudeProfiles?: Record<string, string>;
   codex?: { syncAs: string; home: string; busy: () => boolean };
   seshboard?: boolean;
+  /** What to sync's lines turned off here (part keys). */
+  partsOff?: string[];
 }
 
 /** One device: its own config folders, data folder, SQLite file and keychain, against a shared sync location. */
@@ -134,6 +136,7 @@ function device(name: string, options: DeviceOptions = {}) {
     manual: true,
     scryptCost: CHEAP,
     gh: null,
+    partOn: (id) => !(options.partsOff ?? []).includes(partOf(id).key),
   });
   services.push(service);
   return { name, data, home, claude, personal, state, folders, linker, service, stores, bridge, applied, removedDir };
@@ -461,6 +464,27 @@ describe('projects in sync', () => {
     expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
     expect(a.stores.schedules.list()).toHaveLength(2);
     expect(statSync(shared).isDirectory()).toBe(true);
+  });
+});
+
+describe('what to sync, line by line', () => {
+  it('leaves a line that is off out both ways, and never reads it as deleted', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B', { partsOff: ['claude:skills'] });
+    write(join(a.claude, 'skills', 'review', 'SKILL.md'), 'review\n');
+    write(join(a.claude, 'agents', 'helper.md'), 'help\n');
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    write(join(b.claude, 'skills', 'mine', 'SKILL.md'), 'mine\n');
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // Agents came in; skills didn't, either way.
+    expect(read(join(b.claude, 'agents', 'helper.md'))).toBe('help\n');
+    expect(existsSync(join(b.claude, 'skills', 'review'))).toBe(false);
+    await a.service.syncNow();
+    expect(existsSync(join(a.claude, 'skills', 'mine'))).toBe(false);
+    // And A's skill is still in the sync: B didn't send a delete for what it doesn't sync.
+    expect(existsSync(join(a.claude, 'skills', 'review', 'SKILL.md'))).toBe(true);
+    expect(allText(shared)).toContain('review');
   });
 });
 

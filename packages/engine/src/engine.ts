@@ -4283,8 +4283,16 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'session.restart': async ({ sessionId }) => {
-      const state = hosts.list().hosts.find((h) => h.sessionId === sessionId)?.state;
+      const standIn = smokeHosts.get(sessionId);
+      const state = (hosts.list().hosts.find((h) => h.sessionId === sessionId) ?? standIn)?.state;
       if (state === 'running' || state === 'needs-you' || state === 'starting') throw new RpcError('SESSION_BUSY', 'It restarts after this turn.');
+      if (standIn) {
+        // The smoke test's stand-in (never a real session): stopped and started again, as a host restarts.
+        standInHost({ sessionId, cwd: standIn.cwd, state: 'closed' });
+        standInHost({ sessionId, cwd: standIn.cwd, state: 'idle' });
+        log('info', `Restarted the stand-in session ${sessionId}`);
+        return {};
+      }
       await hosts.restart(sessionId);
       return {};
     },

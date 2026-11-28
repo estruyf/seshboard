@@ -1,6 +1,6 @@
 import { Check, CircleAlert, GitBranch, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { SyncGitCheck, SyncGroup, SyncPreview, SyncProject, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
+import type { SyncGitCheck, SyncPreview, SyncProject, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
 import { useSync } from '../../state/syncStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -10,7 +10,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
-import { NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits } from './syncEditors.tsx';
+import { NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
 import { ChooseClone, message, ProjectFixActions, RecoveryKeyBox, SyncRow, usePathText, useSyncClient } from './syncParts.tsx';
 import { passphraseStrength } from '../../state/syncView.ts';
 
@@ -45,7 +45,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   const [checking, setChecking] = useState(false);
   const [deviceName, setDeviceName] = useState(status?.deviceName ?? '');
   const [info, setInfo] = useState<SyncWhatInfo | null>(null);
-  const [groups, setGroups] = useState<Partial<Record<SyncGroup, boolean>>>({});
+  const [what, setWhat] = useState<WhatEdits>({ groups: {}, parts: {} });
   const [profiles, setProfiles] = useState<ProfileEdits>({});
   const [projects, setProjects] = useState<SyncProject[] | null>(null);
   const [noRemote, setNoRemote] = useState<Record<string, 'local' | 'sync'>>({});
@@ -119,7 +119,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
 
   /** Saves the choices of the steps before Start syncing (or Join): what, profiles and the projects' links. */
   const saveChoices = async () => {
-    await client!.call('sync.setWhat', { groups, profiles });
+    await client!.call('sync.setWhat', { groups: what.groups, parts: what.parts, profiles });
     for (const [projectId, path] of Object.entries(clones)) await client!.call('sync.linkProject', { projectId, path });
     for (const [path, choice] of Object.entries(noRemote)) if (choice === 'sync') await client!.call('sync.syncWithoutRemote', { path });
   };
@@ -362,7 +362,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
         {[
           { label: 'Where', value: url.trim(), detail: check?.visibility === 'public' ? 'Public Git repo, encrypted' : 'Private Git repo, your own Git login', at: 0 },
           { label: 'This device', value: deviceName.trim() || status?.deviceName || 'This device', detail: info ? `${info.profiles.filter((p) => p.provider !== 'antigravity' && (p.profileId in profiles ? profiles[p.profileId] : p.syncAs) !== null).length} profiles` : '', at: 1 },
-          { label: 'What', value: info ? whatTotal(info, groups) : '', detail: info && info.held.length ? `${info.held.length} held back for a token` : 'Nothing held back', at: 2 },
+          { label: 'What', value: info ? whatTotal(info, what) : '', detail: info && info.held.length ? `${info.held.length} held back for a token` : 'Nothing held back', at: 2 },
           { label: 'Projects', value: projects ? `${projects.filter((p) => p.state === 'linked').length + Object.keys(clones).length} matched` : '', detail: Object.values(noRemote).filter((c) => c === 'sync').length ? 'Some without a remote, linked by hand elsewhere' : '', at: 3 },
           { label: 'Protect', value: encrypt ? 'Encrypted' : 'Not encrypted', detail: encrypt ? 'Recovery key saved' : 'The repo can read your setup', at: 4 },
         ].map((row) => (
@@ -436,7 +436,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     </div>
   );
 
-  const body: ReactNode = join ? [where, firstSync, projectsList(false)][step] : [where, thisDevice, info ? <WhatEditor info={info} groups={groups} onChange={setGroups} /> : <p className="text-ui text-muted">Counting what is here…</p>, projectsList(true), protect, review][step];
+  const body: ReactNode = join ? [where, firstSync, projectsList(false)][step] : [where, thisDevice, info ? <WhatEditor info={info} edits={what} onChange={setWhat} /> : <p className="text-ui text-muted">Counting what is here…</p>, projectsList(true), protect, review][step];
 
   return (
     <Dialog
@@ -456,7 +456,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
             {error}
           </span>
         ) : !join && step === 2 && info ? (
-          <span className="text-ui text-muted">{whatTotal(info, groups)}</span>
+          <span className="text-ui text-muted">{whatTotal(info, what)}</span>
         ) : !join && step === 4 && encrypt && !keyReady ? (
           <span className="text-ui text-muted">Tick the box to go on.</span>
         ) : undefined

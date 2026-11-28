@@ -47,6 +47,11 @@ export interface SyncServiceOptions {
   sources(): ItemSource[];
   /** Every source, whatever is chosen (What to sync's counts). */
   allSources?(): ItemSource[];
+  /**
+   * Whether an item's kind is on (What to sync's lines: Triggers off, Codex memories off). An item of a kind turned
+   * off is out of scope: neither sent nor brought in, and never read as deleted.
+   */
+  partOn?(id: string): boolean;
   appVersion: string;
   platform?: NodeJS.Platform;
   /** This device's name until one is chosen (the computer's). */
@@ -302,7 +307,7 @@ export class SyncService {
       // A file that doesn't read (a newer Seshboard's, or one a drive hasn't finished bringing) is never written over.
       const unreadable = new Set(problems.map((p) => p.file.replace(/\.json$/, '')));
       const ownerOf = (id: string) => sources.find((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix)));
-      const inScope = (id: string) => !out.has(id) && !unreadable.has(store.codec.name(id)) && ownerOf(id) !== undefined;
+      const inScope = (id: string) => !out.has(id) && !unreadable.has(store.codec.name(id)) && ownerOf(id) !== undefined && (this.o.partOn?.(id) ?? true);
       const firstSync: FirstSync = this.o.state.pendingFirstSync() ?? 'merge';
       const deviceId = this.o.state.deviceId();
       const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
@@ -561,7 +566,7 @@ export class SyncService {
     const reads = await Promise.all(sources.map((s) => s.read()));
     const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
     const out = new Set(reads.flatMap((r) => [...r.skipped, ...r.held.map((h) => h.id)]));
-    const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix)));
+    const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) && (this.o.partOn?.(id) ?? true);
     const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId());
     return { encrypted, ...groups, held: reads.flatMap((r) => r.held), devices: store ? store.readDevices().map((d) => d.name) : [] };
   }

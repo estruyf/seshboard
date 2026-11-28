@@ -5875,6 +5875,16 @@
       "id": "feature:device-sync-needs-you",
       "name": "Sync needs you: a notification once per thing to fix on this device, the card on Home, and the sync state in the sidebar footer (Synced, Syncing, Offline, N to fix, Sync paused), which opens Settings › Sync",
       "page": "settings"
+    },
+    {
+      "id": "palette:sync-now",
+      "name": "Sync now",
+      "page": "settings"
+    },
+    {
+      "id": "palette:sync-setup",
+      "name": "Set up sync…",
+      "page": "settings"
     }
   ]
 }

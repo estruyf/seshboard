@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import type { SyncGroup, SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
+import type { SyncUnlock, SyncWhatInfo } from '@seshboard/protocol/client';
 import { useSync } from '../../state/syncStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { SyncSetup } from './SyncSetup.tsx';
-import { filled, NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits } from './syncEditors.tsx';
+import { filled, NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
 import { message, RecoveryKeyBox, useSyncClient, type SyncClient } from './syncParts.tsx';
 
 /** The dialog Settings › Sync has open, if any. */
@@ -48,7 +48,7 @@ export function SyncDialogs() {
 /** What to sync… and Profiles…: the same editors as setup, saved together. */
 function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; client: SyncClient | null; onClose(): void }) {
   const [info, setInfo] = useState<SyncWhatInfo | null>(null);
-  const [groups, setGroups] = useState<Partial<Record<SyncGroup, boolean>>>({});
+  const [what, setWhat] = useState<WhatEdits>({ groups: {}, parts: {} });
   const [profiles, setProfiles] = useState<ProfileEdits>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +60,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
     setBusy(true);
     setError(null);
     try {
-      await client.call('sync.setWhat', { groups, profiles });
+      await client.call('sync.setWhat', { groups: what.groups, parts: what.parts, profiles });
       onClose();
     } catch (e) {
       setError(message(e));
@@ -84,7 +84,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
               {error}
             </span>
           ) : (
-            info && which === 'what' && <span className="min-w-0 flex-1 text-ui text-muted">{whatTotal(info, groups)}</span>
+            info && which === 'what' && <span className="min-w-0 flex-1 text-ui text-muted">{whatTotal(info, what)}</span>
           )}
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" kbd="mod+enter" disabled={!info || busy} aria-busy={busy} onClick={() => void save()} data-sync-what-save>
@@ -93,7 +93,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
         </>
       }
     >
-      {!info ? <p className="text-ui text-muted">Counting what is here…</p> : which === 'what' ? <WhatEditor info={info} groups={groups} onChange={setGroups} /> : <ProfilesEditor info={info} edits={profiles} onChange={setProfiles} />}
+      {!info ? <p className="text-ui text-muted">Counting what is here…</p> : which === 'what' ? <WhatEditor info={info} edits={what} onChange={setWhat} /> : <ProfilesEditor info={info} edits={profiles} onChange={setProfiles} />}
     </Dialog>
   );
 }

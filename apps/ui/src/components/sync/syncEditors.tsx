@@ -71,8 +71,18 @@ export function ProfilesEditor({ info, edits, onChange }: { info: SyncWhatInfo; 
   );
 }
 
-/** What to sync: a group per tool with its switch, what it holds here and its size; tokens and held items above. */
-export function WhatEditor({ info, groups, onChange }: { info: SyncWhatInfo; groups: Partial<Record<SyncGroup, boolean>>; onChange(groups: Partial<Record<SyncGroup, boolean>>): void }) {
+/** What to sync's choices: groups on or off, and single lines (by part key) off within a group. */
+export interface WhatEdits {
+  groups: Partial<Record<SyncGroup, boolean>>;
+  parts: Record<string, boolean>;
+}
+
+/**
+ * What to sync: a group per tool with its switch, and each line in it (Skills, Triggers, Codex memories) with a switch
+ * of its own, what it holds here and its size; tokens and held items above.
+ */
+export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edits: WhatEdits; onChange(edits: WhatEdits): void }) {
+  const groups = edits.groups;
   const servers = [...new Set(info.tokens.flatMap((t) => t.servers))];
   return (
     <div className="grid gap-3" data-sync-what>
@@ -98,18 +108,24 @@ export function WhatEditor({ info, groups, onChange }: { info: SyncWhatInfo; gro
                   {g.held > 0 && ` · ${g.held} held back`}
                 </span>
               </span>
-              <Switch checked={on} label={`Sync ${GROUP_INFO[g.group].name}`} onChange={(next) => onChange({ ...groups, [g.group]: next })} dataAttrs={{ 'data-sync-group-on': g.group }} />
+              <Switch checked={on} label={`Sync ${GROUP_INFO[g.group].name}`} onChange={(next) => onChange({ ...edits, groups: { ...groups, [g.group]: next } })} dataAttrs={{ 'data-sync-group-on': g.group }} />
             </label>
             {on && g.parts.length > 0 && (
-              <ul className="grid gap-0.5 pl-1 text-meta text-muted">
-                {g.parts.map((part) => (
-                  <li key={part.key} className="flex justify-between gap-3">
-                    <span className="truncate text-text">{part.label}</span>
-                    <span className="shrink-0 tabular-nums">
-                      {part.count} · {sizeText(part.bytes)}
-                    </span>
-                  </li>
-                ))}
+              <ul className="grid gap-0.5 text-meta text-muted">
+                {g.parts.map((part) => {
+                  const partOn = edits.parts[part.key] ?? part.enabled;
+                  return (
+                    <li key={part.key}>
+                      <label className="flex cursor-pointer items-center gap-3 rounded-md px-1 py-0.5 hover:bg-border/45" data-sync-part={part.key}>
+                        <span className={`min-w-0 flex-1 truncate ${partOn ? 'text-text' : 'text-muted line-through'}`}>{part.label}</span>
+                        <span className="shrink-0 tabular-nums">
+                          {part.count} · {sizeText(part.bytes)}
+                        </span>
+                        <Switch checked={partOn} label={`Sync ${part.label} of ${GROUP_INFO[g.group].name}`} onChange={(next) => onChange({ ...edits, parts: { ...edits.parts, [part.key]: next } })} dataAttrs={{ 'data-sync-part-on': part.key }} />
+                      </label>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {on && GROUP_INFO[g.group].note && <p className="text-meta text-faint">{GROUP_INFO[g.group].note}</p>}
@@ -121,11 +137,11 @@ export function WhatEditor({ info, groups, onChange }: { info: SyncWhatInfo; gro
   );
 }
 
-/** "174 items, 3.6 MB" for what is on. */
-export function whatTotal(info: SyncWhatInfo, groups: Partial<Record<SyncGroup, boolean>>): string {
-  const on = info.groups.filter((g) => groups[g.group] ?? g.enabled);
-  const items = on.reduce((n, g) => n + g.items, 0);
-  return `${items} ${items === 1 ? 'item' : 'items'}, ${sizeText(on.reduce((n, g) => n + g.bytes, 0))}`;
+/** "174 items, 3.6 MB" for what is on (groups on, and their lines on). */
+export function whatTotal(info: SyncWhatInfo, edits: WhatEdits): string {
+  const parts = info.groups.filter((g) => edits.groups[g.group] ?? g.enabled).flatMap((g) => g.parts.filter((p) => edits.parts[p.key] ?? p.enabled));
+  const items = parts.reduce((n, p) => n + p.count, 0);
+  return `${items} ${items === 1 ? 'item' : 'items'}, ${sizeText(parts.reduce((n, p) => n + p.bytes, 0))}`;
 }
 
 /** The passphrase, or the recovery key instead: what opens an encrypted sync. */

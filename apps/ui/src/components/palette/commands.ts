@@ -198,6 +198,10 @@ export interface PaletteApi {
   /** Running sessions read their plugins and MCP servers again. */
   reloadMcp(): void;
   backup(kind: 'export' | 'import'): void;
+  /** Device sync: sync now, and say when it is done or failed. */
+  syncNow(): void;
+  /** Settings › Sync with its setup open. */
+  setUpSync(): void;
   selectTheme(id: string): void;
   importTheme(): void;
   exportTheme(): void;
@@ -647,6 +651,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'reload-skills', title: 'Reload skills', group: 'general', icon: RefreshCw, keywords: 'refresh slash commands plugins', when: (ctx) => ctx.connected, run: (api) => api.reloadSkills() },
   { id: 'reload-mcp', title: 'Reload MCP servers', group: 'general', icon: RefreshCw, keywords: 'refresh mcp servers plugins tools connectors', when: (ctx) => ctx.connected, run: (api) => api.reloadMcp() },
   { id: 'export-settings', title: 'Export settings…', group: 'general', icon: Upload, keywords: 'backup save move mac projects actions preferences', when: always, run: (api) => api.backup('export') },
+  { id: 'sync-now', title: 'Sync now', group: 'general', icon: RefreshCw, keywords: 'device sync devices git push pull other computer', when: (ctx) => ctx.sync === 'on', run: (api) => api.syncNow() },
+  { id: 'sync-setup', title: 'Set up sync…', group: 'general', icon: RefreshCw, keywords: 'device sync devices git repo other computer settings skills memory', when: (ctx) => ctx.sync === 'off', run: (api) => api.setUpSync() },
   { id: 'import-settings', title: 'Import settings…', group: 'general', icon: Download, keywords: 'backup restore move mac projects actions preferences', when: always, run: (api) => api.backup('import') },
   { id: 'connect-computer', title: 'Connect to another computer…', group: 'general', icon: Monitor, keywords: 'pair remote machine mac pc other computers sessions link', when: always, run: (api) => api.openSettings('remote') },
   { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('vscode') },

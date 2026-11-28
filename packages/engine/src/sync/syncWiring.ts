@@ -178,6 +178,7 @@ export function createSync(deps: SyncDeps) {
     vault,
     sources: () => sources(false),
     allSources: () => sources(true),
+    partOn: (id) => state.what().parts[partOf(id).key] !== false,
     appVersion: deps.appVersion,
     defaultDeviceName: computerName(),
     log: deps.log,
@@ -191,7 +192,7 @@ export function createSync(deps: SyncDeps) {
     const what = state.what();
     const counts = await service.counts();
     const groups = SYNC_GROUPS.map((group) => {
-      const parts = new Map<string, { key: string; label: string; count: number; bytes: number }>();
+      const parts = new Map<string, { key: string; label: string; count: number; bytes: number; enabled: boolean }>();
       let items = 0;
       let bytes = 0;
       let held = 0;
@@ -202,7 +203,7 @@ export function createSync(deps: SyncDeps) {
         for (const item of c.items) {
           bytes += item.bytes;
           const { key, label } = partOf(item.id);
-          const part = parts.get(key) ?? { key, label, count: 0, bytes: 0 };
+          const part = parts.get(key) ?? { key, label, count: 0, bytes: 0, enabled: what.parts[key] !== false };
           part.count++;
           part.bytes += item.bytes;
           parts.set(key, part);
@@ -302,9 +303,9 @@ export function createSync(deps: SyncDeps) {
       return {};
     },
     'sync.what': () => whatInfo(),
-    'sync.setWhat': async ({ groups, profiles }) => {
+    'sync.setWhat': async ({ groups, profiles, parts }) => {
       const what = state.what();
-      const next = { groups: { ...what.groups, ...groups }, profiles: { ...what.profiles, ...profiles } };
+      const next = { groups: { ...what.groups, ...groups }, profiles: { ...what.profiles, ...profiles }, parts: { ...what.parts, ...parts } };
       // One name per tool: two profiles syncing as one would write each other's files.
       const entries = deps.profiles.exportEntries();
       const seen = new Map<string, string>();

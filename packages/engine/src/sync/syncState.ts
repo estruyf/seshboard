@@ -11,10 +11,12 @@ export interface SyncWhat {
   groups: Record<SyncGroup, boolean>;
   /** Profile id → its "Sync as" name; null leaves the profile out. Profiles not listed sync as their own name. */
   profiles: Record<string, string | null>;
+  /** What to sync's lines turned off, by part key (`seshboard:trigger`, `codex:memories`); a line not listed is on. */
+  parts: Record<string, boolean>;
 }
 
 
-export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true }, profiles: {} };
+export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true }, profiles: {}, parts: {} };
 
 /** How a project id came to point at a folder here. */
 export type LinkHow = 'auto' | 'manual' | 'local-only';
@@ -103,7 +105,7 @@ export class SyncStateStore {
 
   what(): SyncWhat {
     const stored = this.getJson<Partial<SyncWhat>>('what');
-    return { groups: { ...DEFAULT_WHAT.groups, ...(stored?.groups ?? {}) }, profiles: { ...(stored?.profiles ?? {}) } };
+    return { groups: { ...DEFAULT_WHAT.groups, ...(stored?.groups ?? {}) }, profiles: { ...(stored?.profiles ?? {}) }, parts: { ...(stored?.parts ?? {}) } };
   }
 
   setWhat(what: SyncWhat): void {

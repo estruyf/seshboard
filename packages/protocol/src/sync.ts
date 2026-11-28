@@ -146,7 +146,8 @@ export const SyncWhatInfo = z.object({
       bytes: z.number().int(),
       held: z.number().int(),
       /** What the group holds, by kind ("Skills", "settings.json"), with how many and their size. */
-      parts: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), bytes: z.number().int() })),
+      /** Each line can be turned off on its own (`enabled`): an item of a line that is off isn't sent or brought in. */
+      parts: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), bytes: z.number().int(), enabled: z.boolean() })),
     }),
   ),
   profiles: z.array(z.object({ profileId: z.string(), provider: z.enum(['claude', 'codex', 'copilot', 'antigravity']), name: z.string(), syncAs: z.string().nullable(), folder: z.string().nullable(), builtIn: z.boolean() })),
