@@ -12,6 +12,7 @@ import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMyCanvases } from './useMyCanvases.ts';
 import { CanvasSettingsEditor } from './CanvasSettingsEditor.tsx';
+import { CanvasIcon } from './CanvasIcon.tsx';
 import { useProjects } from '../../state/projectsStore.ts';
 import { idleLabel } from './canvasPanel.ts';
 
@@ -45,6 +46,9 @@ function CanvasRow({ canvas }: { canvas: MyCanvas }) {
   return (
     <li className="grid gap-2 rounded-lg bg-text/4 px-3 py-2.5" data-my-canvas={canvas.id}>
       <div className="flex min-w-0 items-start gap-3">
+        <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center text-muted" data-my-canvas-icon>
+          <CanvasIcon name={canvas.name} icon={canvas.icon} />
+        </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-ui font-semibold text-text">{canvas.name}</p>
           {canvas.description && <p className="text-meta text-muted">{canvas.description}</p>}

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { Effort, PermissionMode } from './host.ts';
+import { CANVAS_ICONS } from './canvasIcon.ts';
+
+/** How a canvas's icon is drawn (`canvasIcon.ts`): a named lucide icon, its checked `icon.svg`, or null for its letter. */
+export const CanvasIcon = z.union([z.object({ kind: z.literal('lucide'), name: z.enum(CANVAS_ICONS) }), z.object({ kind: z.literal('svg'), svg: z.string().max(16_384) })]).nullable();
 
 /** What a canvas is doing: not started, starting (its process or its page), showing its page, or its last run failed. */
 export const CanvasState = z.enum(['stopped', 'starting', 'running', 'failed']);
@@ -43,6 +47,8 @@ export const CanvasListed = z.object({
   title: z.string().nullable(),
   /** The partition its page lives in (`isCanvasPartition`). */
   partition: z.string(),
+  /** Its icon, or null for its letter. */
+  icon: CanvasIcon,
   /** Why its last run ended, while `failed`. */
   error: z.string().nullable(),
 });
@@ -83,6 +89,8 @@ export const CanvasSettings = z.object({
       instructions: z.string().max(4000).default(''),
     })
     .default({ profileId: null, model: null, effort: null, workspace: null, permissionMode: null, instructions: '' }),
+  /** A lucide icon by name, in place of the one in its definition (`CANVAS_ICONS`). An `icon.svg` in its folder wins. */
+  icon: z.enum(CANVAS_ICONS).optional(),
   /** The canvas's own settings, as its `settings` schema describes them (`ctx.settings`). */
   values: z.record(z.string(), z.unknown()).default({}),
 });
@@ -109,5 +117,7 @@ export const MyCanvas = z.object({
   folder: z.string().nullable(),
   /** The partition its page lives in. */
   partition: z.string(),
+  /** Its icon, or null for its letter. */
+  icon: CanvasIcon,
 });
 export type MyCanvas = z.infer<typeof MyCanvas>;

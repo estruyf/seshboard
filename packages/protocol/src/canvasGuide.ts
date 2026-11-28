@@ -2,6 +2,8 @@
  * What an agent reads before it writes a canvas (the `canvas_guide` tool of the `seshboard` server, docs/canvases.md).
  * Keep it in step with the SDK in `packages/canvas/src/index.ts`: the example here is what agents copy.
  */
+import { CANVAS_ICONS } from './canvasIcon.ts';
+
 export const CANVAS_GUIDE = `# Writing a canvas for Seshboard
 
 A canvas is a small web app of this project that Seshboard shows in a session's side panel, next to the conversation: a dashboard, an editor, a board, a preview. The user works in it, and the agent beside it helps through the canvas's actions and by changing the project's files.
@@ -49,6 +51,23 @@ Ask the user before you save it: one project (a dashboard for this blog), severa
 - \`host.compose({ text, chips, target })\` puts text and chips in the message box of the session beside the canvas. It never sends: the user reads it and presses Send. A chip is \`{ file, lines: [start, end] }\` (a file by reference, lines optional), \`{ title, text, file?, lines?, language? }\` (text that is not on disk as it is, such as a selection with unsaved edits), or \`{ github: { repo: 'owner/name', number, type? } }\` (a pull request or issue: the agent gets its title, branch and review comments). \`target\` is for a message about another project: \`{ repo: 'owner/name' }\` or \`{ folder }\`. Seshboard then opens a new session there (a pull request chip starts it in a new worktree on its branch), or offers to clone a repository that is none of the user's projects.
 - \`host.context()\` is \`{ folder, branch, theme, session, settings }\` or null, and \`host.onContext(fn)\` is called when it changes. \`theme\` is 'light' or 'dark'. \`session\` is null when it shows on the activity bar.
 - \`settings\` in the definition is a JSON Schema (\`{ type: 'object', properties: { tag: { type: 'string', title: 'Default tag' } } }\`): strings, numbers, booleans and string enums, with a \`title\` and \`description\` each. Settings › Canvases draws it as a form for one of the user's canvases; the values arrive in \`ctx.settings\` and, after a change, in \`host.onContext\`.
+
+## Icon
+
+Every canvas shows an icon on the session's rail, the activity bar, the Canvases list and Settings. Give it one when you build a canvas, or when the user asks "make an icon for this canvas". Without one it shows its first letter in a circle.
+
+- **A lucide icon by name:** \`icon: 'newspaper'\` in the definition (or \`icon\` in save_canvas). It always fits. Pick from: ${CANVAS_ICONS.join(', ')}.
+- **Its own:** \`icon.svg\` next to \`canvas.mjs\`. It wins over a name. Draw it like the app's other icons:
+  - \`viewBox="0 0 24 24"\`; stroke only: \`fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"\`. Small solid shapes in currentColor are fine.
+  - No colours (it is drawn in the text colour anyway), text, images, gradients, filters, styles or scripts; no links outside the picture. At most 8 KB.
+  - Two or three simple shapes, readable at 16 and 20 px. Keep a 2 px margin inside the 24 px box.
+  - Seshboard checks it before it draws it. One that fails shows the letter, and the canvas's log (canvas_log) says why.
+  - It is drawn, never run: changing it does not ask the user for trust again.
+
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"/>
+      <path d="M7 9h10M7 13h6"/>
+    </svg>
 
 ## The page
 

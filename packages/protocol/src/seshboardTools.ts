@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CANVAS_ICONS } from './canvasIcon.ts';
 import { ProjectAction } from './actions.ts';
 import { MAX_WORKER_TITLE, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_TOOL_SPECS, ORCHESTRATOR_TOOLS, SESSION_INSTRUCTIONS, SESSION_TOOL_SPECS, type OrchestratorRole, type OrchestratorToolSpec } from './orchestrator.ts';
 import { PipelineSave } from './pipelineSchema.ts';
@@ -123,6 +124,7 @@ export function seshboardToolSpecs(): readonly OrchestratorToolSpec[] {
           workspace: { type: 'string', enum: ['current', 'worktree'], description: 'The project\u2019s folder, or a new worktree per session' },
           permission_mode: { type: 'string', enum: ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'], description: 'Never bypass permissions' },
           instructions: text('Sent with the first message of every session the canvas starts', 4000),
+          icon: { type: 'string', enum: [...CANVAS_ICONS], description: 'A lucide icon for the canvas. Leave out to keep its own; an icon.svg in its folder wins' },
           values: { type: 'object', description: 'The canvas\u2019s own settings, as its settings schema describes them' },
         },
         ['canvas', 'projects'],

@@ -5870,6 +5870,11 @@
       "id": "feature:canvas-compose-target",
       "name": "A canvas's message for another project: a pull request or issue as a chip, a new session in that project (a new worktree on the pull request's branch), or an offer to clone a repository you don't have",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-icons",
+      "name": "Canvas icons: a lucide icon by name or the canvas's own icon.svg, checked and drawn in the text colour on the rails, the Canvases list, Settings and the save_canvas card; the letter otherwise",
+      "page": "sessions/rail"
     }
   ]
 }

@@ -91,7 +91,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
         { id: '~prs', source: 'user', name: 'Pull requests', description: null, trusted: true, state: 'stopped', actions: null },
       ],
       myFolder: () => '/home/me/.seshboard/canvases',
-      mine: () => [{ id: '~prs', name: 'Pull requests', settings: CanvasSettings.parse({ session: { instructions: 'Keep it short.' }, values: { tag: 'ai' } }) }],
+      mine: () => [{ id: '~prs', name: 'Pull requests', settings: CanvasSettings.parse({ session: { instructions: 'Keep it short.' }, values: { tag: 'ai' } }), icon: null }],
       saveSettings: async (id, settings) => void savedCanvases.push({ id, settings }),
       profiles: () => [
         { id: 'default', name: 'Main' },
@@ -382,6 +382,8 @@ describe('save_canvas', () => {
       ['Its own settings', '{"tag":"ai"}'],
     ]);
     expect(card.blocks).toEqual([{ label: 'Instructions for its sessions', text: 'Review it.' }]);
+    // No icon of its own: none on the card until one is asked for.
+    expect(card.icon).toBeNull();
     answer({ allowed: true });
     await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', workspace: 'worktree' });
     expect(savedCanvases[0]).toMatchObject({ id: '~prs', settings: { projects: 'none', session: { profileId: null, workspace: 'worktree', instructions: 'Keep it short.' }, values: { tag: 'ai' } } });
@@ -398,5 +400,17 @@ describe('save_canvas', () => {
     expect((await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', agent: 'Nobody' })).text).toContain('No profile called');
     expect((await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', permission_mode: 'bypassPermissions' })).error).toBe(true);
     expect((await tools.run('s1', 'save_canvas', { canvas: '~prs' })).error).toBe(true);
+    expect((await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', icon: 'not-an-icon' })).text).toContain('No icon called');
+  });
+});
+
+describe('save_canvas and the icon', () => {
+  it('shows the icon asked for on the card, and saves it', async () => {
+    savedCanvases.length = 0;
+    const { tools, asks, answer } = setup();
+    answer({ allowed: true });
+    await tools.run('s1', 'save_canvas', { canvas: '~prs', projects: 'none', icon: 'git-pull-request' });
+    expect(asks[0]!.card.icon).toEqual({ kind: 'lucide', name: 'git-pull-request' });
+    expect(savedCanvases[0]).toMatchObject({ settings: { icon: 'git-pull-request' } });
   });
 });

@@ -77,7 +77,7 @@ export function CanvasList() {
                 className={`flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg pr-9 pl-2.5 text-left text-ui ${selected ? 'bg-selected text-text' : 'text-text hover:bg-border/45'}`}
               >
                 <span className="flex size-5 shrink-0 items-center justify-center text-muted">
-                  <CanvasIcon name={canvas.name} />
+                  <CanvasIcon name={canvas.name} icon={canvas.icon} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{canvas.name}</span>
                 {!canvas.trusted && (

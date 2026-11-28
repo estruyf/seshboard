@@ -338,7 +338,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         className={`relative flex size-9 shrink-0 items-center justify-center rounded-[9px] ${current ? 'bg-selected text-text' : 'text-muted hover:bg-border/50 hover:text-text'}`}
       >
         {current && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
-        <CanvasIcon name={canvas.name} />
+        <CanvasIcon name={canvas.name} icon={canvas.icon} />
       </button>
     );
   };

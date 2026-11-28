@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { type CanvasSettings, type CanvasSettingsInput, type MyCanvas } from '@seshboard/protocol/client';
+import { CANVAS_ICONS, type CanvasIconName, type CanvasSettings, type CanvasSettingsInput, type MyCanvas } from '@seshboard/protocol/client';
+import { CanvasIcon } from './CanvasIcon.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -45,6 +46,7 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
   const [folders, setFolders] = useState<string[]>(Array.isArray(saved.projects) ? saved.projects.map((p) => p.folder) : []);
   const [session, setSession] = useState<CanvasSettings['session']>(saved.session);
   const [values, setValues] = useState<Record<string, unknown>>(saved.values);
+  const [icon, setIcon] = useState<CanvasIconName | undefined>(saved.icon);
   const [busy, setBusy] = useState(false);
   const fields = useMemo(() => settingsFields(canvas.schema), [canvas.schema]);
   const projects = useMemo(() => {
@@ -63,6 +65,7 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
       version: 1,
       ...(scope === 'none' ? { projects: 'none' as const } : scope === 'list' ? { projects: folders.map((folder) => ({ folder, remote: Array.isArray(saved.projects) ? (saved.projects.find((p) => p.folder === folder)?.remote ?? null) : null })) } : {}),
       session,
+      ...(icon ? { icon } : {}),
       values,
     };
     try {
@@ -145,6 +148,24 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
             menuWidth={200}
             className={`${FIELD} h-7 px-2.5 text-ui`}
           />
+        </Row>
+        <Row label="Icon">
+          {canvas.icon?.kind === 'svg' ? (
+            <span className="flex h-7 items-center gap-2 text-ui text-muted" data-canvas-setting-icon-svg>
+              <CanvasIcon name={canvas.name} icon={canvas.icon} />
+              Its own icon.svg
+            </span>
+          ) : (
+            <Select<string>
+              label="Icon"
+              value={icon ?? DEFAULT}
+              onChange={(name) => setIcon((name || undefined) as CanvasIconName | undefined)}
+              options={[{ value: DEFAULT, label: 'Its own, or its letter' }, ...CANVAS_ICONS.map((name) => ({ value: name, label: name, icon: <CanvasIcon name="" icon={{ kind: 'lucide', name }} size={15} /> }))]}
+              menuWidth={220}
+              className={`${FIELD} h-7 px-2.5 text-ui`}
+              dataAttrs={{ 'data-canvas-setting-icon': true }}
+            />
+          )}
         </Row>
         <Row label="Permission mode">
           <Select<string>

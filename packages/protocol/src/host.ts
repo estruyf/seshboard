@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CANVAS_ICONS } from './canvasIcon.ts';
 import { OPTIONAL_PROVIDERS } from './providerConstants.ts';
 import { isBranchName } from './githubRepo.ts';
 import { UsageLimitHit } from './usageLimit.ts';
@@ -204,6 +205,8 @@ export const ApprovalCard = z.object({
   editor: z.enum(APPROVAL_EDITORS).nullable(),
   /** What the editor opens with: the draft as the save RPC takes it, plus its project. */
   draft: z.json().nullable(),
+  /** A canvas's icon (save_canvas), drawn on the card as the rails will draw it. */
+  icon: z.union([z.object({ kind: z.literal('lucide'), name: z.enum(CANVAS_ICONS) }), z.object({ kind: z.literal('svg'), svg: z.string().max(16_384) })]).nullable().optional(),
 });
 export type ApprovalCard = z.infer<typeof ApprovalCard>;
 

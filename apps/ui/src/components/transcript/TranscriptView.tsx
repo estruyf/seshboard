@@ -1698,7 +1698,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       id,
       icon:
         canvasId !== null ? (
-          <CanvasIcon name={name ?? canvasId} size={17} />
+          <CanvasIcon name={name ?? canvasId} icon={canvases.find((c) => c.id === canvasId)?.icon} size={17} />
         ) : pane !== null ? (
           <span className="flex size-[17px] items-center justify-center rounded-[5px] border-[1.5px] border-current text-[10px] leading-none font-bold" aria-hidden>
             {(modTitles.get(id as `mod:${string}`) ?? pane).slice(0, 1).toUpperCase()}

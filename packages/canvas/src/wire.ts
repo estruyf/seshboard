@@ -22,6 +22,8 @@ export interface CanvasInfo {
   actions: CanvasActionInfo[];
   /** JSON Schema of its own settings, which Seshboard draws as a form (`ctx.settings`). */
   settings?: unknown;
+  /** A lucide icon by name, for the rails and lists (Seshboard's `CANVAS_ICONS`). */
+  icon?: string;
 }
 
 /** What every handler gets: which instance, and where it runs. */
@@ -111,7 +113,8 @@ export function readCanvasInfo(raw: unknown): CanvasInfo | string {
     actions.push({ name: action.name, description: action.description, ...(action.input !== undefined ? { input: action.input } : {}) });
   }
   const settings = info.settings && typeof info.settings === 'object' && !Array.isArray(info.settings) ? info.settings : undefined;
-  return { api: CANVAS_API, name: info.name, description: info.description, actions, ...(settings ? { settings } : {}) };
+  const icon = typeof info.icon === 'string' && /^[a-z][a-z0-9-]{0,40}$/.test(info.icon) ? info.icon : undefined;
+  return { api: CANVAS_API, name: info.name, description: info.description, actions, ...(settings ? { settings } : {}), ...(icon ? { icon } : {}) };
 }
 
 /** A message from the canvas's process, or null for anything else. */

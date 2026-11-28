@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, wri
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
-import { canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, type ContextItem, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
+import { CANVAS_ICON_FILE, checkCanvasIcon, isCanvasIconName, type CanvasIconInfo, canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, type ContextItem, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
 
 /*
  * Canvases (docs/canvases.md): web apps that Seshboard shows in a session's rail panel or across the main area. A
@@ -190,6 +190,26 @@ export function githubChips(chips: readonly CanvasChip[] | undefined): Array<{ r
   return found;
 }
 
+/**
+ * A canvas's icon: its `icon.svg` when that passes the check (`checkCanvasIcon`), else the lucide name its settings or
+ * definition give, else null (its letter). `problem` says why an `icon.svg` was left out.
+ */
+export function canvasIcon(dir: string, names: ReadonlyArray<unknown>): { icon: CanvasIconInfo | null; problem: string | null } {
+  let problem: string | null = null;
+  const file = join(dir, CANVAS_ICON_FILE);
+  if (existsSync(file)) {
+    try {
+      const checked = checkCanvasIcon(readFileSync(file, 'utf8'));
+      if ('svg' in checked) return { icon: { kind: 'svg', svg: checked.svg }, problem: null };
+      problem = checked.problem;
+    } catch (error) {
+      problem = `icon.svg can't be read: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  const name = names.find(isCanvasIconName);
+  return { icon: name ? { kind: 'lucide', name } : null, problem };
+}
+
 /** The longest text a canvas puts in the message box. */
 const COMPOSE_TEXT = 20_000;
 
@@ -367,7 +387,7 @@ export class CanvasHost {
     const run = key ? this.running.get(key) : undefined;
     const failure = key ? this.failed.get(key) : undefined;
     const state: CanvasState = run ? (run.info && run.opened ? 'running' : 'starting') : failure ? 'failed' : 'stopped';
-    const info = run?.info ?? (target.source === 'user' ? this.lastInfo(target.trustRoot, target.id) : null);
+    const info = run?.info ?? this.lastInfo(target.trustRoot, target.id);
     return {
       id: target.id,
       source: target.source,
@@ -382,6 +402,7 @@ export class CanvasHost {
       url: run?.opened?.url ?? null,
       title: run?.opened?.title ?? null,
       partition: this.partition(target.trustRoot, target.id),
+      icon: canvasIcon(target.canvas.dir, [target.settings.icon, info?.icon]).icon,
       error: failure?.error ?? null,
     };
   }
@@ -437,6 +458,7 @@ export class CanvasHost {
         schema: info?.settings ?? null,
         folder: scope === 'none' ? canvas.dir : Array.isArray(scope) && scope.length === 1 ? scope[0]!.folder : null,
         partition: this.partition(MY_TRUST, id),
+        icon: canvasIcon(canvas.dir, [settings.icon, info?.icon]).icon,
       };
     });
     return { folder: root, canvases };
@@ -765,6 +787,9 @@ export class CanvasHost {
         clearTimeout(late);
         if (typeof info === 'string') return refused(new CanvasError('FAILED', info));
         run.info = info;
+        // An icon.svg Seshboard can't draw: the canvas shows its letter, and its log says why.
+        const { problem } = canvasIcon(canvas.dir, []);
+        if (problem) note(`${problem} The canvas shows its letter instead.`, 'warn', 'seshboard');
         try {
           writeFileSync(join(kept, 'info.json'), JSON.stringify(info));
         } catch {

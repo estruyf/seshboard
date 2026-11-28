@@ -66,6 +66,11 @@ export interface CanvasDefinition {
    * Settings › Canvases and passes the values in `ctx.settings`. Strings, numbers, booleans and enums.
    */
   settings?: Record<string, unknown>;
+  /**
+   * Its icon on the rails and lists: a lucide icon by name (`newspaper`, `git-pull-request`; the list is in Seshboard's
+   * canvas_guide). An `icon.svg` in the canvas's folder wins over it. Without either, the canvas shows its letter.
+   */
+  icon?: string;
 }
 
 /** Declares a canvas. It only checks what would fail later anyway, with a message that says where. */
@@ -80,6 +85,7 @@ const describe = (definition: CanvasDefinition): CanvasInfo => ({
   description: definition.description,
   actions: Object.entries(definition.actions ?? {}).map(([name, action]) => ({ name, description: action.description, ...(action.input !== undefined ? { input: action.input } : {}) })),
   ...(definition.settings ? { settings: definition.settings } : {}),
+  ...(definition.icon ? { icon: definition.icon } : {}),
 });
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));

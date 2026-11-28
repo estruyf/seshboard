@@ -298,3 +298,36 @@ describe('saving one of your canvases\' settings', () => {
     expect(host.listMine().canvases[0]!.running).toBe(false);
   });
 });
+
+describe('a canvas\'s icon', () => {
+  const SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16"/></svg>';
+
+  it('draws its icon.svg, and an icon.svg change asks for no trust', () => {
+    writeMine('dash', WHERE, { projects: 'none' });
+    trustMine('~dash');
+    writeFileSync(join(mine, 'dash', 'icon.svg'), SVG);
+    const canvas = host.listMine().canvases[0]!;
+    expect(canvas.icon).toMatchObject({ kind: 'svg' });
+    expect(canvas.trusted).toBe(true);
+    expect(host.list(blog).canvases[0]!.icon).toMatchObject({ kind: 'svg' });
+  });
+
+  it('takes the name in its settings, else in its definition once it ran, else none', async () => {
+    writeMine('named', WHERE.replace("name: 'Where',", "name: 'Where',\n  icon: 'newspaper',"), { projects: 'none' });
+    expect(host.listMine().canvases[0]!.icon).toBeNull();
+    trustMine('~named');
+    await host.open(null, '~named');
+    expect(host.listMine().canvases[0]!.icon).toEqual({ kind: 'lucide', name: 'newspaper' });
+    await host.saveSettings('~named', { projects: 'none', icon: 'rocket' });
+    expect(host.listMine().canvases[0]!.icon).toEqual({ kind: 'lucide', name: 'rocket' });
+  });
+
+  it('falls back to its letter for an icon.svg that fails the check, and says why in its log', async () => {
+    writeMine('bad', WHERE, { projects: 'none' });
+    writeFileSync(join(mine, 'bad', 'icon.svg'), '<svg viewBox="0 0 24 24"><script>x()</script></svg>');
+    expect(host.listMine().canvases[0]!.icon).toBeNull();
+    trustMine('~bad');
+    await host.open(null, '~bad');
+    expect(host.log(null, '~bad').some((l) => l.from === 'seshboard' && l.level === 'warn' && l.text.includes('<script>') && l.text.includes('letter'))).toBe(true);
+  });
+});

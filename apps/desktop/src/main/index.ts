@@ -16578,6 +16578,9 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     copyFileSync(fixture, join(dir, 'canvas.mjs'));
   }
   writeFileSync(join(made[0]!, 'settings.json'), JSON.stringify({ projects: 'none' }));
+  // An icon.svg on one, drawn as the rails' icons are; one that fails the check on the other, which shows its letter.
+  writeFileSync(join(made[0]!, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>');
+  writeFileSync(join(made[1]!, 'icon.svg'), '<svg viewBox="0 0 24 24"><script>alert(1)</script></svg>');
   const guestIds = () => electronWebContents.getAllWebContents().filter((c) => c.getType() === 'webview' && c.hostWebContents === win.webContents && c.session.storagePath?.includes('canvas-')).map((c) => c.id);
   const openSettings = async () => {
     await js("document.querySelector('[data-open-settings]').click()");
@@ -16604,6 +16607,8 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-trust]')?.click()");
     if (!(await waitInPage(win, "!!document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-trusted]')", 5_000))) return 'failed: Trust in Settings did not trust the canvas';
     if (await js("!!document.querySelector('[data-my-canvas-offer]')")) return 'failed: Settings still has Offer on the activity bar';
+    const svgIcon = (scope: string) => `(() => { const el = document.querySelector(${JSON.stringify(`${scope} [data-canvas-icon="svg"]`)}); return !!el && getComputedStyle(el).webkitMaskImage.includes('data:image/svg'); })()`;
+    if (!(await waitInPage(win, svgIcon('[data-my-canvas="~smoke-bar"] [data-my-canvas-icon]'), 3_000))) return "failed: Settings does not draw the canvas's icon.svg";
     await closeSettings();
     // The Canvases item lists them in the panel; nothing has a button of its own yet.
     const item = '[data-nav-rail] [data-nav="canvases"]';
@@ -16612,9 +16617,12 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${item}').click()`);
     const listRow = '[data-panel-canvases] [data-canvas-list-row="~smoke-bar"]';
     if (!(await waitInPage(win, `!!document.querySelector('${listRow}') && !!document.querySelector('[data-panel-canvases] [data-canvas-list-row="~smoke-any"] [data-canvas-list-untrusted]')`, 5_000))) return 'failed: the Canvases list does not show your canvases, with a shield on the untrusted one';
+    if (!(await waitInPage(win, svgIcon(listRow), 3_000))) return "failed: the Canvases list does not draw the canvas's icon.svg";
+    if (!(await js("!!document.querySelector('[data-panel-canvases] [data-canvas-list-row=\"~smoke-any\"] [data-canvas-icon=\"letter\"]')"))) return 'failed: an icon.svg that fails the check did not fall back to the letter';
     // Show on activity bar: a button of its own, right below the Canvases item.
     await js(`document.querySelector('${listRow} [data-canvas-list-show-button]').click()`);
     if (!(await waitInPage(win, `document.querySelector('${item}')?.nextElementSibling?.matches('[data-nav-canvas="~smoke-bar"]') === true`, 3_000))) return 'failed: Show on activity bar did not put a button right below the Canvases item';
+    if (!(await waitInPage(win, svgIcon(barButton), 3_000))) return "failed: the activity bar's button does not draw the canvas's icon.svg";
     await js(`document.querySelector('${listRow} button').click()`);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: the canvas did not show across the main area (${await js(`document.querySelector('${view}')?.dataset.canvasView ?? document.querySelector('[data-canvas-view-id]')?.innerText`)})`;
     if (!(await until(() => guestIds().length > 0, 5_000))) return 'failed: no page of the canvas attached';
@@ -16700,7 +16708,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
-    return 'ok: no Canvases item and Settings\' empty line without canvases; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
+    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();

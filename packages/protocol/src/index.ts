@@ -12,6 +12,7 @@ export * from './terminal.ts';
 export * from './actions.ts';
 export * from './canvases.ts';
 export * from './canvasGuide.ts';
+export * from './canvasIcon.ts';
 export * from './git.ts';
 export * from './worktrees.ts';
 export * from './worktreeFacts.ts';

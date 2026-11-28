@@ -1,4 +1,7 @@
 import { CANVAS_GUIDE,
+  CANVAS_ICONS,
+  isCanvasIconName,
+  type CanvasIconInfo,
   CanvasSettings,
   type CanvasSettingsInput,
   describe as describeRule,
@@ -85,7 +88,7 @@ export interface SessionToolsDeps {
     /** The user's canvases folder on this computer, made if it isn't there; null without one. */
     myFolder(): string | null;
     /** The user's own canvases, with their settings. */
-    mine(): Array<{ id: string; name: string; settings: CanvasSettings }>;
+    mine(): Array<{ id: string; name: string; settings: CanvasSettings; icon: CanvasIconInfo | null }>;
     saveSettings(id: string, settings: CanvasSettingsInput): Promise<unknown>;
     /** The profiles a canvas's sessions can start with. */
     profiles(): Array<{ id: string; name: string }>;
@@ -318,6 +321,7 @@ export class SessionTools {
       }
     }
     if (args.permission_mode === 'bypassPermissions') return fail('A canvas never starts sessions that bypass permissions.');
+    if (args.icon !== undefined && !isCanvasIconName(args.icon)) return fail(`No icon called "${String(args.icon)}". Pick one of: ${CANVAS_ICONS.join(', ')}, or write an icon.svg (canvas_guide says how).`);
     const before = canvas.settings;
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     const next: CanvasSettingsInput = {
@@ -331,6 +335,7 @@ export class SessionTools {
         permissionMode: (text(args.permission_mode) as CanvasSettings['session']['permissionMode']) ?? null,
         instructions: typeof args.instructions === 'string' ? args.instructions.trim() : before.session.instructions,
       },
+      ...(isCanvasIconName(args.icon) ? { icon: args.icon } : before.icon ? { icon: before.icon } : {}),
       values: args.values && typeof args.values === 'object' && !Array.isArray(args.values) ? (args.values as Record<string, unknown>) : before.values,
     };
     const parsed = CanvasSettings.safeParse(next);
@@ -349,7 +354,8 @@ export class SessionTools {
     const answer = await this.ask(sessionId, 'save_canvas', args, {
       title: `wants to save the settings of your canvas "${canvas.name}"`,
       description: 'Which projects it works on, and what the sessions it starts run with. You can change them in Settings › Canvases.',
-      card: simpleCard('canvas', 'Save', lines, s.instructions ? [{ label: 'Instructions for its sessions', text: s.instructions }] : []),
+      // Its icon as the rails will draw it: its icon.svg when it has one, else the name asked for or kept.
+      card: { ...simpleCard('canvas', 'Save', lines, s.instructions ? [{ label: 'Instructions for its sessions', text: s.instructions }] : []), icon: canvas.icon?.kind === 'svg' ? canvas.icon : parsed.data.icon ? { kind: 'lucide', name: parsed.data.icon } : canvas.icon },
     });
     if (!answer.allowed) return DENIED('save these canvas settings', answer);
     await this.deps.canvases.saveSettings(id, parsed.data);
