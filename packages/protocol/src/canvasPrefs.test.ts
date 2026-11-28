@@ -21,7 +21,8 @@ describe('canvasIdleMs', () => {
 
 describe('stored canvas preferences', () => {
   it('keeps only your canvases, and only what differs from the defaults', () => {
-    expect(sanitizeCanvasPrefs({ '~a': { on: false, offered: true, idle: 15 }, '~b': { on: true, idle: 'default' }, notes: { on: false }, '~c': { idle: 7 }, '~D': {} })).toEqual({ '~a': { on: false, offered: true, idle: 15 } });
+    // An `offered` from before the Canvases item is dropped.
+    expect(sanitizeCanvasPrefs({ '~a': { on: false, offered: true, idle: 15 }, '~b': { on: true, idle: 'default' }, notes: { on: false }, '~c': { idle: 7 }, '~D': {} })).toEqual({ '~a': { on: false, idle: 15 } });
     expect(sanitizeCanvasPrefs([])).toEqual({});
   });
 
@@ -40,7 +41,7 @@ describe('stored canvas preferences', () => {
   });
 
   it('reads them with the other preferences', () => {
-    expect(sanitizePreferences({ canvasesFolder: '/x', canvasIdleMinutes: 15, canvasPrefs: { '~a': { offered: true } }, navCanvases: ['~a'] })).toMatchObject({ canvasesFolder: '/x', canvasIdleMinutes: 15, canvasPrefs: { '~a': { offered: true } }, navCanvases: ['~a'] });
+    expect(sanitizePreferences({ canvasesFolder: '/x', canvasIdleMinutes: 15, canvasPrefs: { '~a': { idle: 'never' } }, navCanvases: ['~a'] })).toMatchObject({ canvasesFolder: '/x', canvasIdleMinutes: 15, canvasPrefs: { '~a': { idle: 'never' } }, navCanvases: ['~a'] });
     expect(sanitizePreferences({ canvasIdleMinutes: 7 }).canvasIdleMinutes).toBeUndefined();
   });
 });

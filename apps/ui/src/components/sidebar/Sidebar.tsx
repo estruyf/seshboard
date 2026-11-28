@@ -1,4 +1,5 @@
 import { AppWindow, Archive, Check, Clock, Ellipsis, GitBranch, Globe, SquareTerminal, Bell, CircleDashed, Inbox, ListEnd, NotebookPen, ListTree, PencilLine, Pin, PinOff, Repeat, RotateCcw, Search, Settings, Trash2, TriangleAlert, UserRound, Zap } from 'lucide-react';
+import { CanvasList } from '../canvas/CanvasList.tsx';
 import type { SidebarStyle } from '@seshboard/protocol/bridge';
 import { isOtherProviderSession, PROVIDER_NAMES, providerOf, runOfParent as protocolRunOfParent, type CatchUp, type RunView } from '@seshboard/protocol/client';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
@@ -1642,6 +1643,7 @@ export function Sidebar() {
       </div>
       {showTabs && <BrowserTabList />}
       {viewList && <div ref={setSlot} className="flex min-h-0 flex-1 flex-col" data-panel-view={list} data-panel-projects={list === 'projects' || undefined} />}
+      {list === 'canvases' && <CanvasList />}
       {list === 'running' && (
         <div className="flex min-h-0 flex-1 flex-col" data-panel-running>
           <div className="flex h-10 shrink-0 items-center px-2">

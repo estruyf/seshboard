@@ -1,6 +1,6 @@
 /*
  * Your canvases' preferences (docs/canvases.md, #384): where your canvases folder is, how long a canvas runs with
- * nobody using it, and per canvas whether it is on, offered on the activity bar (the nav rail) and when it stops.
+ * nobody using it, and per canvas whether it is on and when it stops.
  * Plain TypeScript: main keeps them with the other preferences and sends them to the engine.
  */
 
@@ -19,12 +19,10 @@ export type CanvasIdleMinutes = (typeof CANVAS_IDLE_MINUTES)[number];
 export type CanvasIdle = 'default' | CanvasIdleMinutes | 'never';
 export const CANVAS_IDLE_CHOICES: readonly CanvasIdle[] = ['default', ...CANVAS_IDLE_MINUTES, 'never'];
 
-/** One of your canvases' choices on this computer. Left out: on, not offered, the default idle time. */
+/** One of your canvases' choices on this computer. Left out: on, the default idle time. */
 export interface CanvasPref {
   /** Off: it does not run, shows on no rail, and the agent does not list it. */
   on?: boolean;
-  /** Offered on the activity bar: its menu lists it, and you tick it to show it there (`navCanvases`). */
-  offered?: boolean;
   idle?: CanvasIdle;
 }
 
@@ -41,7 +39,6 @@ function readPref(raw: unknown): CanvasPref | null {
   const value = raw as Record<string, unknown>;
   const pref: CanvasPref = {};
   if (typeof value.on === 'boolean' && !value.on) pref.on = false;
-  if (value.offered === true) pref.offered = true;
   if ((CANVAS_IDLE_CHOICES as readonly unknown[]).includes(value.idle) && value.idle !== 'default') pref.idle = value.idle as CanvasIdle;
   return pref;
 }

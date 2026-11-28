@@ -11,7 +11,6 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMyCanvases } from './useMyCanvases.ts';
-import { offerCanvas } from './canvasNav.ts';
 import { CanvasSettingsEditor } from './CanvasSettingsEditor.tsx';
 import { useProjects } from '../../state/projectsStore.ts';
 import { idleLabel } from './canvasPanel.ts';
@@ -70,10 +69,6 @@ function CanvasRow({ canvas }: { canvas: MyCanvas }) {
             {busy ? 'Trusting…' : 'Trust'}
           </Button>
         )}
-        <label className="flex items-center gap-2">
-          <Switch checked={pref.offered === true} onChange={(offered) => update(offerCanvas(prefs.canvasPrefs, prefs.navCanvases, canvas.id, offered))} disabled={!on} label={`Offer ${canvas.name} on the activity bar`} dataAttrs={{ 'data-my-canvas-offer': true }} />
-          <span className="text-meta text-muted" data-tooltip="Then right-click the activity bar to show it there">Offer on the activity bar</span>
-        </label>
         <label className="flex items-center gap-2">
           <span className="text-meta text-muted">Stop when idle</span>
           <Select<string>
@@ -150,7 +145,7 @@ export function CanvasesSettings() {
             </Button>
           )}
         </div>
-        <span className="text-meta text-muted">Canvases here are yours: they show in every project, and you can pin them to the activity bar. A project's own canvases live in its .seshboard/canvases folder.</span>
+        <span className="text-meta text-muted">Canvases here are yours: they show in every project, and in the activity bar's Canvases list. A project's own canvases live in its .seshboard/canvases folder.</span>
       </div>
       <label className="flex items-center justify-between gap-4" data-setting-row>
         <span>
@@ -171,7 +166,7 @@ export function CanvasesSettings() {
         <p className="text-ui text-muted">Reading…</p>
       ) : canvases.length === 0 ? (
         <p className="text-ui text-muted" data-my-canvases-empty>
-          No canvases yet. Ask the agent in a session to build one for all your projects.
+          No canvases yet. Ask the agent in a session to build one.
         </p>
       ) : (
         <ul className="grid gap-2" aria-label="Your canvases" data-my-canvases>

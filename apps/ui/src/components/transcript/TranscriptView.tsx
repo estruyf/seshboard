@@ -51,8 +51,8 @@ import { ModBands } from '../mods/ModBands.tsx';
 import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
 import { CanvasPanel } from '../canvas/CanvasPanel.tsx';
-import { canvasInitial } from '../canvas/canvasPanel.ts';
-import { pinCanvas, unpinCanvas } from '../canvas/canvasNav.ts';
+import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
+import { removeFromBar, showOnBar } from '../canvas/canvasNav.ts';
 import { useCanvases } from '../canvas/useCanvases.ts';
 import { useCanvasPanels, useOpenCanvases } from '../../state/canvasPanelStore.ts';
 import { ModFooterChips } from '../mods/ModFooterChips.tsx';
@@ -1673,12 +1673,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         },
       ];
     }
-    const { canvasPrefs, navCanvases } = usePreferences.getState().prefs;
-    const pinned = navCanvases.includes(canvasId) && canvasPrefs[canvasId]?.offered === true;
+    // Pin is Show on activity bar from here: a button of its own, below the Canvases item.
+    const { navCanvases } = usePreferences.getState().prefs;
     return [
-      pinned
-        ? { label: 'Unpin from the activity bar', data: { 'data-canvas-unpin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: unpinCanvas(navCanvases, canvasId) }) }
-        : { label: 'Pin to the activity bar', data: { 'data-canvas-pin': canvasId }, onSelect: () => usePreferences.getState().update(pinCanvas(canvasPrefs, navCanvases, canvasId)) },
+      navCanvases.includes(canvasId)
+        ? { label: 'Remove from activity bar', data: { 'data-canvas-unpin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: removeFromBar(navCanvases, canvasId) }) }
+        : { label: 'Pin to the activity bar', data: { 'data-canvas-pin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: showOnBar(navCanvases, canvasId) }) },
     ];
   };
   /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
@@ -1698,9 +1698,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       id,
       icon:
         canvasId !== null ? (
-          <span className="flex size-[17px] items-center justify-center rounded-full border-[1.5px] border-current text-[10px] leading-none font-bold" aria-hidden>
-            {canvasInitial(name ?? canvasId)}
-          </span>
+          <CanvasIcon name={name ?? canvasId} size={17} />
         ) : pane !== null ? (
           <span className="flex size-[17px] items-center justify-center rounded-[5px] border-[1.5px] border-current text-[10px] leading-none font-bold" aria-hidden>
             {(modTitles.get(id as `mod:${string}`) ?? pane).slice(0, 1).toUpperCase()}

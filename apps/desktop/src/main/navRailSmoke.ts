@@ -10,7 +10,7 @@ const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScri
 const STATE = "document.querySelector('[data-sidebar]')?.dataset.sidebarState";
 const RAIL = 'nav[aria-label="Views"]';
 const item = (id: string) => `document.querySelector('${RAIL} [data-nav-item="${id}"]')`;
-const DEFAULT_ORDER = ['home', 'sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running'];
+const DEFAULT_ORDER = ['home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running'];
 
 /** What the steps need from main. */
 export interface NavRailSmoke {

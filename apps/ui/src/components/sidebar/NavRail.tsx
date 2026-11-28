@@ -1,4 +1,4 @@
-import { CalendarClock, Clock, FolderCog, Globe, House, MessageSquare, Monitor, Plus, Settings, Target } from 'lucide-react';
+import { CalendarClock, Clock, FolderCog, Globe, House, LayoutDashboard, MessageSquare, Monitor, Plus, Settings, Target } from 'lucide-react';
 import type { NavRailItem } from '@seshboard/protocol/bridge';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { ariaKeysFor, formatKeys, keysFor, matches, type ShortcutId } from '../../lib/shortcuts.ts';
@@ -32,8 +32,8 @@ import { Popover } from '../ui/Popover.tsx';
 import { FOCUS_RAIL_TEXT } from '../focus/FocusCounter.tsx';
 import { Badged } from '../ui/Badged.tsx';
 import { Button } from '../ui/Button.tsx';
-import { navCanvasIds, offeredCanvasIds, toggleNavCanvas, unpinCanvas } from '../canvas/canvasNav.ts';
-import { canvasInitial } from '../canvas/canvasPanel.ts';
+import { canvasOn, navCanvasIds, removeFromBar } from '../canvas/canvasNav.ts';
+import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { useMyCanvases } from '../canvas/useMyCanvases.ts';
 import { openCanvasView, useCanvasView } from '../../state/canvasViewStore.ts';
 import { moveNavItem, NAV_RAIL_NAMES, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem } from './navRail.ts';
@@ -44,6 +44,7 @@ const ICONS: Record<NavRailItem, ReactNode> = {
   sessions: <MessageSquare size={17} aria-hidden />,
   upcoming: <CalendarClock size={17} aria-hidden />,
   activity: <Clock size={17} aria-hidden />,
+  canvases: <LayoutDashboard size={17} aria-hidden />,
   browser: <Globe size={17} aria-hidden />,
   projects: <FolderCog size={17} aria-hidden />,
   computers: <Monitor size={17} aria-hidden />,
@@ -124,18 +125,19 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const remoteOn = remoteFooter(remoteStatus, true) !== 'hidden' && remoteFooter(remoteStatus, true) !== 'problem';
   const remoteFooterShown = useRemoteFooterShown();
   const computerCount = useComputers((s) => s.status?.computers.length ?? 0);
-  const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null };
+  // Your canvases (#384): the Canvases item shows once one of them is on.
+  const { canvases: myCanvases } = useMyCanvases();
+  const canvasesOn = myCanvases.some((c) => canvasOn(prefs.canvasPrefs, c.id));
+  const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
   const entries = navRailEntries(available, prefs.navRailHidden, prefs.navRailOrder);
   const ids = navRailIds(entries);
   const idsRef = useRef(ids);
   idsRef.current = ids;
   const menu = useNavRailMenu((s) => s.at);
-  // Your canvases on the bar (#384): Settings › Canvases offers them, this rail's menu shows them.
-  const { canvases: myCanvases } = useMyCanvases();
+  // The canvases you picked get a button of their own, below the Canvases item.
   const canvasView = useCanvasView((s) => s.id);
   const myIds = myCanvases.map((c) => c.id);
   const shownCanvases = navCanvasIds(prefs.navCanvases, prefs.canvasPrefs, myIds).map((id) => myCanvases.find((c) => c.id === id)!);
-  const offeredCanvases = offeredCanvasIds(prefs.canvasPrefs, myIds).map((id) => myCanvases.find((c) => c.id === id)!);
   const [canvasMenu, setCanvasMenu] = useState<string | null>(null);
   const [focused, setFocused] = useState(0);
   const peek = usePeek(!panelOpen);
@@ -203,6 +205,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       data: { 'data-activity-nav': true, 'data-nav': 'activity' },
       onClick: () => select('activity'),
     },
+    canvases: { label: 'Canvases', current: behind === 'canvas', data: { 'data-nav': 'canvases' }, onClick: () => select('canvases') },
     browser: { label: 'Browser', shortcut: 'browser.view', current: behind === 'browser', data: { 'data-nav': 'browser' }, onClick: () => select('browser') },
     projects: { label: 'Projects', current: behind === 'projects' || behind === 'project', data: { 'data-open-projects': true }, onClick: () => select('projects') },
     computers: {
@@ -335,26 +338,25 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         className={`relative flex size-9 shrink-0 items-center justify-center rounded-[9px] ${current ? 'bg-selected text-text' : 'text-muted hover:bg-border/50 hover:text-text'}`}
       >
         {current && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
-        <span className="flex size-[18px] items-center justify-center rounded-full border-[1.5px] border-current text-[10px] leading-none font-bold" aria-hidden>
-          {canvasInitial(canvas.name)}
-        </span>
+        <CanvasIcon name={canvas.name} />
       </button>
     );
   };
 
   let index = 0;
   let canvasesPlaced = false;
-  /** Your canvases go in a group of their own, above the space that pushes the rest down. */
+  /** The canvases' own buttons: right below the Canvases item, or above the space when you hid the item. */
   const canvasGroup = () => {
     if (canvasesPlaced || shownCanvases.length === 0) return [];
     canvasesPlaced = true;
-    return [<span key="canvases-divider" aria-hidden className="my-0.5 h-px w-5.5 shrink-0 bg-border" data-nav-divider />, ...shownCanvases.map((canvas) => canvasButton(canvas, ++index))];
+    return shownCanvases.map((canvas) => canvasButton(canvas, ++index));
   };
   const rows = entries.flatMap((entry, i) => {
     if (entry.kind === 'divider') return [<span key={`divider-${i}`} aria-hidden className="my-0.5 h-px w-5.5 shrink-0 bg-border" data-nav-divider />];
     if (entry.kind === 'spacer') return [...canvasGroup(), <span key={`spacer-${i}`} aria-hidden className="min-h-2 flex-1" data-nav-spacer />];
     index++;
-    return [itemButton(entry.id, looks[entry.id], index, true)];
+    const button = itemButton(entry.id, looks[entry.id], index, true);
+    return entry.id === 'canvases' ? [button, ...canvasGroup()] : [button];
   });
 
   const onContextMenu = (event: MouseEvent<HTMLElement>) => {
@@ -369,10 +371,11 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     browser: available.browser ? undefined : 'Shows while the browser is on',
     computers: available.computers ? undefined : 'Shows with Remote on or a paired computer',
     running: available.running ? undefined : 'Shows while the focus limit is on',
+    canvases: available.canvases ? undefined : 'Shows once one of your canvases is on',
   };
   const pointed = canvasMenu ? myCanvases.find((c) => c.id === canvasMenu) : undefined;
   const menuEntries: MenuEntry[] = [
-    ...(pointed ? ([{ label: `Unpin ${pointed.name}`, data: { 'data-nav-canvas-unpin': pointed.id }, onSelect: () => update({ navCanvases: unpinCanvas(prefs.navCanvases, pointed.id) }) }, 'separator'] as MenuEntry[]) : []),
+    ...(pointed ? ([{ label: 'Remove from activity bar', data: { 'data-nav-canvas-remove': pointed.id }, onSelect: () => update({ navCanvases: removeFromBar(prefs.navCanvases, pointed.id) }) }, 'separator'] as MenuEntry[]) : []),
     { heading: 'Customize the rail' },
     ...prefs.navRailOrder.map(
       (id): MenuEntry => ({
@@ -386,22 +389,6 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         onSelect: () => update({ navRailHidden: toggleNavItem(prefs.navRailHidden, id) }),
       }),
     ),
-    ...(offeredCanvases.length
-      ? ([
-          'separator',
-          { heading: 'Canvases' },
-          ...offeredCanvases.map(
-            (canvas): MenuEntry => ({
-              label: canvas.name,
-              checkbox: true,
-              checked: prefs.navCanvases.includes(canvas.id),
-              keepOpen: true,
-              data: { 'data-nav-menu-canvas': canvas.id },
-              onSelect: () => update({ navCanvases: toggleNavCanvas(prefs.navCanvases, canvas.id) }),
-            }),
-          ),
-        ] as MenuEntry[])
-      : []),
     'separator',
     { label: 'Reset to default', data: { 'data-nav-menu-reset': true }, onSelect: () => update(resetNav()) },
     { note: 'Always shown: New session, Settings', tone: 'faint' },

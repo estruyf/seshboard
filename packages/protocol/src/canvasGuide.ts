@@ -25,7 +25,7 @@ Ask the user before you save it: one project (a dashboard for this blog), severa
 
 - With no project, the canvas runs in its own folder: \`ctx.folder\` is that folder and \`ctx.projects\` is empty. Work on other projects through their paths or \`gh\`.
 - With one or more, it runs once per project it is opened on: \`ctx.folder\` is that project's checkout and \`ctx.projects\` lists their folders.
-- The user can pin one of their canvases to the activity bar and open it without a session. Beside it, a message box starts a session for its project; \`host.compose\` fills that box.
+- The user opens one of their canvases from the activity bar's Canvases list (or a button of its own there) without a session. Beside it, a message box starts a session for its project; \`host.compose\` fills that box.
 
 ## The SDK
 

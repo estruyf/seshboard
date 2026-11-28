@@ -1,30 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { navCanvasIds, offerCanvas, offeredCanvasIds, pinCanvas, toggleNavCanvas, unpinCanvas } from './canvasNav.ts';
+import { canvasOn, listedCanvases, navCanvasIds, removeFromBar, showOnBar } from './canvasNav.ts';
 
 describe('your canvases on the activity bar', () => {
-  const prefs = { '~a': { offered: true }, '~b': { offered: true, on: false }, '~c': {} };
+  const prefs = { '~b': { on: false } };
 
-  it('shows only shown, offered, on canvases that still exist', () => {
-    expect(navCanvasIds(['~c', '~a', '~b', '~gone'], { ...prefs, '~gone': { offered: true } }, ['~a', '~b', '~c'])).toEqual(['~a']);
+  it('gives a button to the picked canvases that are on and still exist, in order', () => {
+    expect(navCanvasIds(['~c', '~a', '~b', '~gone'], prefs, ['~a', '~b', '~c'])).toEqual(['~c', '~a']);
+    expect(canvasOn(prefs, '~a')).toBe(true);
+    expect(canvasOn(prefs, '~b')).toBe(false);
   });
 
-  it('lists the offered, on ones in its menu', () => {
-    expect(offeredCanvasIds(prefs, ['~a', '~b', '~c'])).toEqual(['~a']);
+  it('shows a canvas once, at the end, and removes it again', () => {
+    expect(showOnBar(['~a'], '~c')).toEqual(['~a', '~c']);
+    expect(showOnBar(['~a'], '~a')).toEqual(['~a']);
+    expect(removeFromBar(['~a', '~c'], '~a')).toEqual(['~c']);
   });
 
-  it('pins from a session\'s rail: offered and shown at the end', () => {
-    expect(pinCanvas({}, ['~a'], '~c')).toEqual({ canvasPrefs: { '~c': { offered: true } }, navCanvases: ['~a', '~c'] });
-    expect(pinCanvas(prefs, ['~a'], '~a').navCanvases).toEqual(['~a']);
-  });
-
-  it('unpins and toggles from the bar\'s menu', () => {
-    expect(unpinCanvas(['~a', '~c'], '~a')).toEqual(['~c']);
-    expect(toggleNavCanvas(['~a'], '~c')).toEqual(['~a', '~c']);
-    expect(toggleNavCanvas(['~a', '~c'], '~a')).toEqual(['~c']);
-  });
-
-  it('takes a canvas off the bar when Settings stops offering it', () => {
-    expect(offerCanvas(prefs, ['~a'], '~a', false)).toEqual({ canvasPrefs: { '~b': { offered: true, on: false }, '~c': {} }, navCanvases: [] });
-    expect(offerCanvas({}, [], '~c', true)).toEqual({ canvasPrefs: { '~c': { offered: true } }, navCanvases: [] });
+  it('lists the canvases that are on, by a filter on the name or id', () => {
+    const all = [
+      { id: '~a', name: 'Blog dashboard' },
+      { id: '~b', name: 'Off one' },
+      { id: '~prs', name: 'Pull requests' },
+    ];
+    expect(listedCanvases(all, prefs, '').map((c) => c.id)).toEqual(['~a', '~prs']);
+    expect(listedCanvases(all, prefs, 'pull').map((c) => c.id)).toEqual(['~prs']);
+    expect(listedCanvases(all, prefs, '~a').map((c) => c.id)).toEqual(['~a']);
   });
 });

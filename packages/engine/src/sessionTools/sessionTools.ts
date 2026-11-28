@@ -353,7 +353,7 @@ export class SessionTools {
     });
     if (!answer.allowed) return DENIED('save these canvas settings', answer);
     await this.deps.canvases.saveSettings(id, parsed.data);
-    return { text: `The user allowed it: ${canvas.name}'s settings are saved. They can change them in Settings › Canvases, and pin it to the activity bar from there.` };
+    return { text: `The user allowed it: ${canvas.name}'s settings are saved. They can change them in Settings › Canvases, and open it from the activity bar's Canvases list.` };
   }
 
   private async canvasAction(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {

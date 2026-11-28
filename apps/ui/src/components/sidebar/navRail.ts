@@ -8,11 +8,11 @@ import { NAV_RAIL_ITEMS, type NavRailItem } from '@seshboard/protocol/bridge';
 /** A row of the rail between New session and Settings: an item, the short line after Home, or the space that pushes the rest down. */
 export type NavRailEntry = { kind: 'item'; id: NavRailItem } | { kind: 'divider' } | { kind: 'spacer' };
 
-/** The items that apply now: Browser while it is turned on, Computers with Remote or a paired computer, Running with the focus limit. */
-export type NavRailAvailable = Record<'browser' | 'computers' | 'running', boolean>;
+/** The items that apply now: Browser while it is turned on, Computers with Remote or a paired computer, Running with the focus limit, Canvases with a canvas of yours on. */
+export type NavRailAvailable = Record<'browser' | 'computers' | 'running', boolean> & { canvases?: boolean };
 
 /** What switches the main area or the panel's list: after Home, a line before the first of these. */
-const VIEWS: readonly NavRailItem[] = ['sessions', 'upcoming', 'activity', 'browser'];
+const VIEWS: readonly NavRailItem[] = ['sessions', 'upcoming', 'activity', 'canvases', 'browser'];
 /** What sits at the bottom, above Settings, by default: the space goes above the last run of these. */
 const BOTTOM: readonly NavRailItem[] = ['projects', 'computers', 'running'];
 
@@ -21,7 +21,7 @@ const BOTTOM: readonly NavRailItem[] = ['projects', 'computers', 'running'];
  * comes right after it; the space sits above the last run of Projects, Computers and Running (at the end without one).
  */
 export function navRailEntries(available: NavRailAvailable, hidden: readonly NavRailItem[] = [], order: readonly NavRailItem[] = NAV_RAIL_ITEMS): NavRailEntry[] {
-  const applies = (id: NavRailItem) => (id === 'browser' || id === 'computers' || id === 'running' ? available[id] : true);
+  const applies = (id: NavRailItem) => (id === 'browser' || id === 'computers' || id === 'running' ? available[id] : id === 'canvases' ? available.canvases === true : true);
   const shown = order.filter((id) => applies(id) && !hidden.includes(id));
   let bottom = shown.length;
   while (bottom > 0 && BOTTOM.includes(shown[bottom - 1]!)) bottom--;
@@ -39,7 +39,7 @@ export function navRailEntries(available: NavRailAvailable, hidden: readonly Nav
 export const navRailIds = (entries: readonly NavRailEntry[]): NavRailItem[] => entries.flatMap((entry) => (entry.kind === 'item' ? [entry.id] : []));
 
 /** What the panel can list, each with its item on the rail (Settings too). */
-export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'activity' | 'settings' | 'running';
+export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'activity' | 'settings' | 'running' | 'canvases';
 
 /**
  * A click on an item with a list (every item but New session, Home and Computers): with the panel closed it opens on that list, open
@@ -85,6 +85,7 @@ export const NAV_RAIL_NAMES: Record<NavRailItem, string> = {
   sessions: 'Sessions',
   upcoming: 'Upcoming',
   activity: 'Activity',
+  canvases: 'Canvases',
   browser: 'Browser',
   projects: 'Projects',
   computers: 'Computers',

@@ -16549,9 +16549,10 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Your canvases on the activity bar (#384): offered in Settings › Canvases, shown from the bar's menu, opened across the
- * main area and kept alive while another view is in front, and unpinned; a canvas pinned from a session's rail shows
- * there too, with the project picker of one that works on any project. Only in the demo home.
+ * Your canvases on the activity bar (#384): no Canvases item and Settings' empty line without any; with one, the item
+ * lists it in the panel, a row opens it across the main area (kept alive while another view is in front), Show on
+ * activity bar gives it a button below the item, and Remove from activity bar takes it off; a canvas pinned from a
+ * session's rail shows there too, with the project picker of one that works on any project. Only in the demo home.
  */
 async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
   const fixture = process.env.SESHBOARD_SMOKE_CANVAS;
@@ -16562,6 +16563,16 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const mine = join(home, '.seshboard', 'canvases');
   const made = ['smoke-bar', 'smoke-any'].map((name) => join(mine, name));
+  // None of yours yet: no Canvases item, and Settings says how to get one.
+  await js("window.dispatchEvent(new Event('focus'))");
+  if (!(await waitInPage(win, "!document.querySelector('[data-nav-rail] [data-nav=\"canvases\"]')", 3_000))) return 'failed: the Canvases item showed without a canvas';
+  await js("document.querySelector('[data-open-settings]').click()");
+  if (await waitInPage(win, "!!document.querySelector('[data-settings-section=\"canvases\"]')", 3_000)) {
+    await js("document.querySelector('[data-settings-section=\"canvases\"]').click()");
+    if (!(await waitInPage(win, "(document.querySelector('[data-my-canvases-empty]')?.innerText ?? '').includes('No canvases yet. Ask the agent in a session to build one.')", 5_000))) return "failed: Settings › Canvases has no empty line without canvases";
+  }
+  await js("document.querySelector('[data-close-settings]')?.click()");
+  await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000);
   for (const dir of made) {
     mkdirSync(dir, { recursive: true });
     copyFileSync(fixture, join(dir, 'canvas.mjs'));
@@ -16592,16 +16603,19 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await openSettings())) return 'failed: your canvas is not in Settings › Canvases';
     await js("document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-trust]')?.click()");
     if (!(await waitInPage(win, "!!document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-trusted]')", 5_000))) return 'failed: Trust in Settings did not trust the canvas';
-    await js("document.querySelector('[data-my-canvas=\"~smoke-bar\"] [data-my-canvas-offer]').click()");
+    if (await js("!!document.querySelector('[data-my-canvas-offer]')")) return 'failed: Settings still has Offer on the activity bar';
     await closeSettings();
-    // Offered is not shown: the bar's menu shows it.
-    if (await js(`!!document.querySelector('${barButton}')`)) return 'failed: an offered canvas showed on the activity bar by itself';
-    if (!(await barMenu())) return "failed: the activity bar's menu did not open";
-    if (!(await waitInPage(win, "!!document.querySelector('[data-nav-menu-canvas=\"~smoke-bar\"]')", 2_000))) return "failed: the activity bar's menu does not list the offered canvas";
-    await js("document.querySelector('[data-nav-menu-canvas=\"~smoke-bar\"]').click()");
-    await closeMenu();
-    if (!(await waitInPage(win, `!!document.querySelector('${barButton}')`, 3_000))) return 'failed: the canvas did not show on the activity bar after its menu ticked it';
-    await js(`document.querySelector('${barButton}').click()`);
+    // The Canvases item lists them in the panel; nothing has a button of its own yet.
+    const item = '[data-nav-rail] [data-nav="canvases"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${item}')`, 5_000))) return 'failed: no Canvases item on the activity bar with a canvas on';
+    if (await js(`!!document.querySelector('${barButton}')`)) return 'failed: a canvas got a button of its own by itself';
+    await js(`document.querySelector('${item}').click()`);
+    const listRow = '[data-panel-canvases] [data-canvas-list-row="~smoke-bar"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${listRow}') && !!document.querySelector('[data-panel-canvases] [data-canvas-list-row="~smoke-any"] [data-canvas-list-untrusted]')`, 5_000))) return 'failed: the Canvases list does not show your canvases, with a shield on the untrusted one';
+    // Show on activity bar: a button of its own, right below the Canvases item.
+    await js(`document.querySelector('${listRow} [data-canvas-list-show-button]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${item}')?.nextElementSibling?.matches('[data-nav-canvas="~smoke-bar"]') === true`, 3_000))) return 'failed: Show on activity bar did not put a button right below the Canvases item';
+    await js(`document.querySelector('${listRow} button').click()`);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: the canvas did not show across the main area (${await js(`document.querySelector('${view}')?.dataset.canvasView ?? document.querySelector('[data-canvas-view-id]')?.innerText`)})`;
     if (!(await until(() => guestIds().length > 0, 5_000))) return 'failed: no page of the canvas attached';
     const pages = guestIds();
@@ -16624,11 +16638,12 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${barButton}').click()`);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 5_000))) return 'failed: the canvas did not come back';
     if (JSON.stringify(guestIds()) !== JSON.stringify(pages)) return 'failed: the canvas page loaded again when it came back to the front';
-    // Unpin from its own right-click.
+    // Remove from activity bar, from its own right-click: the button goes, the canvas stays in the list.
     if (!(await barMenu(barButton))) return "failed: the canvas button's menu did not open";
-    if (!(await waitInPage(win, "!!document.querySelector('[data-nav-canvas-unpin=\"~smoke-bar\"]')", 2_000))) return 'failed: the canvas button has no Unpin';
-    await js("document.querySelector('[data-nav-canvas-unpin=\"~smoke-bar\"]').click()");
-    if (!(await waitInPage(win, `!document.querySelector('${barButton}')`, 3_000))) return 'failed: Unpin left the canvas on the activity bar';
+    if (!(await waitInPage(win, "!!document.querySelector('[data-nav-canvas-remove=\"~smoke-bar\"]')", 2_000))) return 'failed: the canvas button has no Remove from activity bar';
+    await js("document.querySelector('[data-nav-canvas-remove=\"~smoke-bar\"]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('${barButton}')`, 3_000))) return 'failed: Remove from activity bar left the button';
+    if (!(await waitInPage(win, `!!document.querySelector('${listRow}')`, 3_000))) return 'failed: the canvas left the Canvases list too';
     // Pinned from a session's rail: one that works on any project shows the project picker.
     openSession(smokeSessionId);
     if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
@@ -16685,7 +16700,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
-    return 'ok: offered in Settings, shown from the bar\'s menu, opened across the main area and kept alive behind Home, unpinned; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
+    return 'ok: no Canvases item and Settings\' empty line without canvases; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();
