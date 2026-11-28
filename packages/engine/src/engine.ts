@@ -244,6 +244,8 @@ import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
+import { createSync, SYNC_AFTER_EVENTS } from './sync/syncWiring.ts';
+import type { SyncSecretBridge } from './sync/secretVault.ts';
 import type { McpStdioServer } from './providers/provider.ts';
 
 export interface EngineOptions {
@@ -353,6 +355,12 @@ export interface EngineOptions {
   stubQueueStarts?: boolean;
   /** Run scheduled sessions (#173). Off in tests that don't look at them, so no timer outlives them. */
   schedules?: boolean;
+  /**
+   * Device sync (docs/device-sync.md). `secrets` asks main to keep a value in the system's keychain (`safeStorage`):
+   * an encrypted sync's data key and the tokens taken out of synced settings. Without it they are kept in memory for
+   * the run (tests). `appVersion` is the app's, for the device registry.
+   */
+  sync?: { secrets?: SyncSecretBridge; appVersion?: string };
 }
 
 /** See `EngineOptions.demoUsage`. */
@@ -563,6 +571,8 @@ export function createEngine(options: EngineOptions): Engine {
   let breakThroughHook: () => void = () => {};
   /** Set once memory search exists: every memory change (Seshboard's or a watcher's) re-indexes the files that changed. */
   let memoryChangedHook: () => void = () => {};
+  /** Set once device sync exists: Seshboard saved something that syncs, so a sync runs a moment later. */
+  let syncHook: () => void = () => {};
   let memorySyncTimer: ReturnType<typeof setTimeout> | undefined;
   /** The broadcast events a connection asked for (`events.only`); a connection that never asked gets them all. */
   const eventFilters = new WeakMap<HandlerContext<Contract>, ReadonlySet<string>>();
@@ -613,6 +623,7 @@ export function createEngine(options: EngineOptions): Engine {
       remote?.usageChanged(profileId, usage);
     }
     if (name === 'memory.changed') memoryChangedHook();
+    if (SYNC_AFTER_EVENTS.has(name)) syncHook();
   };
 
   // Slow-ish (login shell), so start it now and await on demand. Before any transcript is read: the
@@ -2985,6 +2996,37 @@ export function createEngine(options: EngineOptions): Engine {
 
   const defaultEditorKey = 'editor.default';
   const settingsStores: SettingsStores = { db: cache.db, appState, projects, profiles, actions, schedules, triggers, pipelines: pipelineStore };
+  // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
+  const sync = createSync({
+    dataDir: options.dataDir,
+    db: cache.db,
+    home: homedir(),
+    profiles,
+    personalMemoryDir: () => memory.personal().dir,
+    projectMemoryDir: (root) => memory.dirs(root)[0] ?? null,
+    knownFolders: () => listProjects().filter((p) => p.exists).map((p) => p.root),
+    settingsStores,
+    appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
+    ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
+    gh: defaultGh(),
+    env: async () => Object.fromEntries(Object.entries((await shell.ready).env).filter((e): e is [string, string] => typeof e[1] === 'string')),
+    log,
+    broadcast: {
+      changed: (status) => broadcast('sync.changed', status),
+      applied: (summary) => broadcast('sync.applied', summary),
+      appSettings: (change) => broadcast('sync.appSettings', change),
+      settingsChanged: () => {
+        broadcast('settings.imported', {});
+        schedulesBroadcast();
+        scheduler.rearm();
+        triggersBroadcast();
+      },
+    },
+  });
+  syncHook = () => sync.service.queue('saved');
+  // Once the app has settled: a sync on launch, then on its timer.
+  const syncStart = setTimeout(() => void sync.service.start().catch((error: Error) => log('warn', `Sync didn't start: ${error.message}`)), options.watchSessions === false ? 0 : 3_000);
+  syncStart.unref?.();
   const editorEnv = () => shell.forLookup();
 
   /** Session count and latest activity per project folder, for the project list. */
@@ -3011,6 +3053,8 @@ export function createEngine(options: EngineOptions): Engine {
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
   const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null } = {}) => {
+    // Another device's new settings, skills and memory, before Claude Code reads them (a few seconds at most).
+    await sync.service.beforeSession().catch(() => {});
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
     if (params.orchestrator && questions.contains(params.cwd)) throw new RpcError('INVALID', 'A quick question can\'t be an orchestrator');
     const orchestratorRoot = params.orchestrator ? resolver.resolve(params.cwd).root : null;
@@ -3721,6 +3765,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   const handlers: Handlers<Contract> = {
+    ...sync.handlers,
     'system.info': async (): Promise<SystemInfo> => {
       const described = await shell.describe();
       return {
@@ -5573,6 +5618,8 @@ export function createEngine(options: EngineOptions): Engine {
     },
     deleteArchivedNow: runCleanup,
     close() {
+      clearTimeout(syncStart);
+      sync.service.close();
       clearInterval(dailyCleanup);
       search.stop();
       gitStatus.stop();

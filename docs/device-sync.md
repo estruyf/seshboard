@@ -75,3 +75,123 @@ Each slice is a commit (or a few) on `feat/device-sync`, with its tests, `CHANGE
 ## Testing
 
 Engine tests simulate two or three devices with temporary config folders against one sync folder and one bare Git repository: conflicts, deletes, offline queues, encryption on and off, path remapping (a macOS device and a Windows device, through the platform-parameterised path helpers), project matching, profile matching, secrets held back. Smoke steps are read-only on real data and drive the setup steps with a sync folder in the sandbox, never a real repo.
+
+## As built (slices 1 to 3)
+
+The engine side, in `packages/engine/src/sync/`, with the contract in `packages/protocol/src/sync.ts` and `contract.ts` (`sync.*`). No UI yet.
+
+| File | What it does |
+|---|---|
+| `itemFormat.ts` | The item record, its hash, `isNewer` (the clash rule), readable file names. |
+| `syncCrypto.ts` | scrypt, AES-256-GCM, the keyfile, the recovery key, keyed file names. |
+| `syncStore.ts` | The files in a sync location: manifest, keyfile, devices, items, history; a cloud drive's second copies folded in. |
+| `reconcile.ts` | What one sync does with each item, from this device's files, the sync's version and the base (pure). |
+| `backends.ts` | The Folder and Git backends; `repoVisibility`; Git failures worded. |
+| `projectIds.ts`, `projectLinker.ts` | Project ids from remotes, matching folders, the device's own map. |
+| `syncState.ts` | What sync keeps on this device (migration v70: `sync_settings`, `sync_projects`, `sync_base`, `sync_activity`). |
+| `itemIds.ts` | Item ids by tool and "Sync as" name, project memory by project id. |
+| `itemSources.ts` | A tool's config folder as items (Claude Code, Codex, Copilot), moving aside what sync takes off a device. |
+| `memoryItems.ts` | Memory folders as items, and `MEMORY.md` rebuilt from the files. |
+| `seshboardItems.ts` | Seshboard's settings as items, through `settingsTransfer.ts`. |
+| `syncSecrets.ts`, `secretVault.ts` | Tokens taken out of JSON and TOML settings, kept per device through main. |
+| `syncService.ts` | The loop, setup, turn off, unlock, change passphrase, history, restore, status and issues. |
+| `syncWiring.ts` | Builds the sources from the profiles and projects, and the `sync.*` handlers, for `engine.ts`. |
+
+### The sync location
+
+```
+seshboard-sync.json            { kind: "seshboard-sync", format: 1, encrypted, createdAt }
+keyfile.json                   the wrapped data key (encrypted only)
+devices/<device id>.json       { format, id, name, os, appVersion, readsFormat, lastSyncedAt }
+items/<name>.json              each item's current version (a tombstone once deleted)
+history/<name>/<version>.json  older versions, the newest 20 per item
+```
+
+Every file is written whole (to a hidden file, then renamed). A file that is missing or doesn't read yet (a cloud drive still bringing it, a newer Seshboard's) is never read as a delete and never written over: only a tombstone deletes. A cloud drive's second copy of an item (`name 2.json`, `name (… conflicted copy …).json`, `name (1).json`) is folded in: the newer stays, the other goes to history.
+
+### The item format
+
+```json
+{ "format": 1, "id": "claude/personal/skills/review", "kind": "claude", "version": "<uuid>", "updatedAt": 1764355200000,
+  "deviceId": "<uuid>", "deleted": false, "files": { "SKILL.md": "…", "scripts/run.sh": "…" }, "label": "skills/review" }
+```
+
+- Ids never hold a path: `claude/<sync as>/…`, `codex/<sync as>/…`, `copilot/<sync as>/…`, `memory/personal/<file>`, `project-memory/<project id>/<file>`, `seshboard/…`. The "Sync as" name is lowercased (profiles match without case) and URI-encoded, like the project id.
+- `files` maps a path inside the item to its text: one entry for a file, several for a skill. Only text syncs: a file with a NUL byte or that isn't UTF-8 is left out, and so is a file over 256 KB or a skill past 2 MB.
+- Not encrypted, the file name is the id made safe plus a hash of the exact id (`claude-personal-skills-review-1a2b3c4d5e.json`), so ids that differ only in case get their own files on a Mac or Windows disk.
+- The hash is worked out again on read, never trusted.
+
+### One sync
+
+`syncService.ts` `runOnce`: pull (Git), read the store, link projects, read this device's items, `reconcile`, apply, write this device's record, publish (Git). One sync runs at a time; a request while one runs adds one more after it.
+
+- **Reconcile** (`reconcile.ts`) compares this device's files, the sync's current version and the base (what both were at this device's last sync, `sync_base`). One side changed: it goes to the other. Both changed: the newer change wins on every device (`updatedAt`, then device id, then version), the loser goes to history. An edit beats a delete either way. A new version is always later than the one it replaces, whatever a file's modified time says.
+- **First sync** on a device: Merge takes the newer of two and keeps what is only here; Replace takes the synced version, takes what is only here off this device, and writes a backup of every item first (`<data>/sync/backups/before-replace-<time>.json`).
+- **Scope**: only what this device syncs now is compared (its tools and profiles, its linked projects, the groups turned on). An item out of scope (a project not here, an entry for a folder that isn't a synced project) is left alone, never read as deleted.
+- **Deferred**: an item that can't be written now (a Codex session runs on the profile; a schedule's project isn't linked here) keeps its old base and is tried on the next sync.
+- **Deleting here**: a tombstone from another device moves the files to `<data>/sync/removed/<time>/` (never deleted; the sync's history has the version too).
+- **The device record** is written when a sync changed something, when the name or version changed, and otherwise at most every 15 minutes, so an idle device doesn't make a Git commit every five minutes.
+- **When**: on launch (3 seconds after the engine starts), every 5 minutes (the overdue tick after sleep syncs on wake), 5 seconds after a change here (the sources' folders are watched one level deep; the config folder only for the files that sync, as Claude Code writes its state there all the time; and after Seshboard saves memory, actions, profiles, schedules or triggers), when a sync folder changes (Folder backend), and before a session starts when the last pull is over two minutes old (`createSession` waits 3 seconds at most).
+
+### The Git loop
+
+`GitBackend` in `backends.ts`, with the engine's `git()` (never a shell) and the user's own sign-in.
+
+- The clone is `<data>/sync/repo`. A clone of another repository there (sync was moved) is renamed aside, never deleted. An empty repository's first device names the branch `main`.
+- The clone's own Git settings, over the user's: `user.name Seshboard`, `user.email sync@seshboard.invalid`, `commit.gpgsign false`, `core.hooksPath` an empty folder in `.git`, `core.autocrlf false`. Git runs with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: a missing sign-in fails and says so.
+- Pull: `fetch --prune origin`, then `rebase origin/<branch>` (this device's commits on top). A clash on a file is settled without a conflict: an item file by `isNewer`, the loser written into `history/` in the same step; `keyfile.json` by its `updatedAt`; this device's own record by this device; anything else by the repository's side. Then `rebase --continue` (or `--skip` when nothing is left), until done; `rebase --abort` if it can't.
+- Publish: `add --all`, `commit --no-verify`, pull as above, push; a push refused because another device pushed first fetches, rebases and tries again (three times).
+- Offline (`Could not resolve host`, connection refused, timed out): commits wait, the status is `offline` with how many wait, and the next sync pushes them. A sign-in failure is an issue to fix (`signIn`), and sync is `paused`.
+- Public: `repoVisibility` asks GitHub with gh when it is there (`gh api repos/<owner>/<repo> --jq .private`), else runs `git ls-remote` over https with no credential helper, no askpass and without the user's own Git config (an `insteadOf` there could turn it back into SSH). A repository that answers is public, and is refused unless the sync is encrypted. A repository on this computer (a path, `file://`) is `local`.
+- Setup checks a repository with a shallow clone into `<data>/sync/probe-<random>` (removed after).
+
+### Encryption and the keyfile
+
+`syncCrypto.ts`, Node's own crypto only: scrypt, AES-256-GCM and HMAC-SHA256, all in BoringSSL (Electron's Node).
+
+```json
+{ "kind": "seshboard-sync-keyfile", "format": 1, "kdf": { "name": "scrypt", "N": 131072, "r": 8, "p": 1 }, "updatedAt": 1764355200000,
+  "passphrase": { "salt": "…", "nonce": "…", "data": "…", "tag": "…" },
+  "recovery":   { "salt": "…", "nonce": "…", "data": "…", "tag": "…" } }
+```
+
+- A random 256-bit data key, wrapped twice with AES-256-GCM under keys scrypt derives (16-byte salt each) from the passphrase and from the recovery key. The recovery key is 160 random bits in Crockford base32, `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, answered once by `sync.setUp`; case, spaces and dashes don't matter when it is typed back.
+- Each record (`items/`, `history/`, `devices/`) is `{ "encrypted": { "v": 1, "nonce", "data", "tag" } }`, AES-256-GCM with a random 96-bit nonce per write and a key derived from the data key (HMAC-SHA256 of the data key and a label).
+- **File names** are a keyed hash of the item id (HMAC-SHA256 with another derived key, 32 hex characters), not random per item: the same item gets the same file on every device, so two devices writing it never make two files, and Git sees a clash on one file. The name gives nothing away.
+- **The item id is bound through the file name:** the associated data is `item:<file name>` (`device:<id>` for a device record), and after decrypting, the file name must be the keyed hash of the id inside. A record moved under another name doesn't open or isn't used.
+- Change passphrase wraps the same data key again (the recovery key stays); devices that have the key go on.
+- The data key is kept on each device by main with `safeStorage` (`apps/desktop/src/main/syncSecrets.ts`, one encrypted file `sync-secrets.bin` in the app's data folder), asked for through a `sync-secret` message (`get` or `set`, by name); a scripted run keeps values in memory. Without the key (a keychain reset), sync is `locked` until `sync.unlock`.
+- Formats: every item, blob and keyfile has its format; a newer one is reported (`newer`, `needsUpdate`, `appTooOld`), never written over.
+- Turning encryption on or off for a sync that exists isn't there: set up a new sync.
+
+### Tokens and held items
+
+- JSON settings (`settings.json`, Copilot's `mcp-config.json`, Codex's `hooks.json`) and TOML (`config.toml`) have each token replaced by `<seshboard: token needed on this device>` before export: a value `findSecrets` flags, or a non-trivial value under a name like `token`, `secret`, `password`, `api_key`, `authorization`. A reference to a variable (`${GITHUB_TOKEN}`) is not a token. JSON without tokens syncs byte for byte.
+- Coming in, a placeholder is filled from this device's file, else from the tokens this device kept (through main, `sync-tokens`); else it stays, and the item is a `missingToken` issue here. The round trip is exact, so nothing syncs back and forth.
+- Text (instructions, skills, agents, memory) with a token in it is held back on this device (`heldItem`) and left out of the sync until fixed.
+
+### Per tool
+
+- Claude Code (each profile's config folder, its `envFor` folder; never `CLAUDE_CONFIG_DIR` for the built-in one): `settings.json`, `CLAUDE.md` (Seshboard's memory block taken out going out, this device's own kept coming in), `rules/**/*.md`, `skills/<name>/`, `agents/*.md`, `commands/**/*.md`, and the plugin marketplaces (`plugins/known_marketplaces.json`, names and sources only). A marketplace this device lacks comes in through `extraKnownMarketplaces` in the profile's `settings.json`, which Claude Code installs from; enabled plugins sync with `settings.json`.
+- Codex (`CODEX_HOME`): `config.toml`, `AGENTS.md`, `rules/`, `hooks.json`, `agents/*.toml`, `skills/`, `memories/`. Memories are written (or moved aside) only while no Codex thread is open on the profile: no `*.lock` in `thread-writer-locks/` (`codexInUse.ts`).
+- Copilot CLI (`COPILOT_HOME`): `settings.json`, `mcp-config.json`, `copilot-instructions.md`, `instructions/` (not `seshboard-memory.instructions.md`, which each device writes for itself in slice 6), `agents/`, `skills/`, `hooks/`.
+- Restart scope (for slice 5's banner, `sync.applied`): Claude Code's and Codex's files need a restart, except memory; Copilot only its settings, MCP config and hooks.
+- Memory: the personal folder (`memory/personal/<file>`) and each linked project's folder of its own profile (`project-memory/<project id>/<file>`). `MEMORY.md` is written on each device after a change: lines for files that are gone taken out, a line for each file without one, every other line as it is.
+- Seshboard (`seshboardItems.ts`): one item each for the preferences and the themes (reported by the renderer with `sync.setAppSettings`, handed back with `sync.appSettings`), the app choices that mean the same everywhere (`editor.default`, `claudeUpdate.enabled`; not the personal folder's path or New session's folder), and one per project (`seshboard/project/<project id>`: name, icon, defaults), per action (global, or by project id), per schedule, trigger and pipeline. A folder in an entry is written `seshboard-project:<project id>/<folder inside>`; an entry for a folder in no synced project stays here. Coming in, an entry goes through `planImport` (Replace, for that one entry: `keepUnlisted`), so a shell action needs approval again and a trigger comes in paused. Not synced: profiles (each device has its own folders; they match by "Sync as"), sessions (transcripts never sync).
+
+### Projects
+
+- `normaliseRemote`: `host/path`, lowercased, without scheme, user, port and `.git`; Azure DevOps' https and SSH forms are one id. A remote that is a folder names nothing.
+- A folder's ids, best first: `origin`'s, then `upstream`'s, then any other remote's. A synced project links by itself to the one folder here whose `origin` (or, without one, first remote) is it; failing that, the one fork whose `upstream` is it. Two: `choose` (and an issue) until `sync.linkProject`. Worktrees and folders of one repository count once, as the main checkout.
+- Folders this device knows (Seshboard's projects and its sessions' folders) that aren't linked are linked under their own id, so their memory and settings sync. What git says about a folder is kept for an hour.
+- A repository without a remote: `noRemote` in the list; `sync.syncWithoutRemote` gives it a made-up id (`local:<uuid>`), which other devices link by hand. `sync.keepProjectHere` keeps a project on this device only; `sync.unlinkProject` leaves a synced project off it.
+
+### Decisions made while building
+
+These go past what the design said; each is small, and open to change.
+
+- File names when encrypted are a keyed hash of the id, not random per item (see above), and the id is bound through the name.
+- Seshboard's settings sync per entry, not per backup section, so a schedule for a project not on a device never pauses it on the others.
+- A delete from another device moves files aside into the app's data folder instead of the Trash: the Trash guard in main only lets session files and a revert's files through.
+- Entries without their own timestamp (projects, actions, choices) count as changed at time 0 in a first-sync clash: the synced version wins over them.
+- The commit author in the sync repository is `Seshboard <sync@seshboard.invalid>`.

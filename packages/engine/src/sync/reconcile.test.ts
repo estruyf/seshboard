@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { contentHash, newVersion, type SyncItem } from './itemFormat.ts';
+import { firstSyncGroups, reconcile, type BaseEntry, type LocalItem, type ReconcileInput } from './reconcile.ts';
+
+const ID = 'memory/personal/a.md';
+const local = (text: string, modified: number): LocalItem => ({ id: ID, label: 'a.md', files: { 'a.md': text }, modified });
+const remote = (text: string | null, updatedAt: number, deviceId = 'other'): SyncItem => newVersion({ id: ID, files: text === null ? null : { 'a.md': text }, updatedAt, deviceId, label: 'a.md' });
+const baseOf = (item: SyncItem): BaseEntry => ({ version: item.version, hash: item.hash });
+
+function run(input: { L?: LocalItem | null; R?: SyncItem | null; B?: BaseEntry | null; firstSync?: 'merge' | 'replace' }) {
+  const args: ReconcileInput = {
+    local: new Map(input.L ? [[ID, input.L]] : []),
+    remote: new Map(input.R ? [[ID, input.R]] : []),
+    base: new Map(input.B ? [[ID, input.B]] : []),
+    inScope: () => true,
+    firstSync: input.firstSync ?? 'merge',
+    deviceId: 'me',
+    now: 1000,
+  };
+  return reconcile(args);
+}
+
+describe('reconcile', () => {
+  it('sends a change made here, and brings one made there', () => {
+    const synced = remote('one', 1);
+    expect(run({ L: local('two', 5), R: synced, B: baseOf(synced) })).toMatchObject([{ type: 'export', files: { 'a.md': 'two' }, updatedAt: 5 }]);
+    const newer = remote('three', 6);
+    expect(run({ L: local('one', 1), R: newer, B: baseOf(synced) })).toMatchObject([{ type: 'import', item: { version: newer.version } }]);
+  });
+
+  it('settles a clash by the newer change, the same on both devices', () => {
+    const synced = remote('one', 1);
+    const theirs = remote('theirs', 10);
+    expect(run({ L: local('mine', 20), R: theirs, B: baseOf(synced) })).toMatchObject([{ type: 'export', lost: { version: theirs.version } }]);
+    expect(run({ L: local('mine', 5), R: theirs, B: baseOf(synced) })).toMatchObject([{ type: 'import', localLost: { files: { 'a.md': 'mine' } } }]);
+  });
+
+  it('deletes with a tombstone, and an edit beats a delete', () => {
+    const synced = remote('one', 1);
+    expect(run({ L: null, R: synced, B: baseOf(synced) })).toMatchObject([{ type: 'export', files: null }]);
+    const tomb = remote(null, 5);
+    expect(run({ L: local('one', 1), R: tomb, B: baseOf(synced) })).toMatchObject([{ type: 'import', item: { deleted: true } }]);
+    // Changed here after the base, deleted there: written again over the tombstone, later than it.
+    expect(run({ L: local('edited', 3), R: tomb, B: baseOf(synced) })).toMatchObject([{ type: 'export', files: { 'a.md': 'edited' }, updatedAt: 6 }]);
+    // Deleted here, changed there: the change comes back.
+    expect(run({ L: null, R: remote('changed', 4), B: baseOf(synced) })).toMatchObject([{ type: 'import' }]);
+  });
+
+  it('never reads a missing file in the sync as a delete', () => {
+    const synced = remote('one', 1);
+    expect(run({ L: local('one', 1), R: null, B: baseOf(synced) })).toMatchObject([{ type: 'export', files: { 'a.md': 'one' } }]);
+  });
+
+  it('first sync: Merge keeps what is only here and takes the newer of two; Replace takes the synced one', () => {
+    expect(run({ L: local('only here', 1) })).toMatchObject([{ type: 'export' }]);
+    expect(run({ L: local('only here', 1), firstSync: 'replace' })).toMatchObject([{ type: 'remove' }]);
+    const theirs = remote('theirs', 10);
+    expect(run({ L: local('mine', 20), R: theirs })).toMatchObject([{ type: 'export' }]);
+    expect(run({ L: local('mine', 20), R: theirs, firstSync: 'replace' })).toMatchObject([{ type: 'import', localLost: { files: { 'a.md': 'mine' } } }]);
+    // The same on both sides: only the base is set.
+    expect(run({ L: local('theirs', 1), R: theirs })).toMatchObject([{ type: 'settle' }]);
+  });
+
+  it('leaves items out of scope alone (a project not linked here)', () => {
+    const synced = remote('one', 1);
+    expect(reconcile({ local: new Map(), remote: new Map([[ID, synced]]), base: new Map([[ID, baseOf(synced)]]), inScope: () => false, firstSync: 'merge', deviceId: 'me', now: 1 })).toEqual([]);
+  });
+
+  it('groups the first sync preview', () => {
+    const groups = firstSyncGroups(
+      new Map<string, LocalItem>([
+        ['memory/personal/a.md', { id: 'memory/personal/a.md', label: 'a', files: { 'a.md': 'x' }, modified: 9 }],
+        ['memory/personal/b.md', { id: 'memory/personal/b.md', label: 'b', files: { 'b.md': 'same' }, modified: 1 }],
+        ['memory/personal/c.md', { id: 'memory/personal/c.md', label: 'c', files: { 'c.md': 'mine' }, modified: 1 }],
+      ]),
+      new Map(
+        [newVersion({ id: 'memory/personal/a.md', files: { 'a.md': 'y' }, updatedAt: 5, deviceId: 'o', label: 'a' }), newVersion({ id: 'memory/personal/b.md', files: { 'b.md': 'same' }, updatedAt: 5, deviceId: 'o', label: 'b' }), newVersion({ id: 'memory/personal/d.md', files: { 'd.md': 'new' }, updatedAt: 5, deviceId: 'o', label: 'd' })].map((i) => [i.id, i]),
+      ),
+      () => true,
+      'me',
+    );
+    expect(groups).toEqual({
+      different: [{ id: 'memory/personal/a.md', label: 'a', newer: 'here' }],
+      incoming: [{ id: 'memory/personal/d.md', label: 'd' }],
+      onlyHere: [{ id: 'memory/personal/c.md', label: 'c' }],
+      same: [{ id: 'memory/personal/b.md', label: 'b' }],
+    });
+    expect(contentHash({ 'b.md': 'same' })).toHaveLength(64);
+  });
+});

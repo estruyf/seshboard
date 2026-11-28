@@ -22,6 +22,7 @@ import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
 import { linuxPicker, NO_LINUX_PICKER, SNIP_URI, snipRunning, waitForSnip, type PickerCommand } from './screenshotPickers.ts';
 import { remoteIdentity, throwawayRemoteKey } from './remoteIdentity.ts';
+import { setSyncSecret, syncSecret } from './syncSecrets.ts';
 import { adoptLegacyEnv, cameFromSwitchboard, legacyDataFolder } from './rename.ts';
 import { DEEP_LINK_SCHEME, isShowLink, LEGACY_DEEP_LINK_SCHEME, linkFromArgv, parseDeepLink } from './deepLink.ts';
 import { Notifier, type RecordedAlert } from './notifier.ts';
@@ -697,6 +698,18 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
       void updater.updateAndRestart();
     }
     return undefined;
+  }
+  // Device sync's data key and tokens, kept in the keychain for the engine (main/syncSecrets.ts). Always answered.
+  if (request?.type === 'sync-secret' && typeof request.id === 'number') {
+    const { op, name, value } = request as { op?: unknown; name?: unknown; value?: unknown };
+    try {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9:_-]{1,100}$/.test(name)) throw new Error('bad name');
+      if (op === 'set') return { type: 'sync-secret-result', id: request.id, ok: setSyncSecret(app.getPath('userData'), name, typeof value === 'string' ? value : null, scripted) };
+      return { type: 'sync-secret-result', id: request.id, value: syncSecret(app.getPath('userData'), name, scripted) };
+    } catch (error) {
+      console.error('[main] Sync secret unavailable', error);
+      return { type: 'sync-secret-result', id: request.id, value: null, ok: false };
+    }
   }
   // Remote's keys, only asked for once Remote is on or another computer is paired (so the keychain is left alone otherwise).
   if (request?.type === 'remote-identity' && typeof request.id === 'number') {

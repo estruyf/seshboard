@@ -1,0 +1,757 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { accessSync, constants, existsSync, mkdirSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import {
+  RpcError,
+  SYNC_PASSPHRASE_MIN,
+  type SyncActivityEntry,
+  type SyncApplied,
+  type SyncBackendInput,
+  type SyncDevice,
+  type SyncFolderCheck,
+  type SyncGitCheck,
+  type SyncHistoryEntry,
+  type SyncIssue,
+  type SyncPreview,
+  type SyncProject,
+  type SyncStatus,
+  type SyncUnlock,
+} from '@seshboard/protocol';
+import { git as runGit } from '../git/gitChanges.ts';
+import type { GhCommand } from '../git/pullRequest.ts';
+import { syncedBy } from '../memory/personal.ts';
+import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
+import { ITEM_FORMAT, STORE_FORMAT, isNewer, itemBytes, newVersion, type SyncItem } from './itemFormat.ts';
+import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
+import { projectOfItem } from './itemIds.ts';
+import type { ProjectLinker } from './projectLinker.ts';
+import { firstSyncGroups, reconcile, type FirstSync, type LocalItem } from './reconcile.ts';
+import type { SecretVault } from './secretVault.ts';
+import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
+import { changePassphrase, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
+import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, type DeviceRecord } from './syncStore.ts';
+import type { SyncStateStore } from './syncState.ts';
+
+/** How often sync looks for other devices' changes when nothing tells it sooner. */
+export const SYNC_INTERVAL_MS = 5 * 60_000;
+/** A change here is gathered for this long before it is synced (a burst of saves is one sync). */
+export const LOCAL_SETTLE_MS = 5_000;
+/** An idle device still writes its last sync time this often, so other devices see it is around. */
+const DEVICE_RECORD_EVERY_MS = 15 * 60_000;
+
+export interface SyncServiceOptions {
+  dataDir: string;
+  state: SyncStateStore;
+  linker: ProjectLinker;
+  vault: SecretVault;
+  /** The item sources for what is chosen now (tools and profiles, memory folders, linked projects, Seshboard). */
+  sources(): ItemSource[];
+  /** Every source, whatever is chosen (What to sync's counts). */
+  allSources?(): ItemSource[];
+  appVersion: string;
+  platform?: NodeJS.Platform;
+  /** This device's name until one is chosen (the computer's). */
+  defaultDeviceName: string;
+  log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
+  changed(status: SyncStatus): void;
+  applied(summary: SyncApplied): void;
+  git?: GitRunner;
+  /** gh, for asking GitHub whether a repository is public; null without it. */
+  gh?: GhCommand | null;
+  env?: () => Promise<Record<string, string>>;
+  /** No timers or watchers (tests drive `syncNow`). */
+  manual?: boolean;
+  scryptCost?: ScryptCost;
+  now?: () => number;
+}
+
+const osOf = (platform: NodeJS.Platform): DeviceRecord['os'] => (platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : 'linux');
+
+/** The keychain name of a location's data key: one per location, so moving sync never mixes keys. */
+const keyName = (backend: SyncBackendInput) => `sync-data-key:${createHash('sha256').update(backend.kind === 'git' ? backend.url : backend.path).digest('hex').slice(0, 16)}`;
+
+/** The words for "it has an item with this id", for the activity list. */
+const short = (label: string) => (label.length > 80 ? `${label.slice(0, 77)}…` : label);
+
+/**
+ * Device sync, this device's side (docs/device-sync.md): the loop (pull, read both sides, reconcile, write, publish),
+ * setup and turning it off, encryption, and what Settings › Sync lists. One sync runs at a time; a request for another
+ * while one runs is folded into one more after it.
+ */
+export class SyncService {
+  private backend: SyncBackend | null = null;
+  private dataKey: Buffer | null = null;
+  private store: SyncStore | null = null;
+  private running: Promise<void> | null = null;
+  private again = false;
+  private stateNow: SyncStatus['state'] = 'off';
+  private lastBackend: BackendState | null = null;
+  private lastError: string | null = null;
+  private remoteIds = new Set<string>();
+  private remoteCount = 0;
+  private problems: Array<{ file: string; problem: 'newer' | 'damaged' }> = [];
+  private held: LocalRead['held'] = [];
+  private missingTokens: Array<{ itemId: string; label: string; servers: string[] }> = [];
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private settle: ReturnType<typeof setTimeout> | null = null;
+  private stopBackendWatch: () => void = () => {};
+  private readonly watchers = new Map<string, FSWatcher>();
+  private lastScan = 0;
+  private lastPullAt = 0;
+  private closed = false;
+
+  constructor(private readonly o: SyncServiceOptions) {}
+
+  private get now() {
+    return (this.o.now ?? Date.now)();
+  }
+
+  private get git() {
+    return this.o.git ?? runGit;
+  }
+
+  private get platform() {
+    return this.o.platform ?? process.platform;
+  }
+
+  deviceName(): string {
+    return this.o.state.deviceName() ?? this.o.defaultDeviceName;
+  }
+
+  // --- Lifecycle -----------------------------------------------------------------------------------------------------
+
+  /** On launch: sync once if it is on, then on the timer. */
+  async start(): Promise<void> {
+    const config = this.o.state.backend();
+    if (!config) return this.emit();
+    await this.open(config).catch((error: Error) => this.fail(error));
+    this.arm();
+    await this.syncNow('launch');
+  }
+
+  close(): void {
+    this.closed = true;
+    this.disarm();
+  }
+
+  private arm(): void {
+    if (this.o.manual || this.closed) return;
+    this.disarm();
+    // After sleep the overdue tick fires as the computer wakes, so a sync runs then too.
+    this.timer = setInterval(() => void this.syncNow('timer'), SYNC_INTERVAL_MS);
+    this.timer.unref?.();
+    this.stopBackendWatch = this.backend?.watch(() => this.queue('folder')) ?? (() => {});
+  }
+
+  private disarm(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = null;
+    this.stopBackendWatch();
+    this.stopBackendWatch = () => {};
+    for (const watcher of this.watchers.values()) watcher.close();
+    this.watchers.clear();
+  }
+
+  /** A change here (a memory written, a setting saved): synced a moment later, once the burst is over. */
+  queue(_reason: string, delay = LOCAL_SETTLE_MS): void {
+    if (!this.o.state.backend() || this.closed) return;
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = setTimeout(() => {
+      this.settle = null;
+      void this.syncNow('change');
+    }, delay);
+    this.settle.unref?.();
+  }
+
+  /**
+   * Before a session starts: other devices' changes, when the last pull is over two minutes old. It waits three seconds
+   * at most, so a slow network never holds a session back; the sync goes on after.
+   */
+  async beforeSession(): Promise<void> {
+    if (!this.o.state.backend() || this.now - this.lastPullAt < 120_000) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.syncNow('session'), new Promise((resolve) => (timer = setTimeout(resolve, 3_000)))]);
+    clearTimeout(timer);
+  }
+
+  /** Runs a sync now; one already running gets one more after it. */
+  syncNow(reason = 'now'): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      try {
+        do {
+          this.again = false;
+          await this.runOnce(reason);
+        } while (this.again && !this.closed);
+      } finally {
+        this.running = null;
+      }
+    })();
+    return this.running;
+  }
+
+  // --- Opening a location --------------------------------------------------------------------------------------------
+
+  private makeBackend(config: SyncBackendInput): SyncBackend {
+    return config.kind === 'git' ? new GitBackend(config.url, join(this.o.dataDir, 'sync', 'repo'), this.git) : new FolderBackend(config.path);
+  }
+
+  /** Makes the backend ready and opens the store with the data key this device keeps (locked without it). */
+  private async open(config: SyncBackendInput): Promise<void> {
+    this.backend = this.makeBackend(config);
+    await this.backend.prepare();
+    if (this.o.state.encrypted()) {
+      const stored = await this.o.vault.get(keyName(config));
+      this.dataKey = stored ? Buffer.from(stored, 'base64') : null;
+    } else this.dataKey = null;
+    this.store = this.o.state.encrypted() ? (this.dataKey ? new SyncStore(this.backend.root, encryptedCodec(this.dataKey)) : null) : new SyncStore(this.backend.root, plainCodec);
+  }
+
+  private fail(error: Error): void {
+    this.lastError = error.message;
+    this.stateNow = 'paused';
+    this.o.log('warn', `Sync: ${error.message}`);
+    this.emit();
+  }
+
+  // --- The loop ------------------------------------------------------------------------------------------------------
+
+  /** Settles a Git clash on one file: an item by its timestamp (the loser into history), the rest as below. */
+  private resolver(): ClashResolver {
+    return (path, upstream, mine) => {
+      const keep = { text: upstream ?? mine, extra: [] as Array<{ path: string; text: string }> };
+      if (upstream === null || mine === null) return keep;
+      const store = this.store;
+      if (path.startsWith('items/') && store) {
+        const name = path.slice('items/'.length, -'.json'.length);
+        const a = store.decodeFile(name, upstream);
+        const b = store.decodeFile(name, mine);
+        if (!a || !b) return { text: a ? upstream : b ? mine : upstream, extra: [] };
+        const [loser, text] = isNewer(a, b) ? [b, upstream] : [a, mine];
+        return { text, extra: [{ path: `history/${name}/${loser.version.replace(/[^A-Za-z0-9-]/g, '')}.json`, text: store.encodeFile(loser) }] };
+      }
+      if (path === KEYFILE) {
+        try {
+          const [a, b] = [JSON.parse(upstream) as Keyfile, JSON.parse(mine) as Keyfile];
+          return { text: (b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? mine : upstream, extra: [] };
+        } catch {
+          return keep;
+        }
+      }
+      // A device's own record: its own version wins; the manifest and history files are the same on both sides.
+      if (path === `devices/${this.o.state.deviceId()}.json`) return { text: mine, extra: [] };
+      return keep;
+    };
+  }
+
+  private async runOnce(reason: string): Promise<void> {
+    const config = this.o.state.backend();
+    if (!config || this.closed) return;
+    this.stateNow = 'syncing';
+    this.emit();
+    try {
+      if (!this.backend) await this.open(config);
+      const backend = this.backend!;
+      const resolve = this.resolver();
+      this.lastBackend = await backend.pull(resolve);
+      this.lastPullAt = this.now;
+      if (this.lastBackend.error) throw new Error(this.lastBackend.error);
+      const manifest = readManifest(backend.root);
+      if (!manifest) throw new Error('The sync location has no Seshboard sync in it any more.');
+      if (manifest.format > STORE_FORMAT) {
+        this.stateNow = 'needsUpdate';
+        this.lastError = null;
+        return this.emit();
+      }
+      if (!this.store) {
+        this.stateNow = 'locked';
+        return this.emit();
+      }
+      const store = this.store;
+      const { items: remote, problems } = store.readItems();
+      this.problems = problems;
+      this.remoteIds = new Set(remote.keys());
+      this.remoteCount = [...remote.values()].filter((i) => !i.deleted).length;
+      if (problems.some((p) => p.problem === 'newer')) this.o.log('info', 'Sync: some items were written by a newer Seshboard and are left as they are.');
+      // Projects: linked again now and then (it asks git about every known folder).
+      if (this.now - this.lastScan > 10 * 60_000 || reason === 'launch' || reason === 'setup') {
+        this.lastScan = this.now;
+        await this.o.linker.scan(this.syncedProjects());
+      } else this.o.linker.autoLink(this.syncedProjects());
+
+      const sources = this.o.sources();
+      this.watchSources(sources);
+      const reads = await Promise.all(sources.map((s) => s.read().catch((error: Error) => (this.o.log('warn', `Sync: reading ${s.prefix} failed: ${error.message}`), { items: [], held: [], skipped: [] }))));
+      const local = new Map<string, LocalItem>();
+      const out = new Set<string>();
+      this.held = [];
+      for (const read of reads) {
+        for (const item of read.items) local.set(item.id, item);
+        for (const h of read.held) {
+          this.held.push(h);
+          out.add(h.id);
+        }
+        for (const id of read.skipped) out.add(id);
+      }
+      // A file that doesn't read (a newer Seshboard's, or one a drive hasn't finished bringing) is never written over.
+      const unreadable = new Set(problems.map((p) => p.file.replace(/\.json$/, '')));
+      const ownerOf = (id: string) => sources.find((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix)));
+      const inScope = (id: string) => !out.has(id) && !unreadable.has(store.codec.name(id)) && ownerOf(id) !== undefined;
+      const firstSync: FirstSync = this.o.state.pendingFirstSync() ?? 'merge';
+      const deviceId = this.o.state.deviceId();
+      const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
+      const actions = reconcile({ local, remote, base: this.o.state.base(), inScope, firstSync, deviceId, now: this.now });
+
+      if (firstSync === 'replace' && actions.some((a) => a.type === 'import' || a.type === 'remove')) this.backup([...local.values()]);
+
+      const bases: Array<{ id: string; version: string; hash: string | null }> = [];
+      const applied: SyncApplied = { devices: [], items: [], restart: [] };
+      const restarts = new Map<string, SyncApplied['restart'][number]>();
+      const noteRestart = (scope: RestartScope | undefined, label: string) => {
+        if (!scope) return;
+        const key = `${scope.provider}\0${scope.profileId}\0${scope.projectRoot}`;
+        const entry = restarts.get(key) ?? { ...scope, labels: [] };
+        if (!entry.labels.includes(label)) entry.labels.push(label);
+        restarts.set(key, entry);
+      };
+      let wrote = false;
+      for (const action of actions) {
+        try {
+          if (action.type === 'settle') {
+            bases.push({ id: action.item.id, version: action.item.version, hash: action.item.hash });
+          } else if (action.type === 'export') {
+            const item = newVersion({ id: action.id, files: action.files, updatedAt: action.updatedAt, deviceId, label: action.label });
+            store.writeItem(item, action.previous);
+            wrote = true;
+            bases.push({ id: item.id, version: item.version, hash: item.hash });
+            this.o.state.log({ kind: item.deleted ? 'deleted' : 'exported', itemId: item.id, label: short(item.label), device: this.deviceName(), detail: action.lost ? 'newer than the other device’s change, which is in history' : null });
+          } else if (action.type === 'import') {
+            const { item } = action;
+            const source = ownerOf(item.id)!;
+            const outcome = item.deleted ? await source.remove(item.id) : await source.write(item);
+            if (outcome.deferred) {
+              this.o.log('debug', `Sync: ${item.id} waits: ${outcome.deferred}`);
+              continue;
+            }
+            if (action.localLost) {
+              // This device's version lost the clash: kept in history, where Restore can bring it back.
+              store.saveHistory(newVersion({ id: item.id, files: action.localLost.files, updatedAt: action.localLost.modified, deviceId, label: action.localLost.label }));
+              wrote = true;
+              this.o.state.log({ kind: 'conflict', itemId: item.id, label: short(item.label), device: devices.get(item.deviceId) ?? null, detail: 'the newer change won; this device’s version is in history' });
+            }
+            bases.push({ id: item.id, version: item.version, hash: item.hash });
+            const from = devices.get(item.deviceId) ?? 'another device';
+            if (!applied.devices.includes(from)) applied.devices.push(from);
+            applied.items.push({ id: item.id, label: item.label });
+            noteRestart(outcome.restart, item.label);
+            this.o.state.log({ kind: item.deleted ? 'removed' : 'imported', itemId: item.id, label: short(item.label), device: from, detail: outcome.missingSecrets?.length ? `needs a token here: ${outcome.missingSecrets.join(', ')}` : null });
+          } else if (action.type === 'remove') {
+            const outcome = await ownerOf(action.local.id)!.remove(action.local.id);
+            if (outcome.deferred) continue;
+            if (action.item) bases.push({ id: action.item.id, version: action.item.version, hash: action.item.hash });
+            noteRestart(outcome.restart, action.local.label);
+            this.o.state.log({ kind: 'removed', itemId: action.local.id, label: short(action.local.label), device: null, detail: 'Replace with synced: it is in the backup' });
+          }
+        } catch (error) {
+          const id = action.type === 'export' ? action.id : action.type === 'remove' ? action.local.id : action.item.id;
+          this.o.log('warn', `Sync: ${id} failed: ${(error as Error).message}`);
+          this.o.state.log({ kind: 'error', itemId: id, label: short(id), device: null, detail: (error as Error).message });
+        }
+      }
+      this.o.state.setBase(bases, this.now);
+      if (firstSync && this.o.state.pendingFirstSync()) this.o.state.setPendingFirstSync(null);
+
+      // Placeholders still in this device's files: tokens to add here.
+      this.missingTokens = [];
+      for (const item of (await Promise.all(sources.map((s) => s.read().catch(() => ({ items: [] as LocalItem[] }))))).flatMap((r) => r.items)) {
+        const text = Object.values(item.files).join('\n');
+        if (!text.includes(SECRET_PLACEHOLDER)) continue;
+        this.missingTokens.push({ itemId: item.id, label: item.label, servers: [] });
+      }
+
+      // This device's record: when something changed, else now and then (an idle device doesn't commit every few minutes).
+      const mine = store.readDevices().find((d) => d.id === deviceId);
+      if (wrote || applied.items.length || !mine || mine.name !== this.deviceName() || mine.appVersion !== this.o.appVersion || this.now - mine.lastSyncedAt > DEVICE_RECORD_EVERY_MS) {
+        store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now });
+        wrote = true;
+      }
+      if (wrote) {
+        const changes = actions.filter((a) => a.type === 'export').length;
+        this.lastBackend = await backend.publish(`${this.deviceName()}: ${changes === 0 ? 'last sync' : `${changes} ${changes === 1 ? 'change' : 'changes'}`}`, resolve);
+        if (this.lastBackend.error) throw new Error(this.lastBackend.error);
+        // What the push's rebase brought in is read on one more round, right after.
+        if (backend.kind === 'git' && changes > 0) this.again = true;
+      }
+      for (const entry of restarts.values()) applied.restart.push(entry);
+      if (applied.items.length) this.o.applied(applied);
+      this.lastError = null;
+      this.stateNow = this.lastBackend?.offline ? 'offline' : 'idle';
+      this.o.state.setLastSync({ at: this.now, error: null });
+    } catch (error) {
+      const problem = error instanceof CryptoError ? error.message : (error as Error).message;
+      this.lastError = problem;
+      this.stateNow = 'paused';
+      this.o.state.setLastSync({ at: this.now, error: problem });
+      this.o.log('warn', `Sync (${reason}) failed: ${problem}`);
+    }
+    this.emit();
+  }
+
+  /** Project ids that have items in the sync (their project memory, settings and actions). */
+  private syncedProjects(): Set<string> {
+    const ids = new Set<string>();
+    for (const id of this.remoteIds) {
+      const project = projectOfItem(id);
+      if (project) ids.add(project);
+    }
+    return ids;
+  }
+
+  /** Watches the sources' folders (one level each) so a change made in a terminal syncs soon, not on the next tick. */
+  private watchSources(sources: ItemSource[]): void {
+    if (this.o.manual) return;
+    const dirs = new Map<string, ReadonlySet<string> | null>();
+    for (const { dir, files } of sources.flatMap((s) => s.watchDirs?.() ?? [])) dirs.set(dir, files ? new Set(files) : null);
+    for (const [dir, watcher] of this.watchers) {
+      if (dirs.has(dir)) continue;
+      watcher.close();
+      this.watchers.delete(dir);
+    }
+    for (const [dir, only] of dirs) {
+      if (this.watchers.has(dir) || !existsSync(dir) || this.watchers.size >= 200) continue;
+      try {
+        const watcher = watch(dir, { persistent: false }, (_event, file) => {
+          const name = String(file ?? '');
+          if (name.startsWith('.') || (only && !only.has(name))) return;
+          this.queue('local');
+        });
+        watcher.on('error', () => {
+          watcher.close();
+          this.watchers.delete(dir);
+        });
+        this.watchers.set(dir, watcher);
+      } catch {
+        // Read on the timer instead.
+      }
+    }
+  }
+
+  /** Before Replace with synced: every item here, as it is, in the app's data folder. */
+  private backup(items: LocalItem[]): string {
+    const dir = join(this.o.dataDir, 'sync', 'backups');
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `before-replace-${new Date(this.now).toISOString().replace(/[:.]/g, '-')}.json`);
+    writeFileSync(path, `${JSON.stringify({ kind: 'seshboard-sync-backup', format: 1, items: items.map(({ id, label, files, modified }) => ({ id, label, files, modified })) }, null, 1)}\n`);
+    this.o.state.log({ kind: 'setup', itemId: null, label: 'Backup before Replace with synced', device: null, detail: path });
+    return path;
+  }
+
+  // --- Status --------------------------------------------------------------------------------------------------------
+
+  status(): SyncStatus {
+    const config = this.o.state.backend();
+    const last = this.o.state.lastSync();
+    const issues: SyncIssue[] = [];
+    if (config) {
+      for (const h of this.held) issues.push({ key: `held:${h.id}`, kind: 'heldItem', label: `${h.label} stays on this device`, detail: `${h.reason}. Take it out to sync it.`, itemId: h.id, projectId: null });
+      for (const t of this.missingTokens) issues.push({ key: `token:${t.itemId}`, kind: 'missingToken', label: `${t.label} needs its token on this device`, detail: 'Tokens never sync: each device adds its own.', itemId: t.itemId, projectId: null });
+      for (const row of this.projects()) {
+        if (row.state === 'moved') issues.push({ key: `moved:${row.projectId}`, kind: 'projectMoved', label: `${row.label} isn’t at ${row.path} any more`, detail: 'Point it at its folder on this device.', itemId: null, projectId: row.projectId });
+        else if (row.state === 'choose') issues.push({ key: `choose:${row.projectId}`, kind: 'chooseClone', label: `${row.label} is cloned twice here`, detail: 'Pick the folder it syncs with.', itemId: null, projectId: row.projectId });
+        else if (row.state === 'notHere' && row.how === null) issues.push({ key: `missing:${row.projectId}`, kind: 'projectNotHere', label: `${row.label} isn’t on this device`, detail: 'Clone it, link its folder, or leave it off this device.', itemId: null, projectId: row.projectId });
+      }
+      if (this.lastBackend?.signIn) issues.push({ key: 'signIn', kind: 'signIn', label: 'Git sign-in for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
+      if (this.stateNow === 'needsUpdate' || this.problems.some((p) => p.problem === 'newer')) issues.push({ key: 'tooOld', kind: 'appTooOld', label: 'Update Seshboard to read newer synced items', detail: null, itemId: null, projectId: null });
+    }
+    return {
+      state: config ? this.stateNow : 'off',
+      backend: config ? { kind: config.kind, location: config.kind === 'git' ? config.url : config.path } : null,
+      encrypted: !!config && this.o.state.encrypted(),
+      deviceId: this.o.state.deviceId(),
+      deviceName: this.deviceName(),
+      lastSyncAt: last?.at ?? null,
+      lastError: config ? this.lastError : null,
+      waiting: this.lastBackend?.waiting ?? 0,
+      items: this.remoteCount,
+      issues,
+    };
+  }
+
+  private emit(): void {
+    this.o.changed(this.status());
+  }
+
+  // --- Setup ---------------------------------------------------------------------------------------------------------
+
+  checkFolder(path: string): SyncFolderCheck {
+    const exists = existsSync(path);
+    let writable = false;
+    try {
+      accessSync(exists ? path : join(path, '..'), constants.W_OK);
+      writable = true;
+    } catch {
+      writable = false;
+    }
+    const manifest = exists ? readManifest(path) : null;
+    const empty = !exists || isEmptyFolder(path);
+    const problem = !writable ? 'Seshboard can’t write in this folder.' : exists && !empty && !manifest ? 'This folder has other files in it. Choose an empty folder, or one another device synced to.' : manifest && manifest.format > STORE_FORMAT ? 'This sync was set up by a newer Seshboard. Update Seshboard first.' : null;
+    return { path, exists, writable, empty, hasSync: !!manifest, encrypted: manifest?.encrypted ?? false, syncedBy: syncedBy(path, homedir(), (dir) => existsSync(join(dir, '.git'))), problem };
+  }
+
+  /** Looks at a repository: can it be reached with this device's Git sign-in, is it empty, does it hold a sync, is it public. */
+  async checkGit(url: string): Promise<SyncGitCheck> {
+    const probe = join(this.o.dataDir, 'sync', `probe-${randomBytes(4).toString('hex')}`);
+    const env = (await this.o.env?.()) ?? {};
+    const base: SyncGitCheck = { url, reachable: false, empty: true, hasSync: false, encrypted: false, visibility: 'unknown', problem: null };
+    try {
+      mkdirSync(join(this.o.dataDir, 'sync'), { recursive: true });
+      await this.git(join(this.o.dataDir, 'sync'), ['clone', '--quiet', '--depth', '1', '--', url, probe], { env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeout: 120_000 });
+      const manifest = readManifest(probe);
+      const empty = isEmptyFolder(probe);
+      const visibility = await repoVisibility(url, { git: this.git, gh: this.o.gh ?? null, env, cwd: join(this.o.dataDir, 'sync') });
+      const problem = !empty && !manifest ? 'This repository has other files in it. Use an empty repository for sync.' : visibility === 'public' && !manifest?.encrypted ? 'This repository is public. Turn on encryption, or use a private repository.' : null;
+      return { url, reachable: true, empty, hasSync: !!manifest, encrypted: manifest?.encrypted ?? false, visibility, problem };
+    } catch (error) {
+      return { ...base, problem: gitProblem(error).message };
+    } finally {
+      rmSync(probe, { recursive: true, force: true });
+    }
+  }
+
+  /** Opens a location for the preview and setup: the backend ready, the store read with the key (asked for when encrypted). */
+  private async openFor(config: SyncBackendInput, unlock: SyncUnlock | null): Promise<{ backend: SyncBackend; store: SyncStore | null; dataKey: Buffer | null; encrypted: boolean }> {
+    const backend = this.makeBackend(config);
+    await backend.prepare();
+    const resolve = this.resolver();
+    if (backend.kind === 'git') {
+      const state = await backend.pull(resolve);
+      if (state.error) throw new RpcError('GIT_FAILED', state.error);
+    }
+    const manifest = readManifest(backend.root);
+    if (!manifest) return { backend, store: null, dataKey: null, encrypted: false };
+    if (manifest.format > STORE_FORMAT) throw new RpcError('UNSUPPORTED', 'This sync was set up by a newer Seshboard. Update Seshboard first.');
+    if (!manifest.encrypted) return { backend, store: new SyncStore(backend.root, plainCodec), dataKey: null, encrypted: false };
+    if (!unlock) throw new RpcError('LOCKED', 'This sync is encrypted. Enter its passphrase or recovery key.');
+    const keyfile = readKeyfile(backend.root);
+    if (!keyfile) throw new RpcError('INVALID', 'This sync is encrypted, but its keyfile.json is missing.');
+    try {
+      const dataKey = unlockKeyfile(keyfile, unlock);
+      return { backend, store: new SyncStore(backend.root, encryptedCodec(dataKey)), dataKey, encrypted: true };
+    } catch (error) {
+      throw new RpcError('WRONG_PASSPHRASE', (error as Error).message);
+    }
+  }
+
+  /** The first sync on this device: what is different, new, only here and the same. */
+  async preview(config: SyncBackendInput, unlock: SyncUnlock | null): Promise<SyncPreview> {
+    const { store, encrypted } = await this.openFor(config, unlock);
+    const remote = store?.readItems().items ?? new Map<string, SyncItem>();
+    const sources = this.o.sources();
+    const reads = await Promise.all(sources.map((s) => s.read()));
+    const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
+    const out = new Set(reads.flatMap((r) => [...r.skipped, ...r.held.map((h) => h.id)]));
+    const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix)));
+    const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId());
+    return { encrypted, ...groups, held: reads.flatMap((r) => r.held), devices: store ? store.readDevices().map((d) => d.name) : [] };
+  }
+
+  /**
+   * Turns sync on with a location: a new sync (made here, encrypted with a passphrase when asked), or one another
+   * device made (unlocked with its passphrase or recovery key). `mode` settles what both sides have. A public Git
+   * repository is refused unless the sync is encrypted. Answers the recovery key once, for a new encrypted sync.
+   */
+  async setUp(input: { backend: SyncBackendInput; deviceName?: string; mode: FirstSync; encryption?: { passphrase: string } | null; unlock?: SyncUnlock | null }): Promise<{ status: SyncStatus; recoveryKey: string | null }> {
+    this.disarm();
+    this.backend = null;
+    this.store = null;
+    const { backend: config } = input;
+    if (config.kind === 'folder') {
+      const check = this.checkFolder(config.path);
+      if (check.problem) throw new RpcError('INVALID', check.problem);
+    }
+    const opened = await this.openFor(config, input.unlock ?? null);
+    let recoveryKey: string | null = null;
+    let dataKey = opened.dataKey;
+    let encrypted = opened.encrypted;
+    const fresh = !readManifest(opened.backend.root);
+    if (fresh) {
+      // A new sync goes in an empty folder or repository: anything else there is someone else's files.
+      if (!isEmptyFolder(opened.backend.root)) throw new RpcError('INVALID', config.kind === 'git' ? 'This repository has other files in it. Use an empty repository for sync.' : 'This folder has other files in it. Choose an empty folder.');
+      if (input.encryption) {
+        if (input.encryption.passphrase.length < SYNC_PASSPHRASE_MIN) throw new RpcError('INVALID', `Use a passphrase of at least ${SYNC_PASSPHRASE_MIN} characters.`);
+        const made = createKeyfile(input.encryption.passphrase, this.o.scryptCost);
+        writeKeyfile(opened.backend.root, made.keyfile);
+        dataKey = made.dataKey;
+        recoveryKey = made.recoveryKey;
+        encrypted = true;
+      }
+    } else if (input.encryption && !encrypted) throw new RpcError('INVALID', 'This sync isn’t encrypted. Join it as it is, or set up a new one with encryption.');
+    if (config.kind === 'git' && !encrypted) {
+      const visibility = await repoVisibility(config.url, { git: this.git, gh: this.o.gh ?? null, env: (await this.o.env?.()) ?? {}, cwd: join(this.o.dataDir, 'sync') });
+      if (visibility === 'public') throw new RpcError('PUBLIC_REPO', 'This repository is public. Turn on encryption, or use a private repository.');
+    }
+    if (fresh) writeManifest(opened.backend.root, encrypted, this.now);
+    if (dataKey) {
+      const kept = await this.o.vault.set(keyName(config), dataKey.toString('base64'));
+      if (!kept) this.o.log('warn', 'Sync: the system keychain isn’t available; the passphrase is asked for again after a restart.');
+      // Kept in memory for this run either way.
+      this.dataKey = dataKey;
+    }
+    // A new location starts from nothing: every item is a first sync.
+    this.o.state.clearBase();
+    this.o.state.setBackend(config);
+    this.o.state.setEncrypted(encrypted);
+    this.o.state.setPendingFirstSync(input.mode);
+    if (input.deviceName?.trim()) this.o.state.setDeviceName(input.deviceName.trim().slice(0, 60));
+    this.backend = opened.backend;
+    this.store = encrypted ? new SyncStore(opened.backend.root, encryptedCodec(dataKey!)) : new SyncStore(opened.backend.root, plainCodec);
+    this.o.state.log({ kind: 'setup', itemId: null, label: fresh ? 'Sync set up' : 'Joined the sync', device: this.deviceName(), detail: config.kind === 'git' ? config.url : config.path });
+    this.lastScan = 0;
+    this.arm();
+    await this.syncNow('setup');
+    return { status: this.status(), recoveryKey };
+  }
+
+  /** Turns sync off on this device. The sync location and other devices are left as they are. */
+  async turnOff(): Promise<SyncStatus> {
+    await this.running?.catch(() => {});
+    const config = this.o.state.backend();
+    this.disarm();
+    if (config) await this.o.vault.set(keyName(config), null);
+    this.o.state.setBackend(null);
+    this.o.state.clearBase();
+    this.o.state.setPendingFirstSync(null);
+    this.o.state.setEncrypted(false);
+    this.backend = null;
+    this.store = null;
+    this.dataKey = null;
+    this.held = [];
+    this.missingTokens = [];
+    this.stateNow = 'off';
+    this.lastError = null;
+    this.o.state.log({ kind: 'setup', itemId: null, label: 'Sync turned off on this device', device: this.deviceName(), detail: null });
+    this.emit();
+    return this.status();
+  }
+
+  /** Opens an encrypted sync this device has no key for (after a keychain reset): the passphrase or recovery key. */
+  async unlock(secret: SyncUnlock): Promise<SyncStatus> {
+    const config = this.o.state.backend();
+    if (!config) throw new RpcError('NOT_FOUND', 'Sync is off.');
+    if (!this.backend) this.backend = this.makeBackend(config);
+    const keyfile = readKeyfile(this.backend.root);
+    if (!keyfile) throw new RpcError('INVALID', 'keyfile.json is missing from the sync.');
+    let dataKey: Buffer;
+    try {
+      dataKey = unlockKeyfile(keyfile, secret);
+    } catch (error) {
+      throw new RpcError('WRONG_PASSPHRASE', (error as Error).message);
+    }
+    await this.o.vault.set(keyName(config), dataKey.toString('base64'));
+    this.dataKey = dataKey;
+    this.store = new SyncStore(this.backend.root, encryptedCodec(dataKey));
+    await this.syncNow('unlock');
+    return this.status();
+  }
+
+  /** A new passphrase for the sync: the same data key, wrapped again. The recovery key stays the same. */
+  async changePassphrase(current: SyncUnlock, next: string): Promise<void> {
+    const config = this.o.state.backend();
+    if (!config || !this.backend || !this.o.state.encrypted()) throw new RpcError('INVALID', 'Sync isn’t encrypted.');
+    if (next.length < SYNC_PASSPHRASE_MIN) throw new RpcError('INVALID', `Use a passphrase of at least ${SYNC_PASSPHRASE_MIN} characters.`);
+    await this.running?.catch(() => {});
+    const keyfile = readKeyfile(this.backend.root);
+    if (!keyfile || keyfile.format > KEYFILE_FORMAT) throw new RpcError('INVALID', 'keyfile.json can’t be changed by this Seshboard.');
+    let dataKey: Buffer;
+    try {
+      dataKey = unlockKeyfile(keyfile, current);
+    } catch (error) {
+      throw new RpcError('WRONG_PASSPHRASE', (error as Error).message);
+    }
+    writeKeyfile(this.backend.root, changePassphrase(keyfile, dataKey, next, this.now));
+    this.o.state.log({ kind: 'setup', itemId: null, label: 'Passphrase changed', device: this.deviceName(), detail: null });
+    this.lastBackend = await this.backend.publish(`${this.deviceName()}: new passphrase`, this.resolver());
+    this.emit();
+  }
+
+  // --- What Settings › Sync lists ------------------------------------------------------------------------------------
+
+  devices(): SyncDevice[] {
+    const store = this.store;
+    if (!store) return [];
+    const newest = Math.max(ITEM_FORMAT, ...[...(store.readItems().items.values())].map((i) => i.format));
+    const deviceId = this.o.state.deviceId();
+    return store
+      .readDevices()
+      .map((d) => ({ id: d.id, name: d.name, os: d.os, appVersion: d.appVersion, lastSyncedAt: d.lastSyncedAt, thisDevice: d.id === deviceId, needsUpdate: d.readsFormat < newest }))
+      .sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || b.lastSyncedAt - a.lastSyncedAt);
+  }
+
+  renameDevice(name: string): void {
+    this.o.state.setDeviceName(name.trim().slice(0, 60));
+    this.queue('rename', 0);
+    this.emit();
+  }
+
+  projects(): SyncProject[] {
+    return this.o.linker.list(this.syncedProjects());
+  }
+
+  activity(limit: number): SyncActivityEntry[] {
+    return this.o.state.activity(limit);
+  }
+
+  /** An item's versions: the current one and its history, newest first. */
+  history(itemId: string): SyncHistoryEntry[] {
+    const store = this.requireStore();
+    const current = store.readItems().items.get(itemId);
+    const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
+    const all = [...(current ? [current] : []), ...store.history(itemId)];
+    return all.map((v) => ({ version: v.version, updatedAt: v.updatedAt, device: devices.get(v.deviceId) ?? 'another device', deleted: v.deleted, bytes: itemBytes(v.files), current: v.version === current?.version }));
+  }
+
+  /** Makes an older version the current one again, on every device: written as a new change from this device. */
+  async restore(itemId: string, version: string): Promise<void> {
+    const store = this.requireStore();
+    await this.running?.catch(() => {});
+    const old = store.history(itemId).find((v) => v.version === version);
+    if (!old) throw new RpcError('NOT_FOUND', 'That version isn’t in the history any more.');
+    const current = store.readItems().items.get(itemId) ?? null;
+    const item = newVersion({ id: itemId, files: old.files, updatedAt: Math.max(this.now, (current?.updatedAt ?? 0) + 1), deviceId: this.o.state.deviceId(), label: old.label });
+    const source = this.o.sources().find((s) => (s.owns ? s.owns(itemId) : itemId.startsWith(s.prefix)));
+    if (source) {
+      const outcome = item.deleted ? await source.remove(itemId) : await source.write(item);
+      if (outcome.deferred) throw new RpcError('UNAVAILABLE', `It can’t be restored here now: ${outcome.deferred}.`);
+    }
+    store.writeItem(item, current);
+    this.o.state.setBase([{ id: item.id, version: item.version, hash: item.hash }], this.now);
+    this.o.state.log({ kind: 'restored', itemId, label: short(item.label), device: this.deviceName(), detail: null });
+    if (this.backend) this.lastBackend = await this.backend.publish(`${this.deviceName()}: restored ${item.label}`, this.resolver());
+    this.emit();
+  }
+
+  private requireStore(): SyncStore {
+    if (!this.store) throw new RpcError(this.o.state.backend() ? 'LOCKED' : 'NOT_FOUND', this.o.state.backend() ? 'Unlock the sync first.' : 'Sync is off.');
+    return this.store;
+  }
+
+  /** Items and bytes per source prefix (for What to sync), from every source whatever is chosen. */
+  async counts(): Promise<Map<string, { items: number; bytes: number; held: number }>> {
+    const out = new Map<string, { items: number; bytes: number; held: number }>();
+    for (const source of this.o.allSources?.() ?? this.o.sources()) {
+      const read = await source.read().catch(() => ({ items: [], held: [], skipped: [] }) as LocalRead);
+      const entry = out.get(source.prefix) ?? { items: 0, bytes: 0, held: 0 };
+      entry.items += read.items.length;
+      entry.bytes += read.items.reduce((n, i) => n + itemBytes(i.files), 0);
+      entry.held += read.held.length;
+      out.set(source.prefix, entry);
+    }
+    return out;
+  }
+}

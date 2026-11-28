@@ -1,0 +1,202 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { SyncGroup } from '@seshboard/protocol';
+import type { BaseEntry } from './reconcile.ts';
+
+/** Where sync goes on this device, as Settings › Sync set it up. */
+export type SyncBackendConfig = { kind: 'folder'; path: string } | { kind: 'git'; url: string };
+
+/** What this device syncs (Settings › Sync › What to sync): each group on or off, and each profile's "Sync as" name. */
+export interface SyncWhat {
+  groups: Record<SyncGroup, boolean>;
+  /** Profile id → its "Sync as" name; null leaves the profile out. Profiles not listed sync as their own name. */
+  profiles: Record<string, string | null>;
+}
+
+
+export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true }, profiles: {} };
+
+/** How a project id came to point at a folder here. */
+export type LinkHow = 'auto' | 'manual' | 'local-only';
+
+export interface ProjectLink {
+  projectId: string;
+  /** The folder on this device; null for a synced project chosen not to be here. */
+  path: string | null;
+  how: LinkHow;
+  linkedAt: number;
+}
+
+export interface ActivityRow {
+  id: number;
+  at: number;
+  kind: 'exported' | 'imported' | 'deleted' | 'removed' | 'conflict' | 'restored' | 'held' | 'error' | 'setup';
+  itemId: string | null;
+  label: string;
+  device: string | null;
+  detail: string | null;
+}
+
+const ACTIVITY_KEPT = 500;
+
+/**
+ * What sync keeps on this device (the v70 tables): its settings and id, the project map, the base of each item and the
+ * activity list. Never synced, and never dropped with the cache.
+ */
+export class SyncStateStore {
+  private readonly s;
+
+  constructor(private readonly db: DatabaseSync) {
+    this.s = {
+      get: db.prepare('SELECT value FROM sync_settings WHERE key = ?'),
+      set: db.prepare('INSERT INTO sync_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value'),
+      del: db.prepare('DELETE FROM sync_settings WHERE key = ?'),
+      links: db.prepare('SELECT project_id, path, how, linked_at FROM sync_projects ORDER BY project_id'),
+      link: db.prepare('INSERT INTO sync_projects (project_id, path, how, linked_at) VALUES (?, ?, ?, ?) ON CONFLICT (project_id) DO UPDATE SET path = excluded.path, how = excluded.how, linked_at = excluded.linked_at'),
+      unlink: db.prepare('DELETE FROM sync_projects WHERE project_id = ?'),
+      base: db.prepare('SELECT item_id, version, hash FROM sync_base'),
+      setBase: db.prepare('INSERT INTO sync_base (item_id, version, hash, synced_at) VALUES (?, ?, ?, ?) ON CONFLICT (item_id) DO UPDATE SET version = excluded.version, hash = excluded.hash, synced_at = excluded.synced_at'),
+      clearBase: db.prepare('DELETE FROM sync_base'),
+      log: db.prepare('INSERT INTO sync_activity (at, kind, item_id, label, device, detail) VALUES (?, ?, ?, ?, ?, ?)'),
+      trim: db.prepare('DELETE FROM sync_activity WHERE id <= (SELECT id FROM sync_activity ORDER BY id DESC LIMIT 1 OFFSET ?)'),
+      activity: db.prepare('SELECT id, at, kind, item_id, label, device, detail FROM sync_activity ORDER BY id DESC LIMIT ?'),
+    };
+  }
+
+  private getJson<T>(key: string): T | null {
+    const row = this.s.get.get(key) as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      return JSON.parse(row.value) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private setJson(key: string, value: unknown): void {
+    if (value === null) this.s.del.run(key);
+    else this.s.set.run(key, JSON.stringify(value));
+  }
+
+  /** This device's id in the sync, made once and kept (also across turning sync off and on). */
+  deviceId(): string {
+    let id = this.getJson<string>('deviceId');
+    if (!id) this.setJson('deviceId', (id = randomUUID()));
+    return id;
+  }
+
+  deviceName(): string | null {
+    return this.getJson<string>('deviceName');
+  }
+
+  setDeviceName(name: string): void {
+    this.setJson('deviceName', name);
+  }
+
+  backend(): SyncBackendConfig | null {
+    return this.getJson<SyncBackendConfig>('backend');
+  }
+
+  setBackend(config: SyncBackendConfig | null): void {
+    this.setJson('backend', config);
+  }
+
+  what(): SyncWhat {
+    const stored = this.getJson<Partial<SyncWhat>>('what');
+    return { groups: { ...DEFAULT_WHAT.groups, ...(stored?.groups ?? {}) }, profiles: { ...(stored?.profiles ?? {}) } };
+  }
+
+  setWhat(what: SyncWhat): void {
+    this.setJson('what', what);
+  }
+
+  /** How the first sync with the current location settles what both sides have; cleared once it is done. */
+  pendingFirstSync(): 'merge' | 'replace' | null {
+    return this.getJson<'merge' | 'replace'>('firstSync');
+  }
+
+  setPendingFirstSync(mode: 'merge' | 'replace' | null): void {
+    this.setJson('firstSync', mode);
+  }
+
+  /** Whether the location is encrypted (and so the data key must be at hand). */
+  encrypted(): boolean {
+    return this.getJson<boolean>('encrypted') === true;
+  }
+
+  setEncrypted(on: boolean): void {
+    this.setJson('encrypted', on);
+  }
+
+  lastSync(): { at: number; error: string | null } | null {
+    return this.getJson<{ at: number; error: string | null }>('lastSync');
+  }
+
+  setLastSync(value: { at: number; error: string | null }): void {
+    this.setJson('lastSync', value);
+  }
+
+  /** The Seshboard preferences and themes the renderer last reported, for the `seshboard` items. */
+  appSettings(): { preferences: unknown; themes: unknown[]; at: number } | null {
+    return this.getJson('appSettings');
+  }
+
+  setAppSettings(value: { preferences: unknown; themes: unknown[]; at: number }): void {
+    this.setJson('appSettings', value);
+  }
+
+  links(): ProjectLink[] {
+    return (this.s.links.all() as Array<{ project_id: string; path: string | null; how: string; linked_at: number }>).map((r) => ({
+      projectId: r.project_id,
+      path: r.path,
+      how: r.how === 'manual' || r.how === 'local-only' ? r.how : 'auto',
+      linkedAt: r.linked_at,
+    }));
+  }
+
+  link(projectId: string, path: string | null, how: LinkHow, now = Date.now()): void {
+    this.s.link.run(projectId, path, how, now);
+  }
+
+  unlink(projectId: string): void {
+    this.s.unlink.run(projectId);
+  }
+
+  base(): Map<string, BaseEntry> {
+    return new Map((this.s.base.all() as Array<{ item_id: string; version: string; hash: string | null }>).map((r) => [r.item_id, { version: r.version, hash: r.hash }]));
+  }
+
+  setBase(entries: Array<{ id: string; version: string; hash: string | null }>, now = Date.now()): void {
+    if (entries.length === 0) return;
+    this.db.exec('BEGIN');
+    try {
+      for (const e of entries) this.s.setBase.run(e.id, e.version, e.hash, now);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Forgets every base (turning sync off, or a new location): the next sync is a first sync. */
+  clearBase(): void {
+    this.s.clearBase.run();
+  }
+
+  log(row: Omit<ActivityRow, 'id' | 'at'> & { at?: number }): void {
+    this.s.log.run(row.at ?? Date.now(), row.kind, row.itemId, row.label, row.device, row.detail);
+    this.s.trim.run(ACTIVITY_KEPT);
+  }
+
+  activity(limit = 100): ActivityRow[] {
+    return (this.s.activity.all(limit) as Array<{ id: number; at: number; kind: ActivityRow['kind']; item_id: string | null; label: string; device: string | null; detail: string | null }>).map((r) => ({
+      id: r.id,
+      at: r.at,
+      kind: r.kind,
+      itemId: r.item_id,
+      label: r.label,
+      device: r.device,
+      detail: r.detail,
+    }));
+  }
+}

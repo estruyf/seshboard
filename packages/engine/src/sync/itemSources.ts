@@ -1,0 +1,407 @@
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import { findSecrets } from '../memory/secrets.ts';
+import { blockLine, withBlock, withoutBlock } from '../memory/personal.ts';
+import type { ItemFiles, SyncItem } from './itemFormat.ts';
+import type { LocalItem } from './reconcile.ts';
+import { fillJson, fillToml, serverOf, stripJson, stripToml } from './syncSecrets.ts';
+import type { SecretVault } from './secretVault.ts';
+
+/**
+ * Where items come from and go to on this device. Each source answers for the ids under its `prefix` (a tool's
+ * profile, the personal memory folder, Seshboard's own settings): it lists what is here, writes what another device
+ * synced, and takes an item off this device.
+ */
+
+/** A session that must restart to see a change (docs/device-sync.md: new settings reach sessions after a restart). */
+export interface RestartScope {
+  provider: 'claude' | 'codex' | 'copilot';
+  /** The profile whose sessions read the change; null: every profile (Seshboard's own settings). */
+  profileId: string | null;
+  /** Only sessions in this project; null: every project. */
+  projectRoot: string | null;
+}
+
+export interface LocalRead {
+  items: LocalItem[];
+  /** Items here that can't be synced as they are (a token in the text), with why: they stay here until fixed. */
+  held: Array<{ id: string; label: string; reason: string }>;
+  /** Items here that this source can't sync now (a project not linked here): left out, never read as deleted. */
+  skipped: string[];
+}
+
+/** A folder to watch, and (when given) the only files in it whose changes count. */
+export interface WatchedDir {
+  dir: string;
+  files?: readonly string[];
+}
+
+export interface WriteOutcome {
+  /** The item couldn't be written now (a Codex session runs on the profile; its project isn't here): tried again later. */
+  deferred?: string;
+  /** Tokens this device has no value for: the setting is written with the placeholder, and it is a thing to fix here. */
+  missingSecrets?: string[];
+  /** Sessions that need a restart to use it; none for memory. */
+  restart?: RestartScope;
+}
+
+export interface ItemSource {
+  /** The ids it answers for start with this. */
+  readonly prefix: string;
+  /** Whether it answers for an id now, when the prefix alone doesn't say (a project linked here or not). */
+  owns?(id: string): boolean;
+  read(): Promise<LocalRead>;
+  write(item: SyncItem): Promise<WriteOutcome>;
+  /** Takes the item off this device (moved aside, never deleted). */
+  remove(id: string): Promise<WriteOutcome>;
+  /** Folders whose changes mean a sync soon (watched, not recursively), and the only file names that count there. */
+  watchDirs?(): WatchedDir[];
+}
+
+/** One file is skipped past this size, and a skill past this in total: sync is for settings and text, not data. */
+export const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_BUNDLE_BYTES = 2 * 1024 * 1024;
+
+/** Text, or null for a file that isn't (a NUL byte, or bytes that aren't UTF-8). */
+export function readTextFile(path: string): string | null {
+  let buffer: Buffer;
+  try {
+    buffer = readFileSync(path);
+  } catch {
+    return null;
+  }
+  if (buffer.includes(0)) return null;
+  const text = buffer.toString('utf8');
+  return Buffer.from(text, 'utf8').equals(buffer) ? text : null;
+}
+
+const mtime = (path: string) => {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+
+/** Folders never synced inside a skill: dependencies, caches, Git's own. */
+const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.venv', 'venv', 'dist', 'build', '.cache']);
+
+/**
+ * Moves a file or folder out of the way into Seshboard's own folder of things sync took off this device
+ * (`<data>/sync/removed/<time>/…`), so nothing is ever deleted; the sync's history holds the version too.
+ */
+export function moveAside(path: string, removedDir: string, now = Date.now()): void {
+  if (!existsSync(path)) return;
+  const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+  let target = join(removedDir, stamp, basename(path));
+  for (let n = 2; existsSync(target); n++) target = join(removedDir, stamp, `${basename(path)} ${n}`);
+  mkdirSync(dirname(target), { recursive: true });
+  try {
+    renameSync(path, target);
+  } catch {
+    // Another disk: copied, then the original taken away (it is in the copy).
+    cpSync(path, target, { recursive: true });
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+/** Writes a file and gives it the change's time, so the next read sees the time it was made, not when it came in. */
+export function writeSynced(path: string, text: string, at: number): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  try {
+    const when = new Date(at);
+    utimesSync(path, when, when);
+  } catch {
+    // The time is a nicety.
+  }
+}
+
+/** What one entry of a tool's folder syncs. */
+export type ToolEntry =
+  /** One file. `json` and `toml` have their tokens taken out; `claude-md` leaves Seshboard's memory block here. */
+  | { type: 'file'; path: string; format: 'text' | 'json' | 'toml' | 'claude-md'; restart: boolean }
+  /** Each matching file in a folder (a few levels down) is an item: rules, agents, commands, memories. */
+  | { type: 'tree'; dir: string; ext: readonly string[]; depth: number; restart: boolean; deferWhenBusy?: boolean; exclude?: readonly string[] }
+  /** Each folder in a folder is one item with all its text files: skills. */
+  | { type: 'bundles'; dir: string; restart: boolean };
+
+export interface ToolFilesOptions {
+  /** `claude/<sync as>/`. */
+  prefix: string;
+  provider: RestartScope['provider'];
+  profileId: string;
+  /** The profile's config folder. */
+  home: string;
+  entries: readonly ToolEntry[];
+  vault: SecretVault;
+  removedDir: string;
+  /** Whether writing `deferWhenBusy` entries must wait (a Codex session runs on the profile). */
+  busy?: () => Promise<boolean>;
+  /** Claude Code's plugin marketplaces (`plugins/known_marketplaces.json`) as an item of their own. */
+  marketplaces?: boolean;
+}
+
+/** The text files of a folder, a few levels down, as `rel/path` (with `/`) → absolute path. Links are left out. */
+function walk(dir: string, depth: number, accept: (name: string) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  const go = (folder: string, level: number) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith('.')) continue;
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        if (level < depth && !SKIP_DIRS.has(entry.name)) go(path, level + 1);
+      } else if (entry.isFile() && accept(entry.name)) out.set(relative(dir, path).split(sep).join('/'), path);
+    }
+  };
+  go(dir, 0);
+  return out;
+}
+
+const MARKETPLACES = 'plugins/marketplaces';
+
+/**
+ * A tool's own folder (Claude Code's, Codex's or Copilot's config folder): the files its entries name, as items under
+ * `prefix`. Logins, transcripts, databases and anything not named are never read.
+ */
+export class ToolFilesSource implements ItemSource {
+  readonly prefix: string;
+
+  constructor(private readonly o: ToolFilesOptions) {
+    this.prefix = o.prefix;
+  }
+
+  watchDirs(): WatchedDir[] {
+    // The config folder itself only for the files that sync: Claude Code writes its history and state there all the time.
+    const files = this.o.entries.flatMap((e) => (e.type === 'file' ? [e.path] : []));
+    return [{ dir: this.o.home, files: [...files, ...this.o.entries.flatMap((e) => (e.type === 'file' ? [] : [e.dir]))] }, ...this.o.entries.flatMap((e) => (e.type === 'file' ? [] : [{ dir: join(this.o.home, e.dir) }]))];
+  }
+
+  private restart(): RestartScope {
+    return { provider: this.o.provider, profileId: this.o.profileId, projectRoot: null };
+  }
+
+  /** The entry an id is of, and its path inside the folder. */
+  private locate(id: string): { entry: ToolEntry; rel: string } | null {
+    const rest = id.slice(this.prefix.length);
+    for (const entry of this.o.entries) {
+      if (entry.type === 'file' && rest === entry.path) return { entry, rel: rest };
+      if (entry.type !== 'file' && rest.startsWith(`${entry.dir}/`) && rest.length > entry.dir.length + 1) {
+        const rel = rest.slice(entry.dir.length + 1);
+        if (rel.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) return null;
+        if (entry.type === 'bundles' && rel.includes('/')) return null;
+        return { entry, rel };
+      }
+    }
+    return null;
+  }
+
+  async read(): Promise<LocalRead> {
+    const out: LocalRead = { items: [], held: [], skipped: [] };
+    const add = (id: string, label: string, files: ItemFiles, modified: number) => {
+      const secrets = Object.values(files).flatMap((text) => findSecrets(text));
+      if (secrets.length) out.held.push({ id, label, reason: `It has ${[...new Set(secrets)].join(' and ')} in it` });
+      else out.items.push({ id, label, files, modified });
+    };
+    for (const entry of this.o.entries) {
+      if (entry.type === 'file') {
+        const path = join(this.o.home, entry.path);
+        const text = isPlainFile(path) ? readTextFile(path) : null;
+        if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
+        const id = this.prefix + entry.path;
+        const name = basename(entry.path);
+        if (entry.format === 'json' || entry.format === 'toml') {
+          const stripped = entry.format === 'json' ? stripJson(text) : stripToml(text);
+          if (!stripped) {
+            // Not JSON (being written, or hand-broken): it waits here until it reads.
+            out.skipped.push(id);
+            continue;
+          }
+          this.o.vault.keep(id, stripped.secrets);
+          out.items.push({ id, label: entry.path, files: { [name]: stripped.text }, modified: mtime(path) });
+        } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : text }, mtime(path));
+      } else if (entry.type === 'tree') {
+        for (const [rel, path] of walk(join(this.o.home, entry.dir), entry.depth, (n) => entry.ext.some((ext) => n.endsWith(ext)) && !entry.exclude?.includes(n))) {
+          const text = readTextFile(path);
+          if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
+          add(`${this.prefix}${entry.dir}/${rel}`, `${entry.dir}/${rel}`, { [basename(rel)]: text }, mtime(path));
+        }
+      } else {
+        let folders: Dirent[];
+        try {
+          folders = readdirSync(join(this.o.home, entry.dir), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.'));
+        } catch {
+          folders = [];
+        }
+        for (const folder of folders) {
+          const root = join(this.o.home, entry.dir, folder.name);
+          const files: ItemFiles = {};
+          let bytes = 0;
+          let modified = 0;
+          for (const [rel, path] of walk(root, 4, () => true)) {
+            const text = readTextFile(path);
+            if (text === null) continue;
+            const size = Buffer.byteLength(text);
+            if (size > MAX_FILE_BYTES || bytes + size > MAX_BUNDLE_BYTES) continue;
+            bytes += size;
+            files[rel] = text;
+            modified = Math.max(modified, mtime(path));
+          }
+          if (Object.keys(files).length) add(`${this.prefix}${entry.dir}/${folder.name}`, `${entry.dir}/${folder.name}`, files, modified);
+        }
+      }
+    }
+    if (this.o.marketplaces) {
+      const known = readMarketplaces(this.o.home);
+      if (known) out.items.push({ id: this.prefix + MARKETPLACES, label: 'Plugin marketplaces', files: { 'marketplaces.json': known.text }, modified: known.modified });
+    }
+    return out;
+  }
+
+  async write(item: SyncItem): Promise<WriteOutcome> {
+    if (!item.files) return this.remove(item.id);
+    if (this.o.marketplaces && item.id === this.prefix + MARKETPLACES) return this.writeMarketplaces(item);
+    const where = this.locate(item.id);
+    if (!where) return { deferred: 'Not a file this device syncs' };
+    const { entry, rel } = where;
+    const restart = entry.restart ? { restart: this.restart() } : {};
+    if (entry.type === 'tree' && entry.deferWhenBusy && (await this.o.busy?.())) return { deferred: 'A session uses these files now' };
+    if (entry.type === 'file') {
+      const path = join(this.o.home, entry.path);
+      const incoming = Object.values(item.files)[0] ?? '';
+      const current = isPlainFile(path) ? readTextFile(path) : null;
+      if (entry.format === 'json' || entry.format === 'toml') {
+        const filled = (entry.format === 'json' ? fillJson : fillToml)(incoming, current, this.o.vault.values(item.id));
+        writeSynced(path, filled.text, item.updatedAt);
+        return { ...restart, ...(filled.missing.length ? { missingSecrets: filled.missing.map((p) => serverOf(p) ?? p) } : {}) };
+      }
+      const line = entry.format === 'claude-md' && current !== null ? blockLine(current) : null;
+      writeSynced(path, line ? withBlock(incoming, line) : incoming, item.updatedAt);
+      return restart;
+    }
+    if (entry.type === 'tree') {
+      writeSynced(join(this.o.home, entry.dir, ...rel.split('/')), Object.values(item.files)[0] ?? '', item.updatedAt);
+      return restart;
+    }
+    // A skill: its files as synced; files of it that sync would read and the item lacks are moved aside.
+    const root = join(this.o.home, entry.dir, rel);
+    for (const [path] of walk(root, 4, () => true)) {
+      const full = join(root, ...path.split('/'));
+      if (!(path in item.files) && readTextFile(full) !== null) moveAside(full, this.o.removedDir);
+    }
+    for (const [path, text] of Object.entries(item.files)) {
+      if (path.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) continue;
+      writeSynced(join(root, ...path.split('/')), text, item.updatedAt);
+    }
+    return restart;
+  }
+
+  async remove(id: string): Promise<WriteOutcome> {
+    if (this.o.marketplaces && id === this.prefix + MARKETPLACES) return {};
+    const where = this.locate(id);
+    if (!where) return {};
+    const { entry, rel } = where;
+    if (entry.type === 'tree' && entry.deferWhenBusy && (await this.o.busy?.())) return { deferred: 'A session uses these files now' };
+    const path = entry.type === 'file' ? join(this.o.home, entry.path) : join(this.o.home, entry.dir, ...rel.split('/'));
+    moveAside(path, this.o.removedDir);
+    return entry.restart ? { restart: this.restart() } : {};
+  }
+
+  /**
+   * Claude Code's marketplaces come in through `extraKnownMarketplaces` in the profile's settings.json, which Claude
+   * Code installs from: the plugin code itself never syncs.
+   */
+  private async writeMarketplaces(item: SyncItem): Promise<WriteOutcome> {
+    let wanted: Record<string, unknown>;
+    try {
+      wanted = JSON.parse(Object.values(item.files ?? {})[0] ?? '{}') as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+    const have = new Set(Object.keys(JSON.parse(readMarketplaces(this.o.home)?.text ?? '{}') as Record<string, unknown>));
+    const path = join(this.o.home, 'settings.json');
+    const current = existsSync(path) ? readTextFile(path) : '{}';
+    let settings: Record<string, unknown>;
+    try {
+      settings = JSON.parse(current ?? '{}') as Record<string, unknown>;
+    } catch {
+      return { deferred: 'settings.json isn’t readable' };
+    }
+    const extra = { ...((settings.extraKnownMarketplaces as Record<string, unknown> | undefined) ?? {}) };
+    let changed = false;
+    for (const [name, source] of Object.entries(wanted)) {
+      if (have.has(name) || name in extra) continue;
+      extra[name] = { source };
+      changed = true;
+    }
+    if (!changed) return {};
+    writeSynced(path, `${JSON.stringify({ ...settings, extraKnownMarketplaces: extra }, null, 2)}\n`, Date.now());
+    return { restart: this.restart() };
+  }
+}
+
+const isPlainFile = (path: string) => {
+  try {
+    return lstatSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** The marketplaces Claude Code knows in a profile, by name, with only where each comes from (never this device's paths). */
+function readMarketplaces(home: string): { text: string; modified: number } | null {
+  const path = join(home, 'plugins', 'known_marketplaces.json');
+  const text = readTextFile(path);
+  if (text === null) return null;
+  try {
+    const raw = JSON.parse(text) as Record<string, { source?: unknown }>;
+    const sources = Object.fromEntries(
+      Object.keys(raw)
+        .sort()
+        .flatMap((name) => (raw[name]?.source && typeof raw[name]!.source === 'object' ? [[name, raw[name]!.source]] : [])),
+    );
+    if (Object.keys(sources).length === 0) return null;
+    return { text: `${JSON.stringify(sources, null, 2)}\n`, modified: mtime(path) };
+  } catch {
+    return null;
+  }
+}
+
+/** What syncs of Claude Code's config folder (docs/device-sync.md, Per tool). */
+export const CLAUDE_ENTRIES: readonly ToolEntry[] = [
+  { type: 'file', path: 'settings.json', format: 'json', restart: true },
+  { type: 'file', path: 'CLAUDE.md', format: 'claude-md', restart: true },
+  { type: 'tree', dir: 'rules', ext: ['.md'], depth: 4, restart: true },
+  { type: 'bundles', dir: 'skills', restart: true },
+  { type: 'tree', dir: 'agents', ext: ['.md'], depth: 2, restart: true },
+  { type: 'tree', dir: 'commands', ext: ['.md'], depth: 4, restart: true },
+];
+
+/** Codex's `CODEX_HOME`. Its memories are its own generated state: written only while no Codex session runs. */
+export const CODEX_ENTRIES: readonly ToolEntry[] = [
+  { type: 'file', path: 'config.toml', format: 'toml', restart: true },
+  { type: 'file', path: 'AGENTS.md', format: 'text', restart: true },
+  { type: 'tree', dir: 'rules', ext: ['.rules', '.md'], depth: 4, restart: true },
+  { type: 'file', path: 'hooks.json', format: 'json', restart: true },
+  { type: 'tree', dir: 'agents', ext: ['.toml'], depth: 2, restart: true },
+  { type: 'bundles', dir: 'skills', restart: true },
+  { type: 'tree', dir: 'memories', ext: ['.md', '.json', '.txt'], depth: 4, restart: false, deferWhenBusy: true },
+];
+
+/** Copilot CLI's `COPILOT_HOME` (never `config.json`, its login, or `permissions-config.json`). Instructions apply from the next prompt. */
+export const COPILOT_ENTRIES: readonly ToolEntry[] = [
+  { type: 'file', path: 'settings.json', format: 'json', restart: true },
+  { type: 'file', path: 'mcp-config.json', format: 'json', restart: true },
+  { type: 'file', path: 'copilot-instructions.md', format: 'text', restart: false },
+  // Seshboard's own file for shared memory is written on each device with its own paths: it never syncs.
+  { type: 'tree', dir: 'instructions', ext: ['.md'], depth: 4, restart: false, exclude: ['seshboard-memory.instructions.md'] },
+  { type: 'tree', dir: 'agents', ext: ['.md'], depth: 2, restart: false },
+  { type: 'bundles', dir: 'skills', restart: false },
+  { type: 'tree', dir: 'hooks', ext: ['.json', '.sh', '.ps1', '.md'], depth: 2, restart: true },
+];

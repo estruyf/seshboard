@@ -1,0 +1,454 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ProjectAction, type SyncApplied } from '@seshboard/protocol';
+import { ActionStore } from '../actions/actionStore.ts';
+import { createAppStateStore } from '../db/appState.ts';
+import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
+import { memoryDirFor } from '../memory/folders.ts';
+import { importLine, tildePath, withBlock } from '../memory/personal.ts';
+import { PipelineStore } from '../pipelines/pipelineStore.ts';
+import { ProfileStore } from '../profiles/profileStore.ts';
+import { ProjectRegistry } from '../projects/projectRegistry.ts';
+import { ScheduleStore } from '../schedules/scheduleStore.ts';
+import { TriggerStore } from '../triggers/triggerStore.ts';
+import { PERSONAL_MEMORY, projectMemoryPrefix, toolPrefix } from './itemIds.ts';
+import { CLAUDE_ENTRIES, CODEX_ENTRIES, ToolFilesSource, type ItemSource } from './itemSources.ts';
+import { MemoryFolderSource } from './memoryItems.ts';
+import { ProjectLinker } from './projectLinker.ts';
+import { SecretVault, memoryBridge } from './secretVault.ts';
+import { SeshboardSource } from './seshboardItems.ts';
+import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
+import { SyncService } from './syncService.ts';
+import { SyncStateStore } from './syncState.ts';
+
+const CHEAP = { N: 2 ** 10, r: 8, p: 1 };
+const dirs: string[] = [];
+const caches: CacheDatabase[] = [];
+const services: SyncService[] = [];
+afterEach(() => {
+  services.splice(0).forEach((s) => s.close());
+  caches.splice(0).forEach((c) => c.close());
+  dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
+});
+const tempDir = (name = 'sync') => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `seshboard-${name}-`)));
+  dirs.push(dir);
+  return dir;
+};
+const write = (path: string, text: string, at?: number) => {
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, text);
+  if (at !== undefined) utimesSync(path, new Date(at), new Date(at));
+};
+const read = (path: string) => readFileSync(path, 'utf8');
+const gitIn = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+/** Every file under a folder, with its text (to check nothing secret or readable is there). */
+const allText = (dir: string): string => {
+  let out = '';
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) out += entry.name === '.git' ? '' : allText(path);
+    else out += `${path}\n${read(path)}\n`;
+  }
+  return out;
+};
+
+/** A repository with a remote (never reached): a project as another device would have cloned it. */
+function repo(remotes: Record<string, string>, parent = tempDir('repo')): string {
+  const root = join(parent, 'app');
+  mkdirSync(root, { recursive: true });
+  gitIn(root, 'init', '--quiet');
+  for (const [name, url] of Object.entries(remotes)) gitIn(root, 'remote', 'add', name, url);
+  return root;
+}
+
+interface DeviceOptions {
+  platform?: NodeJS.Platform;
+  /** Extra Claude profiles: sync as name → its config folder. */
+  claudeProfiles?: Record<string, string>;
+  codex?: { syncAs: string; home: string; busy: () => boolean };
+  seshboard?: boolean;
+}
+
+/** One device: its own config folders, data folder, SQLite file and keychain, against a shared sync location. */
+function device(name: string, options: DeviceOptions = {}) {
+  const data = tempDir(`data-${name}`);
+  const home = tempDir(`home-${name}`);
+  const claude = join(home, '.claude');
+  mkdirSync(claude, { recursive: true });
+  const personal = join(data, 'memory');
+  mkdirSync(personal, { recursive: true });
+  const cache = openCacheDatabase(join(data, 'cache.sqlite'));
+  caches.push(cache);
+  const state = new SyncStateStore(cache.db);
+  const folders: string[] = [];
+  const linker = new ProjectLinker({ state, knownFolders: () => folders });
+  const bridge = memoryBridge();
+  const vault = new SecretVault(bridge);
+  const removedDir = join(data, 'sync', 'removed');
+  const appState = createAppStateStore(cache.db);
+  const stores = {
+    db: cache.db,
+    appState,
+    profiles: new ProfileStore(cache.db, appState, { configDir: claude, fromEnv: false }),
+    projects: new ProjectRegistry(cache.db, join(data, 'icons')),
+    actions: new ActionStore(cache.db),
+    schedules: new ScheduleStore(cache.db),
+    triggers: new TriggerStore(cache.db),
+    pipelines: new PipelineStore(cache.db),
+  };
+  const claudeProfiles: Record<string, string> = { personal: claude, ...(options.claudeProfiles ?? {}) };
+  const sources = (): ItemSource[] => [
+    ...Object.entries(claudeProfiles).map(
+      ([syncAs, dir]) => new ToolFilesSource({ prefix: toolPrefix('claude', syncAs), provider: 'claude', profileId: syncAs, home: dir, entries: CLAUDE_ENTRIES, vault, removedDir, marketplaces: true }),
+    ),
+    ...(options.codex
+      ? [new ToolFilesSource({ prefix: toolPrefix('codex', options.codex.syncAs), provider: 'codex', profileId: 'codex', home: options.codex.home, entries: CODEX_ENTRIES, vault, removedDir, busy: async () => options.codex!.busy() })]
+      : []),
+    new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => personal, personal: true, home, removedDir }),
+    ...[...linker.linked()].map(([id, path]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(id), dir: () => memoryDirFor(claude, path), personal: false, home, removedDir })),
+    ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: () => {}, appVersion: '1.6.0', changed: () => {} })] : []),
+  ];
+  const applied: SyncApplied[] = [];
+  const service = new SyncService({
+    dataDir: data,
+    state,
+    linker,
+    vault,
+    sources,
+    appVersion: '1.6.0',
+    platform: options.platform ?? 'darwin',
+    defaultDeviceName: name,
+    log: () => {},
+    changed: () => {},
+    applied: (summary) => applied.push(summary),
+    manual: true,
+    scryptCost: CHEAP,
+    gh: null,
+  });
+  services.push(service);
+  return { name, data, home, claude, personal, state, folders, linker, service, stores, bridge, applied, removedDir };
+}
+
+const memory = (name: string, description: string, body: string) => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: user\n---\n\n${body}\n`;
+
+describe('device sync through a folder', () => {
+  it('sets up, joins with Merge, and keeps each device’s own memory block, paths and tokens', async () => {
+    const shared = join(tempDir('cloud'), 'Seshboard Sync');
+    const mac = device('MacBook');
+    const pc = device('Desk PC', { platform: 'win32' });
+    write(join(mac.claude, 'CLAUDE.md'), withBlock('# Mine\n\nBe brief.\n', importLine(mac.personal, mac.home)), 2_000_000);
+    write(join(mac.claude, 'skills', 'review', 'SKILL.md'), '---\nname: review\n---\nReview it.\n');
+    write(join(mac.claude, 'skills', 'review', 'logo.png'), '\u0000PNG');
+    write(join(mac.claude, 'settings.json'), JSON.stringify({ model: 'opus', env: { GITHUB_TOKEN: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' } }, null, 2));
+    write(join(mac.personal, 'prefs.md'), memory('prefs', 'How I like answers', 'Short ones.'));
+    write(join(mac.personal, 'MEMORY.md'), `- [prefs](~/whatever/prefs.md) — How I like answers\n`);
+
+    await mac.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(mac.service.status()).toMatchObject({ state: 'idle', encrypted: false });
+    const synced = allText(shared);
+    // Tokens and Seshboard's own block never leave the device; binary files don't sync.
+    expect(synced).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(synced).not.toContain('switchboard:memory');
+    expect(synced).not.toContain('logo.png');
+    expect(synced).toContain('Be brief.');
+
+    // The PC has its own older CLAUDE.md and memory block.
+    write(join(pc.claude, 'CLAUDE.md'), withBlock('# Old\n', importLine(pc.personal, pc.home)), 1_000_000);
+    const preview = await pc.service.preview({ kind: 'folder', path: shared }, null);
+    expect(preview.different).toEqual([{ id: 'claude/personal/CLAUDE.md', label: 'CLAUDE.md', newer: 'synced' }]);
+    expect(preview.incoming.map((i) => i.label).sort()).toEqual(['prefs.md', 'settings.json', 'skills/review']);
+    expect(preview.devices).toEqual(['MacBook']);
+
+    await pc.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge', deviceName: 'Desk PC' });
+    const claudeMd = read(join(pc.claude, 'CLAUDE.md'));
+    expect(claudeMd).toContain('Be brief.');
+    // Its own block, with its own path.
+    expect(claudeMd).toContain(importLine(pc.personal, pc.home));
+    expect(claudeMd).not.toContain(importLine(mac.personal, mac.home));
+    expect(read(join(pc.claude, 'skills', 'review', 'SKILL.md'))).toBe('---\nname: review\n---\nReview it.\n');
+    // MEMORY.md is written here from the files, linking them by this device's path.
+    expect(read(join(pc.personal, 'MEMORY.md'))).toBe(`- [prefs](${tildePath(join(pc.personal, 'prefs.md'), pc.home)}) — How I like answers\n`);
+    // No token for GITHUB_TOKEN here: the placeholder, and a thing to fix on this device.
+    expect(JSON.parse(read(join(pc.claude, 'settings.json'))).env.GITHUB_TOKEN).toBe(SECRET_PLACEHOLDER);
+    expect(pc.service.status().issues.map((i) => i.kind)).toContain('missingToken');
+    expect(pc.applied[0]).toMatchObject({ devices: ['MacBook'], restart: [{ provider: 'claude', profileId: 'personal' }] });
+
+    // Nothing syncs back and forth: a second round on each changes nothing.
+    const before = allText(shared).replace(/"lastSyncedAt": \d+/g, '');
+    await pc.service.syncNow();
+    await mac.service.syncNow();
+    expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
+    expect(read(join(mac.claude, 'settings.json'))).toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+
+    expect(pc.service.devices()).toMatchObject([
+      { name: 'Desk PC', os: 'windows', thisDevice: true, appVersion: '1.6.0' },
+      { name: 'MacBook', os: 'macos', thisDevice: false },
+    ]);
+    expect(pc.service.devices()[0]!.lastSyncedAt).toBeGreaterThan(0);
+  });
+
+  it('deletes with a tombstone, settles a clash by the newer change, keeps history, and restores', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    write(join(a.claude, 'agents', 'helper.md'), 'help\n');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(existsSync(join(b.claude, 'agents', 'helper.md'))).toBe(true);
+
+    // Deleted on A: taken off B (moved aside, never deleted outright).
+    rmSync(join(a.claude, 'agents', 'helper.md'));
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(existsSync(join(b.claude, 'agents', 'helper.md'))).toBe(false);
+    expect(allText(b.removedDir)).toContain('help');
+
+    // Both change prefs.md before syncing: B's change is the later one and wins on both.
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'from A'), 5_000);
+    write(join(b.personal, 'prefs.md'), memory('prefs', 'd', 'from B'), 9_000);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    await a.service.syncNow();
+    expect(read(join(a.personal, 'prefs.md'))).toContain('from B');
+    expect(read(join(b.personal, 'prefs.md'))).toContain('from B');
+    const history = a.service.history('memory/personal/prefs.md');
+    expect(history[0]).toMatchObject({ current: true, device: 'B' });
+    const fromA = a.service.history('memory/personal/prefs.md').find((h) => !h.current && h.device === 'A' && h.updatedAt === 5_000);
+    expect(fromA).toBeDefined();
+
+    // Restore A's version: it is the current one again, everywhere.
+    await a.service.restore('memory/personal/prefs.md', fromA!.version);
+    expect(read(join(a.personal, 'prefs.md'))).toContain('from A');
+    await b.service.syncNow();
+    expect(read(join(b.personal, 'prefs.md'))).toContain('from A');
+    expect(b.service.activity(50).map((e) => e.kind)).toContain('imported');
+  });
+
+  it('holds a memory with a token back on this device, and lists it to fix', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    write(join(a.personal, 'keys.md'), memory('keys', 'd', 'my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz'));
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(allText(shared)).not.toContain('sk-ant-api03');
+    expect(a.service.status().issues).toMatchObject([{ kind: 'heldItem', itemId: 'memory/personal/keys.md' }]);
+  });
+
+  it('Replace with synced backs up first, then makes this device match', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    write(join(a.personal, 'shared.md'), memory('shared', 'd', 'from A'), 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    write(join(b.personal, 'shared.md'), memory('shared', 'd', 'from B, newer'), 9_000);
+    write(join(b.personal, 'mine.md'), memory('mine', 'd', 'only on B'));
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'replace' });
+    expect(read(join(b.personal, 'shared.md'))).toContain('from A');
+    expect(existsSync(join(b.personal, 'mine.md'))).toBe(false);
+    const backups = readdirSync(join(b.data, 'sync', 'backups'));
+    expect(backups).toHaveLength(1);
+    expect(read(join(b.data, 'sync', 'backups', backups[0]!))).toContain('only on B');
+  });
+
+  it('refuses a folder with other files in it', async () => {
+    const shared = tempDir('cloud');
+    write(join(shared, 'notes.txt'), 'mine');
+    const a = device('A');
+    expect(a.service.checkFolder(shared).problem).toMatch(/other files/);
+    await expect(a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' })).rejects.toThrow(/other files/);
+  });
+
+  it('matches profiles by Sync as name, per tool, and writes Codex memories only while no Codex session runs', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const aWork = join(tempDir('work-a'), '.claude-work');
+    const bWork = join(tempDir('work-b'), 'claude-work-profile');
+    const aCodex = join(tempDir('codex-a'), '.codex');
+    const bCodex = join(tempDir('codex-b'), '.codex');
+    let codexBusy = true;
+    const a = device('A', { claudeProfiles: { work: aWork }, codex: { syncAs: 'work', home: aCodex, busy: () => false } });
+    const b = device('B', { claudeProfiles: { Work: bWork }, codex: { syncAs: 'work', home: bCodex, busy: () => codexBusy } });
+    write(join(aWork, 'CLAUDE.md'), '# Work rules\n');
+    write(join(aCodex, 'AGENTS.md'), '# Codex work rules\n');
+    write(join(aCodex, 'memories', 'notes.md'), 'remember this\n');
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // "Work" and "work" are the same name; a Codex profile only ever matches a Codex profile.
+    expect(read(join(bWork, 'CLAUDE.md'))).toBe('# Work rules\n');
+    expect(existsSync(join(b.claude, 'CLAUDE.md'))).toBe(false);
+    expect(read(join(bCodex, 'AGENTS.md'))).toBe('# Codex work rules\n');
+    expect(existsSync(join(bWork, 'AGENTS.md'))).toBe(false);
+    // Codex is running on B's profile: its memories wait.
+    expect(existsSync(join(bCodex, 'memories', 'notes.md'))).toBe(false);
+    codexBusy = false;
+    await b.service.syncNow();
+    expect(read(join(bCodex, 'memories', 'notes.md'))).toBe('remember this\n');
+  });
+});
+
+describe('device sync through Git', () => {
+  function bareRepo(): string {
+    const dir = join(tempDir('remote'), 'sync.git');
+    execFileSync('git', ['init', '--quiet', '--bare', dir]);
+    return dir;
+  }
+
+  it('syncs through a bare repository, waits offline, and settles a Git clash by the newer change', async () => {
+    const url = bareRepo();
+    const a = device('A');
+    const b = device('B');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'), 1_000);
+    expect((await a.service.checkGit(url)).problem).toBeNull();
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    expect(gitIn(url, 'log', '--oneline', '--all')).toContain('A:');
+    const check = await b.service.checkGit(url);
+    expect(check).toMatchObject({ reachable: true, hasSync: true, encrypted: false, visibility: 'local' });
+    await b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    expect(read(join(b.personal, 'prefs.md'))).toContain('one');
+
+    // B goes offline: its change is committed and waits.
+    const bClone = join(b.data, 'sync', 'repo');
+    gitIn(bClone, 'remote', 'set-url', 'origin', 'https://127.0.0.1:9/nowhere.git');
+    write(join(b.personal, 'prefs.md'), memory('prefs', 'd', 'from B offline'), 5_000);
+    await b.service.syncNow();
+    expect(b.service.status()).toMatchObject({ state: 'offline', waiting: 1 });
+
+    // Meanwhile A changes the same memory later, and pushes.
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'from A, later'), 8_000);
+    await a.service.syncNow();
+
+    // Back online: B's commit goes on top of A's; the clash on the item's file is settled by its timestamp, no conflict.
+    gitIn(bClone, 'remote', 'set-url', 'origin', url);
+    await b.service.syncNow();
+    expect(b.service.status()).toMatchObject({ state: 'idle', waiting: 0 });
+    expect(read(join(b.personal, 'prefs.md'))).toContain('from A, later');
+    expect(existsSync(join(bClone, '.git', 'rebase-merge'))).toBe(false);
+    expect(allText(bClone)).not.toContain('<<<<<<<');
+    expect(b.service.history('memory/personal/prefs.md').some((h) => h.device === 'B' && h.updatedAt === 5_000)).toBe(true);
+    await a.service.syncNow();
+    expect(read(join(a.personal, 'prefs.md'))).toContain('from A, later');
+    // Only Seshboard commits there, as itself.
+    expect(gitIn(url, 'log', '--format=%an <%ae>', '--all').trim().split('\n')).toEqual(expect.arrayContaining(['Seshboard <sync@seshboard.invalid>']));
+  });
+
+  it('encrypts every item, names files randomly, and opens with the passphrase or the recovery key', async () => {
+    const url = bareRepo();
+    const a = device('A');
+    write(join(a.claude, 'CLAUDE.md'), '# A very particular instruction\n');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'secretive preferences'));
+    const setup = await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge', encryption: { passphrase: 'correct horse battery' } });
+    expect(setup.recoveryKey).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
+    const clone = join(a.data, 'sync', 'repo');
+    const text = allText(clone);
+    expect(text).not.toContain('particular instruction');
+    expect(text).not.toContain('secretive');
+    expect(text).not.toContain('CLAUDE');
+    expect(readdirSync(join(clone, 'items')).every((f) => /^[0-9a-f]{32}\.json$/.test(f))).toBe(true);
+    expect(JSON.parse(read(join(clone, 'keyfile.json')))).toMatchObject({ kind: 'seshboard-sync-keyfile', format: 1 });
+
+    const b = device('B');
+    await expect(b.service.preview({ kind: 'git', url }, null)).rejects.toMatchObject({ code: 'LOCKED' });
+    await expect(b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge', unlock: { passphrase: 'wrong one' } })).rejects.toMatchObject({ code: 'WRONG_PASSPHRASE' });
+    await b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge', unlock: { recoveryKey: setup.recoveryKey! } });
+    expect(read(join(b.claude, 'CLAUDE.md'))).toBe('# A very particular instruction\n');
+    // The data key is kept in this device's keychain (main's safeStorage), never in the sync.
+    expect([...b.bridge.values.keys()].some((k) => k.startsWith('sync-data-key:'))).toBe(true);
+
+    // A new passphrase: devices that have the key go on; a new one joins with the new passphrase.
+    await a.service.changePassphrase({ passphrase: 'correct horse battery' }, 'a whole new passphrase');
+    write(join(a.claude, 'CLAUDE.md'), '# Changed after the new passphrase\n', Date.now() + 1000);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(read(join(b.claude, 'CLAUDE.md'))).toBe('# Changed after the new passphrase\n');
+    const c = device('C');
+    await expect(c.service.setUp({ backend: { kind: 'git', url }, mode: 'merge', unlock: { passphrase: 'correct horse battery' } })).rejects.toMatchObject({ code: 'WRONG_PASSPHRASE' });
+    await c.service.setUp({ backend: { kind: 'git', url }, mode: 'merge', unlock: { passphrase: 'a whole new passphrase' } });
+    expect(read(join(c.claude, 'CLAUDE.md'))).toBe('# Changed after the new passphrase\n');
+
+    // After a restart without the key in the keychain, the sync is locked until it is unlocked again.
+    b.bridge.values.clear();
+    b.service.close();
+    const again = new SyncService({ dataDir: b.data, state: b.state, linker: b.linker, vault: new SecretVault(b.bridge), sources: () => [], appVersion: '1.6.0', defaultDeviceName: 'B', log: () => {}, changed: () => {}, applied: () => {}, manual: true, gh: null });
+    services.push(again);
+    await again.start();
+    expect(again.status().state).toBe('locked');
+    await again.unlock({ passphrase: 'a whole new passphrase' });
+    expect(again.status().state).toBe('idle');
+  });
+});
+
+describe('projects in sync', () => {
+  it('carries project memory by remote: auto-linked, two clones asked about, a fork matched by upstream', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const appA = repo({ origin: 'git@github.com:acme/app.git' });
+    a.folders.push(appA);
+    write(join(memoryDirFor(a.claude, appA), 'arch.md'), memory('arch', 'How it is built', 'Engine and UI.'));
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(a.service.projects()).toMatchObject([{ projectId: 'github.com/acme/app', state: 'linked', path: appA }]);
+
+    // B has two clones of it: asked which one, nothing written until it is picked.
+    const b = device('B');
+    const one = repo({ origin: 'https://github.com/acme/app' });
+    const two = repo({ origin: 'https://github.com/Acme/App.git' });
+    b.folders.push(one, two);
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(b.service.projects().find((p) => p.projectId === 'github.com/acme/app')).toMatchObject({ state: 'choose', candidates: [one, two] });
+    expect(b.service.status().issues.map((i) => i.kind)).toContain('chooseClone');
+    b.linker.link('github.com/acme/app', two);
+    await b.service.syncNow();
+    expect(read(join(memoryDirFor(b.claude, two), 'arch.md'))).toContain('Engine and UI.');
+    expect(read(join(memoryDirFor(b.claude, two), 'MEMORY.md'))).toBe('- [arch](arch.md) — How it is built\n');
+    expect(existsSync(memoryDirFor(b.claude, one))).toBe(false);
+
+    // C has only a fork: matched through upstream.
+    const c = device('C');
+    const fork = repo({ origin: 'git@github.com:me/app.git', upstream: 'git@github.com:acme/app.git' });
+    const loose = repo({});
+    c.folders.push(fork, loose);
+    await c.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(read(join(memoryDirFor(c.claude, fork), 'arch.md'))).toContain('Engine and UI.');
+    // A repository without a remote isn't synced until it is linked by hand.
+    expect(c.service.projects().find((p) => p.path === loose)).toMatchObject({ state: 'noRemote', projectId: '' });
+    const made = c.linker.syncWithoutRemote(loose);
+    expect(made).toMatch(/^local:/);
+  });
+
+  it('syncs Seshboard’s project settings, actions and schedules by project id, and keeps local folders here', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { seshboard: true });
+    const b = device('B', { seshboard: true });
+    const appA = repo({ origin: 'git@github.com:acme/app.git' });
+    const appB = repo({ origin: 'https://github.com/acme/app' });
+    const elsewhere = tempDir('local-folder');
+    a.folders.push(appA);
+    b.folders.push(appB);
+    a.stores.projects.add(appA);
+    a.stores.projects.rename(appA, 'Acme app');
+    a.stores.actions.save(appA, ProjectAction.parse({ id: 'test', name: 'Test', command: 'npm test' }));
+    a.stores.actions.save(null, ProjectAction.parse({ id: 'status', name: 'Status', type: 'prompt', command: 'What changed?' }));
+    a.stores.schedules.save({ name: 'Morning review', draft: { cwd: appA, prompt: 'Review' }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'skip', paused: false });
+    a.stores.schedules.save({ name: 'Only here', draft: { cwd: elsewhere, prompt: 'Stay' }, rule: { kind: 'weekdays', time: '09:00' }, missed: 'skip', paused: false });
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(allText(shared)).not.toContain(appA);
+    expect(allText(shared)).not.toContain('Only here');
+
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(b.stores.projects.addedEntries()).toMatchObject([{ root: appB, name: 'Acme app' }]);
+    const actions = b.stores.actions.all();
+    expect(actions.find((x) => x.action.id === 'test')).toMatchObject({ projectRoot: appB, imported: true });
+    expect(actions.find((x) => x.action.id === 'status')).toMatchObject({ projectRoot: null });
+    expect(b.stores.schedules.list().map((s) => [s.name, s.draft.cwd])).toEqual([['Morning review', appB]]);
+
+    // The round trip is exact: B's next sync writes nothing for them, and A's stays as it was.
+    const before = allText(shared).replace(/"lastSyncedAt": \d+/g, '');
+    await b.service.syncNow();
+    await a.service.syncNow();
+    expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
+    expect(a.stores.schedules.list()).toHaveLength(2);
+    expect(statSync(shared).isDirectory()).toBe(true);
+  });
+});
