@@ -1748,6 +1748,8 @@ export const contract = {
       params: z.object({ tool: z.enum(['codex', 'copilot']) }),
       result: z.object({ files: z.array(z.object({ profileId: z.string(), path: z.string(), exists: z.boolean(), diff: z.string() })) }),
     },
+    /** Not now on Settings › Memory's one-time card ("Use your personal memory in Codex too"): it isn't offered again here. */
+    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot']) }), result: SharedMemoryStatus },
     /** Codex or Copilot uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
     'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot']), enabled: z.boolean() }), result: SharedMemoryStatus },
     /** Remove from Claude Code: takes only the marked block out of every profile's CLAUDE.md; the memory files stay. */

@@ -2829,10 +2829,10 @@ export function createEngine(options: EngineOptions): Engine {
     const claudeOn = claude.some((p) => p.installed);
     return {
       tools: [
-        { tool: 'claude' as const, enabled: claudeOn, available: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
+        { tool: 'claude' as const, enabled: claudeOn, available: true, offerDismissed: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
         ...(['codex', 'copilot'] as const).map((tool) => {
           const files = sharedMemory.files(tool);
-          return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, files };
+          return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, offerDismissed: sharedMemory.offerDismissed(tool), files };
         }),
       ],
       limit: sharedMemory.limit(claudeOn),
@@ -5269,6 +5269,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'memory.shared': () => sharedStatus(),
     'memory.sharedPreview': ({ tool }) => ({ files: sharedMemory.preview(tool) }),
+    'memory.dismissSharedOffer': ({ tool }) => {
+      sharedMemory.dismissOffer(tool);
+      return sharedStatus();
+    },
     'memory.setShared': async ({ tool, enabled }) => {
       await sharedMemory.set(tool, enabled);
       log('info', `${enabled ? 'Gave' : 'Took'} ${tool === 'codex' ? 'Codex' : 'GitHub Copilot'} ${enabled ? '' : 'away '}the personal memory`);

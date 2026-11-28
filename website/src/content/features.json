@@ -5888,7 +5888,7 @@
     },
     {
       "id": "feature:shared-memory-tools",
-      "name": "Use your personal memory in Codex and GitHub Copilot: a switch per tool in Settings › Memory, with a preview, kept up to date, and the smallest limit on the meter",
+      "name": "Use your personal memory in Codex and GitHub Copilot: offered once per tool in Settings › Memory with a preview (Turn on, Not now), a switch per tool, kept up to date, and the smallest limit on the meter",
       "page": "settings"
     },
     {

@@ -2,7 +2,7 @@
 
 Sync keeps a person's setup the same on every device (Macs, Windows PCs, Linux): Claude Code's, Codex's and Copilot's settings, instructions, skills and memory, and Seshboard's own settings. It is local-first: no Seshboard server, off by default. Issue [#59](https://github.com/estruyf/seshboard/issues/59) holds the design discussion and its comments; the screens are on the design canvas linked there. This note is the design as it is built.
 
-> Status: being built on `feat/device-sync`. Slices 1 to 6 and 8 are in (6: shared memory, below; 8: the device list); slice 7, hand-off, waits (see [Hand-off: not built yet](#hand-off-not-built-yet)): the engine (see [As built](#as-built-slices-1-to-3)), Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)) and the notices (see [Notices](#notices-slice-5)). Each later slice updates this note when it lands. The app offers the Git backend only.
+> Status: being built on `feat/device-sync`. Slices 1 to 6 and 8 are in (6: shared memory, below; 8: the device list); slice 7, hand-off, waits for an SDK call that imports a session into the local folder (see [Hand-off: not built yet](#hand-off-not-built-yet)): the engine (see [As built](#as-built-slices-1-to-3)), Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)) and the notices (see [Notices](#notices-slice-5)). Each later slice updates this note when it lands. The app offers the Git backend only.
 
 Sync works through the sync location alone (a folder or a Git repository). It never depends on Remote or paired computers.
 
@@ -62,7 +62,8 @@ Size: Claude Code loads the first 200 lines or 25 KB of `MEMORY.md`; Codex stops
 - **Copilot, sessions Seshboard starts** (`copilotDriver.ts`): the text joins the appended system message; Seshboard answers reads (and, unless the session only reads, writes) of paths inside the folder itself (`inPersonalMemory`, `copilotPermissions.ts`). Nothing else is approved that way.
 - **Copilot, terminal sessions:** `<COPILOT_HOME>/instructions/seshboard-memory.instructions.md` (`applyTo: "**"`), never synced. Turning it off moves it to the Trash, through a scope of its own in `trashGuard.ts` (`isTrashableCopilotMemoryFile`: that one file, nothing else).
 - **Kept current:** the files are written again a moment after the personal index changes (Seshboard's own writes, the folder watcher, a sync). Copilot reads its instructions on the next prompt and Codex at its next start, so neither needs the restart banner.
-- **The switches:** Claude Code's is the CLAUDE.md block (on as before); Codex and Copilot are off until turned on (`memory.shared.codex`, `memory.shared.copilot` in app state), and show only with a profile of theirs. The meter under them is the smallest limit among the tools on: Claude Code's 200 lines or 25 KB, or Codex's `project_doc_max_bytes` (read from the top level of `config.toml`, 32 KiB by default) less the rest of its `AGENTS.md` and the text around the index.
+- **The switches:** Claude Code's is the CLAUDE.md block (on as before); Codex and Copilot are off until turned on (`memory.shared.codex`, `memory.shared.copilot` in app state), and show only with a profile of theirs.
+- **Offered once (decided):** for each of Codex and Copilot that has a profile here, is off, and wasn't dismissed, Settings › Memory shows a card "Use your personal memory in Codex too" with the preview of what changes (`memory.sharedPreview`), **Turn on** and **Not now**. Not now hides it for good on this device (`memory.dismissSharedOffer`, `<key>.offerDismissed` in app state); turning the tool on also retires the card. Nothing changes in a tool's files without that OK. Which cards show is `sharedMemoryOffers` (`apps/ui/src/components/memory/sharedMemoryOffer.ts`, tested). The meter under them is the smallest limit among the tools on: Claude Code's 200 lines or 25 KB, or Codex's `project_doc_max_bytes` (read from the top level of `config.toml`, 32 KiB by default) less the rest of its `AGENTS.md` and the text around the index.
 
 
 ## Phases 2 and 3
@@ -80,7 +81,7 @@ Each slice is a commit (or a few) on `feat/device-sync`, with its tests, `CHANGE
 4. **UI:** the setup steps (Where, This device, What, Projects, Protect, Review), join and first sync on a second device, Settings › Sync when on (status, devices, projects, activity, history restore, the links at the bottom).
 5. **Notices:** the restart banner and Restart idle sessions, Sync needs you, the sidebar footer states, notifications.
 6. **Shared memory for every tool.**
-7. **Hand-off.**
+7. **Hand-off.** Waits for an SDK call that imports a session into the local folder (see [Hand-off: not built yet](#hand-off-not-built-yet)).
 8. **Device list with last sync time, from the device registry.**
 
 ## Testing
@@ -243,4 +244,4 @@ Slice 7 stopped at its first question: whether the Agent SDK can bring a session
 - The only way back in is resuming with `sessionStore` on `query()`. The SDK then writes the stored transcript to a temporary config folder (`claude-resume-*`, with copies of the credentials, `.claude.json` and `settings.json`), runs Claude Code with `CLAUDE_CONFIG_DIR` set to it, and deletes it after. The session never lands in this device's `~/.claude/projects`, new turns reach only the store, and the profile's skills, rules, `CLAUDE.md` and plugins aren't in that folder.
 - `forkSession()` with `sessionStore` reads and writes the store, not the local folder.
 
-So the session can't continue as a normal local session without Seshboard writing Claude Code's transcript file by hand, which AGENTS.md doesn't allow. Two ways on, for the user to choose: wait for an SDK call that imports a session into the local folder, or run handed-off sessions from a Seshboard-kept `SessionStore` for good (every resume through the temporary folder, and the gaps above).
+So the session can't continue as a normal local session without Seshboard writing Claude Code's transcript file by hand, which AGENTS.md doesn't allow. **Decided:** hand-off waits for an SDK call that imports a session into the local folder. Nothing of it is on this branch; the design above stays as it is for then.

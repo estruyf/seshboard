@@ -6735,39 +6735,73 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * Settings › Memory's "Use your personal memory in …": a switch for Claude Code, and for Codex and Copilot when they have
- * a profile here. In the demo home it turns each of those on (the preview first), checks the file it wrote (Codex's
- * AGENTS.md block, Copilot's own instructions file) and turns it off again, which leaves AGENTS.md as it was.
+ * Settings › Memory's "Use your personal memory in …": a switch for Claude Code. In the demo home (its made-up Codex),
+ * a Codex profile is added for the step: Settings › Memory offers Codex once, with the preview of what changes and
+ * nothing written; Not now hides the card for good; the switch still turns it on (preview first: the block in the
+ * demo's AGENTS.md) and off (AGENTS.md as it was). The profile is removed again at the end.
  */
 async function runSharedMemoryStep(win: BrowserWindow): Promise<string> {
   const d = syncDriver(win);
-  if (!(await d.js("Boolean(document.querySelector('[data-settings]'))"))) await d.click('[data-open-settings]');
-  if (!(await d.wait(d.has('[data-settings-section="memory"]'), 3_000))) return 'Settings has no Memory section';
-  await d.click('[data-settings-section="memory"]');
+  const openPage = async (section: string) => {
+    if (!(await d.js("Boolean(document.querySelector('[data-settings]'))"))) await d.click('[data-open-settings]');
+    if (!(await d.wait(d.has(`[data-settings-section="${section}"]`), 3_000))) return false;
+    await d.click(`[data-settings-section="${section}"]`);
+    return d.wait(d.has(`[data-settings-page="${section}"]`), 3_000);
+  };
+  if (!(await openPage('memory'))) return 'Settings has no Memory section';
   if (!(await d.wait(d.has('[data-memory-shared-tool="claude"] [data-memory-shared-on="claude"]'), 5_000))) return 'Settings › Memory has no switch for Claude Code';
-  const tools = (await d.js("[...document.querySelectorAll('[data-memory-shared-tool]')].map((e) => e.getAttribute('data-memory-shared-tool'))")) as string[];
-  const done: string[] = [];
-  if (process.env.SESHBOARD_SMOKE_DEMO) {
-    for (const tool of tools.filter((t) => t !== 'claude')) {
-      const on = (await d.js(`document.querySelector('[data-memory-shared-on="${tool}"]').getAttribute('aria-checked') === 'true'`)) as boolean;
-      if (on) continue;
-      await d.click(`[data-memory-shared-on="${tool}"]`);
-      if (!(await d.wait(d.has(`[data-memory-shared-dialog="${tool}"] [data-memory-shared-apply]:not([disabled])`), 5_000))) return `turning on ${tool} showed no preview`;
-      await shot(win, `memory-shared-${tool}.png`);
-      await d.click('[data-memory-shared-apply]');
-      if (!(await d.wait(`document.querySelector('[data-memory-shared-on="${tool}"]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return `${tool} did not turn on`;
-      const home = process.env.HOME ?? '';
-      const file = tool === 'codex' ? join(home, '.codex', 'AGENTS.md') : join(home, '.copilot', 'instructions', 'seshboard-memory.instructions.md');
-      const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
-      if (!text.includes('## Personal memory')) return `${tool}'s file has no personal memory: ${file}`;
-      await d.click(`[data-memory-shared-on="${tool}"]`);
-      if (!(await d.wait(`document.querySelector('[data-memory-shared-on="${tool}"]')?.getAttribute('aria-checked') === 'false'`, 5_000))) return `${tool} did not turn off`;
-      if (tool === 'codex' && readFileSync(file, 'utf8').includes('seshboard:memory')) return 'turning Codex off left its block in AGENTS.md';
-      done.push(tool);
-    }
+  // Codex needs a profile here: only the demo's made-up Codex has one to add (its ~/.codex is the demo home's).
+  if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_CODEX !== '1') {
+    await d.click('[data-close-settings]');
+    return 'ok (Claude Code only; Codex needs the demo home)';
   }
-  await d.click('[data-close-settings]');
-  return `ok (${tools.join(', ')}${done.length ? `; turned on and off: ${done.join(', ')}` : ''})`;
+  const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
+  const agents = join(process.env.HOME ?? '', '.codex', 'AGENTS.md');
+  const before = existsSync(agents) ? readFileSync(agents, 'utf8') : null;
+  let profileId: string | null = null;
+  try {
+    if (!(await openPage('profiles'))) return 'Settings has no Profiles section';
+    if (!(await d.wait(`!!${page}?.querySelector('[data-provider-offer="codex"] [data-provider-offer-add]')`, 15_000))) return 'no offer to add the demo Codex in Settings › Profiles';
+    await d.js(`${page}.querySelector('[data-provider-offer="codex"] [data-provider-offer-add]').click()`);
+    if (!(await d.wait(`!${page}.querySelector('[data-add-profile-next]').disabled`, 10_000))) return 'Add profile stays off for Codex';
+    await d.js(`${page}.querySelector('[data-add-profile-next]').click()`);
+    if (!(await d.wait(`!!${page}.querySelector('[data-add-profile-submit]')`, 5_000))) return 'Add profile has no submit';
+    await d.js(`${page}.querySelector('[data-add-profile-submit]').click()`);
+    if (!(await d.wait(`!!${page}.querySelector('[data-profile-ready]')`, 10_000))) return 'adding the Codex profile did not finish';
+    profileId = (await d.js(`${page}.querySelector('[data-profile-ready]').dataset.profileReady`)) as string;
+    await d.js(`${page}.querySelector('[data-profile-ready-done]')?.click()`);
+
+    // The one-time card: what turning it on changes, and nothing written until Turn on.
+    if (!(await openPage('memory'))) return 'Settings › Memory did not open again';
+    const card = '[data-memory-shared-offer="codex"]';
+    if (!(await d.wait(`document.querySelector('${card}')?.textContent.includes('Use your personal memory in Codex too') && !!document.querySelector('${card} [data-diff-line], ${card} pre, ${card} .font-mono')`, 10_000))) return 'no one-time card for Codex with its preview';
+    await shot(win, 'memory-shared-offer.png');
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== before) return 'the card changed AGENTS.md before Turn on';
+    // Not now hides it for good on this device; still nothing written.
+    await d.click(`${card} [data-memory-shared-offer-later]`);
+    if (!(await d.wait(`!${d.has(card)}`, 5_000))) return 'Not now did not hide the card';
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== before) return 'Not now changed AGENTS.md';
+    if (!(await openPage('profiles')) || !(await openPage('memory'))) return 'Settings › Memory did not open again';
+    await d.wait(d.has('[data-memory-shared-tool="codex"]'), 5_000);
+    if (await d.js(`Boolean(${d.has(card)})`)) return 'the card came back after Not now';
+    // The switch still turns it on (its preview first) and off, which leaves AGENTS.md as it was.
+    await d.click('[data-memory-shared-on="codex"]');
+    if (!(await d.wait(d.has('[data-memory-shared-dialog="codex"] [data-memory-shared-apply]:not([disabled])'), 5_000))) return 'the Codex switch showed no preview';
+    await d.click('[data-memory-shared-apply]');
+    if (!(await d.wait("document.querySelector('[data-memory-shared-on=\"codex\"]')?.getAttribute('aria-checked') === 'true'", 5_000))) return 'Codex did not turn on';
+    if (!readFileSync(agents, 'utf8').includes('<!-- seshboard:memory start -->')) return "turning Codex on wrote no block in the demo's AGENTS.md";
+    await d.click('[data-memory-shared-on="codex"]');
+    if (!(await d.wait("document.querySelector('[data-memory-shared-on=\"codex\"]')?.getAttribute('aria-checked') === 'false'", 5_000))) return 'Codex did not turn off';
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== (before ?? '')) return 'turning Codex off did not give AGENTS.md back as it was';
+  } finally {
+    if (profileId && (await openPage('profiles'))) {
+      await d.js(`document.querySelector('[data-profile="${profileId}"] [data-remove-profile]')?.click()`);
+      const confirm = "[...document.querySelectorAll('[role=alertdialog] button, [role=dialog] button')].find((b) => b.textContent.trim() === 'Remove')";
+      if (await waitInPage(win, `!!${confirm}`, 3_000)) await d.js(`${confirm}.click()`);
+    }
+    await d.js("document.querySelector('[data-close-settings]')?.click()");
+  }
+  return 'ok (Claude Code switch; Codex card with its preview, Not now hides it for good and writes nothing, the switch on and off)';
 }
 
 /** A picture in light mode as well (the sync screens must read in both), then the scheme as it was. */

@@ -12,6 +12,7 @@ import { Meter } from '../ui/Meter.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { DiffRows } from './DiffRows.tsx';
+import { sharedMemoryOffers } from './sharedMemoryOffer.ts';
 
 const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot' } as const;
 const HOW = {
@@ -49,6 +50,9 @@ export function SharedMemoryTools({ indexBytes, revision, onClaude }: { indexByt
   const limit = status.limit;
   return (
     <div className="grid gap-2" data-memory-shared>
+      {sharedMemoryOffers(status).map((tool) => (
+        <SharedMemoryOffer key={tool} tool={tool} onChanged={setStatus} />
+      ))}
       {status.tools
         .filter((t) => t.available)
         .map((t) => (
@@ -87,6 +91,68 @@ export function SharedMemoryTools({ indexBytes, revision, onClaude }: { indexByt
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The one-time card for a tool with a profile here ("Use your personal memory in Codex too"): what turning it on
+ * changes, shown before anything is written, with Turn on and Not now (which hides it for good on this device).
+ */
+function SharedMemoryOffer({ tool, onChanged }: { tool: 'codex' | 'copilot'; onChanged(status: SharedMemoryStatus): void }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const home = useHomeFolder();
+  const [files, setFiles] = useState<Array<{ profileId: string; path: string; exists: boolean; diff: string }> | null>(null);
+  const [busy, setBusy] = useState<'on' | 'later' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void client?.call('memory.sharedPreview', { tool }).then(
+      (r) => setFiles(r.files),
+      (e: Error) => setError(e.message),
+    );
+  }, [client, tool]);
+  const act = async (kind: 'on' | 'later') => {
+    if (!client || busy) return;
+    setBusy(kind);
+    setError(null);
+    try {
+      const next = kind === 'on' ? await client.call('memory.setShared', { tool, enabled: true }) : await client.call('memory.dismissSharedOffer', { tool });
+      onChanged(next);
+      if (kind === 'on') toast(`${TOOL_NAME[tool]} now reads your personal memory`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="grid gap-2 rounded-lg bg-link/10 p-3" aria-label={`Use your personal memory in ${TOOL_NAME[tool]} too`} data-memory-shared-offer={tool}>
+      <div>
+        <h4 className="text-ui font-semibold text-text">Use your personal memory in {TOOL_NAME[tool]} too</h4>
+        <p className="text-meta text-muted">{HOW[tool]} Nothing changes until you turn it on.</p>
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {!files && !error && <p className="text-meta text-muted">Reading what would change…</p>}
+      {files?.map((f) => (
+        <div key={f.profileId} className="grid gap-1">
+          <p className="font-mono text-meta text-muted">
+            {tildify(f.path, home)}
+            {!f.exists && ' (new file)'}
+          </p>
+          <div className="max-h-48 overflow-auto rounded-lg border border-edge bg-code font-mono text-ui select-text">
+            <DiffRows diff={f.diff} />
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" size="sm" disabled={!files || busy !== null} aria-busy={busy === 'on'} onClick={() => void act('on')} data-memory-shared-offer-on={tool}>
+          {busy === 'on' ? 'Turning on…' : 'Turn on'}
+        </Button>
+        <Button size="sm" disabled={busy !== null} onClick={() => void act('later')} data-memory-shared-offer-later={tool}>
+          Not now
+        </Button>
+      </div>
+    </section>
   );
 }
 

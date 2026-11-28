@@ -82,6 +82,8 @@ export const SharedMemoryStatus = z.object({
       enabled: z.boolean(),
       /** It has a profile here. */
       available: z.boolean(),
+      /** Not now was chosen on Settings › Memory's one-time card for it (always true for Claude Code, which is never offered). */
+      offerDismissed: z.boolean(),
       files: z.array(z.object({ profileId: z.string(), name: z.string(), path: z.string(), installed: z.boolean(), upToDate: z.boolean() })),
     }),
   ),

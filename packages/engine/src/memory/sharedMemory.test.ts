@@ -85,6 +85,16 @@ describe('shared memory', () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it('remembers Not now on the one-time offer, and writes nothing for it', () => {
+    const t = setup();
+    expect(t.shared.offerDismissed('codex')).toBe(false);
+    t.shared.dismissOffer('codex');
+    expect(t.shared.offerDismissed('codex')).toBe(true);
+    expect(t.shared.offerDismissed('copilot')).toBe(false);
+    expect(t.shared.enabled('codex')).toBe(false);
+    expect(readFileSync(join(t.codex, 'AGENTS.md'), 'utf8')).toBe('# My Codex rules\n');
+  });
+
   it('says the smallest limit among the tools that use it', async () => {
     const t = setup();
     expect(t.shared.limit(false)).toBeNull();

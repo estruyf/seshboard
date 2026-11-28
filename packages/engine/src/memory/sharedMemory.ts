@@ -105,6 +105,15 @@ export class SharedMemory {
     return this.o.appState.get(KEY[tool]) === true;
   }
 
+  /** Not now on Settings › Memory's one-time card: it doesn't offer the tool again on this device. */
+  offerDismissed(tool: SharedTool): boolean {
+    return this.o.appState.get(`${KEY[tool]}.offerDismissed`) === true;
+  }
+
+  dismissOffer(tool: SharedTool): void {
+    this.o.appState.set(`${KEY[tool]}.offerDismissed`, true);
+  }
+
   /** The instructions for now, from the personal folder's MEMORY.md. */
   text(): string {
     const dir = this.o.personalDir();
@@ -146,7 +155,11 @@ export class SharedMemory {
   /** Turns a tool's use of the personal memory on (writes its files) or off (takes them out again). */
   async set(tool: SharedTool, on: boolean): Promise<void> {
     this.o.appState.set(KEY[tool], on);
-    if (on) return this.refresh();
+    // Turned on once, its one-time card has done its job: turning it off again later doesn't bring the card back.
+    if (on) {
+      this.dismissOffer(tool);
+      return this.refresh();
+    }
     for (const { home } of this.o.homes(tool)) {
       const path = this.target(tool, home);
       const before = readText(path);
