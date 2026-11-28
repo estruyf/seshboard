@@ -2,7 +2,7 @@
 
 Sync keeps a person's setup the same on every device (Macs, Windows PCs, Linux): Claude Code's, Codex's and Copilot's settings, instructions, skills and memory, and Seshboard's own settings. It is local-first: no Seshboard server, off by default. Issue [#59](https://github.com/estruyf/seshboard/issues/59) holds the design discussion and its comments; the screens are on the design canvas linked there. This note is the design as it is built.
 
-> Status: being built on `feat/device-sync`. Slices 1 to 6 are in (6: shared memory, below): the engine (see [As built](#as-built-slices-1-to-3)), Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)) and the notices (see [Notices](#notices-slice-5)). Each later slice updates this note when it lands. The app offers the Git backend only.
+> Status: being built on `feat/device-sync`. Slices 1 to 6 and 8 are in (6: shared memory, below; 8: the device list); slice 7, hand-off, waits (see [Hand-off: not built yet](#hand-off-not-built-yet)): the engine (see [As built](#as-built-slices-1-to-3)), Settings › Sync with its setup (see [Settings › Sync](#settings--sync-slice-4)) and the notices (see [Notices](#notices-slice-5)). Each later slice updates this note when it lands. The app offers the Git backend only.
 
 Sync works through the sync location alone (a folder or a Git repository). It never depends on Remote or paired computers.
 
@@ -226,3 +226,21 @@ These go past what the design said; each is small, and open to change.
 - **Notifications** (`apps/desktop/src/main/syncAlerts.ts`, main's notifier, kind `sync-issue`): one per issue (the projects not here as one), not again while it stays, again if it comes back after a fix, forgotten when sync is turned off. The keys notified are kept in `sync-notified.json` in the app's data folder, so a restart doesn't notify again. A click opens Settings › Sync.
 - **Proof of the restart:** `HostManager.restart` is covered by an integration test with the injected `SdkRuntime` (`host.test.ts`: the first process lets go, a second resumes the same session with nothing sent, and the next message goes to it). The smoke step `sync: restart banner on a running session` covers the rest end to end in the demo home: the session on screen runs as the engine's stand-in (`smokeQueueHost`; `session.restart` stops and starts a stand-in as a host restarts, never Claude Code), another device sends a skill, the banner shows, Restart while it works waits for the turn (banner and row say so), and the turn's end restarts it. A real Claude Code process isn't started by a smoke step, as none may call a model.
 - **Smoke:** `sync: notices (footer, Home, Settings)` plays a second device by writing its record and a project's memory into the sandbox repository: the footer goes from Synced to "1 to fix", Home shows the card, Settings › Sync lists the issue with Locate… and Ignore and the other device with when it last synced, and Ignore clears it.
+
+## Device list (slice 8)
+
+Settings › Sync › Devices, from the device registry in the sync data (`devices/<id>.json`): each device's name, OS, how many tool profiles it syncs, Seshboard's version, "Last synced 4 min ago" (`syncedAgo`), and, for a device that reads an older item format than the sync now has, "needs a Seshboard update to get the newest settings". No online or offline state.
+
+- **Rename** on this device's row: `sync.renameDevice`; the record is written on the next sync, and the next commit is by the new name.
+- **Remove from the device list…** in the ⋯ menu of another device, after a confirm: `sync.removeDevice` takes its record out of the sync (its items stay). A device that syncs again writes its record back. This device can't be removed there: Turn off sync… is for that.
+- **Smoke:** the `sync: notices` step renames this device and removes the other one.
+
+## Hand-off: not built yet
+
+Slice 7 stopped at its first question: whether the Agent SDK can bring a session from another device into this one so it resumes as an ordinary session. It can't, today (`@anthropic-ai/claude-agent-sdk` 0.3.288):
+
+- `importSessionToStore()` copies a local session into a `SessionStore` (the way out is fine).
+- The only way back in is resuming with `sessionStore` on `query()`. The SDK then writes the stored transcript to a temporary config folder (`claude-resume-*`, with copies of the credentials, `.claude.json` and `settings.json`), runs Claude Code with `CLAUDE_CONFIG_DIR` set to it, and deletes it after. The session never lands in this device's `~/.claude/projects`, new turns reach only the store, and the profile's skills, rules, `CLAUDE.md` and plugins aren't in that folder.
+- `forkSession()` with `sessionStore` reads and writes the store, not the local folder.
+
+So the session can't continue as a normal local session without Seshboard writing Claude Code's transcript file by hand, which AGENTS.md doesn't allow. Two ways on, for the user to choose: wait for an SDK call that imports a session into the local folder, or run handed-off sessions from a Seshboard-kept `SessionStore` for good (every resume through the temporary folder, and the gaps above).

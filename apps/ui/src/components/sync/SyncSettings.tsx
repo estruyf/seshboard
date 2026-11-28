@@ -1,4 +1,7 @@
-import { Brain, FolderGit2, KeyRound, Laptop, RefreshCw, RotateCcw, Settings2 } from 'lucide-react';
+import { Brain, FolderGit2, KeyRound, Laptop, MoreHorizontal, Pencil, RefreshCw, RotateCcw, Settings2, Trash2 } from 'lucide-react';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
+import { Menu } from '../Menu.tsx';
+import { FIELD } from '../ui/fieldStyles.ts';
 import { useCallback, useEffect, useState } from 'react';
 import type { SyncActivityEntry, SyncDevice, SyncIssue, SyncProject, SyncStatus } from '@seshboard/protocol/client';
 import { useMinute } from '../focus/useMinute.ts';
@@ -157,26 +160,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
       <SyncBlock title="Devices" attr="data-sync-devices">
         <ul className="grid gap-0.5">
           {devices.map((d) => (
-            <SyncRow
-              key={d.id}
-              attr={{ 'data-sync-device': d.id }}
-              title={
-                <span className="flex items-center gap-1.5">
-                  <Laptop size={13} className="shrink-0 text-muted" aria-hidden />
-                  {d.name}
-                  {d.thisDevice && <span className="text-muted">(this device)</span>}
-                </span>
-              }
-              detail={<span className={d.needsUpdate ? 'text-caution' : ''}>{deviceDetail(d)}</span>}
-              actions={
-                <span className="text-right text-meta text-muted">
-                  <span className="block">Seshboard {d.appVersion}</span>
-                  <span className="block" data-sync-device-synced>
-                    {d.thisDevice && status.lastSyncAt ? `Last synced ${syncedAgo(status.lastSyncAt, now)}` : d.lastSyncedAt ? `Last synced ${syncedAgo(d.lastSyncedAt, now)}` : 'Not synced yet'}
-                  </span>
-                </span>
-              }
-            />
+            <DeviceRow key={d.id} device={d} now={now} lastSyncAt={status.lastSyncAt} client={client} onChanged={reload} />
           ))}
         </ul>
       </SyncBlock>
@@ -251,6 +235,124 @@ const PROJECT_STATE: Record<SyncProject['state'], string | null> = {
   localOnly: 'kept on this device',
   noRemote: 'no remote, stays on this device',
 };
+
+/**
+ * A device in Settings › Sync: its name, OS and profiles, Seshboard's version, when it last synced, and the line saying
+ * it needs an update. This device can be renamed; one that is gone can be taken out of the list (after a confirm).
+ */
+function DeviceRow({ device, now, lastSyncAt, client, onChanged }: { device: SyncDevice; now: number; lastSyncAt: number | null; client: SyncClient | null; onChanged(): void }) {
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(device.name);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const synced = device.thisDevice && lastSyncAt ? lastSyncAt : device.lastSyncedAt;
+  const rename = async () => {
+    const next = name.trim();
+    setRenaming(false);
+    if (!client || !next || next === device.name) return setName(device.name);
+    try {
+      await client.call('sync.renameDevice', { name: next });
+      onChanged();
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  return (
+    <SyncRow
+      attr={{ 'data-sync-device': device.id }}
+      title={
+        renaming ? (
+          <input
+            autoFocus
+            className={`${FIELD} h-7 w-full max-w-xs px-2.5 text-ui`}
+            value={name}
+            maxLength={60}
+            aria-label="This device's name"
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => void rename()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void rename();
+              else if (e.key === 'Escape') {
+                e.preventDefault();
+                setName(device.name);
+                setRenaming(false);
+              }
+            }}
+            data-sync-device-name-field
+          />
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <Laptop size={13} className="shrink-0 text-muted" aria-hidden />
+            {device.name}
+            {device.thisDevice && <span className="text-muted">(this device)</span>}
+          </span>
+        )
+      }
+      detail={
+        <>
+          <span className={device.needsUpdate ? 'text-caution' : ''} data-sync-device-detail>
+            {deviceDetail(device)}
+          </span>
+          {error && <span className="block text-error">{error}</span>}
+        </>
+      }
+      actions={
+        <span className="flex items-center gap-2">
+          <span className="text-right text-meta text-muted">
+            <span className="block">Seshboard {device.appVersion}</span>
+            <span className="block" data-sync-device-synced>
+              {synced ? `Last synced ${syncedAgo(synced, now)}` : 'Not synced yet'}
+            </span>
+          </span>
+          {device.thisDevice ? (
+            <Button size="sm" variant="quiet" icon={<Pencil size={12} aria-hidden />} onClick={() => setRenaming(true)} data-sync-device-rename>
+              Rename
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="quiet"
+              iconOnly
+              icon={<MoreHorizontal size={14} aria-hidden />}
+              aria-label={`More for ${device.name}`}
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.right - 220, y: r.bottom + 4 });
+              }}
+              data-sync-device-menu={device.id}
+            />
+          )}
+          {menu && (
+            <Menu
+              x={menu.x}
+              y={menu.y}
+              label={`${device.name} options`}
+              onClose={() => setMenu(null)}
+              entries={[{ label: 'Remove from the device list…', icon: <Trash2 size={13} aria-hidden />, danger: true, data: { 'data-sync-device-remove': device.id }, onSelect: () => setRemoving(true) }]}
+            />
+          )}
+          {removing && (
+            <ConfirmDialog
+              title={`Remove ${device.name}?`}
+              body={`${device.name} leaves the device list on every device. What it synced stays. If it syncs again, it comes back.`}
+              confirmLabel="Remove"
+              danger
+              data={{ 'data-sync-device-remove-dialog': true }}
+              onConfirm={async () => {
+                if (!client) throw new Error('Not connected to the engine');
+                await client.call('sync.removeDevice', { deviceId: device.id });
+                onChanged();
+              }}
+              onClose={() => setRemoving(false)}
+            />
+          )}
+        </span>
+      }
+    />
+  );
+}
 
 /** Sync needs you, in Settings › Sync: every issue on its own, with what fixes it. */
 function IssueList({ issues, projects, client, onChanged }: { issues: SyncIssue[]; projects: SyncProject[]; client: SyncClient | null; onChanged(): void }) {

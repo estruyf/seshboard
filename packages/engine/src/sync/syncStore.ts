@@ -300,6 +300,14 @@ export class SyncStore {
     writeWhole(join(this.root, 'devices', `${record.id}.json`), this.codec.encode(`device:${record.id}`, `${JSON.stringify(record, null, 1)}\n`));
   }
 
+  /** Takes a device's record out (a device that is gone). Its items stay: they are the sync's, not the device's. */
+  removeDevice(id: string): boolean {
+    const path = join(this.root, 'devices', `${id}.json`);
+    if (!existsSync(path)) return false;
+    rmSync(path, { force: true });
+    return true;
+  }
+
   /** How many item files there are and how many bytes they take (for the status line). */
   size(): { files: number; bytes: number } {
     let files = 0;

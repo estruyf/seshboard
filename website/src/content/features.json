@@ -5890,6 +5890,11 @@
       "id": "feature:shared-memory-tools",
       "name": "Use your personal memory in Codex and GitHub Copilot: a switch per tool in Settings › Memory, with a preview, kept up to date, and the smallest limit on the meter",
       "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-devices",
+      "name": "Sync's device list: name, system, profiles, version and last sync of each device, the needs-an-update line, Rename this device, and Remove from the device list",
+      "page": "settings"
     }
   ]
 }

@@ -7021,6 +7021,18 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(`${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-locate]')} && ${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]')}`, 5_000))) return 'Settings › Sync lists no project to fix with Locate… and Ignore';
   if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke PC') && /Last synced [34] min ago/.test(r.textContent))`, 5_000))) return 'Devices does not list the other device with when it last synced';
   await shot(win, 'sync-needs-you-settings.png');
+  // Slice 8's device list: rename this device, then take the other one (gone) out of the list after a confirm.
+  await d.click('[data-sync-device-rename]');
+  if (!(await d.wait(d.has('[data-sync-device-name-field]'), 2_000))) return 'Rename shows no field';
+  await d.type('[data-sync-device-name-field]', 'Smoke Mac');
+  await d.js("document.querySelector('[data-sync-device-name-field]').blur()");
+  if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke Mac') && r.textContent.includes('(this device)'))`, 10_000))) return 'the rename did not show in the device list';
+  await d.click('[data-sync-device-menu="smoke-other-device"]');
+  if (!(await d.wait(d.has('[data-sync-device-remove="smoke-other-device"]'), 2_000))) return "the other device's menu has no Remove";
+  await d.click('[data-sync-device-remove="smoke-other-device"]');
+  if (!(await d.wait(d.has('[data-sync-device-remove-dialog] [data-confirm]'), 2_000))) return 'Remove did not ask first';
+  await d.click('[data-sync-device-remove-dialog] [data-confirm]');
+  if (!(await d.wait(`!${d.has('[data-sync-device="smoke-other-device"]')}`, 10_000))) return 'the removed device is still listed';
   await d.click('[data-close-settings]');
   await d.click('[data-nav-rail] [data-nav-item="home"]');
   // Home with projects, or the first-project page of the demo home (which shows the card too).
@@ -7036,7 +7048,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
   if (await d.js(`Boolean(${d.has('[data-footer-sync]')})`)) return 'the footer still shows a sync state with sync off';
   await d.click('[data-close-settings]');
-  return 'ok (Synced, 1 to fix, Home card, Ignore)';
+  return 'ok (Synced, 1 to fix, Home card, renamed, removed a device, Ignore)';
 }
 
 /** `#rrggbb` as the page reports a computed colour. */

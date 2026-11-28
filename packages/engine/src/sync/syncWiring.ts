@@ -235,6 +235,7 @@ export function createSync(deps: SyncDeps) {
     | 'sync.changePassphrase'
     | 'sync.devices'
     | 'sync.renameDevice'
+    | 'sync.removeDevice'
     | 'sync.projects'
     | 'sync.linkProject'
     | 'sync.unlinkProject'
@@ -267,6 +268,10 @@ export function createSync(deps: SyncDeps) {
     'sync.devices': () => ({ devices: service.devices() }),
     'sync.renameDevice': ({ name }) => {
       service.renameDevice(name);
+      return {};
+    },
+    'sync.removeDevice': async ({ deviceId }) => {
+      await service.removeDevice(deviceId);
       return {};
     },
     'sync.projects': async ({ scan }) => ({ projects: scan ? await service.scanProjects() : service.projects() }),

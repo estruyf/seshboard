@@ -763,6 +763,21 @@ export class SyncService {
       .sort((a, b) => Number(b.thisDevice) - Number(a.thisDevice) || b.lastSyncedAt - a.lastSyncedAt);
   }
 
+  /**
+   * Takes a device that is gone out of the device list: its record leaves the sync (its items stay). A device that
+   * syncs again writes itself back. This device can't be removed here; turning sync off is for that.
+   */
+  async removeDevice(id: string): Promise<void> {
+    const store = this.requireStore();
+    if (id === this.o.state.deviceId()) throw new RpcError('INVALID', 'This is this device. Turn off sync to take it out.');
+    await this.running?.catch(() => {});
+    const name = store.readDevices().find((d) => d.id === id)?.name ?? 'A device';
+    if (!store.removeDevice(id)) throw new RpcError('NOT_FOUND', 'That device isn’t in the sync any more.');
+    this.o.state.log({ kind: 'setup', itemId: null, label: `Removed ${name} from the devices`, device: this.deviceName(), detail: null });
+    if (this.backend) this.lastBackend = await this.backend.publish(`${this.deviceName()}: removed ${name}`, this.resolver());
+    this.emit();
+  }
+
   renameDevice(name: string): void {
     this.o.state.setDeviceName(name.trim().slice(0, 60));
     this.queue('rename', 0);

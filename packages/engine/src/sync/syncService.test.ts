@@ -487,6 +487,31 @@ describe('shared memory and sync', () => {
   });
 });
 
+describe('the device list', () => {
+  it('renames this device, removes one that is gone, and never this one', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B', { platform: 'linux' });
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    a.service.renameDevice('MacBook Air');
+    await a.service.syncNow();
+    expect(b.service.devices().map((d) => [d.name, d.os, d.thisDevice])).toEqual([
+      ['B', 'linux', true],
+      ['MacBook Air', 'macos', false],
+    ]);
+    const aId = a.state.deviceId();
+    await expect(b.service.removeDevice(b.state.deviceId())).rejects.toMatchObject({ code: 'INVALID' });
+    await b.service.removeDevice(aId);
+    expect(b.service.devices().map((d) => d.name)).toEqual(['B']);
+    expect(b.service.activity(5)[0]?.label).toBe('Removed MacBook Air from the devices');
+    // A device that syncs again writes itself back.
+    write(join(a.personal, 'x.md'), memory('x', 'd', 'x'));
+    await a.service.syncNow();
+    expect(b.service.devices().map((d) => d.name)).toContain('MacBook Air');
+  });
+});
+
 describe('what to sync, line by line', () => {
   it('leaves a line that is off out both ways, and never reads it as deleted', async () => {
     const shared = join(tempDir('cloud'), 'sync');

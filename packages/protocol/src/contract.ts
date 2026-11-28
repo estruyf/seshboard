@@ -1511,6 +1511,8 @@ export const contract = {
     /** The devices in the sync, from the device registry: name, OS, Seshboard version, last sync. */
     'sync.devices': { params: z.object({}), result: z.object({ devices: z.array(SyncDevice) }) },
     'sync.renameDevice': { params: z.object({ name: z.string().trim().min(1).max(60) }), result: z.object({}) },
+    /** Takes a device that is gone out of the device list (its record; its items stay). A device that syncs again comes back. */
+    'sync.removeDevice': { params: z.object({ deviceId: z.string().min(1).max(100) }), result: z.object({}) },
     /** Synced projects and how each stands here (linked, two clones, not here, moved, kept here, no remote). */
     /** With `scan`, git is asked about the folders this device knows first (setup's Projects step). */
     'sync.projects': { params: z.object({ scan: z.boolean().default(false) }), result: z.object({ projects: z.array(SyncProject) }) },
