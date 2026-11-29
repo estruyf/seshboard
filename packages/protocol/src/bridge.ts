@@ -1167,6 +1167,12 @@ export const VSCODE_EXTENSION_URLS = {
   guide: "https://github.com/estruyf/seshboard#vs-code-companion",
 } as const;
 
+/** Where the browser extension is published: the Chrome Web Store, for Chrome, Edge, Brave and the other Chromium browsers. */
+export const BROWSER_EXTENSION_URLS = {
+  chromeWebStore:
+    "https://chromewebstore.google.com/detail/seshboard/mggojongcaoeaagcldllnaklknokaago",
+} as const;
+
 /**
  * Where the updater is. `idle` hasn't checked yet; `disabled` never will (see `disabledReason`).
  * `error` keeps what was known before it failed, so Retry knows what to try again.

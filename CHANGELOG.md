@@ -22,6 +22,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **See and settle what sync holds back.** A file that looks like it holds a password or token now shows where: each hit names the file and line, with the value hidden, and opens in your editor. When it is not a real secret, **Include in sync…** sends it as it is, and sync asks again if the file changes. Skills that only name a secret, such as `apiKey: process.env.API_KEY`, `password: string` or `postgres://user:pass@host`, are no longer held back. The Claude app's own `skills/synced` folder no longer syncs, since the Claude app syncs it itself. With several profiles, a held file names its profile.
 - **A shorter sync setup.** **Set up sync…** skips the Projects step when every project matches by its Git remote. Review shows how many matched.
 - **Canvases that start work in other projects.** A canvas can put a pull request or issue in the message box and name the project it is for: Seshboard opens a new session there (in a new worktree on the pull request's branch), or offers to clone a repository you don't have. A canvas with no project picks the project in its message box.
+- **Get the browser extension from Settings.** Settings › Browser extension links to the Seshboard extension in the Chrome Web Store.
 
 ### Fixed
 

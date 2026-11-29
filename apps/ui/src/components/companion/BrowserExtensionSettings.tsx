@@ -1,6 +1,6 @@
-import { Loader2, Unplug, Plug } from 'lucide-react';
+import { ExternalLink, Loader2, Unplug, Plug } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BrowserExtensionHostStatus } from '@seshboard/protocol/bridge';
+import { BROWSER_EXTENSION_URLS, type BrowserExtensionHostStatus } from '@seshboard/protocol/bridge';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { browserExtensionLabel } from './browserExtension.ts';
@@ -107,6 +107,11 @@ export function BrowserExtensionSettings() {
           {error}
         </span>
       )}
+      <p className="flex flex-wrap gap-x-4 gap-y-1">
+        <a href={BROWSER_EXTENSION_URLS.chromeWebStore} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ui text-link hover:underline" data-browser-extension-link="chrome-web-store">
+          Chrome Web Store <ExternalLink size={11} aria-hidden />
+        </a>
+      </p>
     </div>
   );
 }
