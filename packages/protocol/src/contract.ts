@@ -54,6 +54,7 @@ import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
 import { ClaudeUpdateState, ProviderUpdateState } from './claudeUpdate.ts';
 import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from './backup.ts';
+import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
 import { Trigger, TriggerEvent, TriggerNotice, TriggerRepoInfo, TriggerSave, TriggersState } from './triggerSchema.ts';
@@ -98,7 +99,7 @@ import {
   ModStatus,
   ModToast,
 } from './mods.ts';
-import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
+import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SharedMemoryStatus, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
 
 
 /** A canvas's id: a project's by its folder name, one of yours with `~` before it. */
@@ -706,6 +707,11 @@ export const contract = {
     'session.context': { params: z.object({ sessionId: SessionId }), result: ContextUsage },
     /** Stops the Claude Code process behind a session (the transcript stays; sending resumes it). */
     'session.close': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
+    /**
+     * Stops the process behind a session and starts it again on the same session, so it reads new settings, skills and
+     * MCP servers (after a sync brought them). The conversation stays. Refused (SESSION_BUSY) during a turn.
+     */
+    'session.restart': { params: z.object({ sessionId: SessionId }), result: z.object({}) },
     /**
      * After Claude Code failed to start: starts it again and sends the messages it never got (`SessionHostInfo.unsent`).
      * Fails with START_FAILED when it fails again before it starts.
@@ -1503,6 +1509,82 @@ export const contract = {
     'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }) },
     'runs.write': { params: z.object({ runId: z.string().min(1).max(100), text: z.string().min(1).max(MAX_PROMPT_LENGTH) }), result: z.object({ sessionId: z.string() }) },
 
+    // --- Device sync (docs/device-sync.md) ------------------------------------------------------------------------
+    /** Where sync stands on this device: on or off, the location, the last sync, what needs the person. */
+    'sync.status': { params: z.object({}), result: SyncStatus },
+    /** Checks a Git repository with this device's own Git sign-in: reachable, empty or holding a sync, public or private. */
+    'sync.checkGit': { params: z.object({ url: z.string().trim().min(1).max(2048) }), result: SyncGitCheck },
+    /** The first sync on this device, before it is set up: what is different, new, only here and the same. */
+    'sync.preview': { params: z.object({ backend: SyncBackendInput, unlock: SyncUnlock.nullable().default(null) }), result: SyncPreview },
+    /**
+     * Turns sync on: a new sync in an empty repository (`encryption` sets a passphrase), or joining one
+     * another device made (`unlock` opens an encrypted one). `mode` settles what both sides have. A public repository
+     * is refused unless the sync is encrypted. `recoveryKey` is set once, for a new encrypted sync: show it then.
+     */
+    'sync.setUp': {
+      params: z.object({
+        backend: SyncBackendInput,
+        deviceName: z.string().trim().max(60).optional(),
+        mode: z.enum(['merge', 'replace']).default('merge'),
+        encryption: z.object({ passphrase: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }).nullable().default(null),
+        unlock: SyncUnlock.nullable().default(null),
+      }),
+      result: z.object({ status: SyncStatus, recoveryKey: z.string().nullable() }),
+    },
+    /** Syncs now (Sync now, and before a session starts); answers when it is done. */
+    'sync.now': { params: z.object({}), result: z.object({}) },
+    /** Turns sync off on this device; the sync location and the other devices stay as they are. */
+    'sync.turnOff': { params: z.object({}), result: SyncStatus },
+    /** Opens an encrypted sync this device has no key for any more (after a keychain reset). */
+    'sync.unlock': { params: z.object({ unlock: SyncUnlock }), result: SyncStatus },
+    /** Setup's Protect step: the keys for this passphrase, made before Start syncing writes them, so the recovery key shows first. */
+    'sync.prepareEncryption': { params: z.object({ passphrase: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }), result: z.object({ recoveryKey: z.string() }) },
+    /** A new recovery key (the old one stops working), opened with the passphrase or the old key. Shown once. */
+    'sync.newRecoveryKey': { params: z.object({ current: SyncUnlock }), result: z.object({ recoveryKey: z.string() }) },
+    /** A new passphrase: the same data key wrapped again; the recovery key stays the same. */
+    'sync.changePassphrase': { params: z.object({ current: SyncUnlock, next: z.string().min(SYNC_PASSPHRASE_MIN).max(1024) }), result: z.object({}) },
+    /** The devices in the sync, from the device registry: name, OS, Seshboard version, last sync. */
+    'sync.devices': { params: z.object({}), result: z.object({ devices: z.array(SyncDevice) }) },
+    'sync.renameDevice': { params: z.object({ name: z.string().trim().min(1).max(60) }), result: z.object({}) },
+    /** Takes a device that is gone out of the device list (its record; its items stay). A device that syncs again comes back. */
+    'sync.removeDevice': { params: z.object({ deviceId: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Synced projects and how each stands here (linked, two clones, not here, moved, kept here, no remote). */
+    /** With `scan`, git is asked about the folders this device knows first (setup's Projects step). */
+    'sync.projects': { params: z.object({ scan: z.boolean().default(false) }), result: z.object({ projects: z.array(SyncProject) }) },
+    /**
+     * Links a project id to a folder here (pick one of two clones, a moved folder, a repository without a remote).
+     * Refused (PROJECT_MISMATCH) for a folder whose remote is another repository's, with why.
+     */
+    'sync.linkProject': { params: z.object({ projectId: z.string().min(1).max(1000), path: AbsolutePath }), result: z.object({}) },
+    /** A synced project that isn't to be on this device: its items stay in the sync, untouched here. */
+    'sync.unlinkProject': { params: z.object({ projectId: z.string().min(1).max(1000) }), result: z.object({}) },
+    /** A project kept on this device only: nothing of it is synced. */
+    'sync.keepProjectHere': { params: z.object({ projectId: z.string().min(1).max(1000), path: AbsolutePath.nullable().default(null) }), result: z.object({}) },
+    /** Syncs a repository without a remote under a made-up id, which other devices link by hand. */
+    'sync.syncWithoutRemote': { params: z.object({ path: AbsolutePath }), result: z.object({ projectId: z.string() }) },
+    /** What sync did, newest first. */
+    'sync.activity': { params: z.object({ limit: z.number().int().min(1).max(500).default(100) }), result: z.object({ entries: z.array(SyncActivityEntry) }) },
+    /** An item's versions, newest first: the current one and its history. */
+    'sync.history': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({ versions: z.array(SyncHistoryEntry) }) },
+    /** Brings back this device's own last version of an item another device's newer change replaced (Restore mine). */
+    'sync.restoreMine': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({}) },
+    /** Makes an older version the current one again, on every device. */
+    'sync.restore': { params: z.object({ itemId: z.string().min(1).max(2000), version: z.string().min(1).max(100) }), result: z.object({}) },
+    /** What to sync: each group with its items, size and held items here, and each profile's "Sync as" name. */
+    'sync.what': { params: z.object({}), result: SyncWhatInfo },
+    /** Turns groups on or off, and sets profiles' "Sync as" names (null leaves a profile out). */
+    'sync.setWhat': {
+      params: z.object({
+        groups: z.partialRecord(SyncGroupSchema, z.boolean()).default({}),
+        profiles: z.record(z.string(), z.string().trim().min(1).max(60).nullable()).default({}),
+        /** What to sync's single lines, by part key (`seshboard:trigger`): false turns one off. */
+        parts: z.record(z.string().max(100), z.boolean()).default({}),
+      }),
+      result: SyncWhatInfo,
+    },
+    /** Seshboard's preferences and imported themes, which main keeps: the renderer reports them so they sync. */
+    'sync.setAppSettings': { params: z.object({ preferences: PreferencesRecord, themes: ThemeFiles }), result: z.object({}) },
+
     // --- Settings backup -----------------------------------------------------------------------
     /** Writes the chosen kinds of user choices (never the cache) to a settings file. */
     'settings.export': {
@@ -1694,6 +1776,17 @@ export const contract = {
     },
     /** Adds (or updates) the marked block that loads the personal folder in every profile's CLAUDE.md. */
     'memory.installBlock': { params: z.object({}), result: PersonalMemory },
+    /** Each tool's use of the personal memory, and the smallest limit on its index (Settings › Memory). */
+    'memory.shared': { params: z.object({}), result: SharedMemoryStatus },
+    /** What turning a tool's use of the personal memory on would change in each of its profiles' files, before anything is written. */
+    'memory.sharedPreview': {
+      params: z.object({ tool: z.enum(['codex', 'copilot']) }),
+      result: z.object({ files: z.array(z.object({ profileId: z.string(), path: z.string(), exists: z.boolean(), diff: z.string() })) }),
+    },
+    /** Not now on Settings › Memory's one-time card ("Use your personal memory in Codex too"): it isn't offered again here. */
+    'memory.dismissSharedOffer': { params: z.object({ tool: z.enum(['codex', 'copilot']) }), result: SharedMemoryStatus },
+    /** Codex or Copilot uses the personal memory, or stops: its files written, or taken out again (Copilot's file to the Trash). */
+    'memory.setShared': { params: z.object({ tool: z.enum(['codex', 'copilot']), enabled: z.boolean() }), result: SharedMemoryStatus },
     /** Remove from Claude Code: takes only the marked block out of every profile's CLAUDE.md; the memory files stay. */
     'memory.removeBlock': { params: z.object({}), result: PersonalMemory },
     /** Moves a memory between the project's folder and the personal one, with both MEMORY.md lines. NAME_TAKEN when the name is. */
@@ -1988,6 +2081,12 @@ export const contract = {
     }),
     /** Settings were imported: reload projects and actions. */
     'settings.imported': z.object({}),
+    /** Sync's state on this device changed (a sync ran, it went offline, it needs the person). */
+    'sync.changed': SyncStatus,
+    /** A sync brought in other devices' changes: for the restart banner of the sessions they touch. */
+    'sync.applied': SyncApplied,
+    /** Synced Seshboard preferences or themes, for the renderer to hand to main (null: not changed). */
+    'sync.appSettings': z.object({ preferences: PreferencesRecord.nullable(), themes: z.array(z.unknown()).nullable() }),
     /** A clone (`projects.clone`) moved on: its progress, then done, failed or cancelled. */
     'projects.cloneProgress': CloneProgress,
     /** Settings › Projects › Clone from GitHub changed (in any window). */

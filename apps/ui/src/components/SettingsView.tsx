@@ -20,6 +20,7 @@ import { usePanelView } from '../state/panelSlotStore.ts';
 import { listForView, useSidebarList } from '../state/browserViewStore.ts';
 import { createPortal } from 'react-dom';
 import { BackupSettings } from './backup/BackupSettings.tsx';
+import { SyncSettings } from './sync/SyncSettings.tsx';
 import { CompanionSettings } from './companion/CompanionSettings.tsx';
 import { BrowserExtensionSettings } from './companion/BrowserExtensionSettings.tsx';
 import { RemoteSettings } from './remote/RemoteSettings.tsx';
@@ -656,6 +657,9 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           <BackupSettings />
         </Section>
       );
+    case 'sync':
+      // Its own header: Sync now sits on the title's row.
+      return <SyncSettings />;
     case 'mods':
       return (
         <Section title="Mods" description="Plugins that add UI to your sessions. Claude Code loads them from your enabled plugins. Seshboard only draws what they return.">

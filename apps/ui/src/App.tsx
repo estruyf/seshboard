@@ -95,6 +95,7 @@ import { useProviderUpdatesSync } from './state/providerUpdateStore.ts';
 import { useHostsSync } from './state/useHostsSync.ts';
 import { useComputersSync } from './state/useComputersSync.ts';
 import { useRemoteSync } from './state/useRemoteSync.ts';
+import { useSyncSync } from './state/useSyncSync.ts';
 import { RemoteView } from './components/computers/RemoteView.tsx';
 import { localSessionId } from './state/remoteSelection.ts';
 import { openRow } from './state/useRemoteRows.ts';
@@ -231,6 +232,7 @@ export function App() {
   useHostsSync();
   useComputersSync();
   useRemoteSync();
+  useSyncSync();
   useProjectsSync();
   useCloneSync();
   useProfilesSync();

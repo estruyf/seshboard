@@ -38,6 +38,7 @@ import { useUpNext } from '../../state/upNextStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { UsageLimitNotice } from '../session/UsageLimitNotice.tsx';
 import { SignInNotice } from '../session/SignInNotice.tsx';
+import { SyncRestartNotice } from '../sync/SyncNotices.tsx';
 import { RunFailedNotice } from '../session/RunFailedNotice.tsx';
 import { DraftBanner } from '../drafts/DraftBanner.tsx';
 // xterm.js is large; it loads the first time a terminal panel opens, not at startup.
@@ -2514,6 +2515,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               {host?.state === 'error' && (
                 <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
               )}
+              <SyncRestartNotice sessionId={sessionId} />
               {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
               {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
               {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}

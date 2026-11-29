@@ -195,4 +195,6 @@ export interface PaletteContext {
   lastPreviewableFile: string | null;
   /** Paired computers that are connected: "New session on <name>…" and "Show only <name>". */
   computers: Array<{ id: string; name: string }>;
+  /** Device sync on this device: `off`, `on`, or null before the engine has said (Sync now; Set up sync… while off). */
+  sync: 'off' | 'on' | null;
 }

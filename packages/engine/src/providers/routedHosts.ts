@@ -94,6 +94,13 @@ export class RoutedHostManager extends HostManager {
     return other ? other.stopTask(sessionId, taskId) : super.stopTask(sessionId, taskId);
   }
 
+  /** Another provider's session is stopped: the next message starts it again, with its new settings. */
+  override async restart(sessionId: string): Promise<void> {
+    const other = this.providerRunning(sessionId);
+    if (other) return other.close(sessionId);
+    return super.restart(sessionId);
+  }
+
   override async release(sessionId: string): Promise<void> {
     const other = this.providerRunning(sessionId);
     return other ? other.close(sessionId) : super.release(sessionId);

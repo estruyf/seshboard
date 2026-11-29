@@ -669,6 +669,9 @@ export function settingsIndex(): SettingEntry[] {
 
     // Backup
     { id: 'backup-export', page: 'backup', label: 'Export settings', detail: 'Choose what to include and save it to a file.', keywords: 'backup save move another computer', target: '[data-backup-export]' },
+    { id: 'memory-shared', page: 'memory', label: 'Use your personal memory in Codex and Copilot', detail: 'One switch per tool; each device writes its own, with its own paths.', keywords: 'personal memory codex copilot agents.md instructions shared every tool', target: '[data-memory-shared]' },
+    { id: 'sync-setup', page: 'sync', label: 'Set up sync', detail: 'Keep your setup the same on every device, through a private Git repo.', keywords: 'device sync devices computers git repo settings skills memory share laptop', target: '[data-sync-setup], [data-sync-now]' },
+    { id: 'sync-what', page: 'sync', label: 'What to sync', detail: 'Claude Code, Codex, Copilot, memory and Seshboard, each on or off.', keywords: 'device sync choose skills memory profiles', target: '[data-sync-open-what], [data-sync-setup]' },
     { id: 'backup-import', page: 'backup', label: 'Import settings', detail: 'See what a file would change before anything happens. Your current settings are backed up first.', keywords: 'restore backup', target: '[data-backup-import]' },
 
     // Diagnostics

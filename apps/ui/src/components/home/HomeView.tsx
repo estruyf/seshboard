@@ -22,6 +22,7 @@ import { HomeStartBox } from './HomeStartBox.tsx';
 import { HomeUsage } from './HomeUsage.tsx';
 import { QueueCard } from './QueueCard.tsx';
 import { UnsentCard } from './UnsentCard.tsx';
+import { SyncNeedsYouCard } from '../sync/SyncNotices.tsx';
 
 function Onboarding() {
   return (
@@ -64,6 +65,7 @@ export function HomeView() {
         <div className="@container flex flex-1 flex-col items-center justify-center gap-8 px-6 pb-16">
           <Onboarding />
           <div className="grid w-full max-w-3xl gap-7">
+            <SyncNeedsYouCard />
             <YesterdayCard now={now} />
             <QueueCard now={now} />
             <SchedulesCard now={now} />
@@ -102,6 +104,7 @@ export function HomeView() {
                 <YesterdayCard now={now} />
                 <UpNext now={now} nameOf={nameOf} />
               </div>
+              <SyncNeedsYouCard />
               <UnsentCard now={now} />
               <QueueCard now={now} />
               <SchedulesCard now={now} />

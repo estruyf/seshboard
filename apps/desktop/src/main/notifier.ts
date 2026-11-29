@@ -11,6 +11,7 @@ import { queueHint } from './queueHint.ts';
 import { scheduleAlerts } from './scheduleAlerts.ts';
 import { triggerAlerts } from './triggerAlerts.ts';
 import { pipelineAlerts, stepSessions } from './pipelineAlerts.ts';
+import { SyncAlerts } from './syncAlerts.ts';
 import type { SoundPlayer } from './sounds.ts';
 import { badgeDescription, badgeDotBitmap } from './taskbarBadge.ts';
 
@@ -33,6 +34,10 @@ export interface NotifierOptions {
   openUpcoming?: (scheduleId: string) => void;
   /** A trigger's project on its Triggers tab (an issue picked up, a trigger that paused). */
   openTriggers?: (projectRoot: string) => void;
+  /** Settings › Sync (a sync issue to fix). */
+  openSyncSettings?: () => void;
+  /** Device sync's issues notified once each: read at start and kept (main keeps them in its data folder). */
+  syncNotified?: { load(): string[]; save(keys: string[]): void };
   /** Settings → Show sessions from other apps. */
   showAllSessions: () => boolean;
   /** Settings › Notifications: notifications on or off, and the sounds. */
@@ -62,6 +67,8 @@ export interface NotifierOptions {
 export class Notifier {
   private client: RpcClient<Contract> | undefined;
   private readonly attention: Attention;
+  /** Which sync issues were notified already (kept across restarts by main). */
+  private readonly syncAlerts: SyncAlerts;
   /** Notifications must be referenced until closed, or macOS drops their click handlers. */
   private readonly shown = new Set<Notification>();
   /** The dot over the taskbar button on Windows, made once. */
@@ -81,6 +88,7 @@ export class Notifier {
 
   constructor(private readonly options: NotifierOptions) {
     this.attention = new Attention({ external: options.showAllSessions });
+    this.syncAlerts = new SyncAlerts(options.syncNotified?.load() ?? [], (keys) => options.syncNotified?.save(keys));
     this.cache = new CacheReminder({
       prefs: options.cachePrefs,
       remind: ({ sessionId, tokens, cost }) =>
@@ -172,6 +180,8 @@ export class Notifier {
     });
     // Event triggers (#180): a session started, an issue picked up, a trigger paused.
     on('triggers.notice', ({ notices }) => this.handle(triggerAlerts(notices)));
+    // Device sync: each thing to fix on this device notifies once (projects not here count as one).
+    on('sync.changed', (status) => this.handle(this.syncAlerts.onStatus(status)));
     // Pipelines (#179): a run waits for you, stopped, or is done. Its steps' turns are its news: no Finished for them.
     on('runs.notice', ({ notice }) => this.handle(pipelineAlerts(notice)));
     on('runs.changed', ({ state }) => {
@@ -276,6 +286,7 @@ export class Notifier {
         notification.on('click', () => {
           if (!test && event.scheduleId && this.options.openUpcoming) this.options.openUpcoming(event.scheduleId);
           else if (!test && event.triggerRoot && this.options.openTriggers) this.options.openTriggers(event.triggerRoot);
+          else if (!test && event.sync && this.options.openSyncSettings) this.options.openSyncSettings();
           else if (test || !event.sessionId) this.options.window()?.show();
           else this.options.openSession(event.sessionId);
         });

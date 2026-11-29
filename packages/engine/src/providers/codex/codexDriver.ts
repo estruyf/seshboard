@@ -468,9 +468,15 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       const open = async (resume: string | null): Promise<ThreadStartResponse> => {
         const { sandbox, approvalPolicy } = settings();
         // An orchestrator's role and a project's instructions (docs/orchestrator.md) go as developer instructions.
-        const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(config.instructions ? { developerInstructions: config.instructions } : {}) };
-        const request = (extra: { config?: Record<string, unknown> }) =>
-          resume ? resumeWhenClosed(() => server.request('thread/resume', { threadId: resume, ...common, ...extra, excludeTurns: true })) : server.request('thread/start', { ...common, ...extra });
+        // The personal memory (docs/device-sync.md) goes with them, and its folder is a writable root of the sandbox:
+        // `sandbox_workspace_write.writable_roots` in the thread's config, as in Codex's config.toml.
+        const instructions = [config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
+        const common = { cwd: config.cwd, approvalPolicy, sandbox, ...(model ? { model } : {}), ...(instructions ? { developerInstructions: instructions } : {}) };
+        const memoryRoot = config.personalMemory ? { sandbox_workspace_write: { writable_roots: [config.personalMemory.dir] } } : null;
+        const request = (extra: { config?: Record<string, unknown> }) => {
+          const merged = memoryRoot ? { ...extra, config: { ...(extra.config ?? {}), ...memoryRoot } } : extra;
+          return resume ? resumeWhenClosed(() => server.request('thread/resume', { threadId: resume, ...common, ...merged, excludeTurns: true })) : server.request('thread/start', { ...common, ...merged });
+        };
         // Seshboard's own servers (Visuals in replies) join the ones in Codex's config, for this thread. Their calls can
         // wait on a card of Seshboard's (a browser site, a session to start) longer than Codex's 60 seconds per call.
         const own = config.mcpServers && Object.keys(config.mcpServers).length ? { config: { mcp_servers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { ...server, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC }])) } } : {};
@@ -585,7 +591,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       /** The mode's settings, the model and the effort, as each turn takes them. */
       const turnSettings = async (): Promise<Omit<TurnStartParams, 'threadId' | 'input'>> => {
         const { sandbox, approvalPolicy, plan } = settings();
-        const out: Omit<TurnStartParams, 'threadId' | 'input'> = { approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox) };
+        const out: Omit<TurnStartParams, 'threadId' | 'input'> = { approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox, config.personalMemory ? [config.personalMemory.dir] : []) };
         // Back to Codex's default model (and that model's default effort) is a model of its own to send.
         if (model) out.model = model;
         else if (modelChanged) out.model = (await defaultModel())?.model ?? null;
