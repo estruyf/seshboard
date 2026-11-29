@@ -330,6 +330,18 @@ describe('stopping a canvas', () => {
     expect(await until(() => state() === 'stopped')).toBe(true);
   });
 
+  it('ends an open still waiting for the canvas when it is stopped first', async () => {
+    // It calls serve() only after a while: the open waits for it.
+    write('slow', `await new Promise((done) => setTimeout(done, 3000));\n${PAGE}`);
+    trust('slow');
+    // Caught at once: it fails while the stop is awaited.
+    const opening = host.open(project, 'slow').then(() => null, (error: unknown) => error);
+    expect(host.list(project).canvases[0]!.state).toBe('starting');
+    await host.stop(project, 'slow');
+    expect(await opening).toMatchObject({ code: 'UNAVAILABLE' });
+    expect(host.list(project).canvases[0]!.state).toBe('stopped');
+  });
+
   it('never stops a canvas while it opens, however slow its start', async () => {
     await host.dispose();
     host = idleHost(50);
