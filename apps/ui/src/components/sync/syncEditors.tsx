@@ -96,7 +96,7 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
       )}
       {info.held.length > 0 && (
         <Notice tone="caution" icon={<ShieldAlert size={14} aria-hidden />} data-sync-what-held>
-          {info.held.length === 1 ? `${info.held[0]!.label} looks like it holds a token. It stays on this device until you take the token out.` : `${info.held.length} files look like they hold a token: ${info.held.map((h) => h.label).join(', ')}. They stay on this device until you take the tokens out.`}
+          {info.held.length === 1 ? `${info.held[0]!.label} looks like it holds a token. It stays on this device until you take the token out, or include it in Settings › Sync.` : `${info.held.length} files look like they hold a token: ${info.held.map((h) => h.label).join(', ')}. They stay on this device until you take the tokens out, or include them in Settings › Sync.`}
         </Notice>
       )}
       {whatSections(info.groups).map((section) => (

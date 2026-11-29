@@ -1533,6 +1533,8 @@ export const contract = {
     },
     /** Syncs now (Sync now, and before a session starts); answers when it is done. */
     'sync.now': { params: z.object({}), result: z.object({}) },
+    /** Syncs an item held back for what looks like a secret, as it is now. A later change to it holds it back again. */
+    'sync.includeHeld': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: SyncStatus },
     /** Turns sync off on this device; the sync location and the other devices stay as they are. */
     'sync.turnOff': { params: z.object({}), result: SyncStatus },
     /** Opens an encrypted sync this device has no key for any more (after a keychain reset). */

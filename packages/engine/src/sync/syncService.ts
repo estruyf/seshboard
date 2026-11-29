@@ -28,6 +28,7 @@ import { projectOfItem } from './itemIds.ts';
 import type { ProjectLinker } from './projectLinker.ts';
 import { firstSyncGroups, reconcile, type BaseEntry, type FirstSync, type LocalItem } from './reconcile.ts';
 import type { SecretVault } from './secretVault.ts';
+import { applyIncluded, includedHash } from './heldItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { changePassphrase, changeRecoveryKey, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
 import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, type DeviceRecord } from './syncStore.ts';
@@ -217,6 +218,19 @@ export class SyncService {
   }
 
   /** Runs a sync now; one already running gets one more after it. */
+  /**
+   * Syncs a held item as it is now: you looked and it holds no secret. Kept by the hash of its files, so a later change
+   * holds it back again. Settles with the sync it starts.
+   */
+  async includeHeld(itemId: string): Promise<SyncStatus> {
+    const held = this.held.find((h) => h.id === itemId);
+    if (!held?.item) throw new RpcError('NOT_FOUND', 'That item isn’t held back any more.');
+    this.o.state.setIncludedHeld({ ...this.o.state.includedHeld(), [itemId]: includedHash(held.item) });
+    this.o.state.log({ kind: 'setup', itemId, label: `Included ${held.label} in sync`, device: null, detail: null });
+    await this.syncNow('include');
+    return this.status();
+  }
+
   syncNow(reason = 'now'): Promise<void> {
     if (this.running) {
       this.again = true;
@@ -335,7 +349,8 @@ export class SyncService {
 
       const sources = this.o.sources();
       this.watchSources(sources);
-      const reads = await Promise.all(sources.map((s) => s.read().catch((error: Error) => (this.o.log('warn', `Sync: reading ${s.prefix} failed: ${error.message}`), { items: [], held: [], skipped: [] }))));
+      const included = this.o.state.includedHeld();
+      const reads = await Promise.all(sources.map((s) => s.read().then((r) => applyIncluded(r, included)).catch((error: Error) => (this.o.log('warn', `Sync: reading ${s.prefix} failed: ${error.message}`), { items: [], held: [], skipped: [] }))));
       const local = new Map<string, LocalItem>();
       const out = new Set<string>();
       this.held = [];
@@ -564,7 +579,7 @@ export class SyncService {
     const last = this.o.state.lastSync();
     const issues: SyncIssue[] = [];
     if (config) {
-      for (const h of this.held) issues.push({ key: `held:${h.id}`, kind: 'heldItem', label: `${h.label} stays on this device`, detail: `${h.reason}. Take it out to sync it.`, itemId: h.id, projectId: null });
+      for (const h of this.held) issues.push({ key: `held:${h.id}`, kind: 'heldItem', label: `${h.label} stays on this device`, detail: `${h.reason}. Take it out, or include it if it is not a secret.`, itemId: h.id, projectId: null, hits: h.hits ?? [] });
       for (const t of this.missingTokens) issues.push({ key: `token:${t.itemId}`, kind: 'missingToken', label: `${t.label} needs its token on this device`, detail: 'Tokens never sync: each device adds its own.', itemId: t.itemId, projectId: null });
       for (const row of this.projects()) {
         if (row.state === 'moved') issues.push({ key: `moved:${row.projectId}`, kind: 'projectMoved', label: `${row.label} isn’t at ${row.path} any more`, detail: 'Point it at its folder on this device.', itemId: null, projectId: row.projectId });
@@ -673,12 +688,13 @@ export class SyncService {
     const { store, encrypted } = await this.openFor(config, unlock);
     const remote = store?.readItems().items ?? new Map<string, SyncItem>();
     const sources = this.o.sources();
-    const reads = await Promise.all(sources.map((s) => s.read()));
+    const included = this.o.state.includedHeld();
+    const reads = await Promise.all(sources.map((s) => s.read().then((r) => applyIncluded(r, included))));
     const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
     const out = new Set(reads.flatMap((r) => [...r.skipped, ...r.held.map((h) => h.id)]));
     const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) && (this.o.partOn?.(id) ?? true);
     const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId(), isMergeableJson);
-    return { encrypted, ...groups, held: reads.flatMap((r) => r.held), devices: store ? store.readDevices().map((d) => d.name) : [] };
+    return { encrypted, ...groups, held: reads.flatMap((r) => r.held.map(({ id, label, reason }) => ({ id, label, reason }))), devices: store ? store.readDevices().map((d) => d.name) : [] };
   }
 
   /**
@@ -1012,8 +1028,9 @@ export class SyncService {
       this.lastScan = this.now;
       await this.o.linker.scan(this.syncedProjects());
     }
+    const included = this.o.state.includedHeld();
     for (const source of this.o.allSources?.() ?? this.o.sources()) {
-      const read = await source.read().catch(() => ({ items: [], held: [], skipped: [] }) as LocalRead);
+      const read = applyIncluded(await source.read().catch(() => ({ items: [], held: [], skipped: [] }) as LocalRead), included);
       const entry = out.get(source.prefix) ?? { items: [], held: [], tokens: [] };
       entry.items.push(...read.items.map((i) => ({ id: i.id, bytes: itemBytes(i.files) })));
       entry.held.push(...read.held);

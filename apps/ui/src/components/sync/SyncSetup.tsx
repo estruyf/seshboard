@@ -63,12 +63,18 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   const checked = useRef('');
 
   const join = !!check?.hasSync;
-  const steps: readonly string[] = join ? JOIN_STEPS : CREATE_STEPS;
+  // Projects is a step only when a project needs a choice (two clones, or no remote): the rest match by their remote.
+  const [projectsStep, setProjectsStep] = useState(false);
+  const projectsNeedYou = projects === null || projectsStep || projects.some((p) => p.state === 'choose' || p.state === 'noRemote');
+  const steps: readonly string[] = join ? JOIN_STEPS : CREATE_STEPS.filter((name) => name !== 'Projects' || projectsNeedYou);
+  const current = steps[step];
   const mustEncrypt = check?.visibility === 'public';
   const backend = { kind: 'git' as const, url: url.trim() };
 
   useEffect(() => {
     void reportAppSettings(client ?? null).then(() => client?.call('sync.what', {})).then((info) => info && setInfo(info), () => {});
+    // Early, so the steps know whether Projects needs you before you get there.
+    void client?.call('sync.projects', { scan: true }).then((r) => setProjects((now) => now ?? r.projects), () => {});
   }, [client]);
 
   const runCheck = async () => {
@@ -115,7 +121,11 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   const goTo = (next: number) => {
     setError(null);
     setStep(next);
-    if (!join && CREATE_STEPS[next] === 'Projects' && projects === null) void loadProjects(true);
+    if (!join && steps[next] === 'Projects') {
+      // Once shown, it stays a step, so Back and the step numbers don't shift under you.
+      setProjectsStep(true);
+      if (projects === null) void loadProjects(true);
+    }
   };
 
   /** Saves the choices of the steps before Start syncing (or Join): what, profiles and the projects' links. */
@@ -163,8 +173,8 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
       : step === 1
         ? { label: 'Join', busyLabel: 'Joining…', run: () => void joinNow(), ready: !!preview, attr: 'data-sync-join' }
         : { label: 'Done', busyLabel: 'Done', run: onClose, ready: true, attr: 'data-sync-setup-done' }
-    : step < CREATE_STEPS.length - 1
-      ? { label: 'Continue', busyLabel: 'Continue', run: () => goTo(step + 1), ready: step === 0 ? whereReady : step === 4 ? keyReady && (!mustEncrypt || encrypt) : true, attr: 'data-sync-setup-continue' }
+    : step < steps.length - 1
+      ? { label: 'Continue', busyLabel: 'Continue', run: () => goTo(step + 1), ready: current === 'Where' ? whereReady : current === 'Protect' ? keyReady && (!mustEncrypt || encrypt) : true, attr: 'data-sync-setup-continue' }
       : { label: 'Start syncing', busyLabel: 'Starting…', run: () => void start(), ready: true, attr: 'data-sync-start' };
 
   const where = (
@@ -250,12 +260,9 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     const loose = projects.filter((p) => p.state === 'noRemote');
     return (
       <div className="grid gap-4" data-sync-step="projects">
-        <p className="text-ui text-muted">Seshboard knows a project by its Git remote. Each device keeps its own paths, and paths never sync. A worktree belongs to its main repo's project.</p>
-        <Group title={`Matched by remote (${matched.length})`}>
-          {matched.map((p) => (
-            <SyncRow key={p.projectId} attr={{ 'data-sync-setup-project': p.projectId }} title={p.label} detail={[p.projectId, p.path && pathText(p.path)].filter(Boolean).join(' · ')} />
-          ))}
-        </Group>
+        <p className="text-ui text-muted" data-sync-setup-matched={matched.length}>
+          {matched.length === 1 ? '1 project matches by its Git remote' : `${matched.length} projects match by their Git remote`}, with nothing to do. Each device keeps its own paths, and paths never sync.
+        </p>
         {choose.length > 0 && (
           <Group title="Two clones of one repo">
             {choose.map((p) =>
@@ -361,11 +368,15 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     <div className="grid gap-4" data-sync-step="review">
       <ul className="grid gap-0.5">
         {[
-          { label: 'Where', value: url.trim(), detail: `${check?.visibility === 'public' ? 'Public Git repo, encrypted' : 'Private Git repo, your own Git login'}. Seshboard's clone goes in ${status ? pathText(status.cloneDir) : '~/.seshboard/sync'}.`, at: 0 },
-          { label: 'This device', value: deviceName.trim() || status?.deviceName || 'This device', detail: info ? `${info.profiles.filter((p) => p.provider !== 'antigravity' && (p.profileId in profiles ? profiles[p.profileId] : p.syncAs) !== null).length} profiles` : '', at: 1 },
-          { label: 'What', value: info ? whatTotal(info, what) : '', detail: info && info.held.length ? `${info.held.length} held back for a token` : 'Nothing held back', at: 2 },
-          { label: 'Projects', value: projects ? `${projects.filter((p) => p.state === 'linked').length + Object.keys(clones).length} matched` : '', detail: Object.values(noRemote).filter((c) => c === 'sync').length ? 'Some without a remote, linked by hand elsewhere' : '', at: 3 },
-          { label: 'Protect', value: encrypt ? 'Encrypted' : 'Not encrypted', detail: encrypt ? 'Recovery key saved' : 'The repo can read your setup', at: 4 },
+          { label: 'Where', value: url.trim(), detail: `${check?.visibility === 'public' ? 'Public Git repo, encrypted' : 'Private Git repo, your own Git login'}. Seshboard's clone goes in ${status ? pathText(status.cloneDir) : '~/.seshboard/sync'}.` },
+          { label: 'This device', value: deviceName.trim() || status?.deviceName || 'This device', detail: info ? `${info.profiles.filter((p) => p.provider !== 'antigravity' && (p.profileId in profiles ? profiles[p.profileId] : p.syncAs) !== null).length} profiles` : '' },
+          { label: 'What', value: info ? whatTotal(info, what) : '', detail: info && info.held.length ? `${info.held.length} held back for a token` : 'Nothing held back' },
+          {
+            label: 'Projects',
+            value: projects ? `${projects.filter((p) => p.state === 'linked').length + Object.keys(clones).length} matched by their Git remote` : '',
+            detail: Object.values(noRemote).filter((c) => c === 'sync').length ? 'Some without a remote, linked by hand elsewhere' : 'Each device keeps its own paths.',
+          },
+          { label: 'Protect', value: encrypt ? 'Encrypted' : 'Not encrypted', detail: encrypt ? 'Recovery key saved' : 'The repo can read your setup' },
         ].map((row) => (
           <SyncRow
             key={row.label}
@@ -377,9 +388,11 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
             }
             detail={row.detail}
             actions={
-              <Button size="sm" variant="quiet" aria-label={`Change ${row.label.toLowerCase()}`} onClick={() => goTo(row.at)}>
-                Change
-              </Button>
+              steps.includes(row.label) ? (
+                <Button size="sm" variant="quiet" aria-label={`Change ${row.label.toLowerCase()}`} onClick={() => goTo(steps.indexOf(row.label))}>
+                  Change
+                </Button>
+              ) : undefined
             }
           />
         ))}
@@ -437,7 +450,15 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     </div>
   );
 
-  const body: ReactNode = join ? [where, firstSync, projectsList(false)][step] : [where, thisDevice, info ? <WhatEditor info={info} edits={what} onChange={setWhat} /> : <p className="text-ui text-muted">Counting what is here…</p>, projectsList(true), protect, review][step];
+  const createBody: Record<string, () => ReactNode> = {
+    Where: () => where,
+    'This device': () => thisDevice,
+    What: () => (info ? <WhatEditor info={info} edits={what} onChange={setWhat} /> : <p className="text-ui text-muted">Counting what is here…</p>),
+    Projects: () => projectsList(true),
+    Protect: () => protect,
+    Review: () => review,
+  };
+  const body: ReactNode = join ? [where, firstSync, projectsList(false)][step] : createBody[current ?? '']?.();
 
   return (
     <Dialog
@@ -451,14 +472,15 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
       onSubmit={() => primary.ready && !busy && primary.run()}
       data-sync-setup-dialog={join ? 'join' : 'create'}
       data-sync-setup-step={steps[step]}
+      data-sync-projects-ready={projects !== null}
       footerStart={
         error ? (
           <span role="alert" className="min-w-0 text-ui text-error" data-sync-setup-error>
             {error}
           </span>
-        ) : !join && step === 2 && info ? (
+        ) : !join && current === 'What' && info ? (
           <span className="text-ui text-muted">{whatTotal(info, what)}</span>
-        ) : !join && step === 4 && encrypt && !keyReady ? (
+        ) : !join && current === 'Protect' && encrypt && !keyReady ? (
           <span className="text-ui text-muted">Tick the box to go on.</span>
         ) : undefined
       }

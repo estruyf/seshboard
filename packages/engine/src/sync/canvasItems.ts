@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, readdirSync, rmSync, statSync, type Dirent } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { findSecrets } from '../memory/secrets.ts';
 import type { ItemFiles, SyncItem } from './itemFormat.ts';
 import { MAX_BUNDLE_BYTES, MAX_FILE_BYTES, readTextFile, writeSynced, type ItemSource, type LocalRead, type SyncTrash, type WatchedDir, type WriteOutcome } from './itemSources.ts';
+import { holdIfSecret } from './heldItems.ts';
 
 /*
  * Your canvases (docs/canvases.md, #384) as sync items: one item per canvas in your canvases folder, with its text
@@ -203,12 +203,10 @@ export class CanvasSource implements ItemSource {
       const { files: found, modified } = canvasFiles(dir);
       const files: ItemFiles = {};
       for (const [rel, { text }] of found) files[rel] = rel === SETTINGS ? settingsOut(text, this.o.projects) : text;
-      const secrets = Object.values(files).flatMap((text) => findSecrets(text));
-      if (secrets.length) {
-        out.held.push({ id, label: `Canvas ${name}`, reason: `It has ${[...new Set(secrets)].join(' and ')} in it` });
-        continue;
-      }
-      out.items.push({ id, label: `Canvas ${name}`, files, modified });
+      const item = { id, label: `Canvas ${name}`, files, modified };
+      const held = holdIfSecret(item, dir);
+      if (held) out.held.push(held);
+      else out.items.push(item);
     }
     return out;
   }

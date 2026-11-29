@@ -366,6 +366,57 @@ function DeviceRow({ device, now, lastSyncAt, client, onChanged }: { device: Syn
   );
 }
 
+/** Hits shown under a held item; the rest are counted. */
+const HITS_SHOWN = 3;
+
+/** Where a held item looks like it has a secret: each place opens in the editor at its line. */
+function HeldHits({ hits, client }: { hits: NonNullable<SyncIssue['hits']>; client: SyncClient | null }) {
+  const [error, setError] = useState<string | null>(null);
+  const open = (hit: (typeof hits)[number]) => void client?.call('editors.open', { path: hit.path, line: hit.line }).then(() => setError(null), (e: Error) => setError(e.message));
+  return (
+    <ul className="mt-1 grid gap-0.5" data-sync-held-hits={hits.length}>
+      {hits.slice(0, HITS_SHOWN).map((hit) => (
+        <li key={`${hit.path}:${hit.line}`} className="flex min-w-0 items-baseline gap-2">
+          <button type="button" className="shrink-0 rounded font-mono text-meta text-link hover:underline" data-tooltip={`Open ${hit.path} at line ${hit.line}`} onClick={() => open(hit)} data-sync-held-hit={`${hit.file}:${hit.line}`}>
+            {hit.file}:{hit.line}
+          </button>
+          <span className="min-w-0 truncate font-mono text-meta text-muted" data-tooltip={hit.label}>
+            {hit.excerpt}
+          </span>
+        </li>
+      ))}
+      {hits.length > HITS_SHOWN && <li className="text-meta text-muted">and {hits.length - HITS_SHOWN} more</li>}
+      {error && <li className="text-meta text-error">{error}</li>}
+    </ul>
+  );
+}
+
+/** Include in sync, for a held item that holds no secret after all: it syncs as it is, until it changes. */
+function IncludeHeld({ itemId, label, client, onChanged }: { itemId: string; label: string; client: SyncClient | null; onChanged(): void }) {
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Button size="sm" onClick={() => setAsking(true)} disabled={!client} data-sync-include-held={itemId}>
+        Include in sync…
+      </Button>
+      {asking && (
+        <ConfirmDialog
+          title={`Include ${label} in sync?`}
+          body="It goes to your sync repository as it is, and to your other devices. Do this only if what was found is not a real secret. If the file changes, sync asks again."
+          confirmLabel="Include in sync"
+          data={{ 'data-sync-include-held-dialog': true }}
+          onConfirm={async () => {
+            if (!client) throw new Error('Not connected to the engine');
+            await client.call('sync.includeHeld', { itemId });
+            onChanged();
+          }}
+          onClose={() => setAsking(false)}
+        />
+      )}
+    </>
+  );
+}
+
 /** Sync needs you, in Settings › Sync: every issue on its own, with what fixes it. */
 function IssueList({ issues, projects, client, onChanged }: { issues: SyncIssue[]; projects: SyncProject[]; client: SyncClient | null; onChanged(): void }) {
   return (
@@ -382,8 +433,11 @@ function IssueList({ issues, projects, client, onChanged }: { issues: SyncIssue[
               attr={{ 'data-sync-issue': issue.kind }}
               title={issue.label}
               detail={issue.detail}
+              children={issue.kind === 'heldItem' && issue.hits?.length ? <HeldHits hits={issue.hits} client={client} /> : undefined}
               actions={
-                project && (issue.kind === 'projectNotHere' || issue.kind === 'projectMoved') ? (
+                issue.kind === 'heldItem' && issue.itemId ? (
+                  <IncludeHeld itemId={issue.itemId} label={issue.label.replace(/ stays on this device$/, '')} client={client} onChanged={onChanged} />
+                ) : project && (issue.kind === 'projectNotHere' || issue.kind === 'projectMoved') ? (
                   <ProjectFixActions project={project} client={client} onChanged={onChanged} />
                 ) : project && issue.kind === 'chooseClone' ? (
                   <ChooseClone project={project} client={client} onChanged={onChanged} />

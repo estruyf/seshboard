@@ -266,6 +266,35 @@ describe('device sync through a folder', () => {
     expect(a.service.status().issues).toMatchObject([{ kind: 'heldItem', itemId: 'memory/personal/keys.md' }]);
   });
 
+  it('says where a held item looks like it has a secret, and syncs it once included, until it changes', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    write(join(a.personal, 'db.md'), memory('db', 'd', 'Connect with password=Kq81vZ0pLm'));
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    const [issue] = a.service.status().issues;
+    expect(issue).toMatchObject({ kind: 'heldItem', itemId: 'memory/personal/db.md', hits: [{ path: join(a.personal, 'db.md'), file: 'db.md', label: 'a password or token', excerpt: 'password=Kq8•••' }] });
+    expect(allText(shared)).not.toContain('Kq81vZ0pLm');
+
+    await a.service.includeHeld('memory/personal/db.md');
+    expect(a.service.status().issues).toEqual([]);
+    expect(allText(shared)).toContain('Kq81vZ0pLm');
+
+    // A change asks again.
+    write(join(a.personal, 'db.md'), memory('db', 'd', 'Connect with password=Kq81vZ0pLm2'));
+    await a.service.syncNow();
+    expect(a.service.status().issues).toMatchObject([{ kind: 'heldItem', itemId: 'memory/personal/db.md' }]);
+  });
+
+  it('leaves the Claude app’s own skills/synced folder out', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    write(join(a.claude, 'skills', 'synced', 'abc', 'pdf', 'SKILL.md'), 'pdf\n');
+    write(join(a.claude, 'skills', 'review', 'SKILL.md'), 'review\n');
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(allText(shared)).toContain('review');
+    expect(allText(shared)).not.toContain('pdf');
+  });
+
   it('Replace with synced backs up first, then makes this device match', async () => {
     const shared = join(tempDir('cloud'), 'sync');
     const a = device('A');

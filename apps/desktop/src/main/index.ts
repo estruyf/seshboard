@@ -6864,7 +6864,10 @@ function syncDriver(win: BrowserWindow) {
     if (!(await wait(has('[data-sync-url]')))) return 'the setup dialog did not open';
     await type('[data-sync-url]', repo);
     if (!(await wait(has('[data-sync-check="ok"]'), 30_000))) return 'the repository check did not pass';
+    // Projects is a step only when a project needs a choice (two clones, or no remote).
     for (const step of ['This device', 'What', 'Projects', 'Protect', 'Review']) {
+      if (step === 'Projects') await wait(has('[data-sync-projects-ready="true"]'), 30_000);
+      if (step === 'Projects' && (await js(`!document.querySelector('[data-sync-setup-dialog] ol[aria-label="Steps"]')?.textContent.includes('Projects')`))) continue;
       // Continue waits for what the step reads (the projects are asked of git).
       if (!(await wait("document.querySelector('[data-sync-setup-continue]')?.disabled === false", 30_000))) return `Continue stayed off before ${step}`;
       await click('[data-sync-setup-continue]');
@@ -6983,8 +6986,12 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   if (!(await next('What'))) return 'Continue did not go to What';
   if (!(await d.wait(d.has('[data-sync-what] [data-sync-group="claude"]'), 20_000))) return 'What lists no groups';
   await lightShot(win, 'sync-setup-what-light.png');
-  if (!(await next('Projects'))) return 'Continue did not go to Projects';
-  if (!(await d.wait(d.has('[data-sync-step="projects"]'), 30_000))) return 'the projects were not listed';
+  // Projects is a step only when a project needs a choice (two clones, or no remote); else Review counts the matches.
+  await d.wait(d.has('[data-sync-projects-ready="true"]'), 30_000);
+  if (await d.js(`document.querySelector('[data-sync-setup-dialog] ol[aria-label="Steps"]')?.textContent.includes('Projects')`)) {
+    if (!(await next('Projects'))) return 'Continue did not go to Projects';
+    if (!(await d.wait(d.has('[data-sync-step="projects"]'), 30_000))) return 'the projects were not listed';
+  }
   if (!(await next('Protect'))) return 'Continue did not go to Protect';
   await d.click('[data-sync-encrypt]');
   if (!(await d.wait(d.has('[data-sync-passphrase]'), 2_000))) return 'turning on encryption shows no passphrase';

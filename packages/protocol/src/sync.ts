@@ -31,6 +31,8 @@ export const SyncIssue = z.object({
   /** The item or project it is about, for the link to fix it. */
   itemId: z.string().nullable().default(null),
   projectId: z.string().nullable().default(null),
+  /** A held item: where its text looks like a secret (the file, its line, the match with the value hidden). */
+  hits: z.array(z.object({ path: z.string(), file: z.string(), line: z.number().int(), label: z.string(), excerpt: z.string() })).optional(),
 });
 export type SyncIssue = z.infer<typeof SyncIssue>;
 

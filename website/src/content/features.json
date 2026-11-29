@@ -5917,6 +5917,11 @@
       "page": "settings"
     },
     {
+      "id": "feature:device-sync-held-items",
+      "name": "Files held back for what looks like a secret: where each hit is (file, line, the match with the value hidden), a click opens it in your editor, and Include in sync for one that holds no real secret, asked again when the file changes",
+      "page": "settings"
+    },
+    {
       "id": "palette:settings-sync",
       "name": "Settings: Sync",
       "page": "settings"

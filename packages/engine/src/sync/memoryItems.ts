@@ -2,10 +2,10 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSy
 import { basename, join } from 'node:path';
 import { memoryMeta, splitFrontmatter } from '@seshboard/protocol';
 import { conflictBase, tildePath } from '../memory/personal.ts';
-import { findSecrets } from '../memory/secrets.ts';
 import { appendIndexLine, parseIndexLine, removeIndexLine, styledIndexLine } from '../memory/textEdit.ts';
 import type { SyncItem } from './itemFormat.ts';
 import { readTextFile, writeSynced, MAX_FILE_BYTES, type ItemSource, type LocalRead, type SyncTrash, type WatchedDir, type WriteOutcome } from './itemSources.ts';
+import { holdIfSecret } from './heldItems.ts';
 
 /**
  * Memory as sync items (docs/device-sync.md): every memory file of the personal folder, and of each linked project's
@@ -110,9 +110,10 @@ export class MemoryFolderSource implements ItemSource {
       const text = readTextFile(path);
       if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
       const id = this.prefix + file;
-      const secrets = findSecrets(text);
-      if (secrets.length) out.held.push({ id, label: file, reason: `It has ${secrets.join(' and ')} in it` });
-      else out.items.push({ id, label: file, files: { [file]: text }, modified: statSync(path).mtimeMs });
+      const item = { id, label: file, files: { [file]: text }, modified: statSync(path).mtimeMs };
+      const held = holdIfSecret(item, dir);
+      if (held) out.held.push(held);
+      else out.items.push(item);
     }
     return out;
   }

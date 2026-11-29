@@ -1,12 +1,12 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync, type Dirent } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { findSecrets } from '../memory/secrets.ts';
 import { blockBody, blockLine, withBlock, withoutBlock } from '../memory/personal.ts';
 import { CODEX_MARKERS } from '../memory/sharedMemory.ts';
 import type { ItemFiles, SyncItem } from './itemFormat.ts';
 import type { LocalItem } from './reconcile.ts';
 import { fillJson, fillToml, serverOf, stripJson, stripToml } from './syncSecrets.ts';
 import type { SecretVault } from './secretVault.ts';
+import { holdIfSecret, type HeldItem } from './heldItems.ts';
 
 /**
  * Where items come from and go to on this device. Each source answers for the ids under its `prefix` (a tool's
@@ -25,8 +25,8 @@ export interface RestartScope {
 
 export interface LocalRead {
   items: LocalItem[];
-  /** Items here that can't be synced as they are (a token in the text), with why: they stay here until fixed. */
-  held: Array<{ id: string; label: string; reason: string }>;
+  /** Items here that can't be synced as they are (a token in the text), with why: they stay here until fixed or included. */
+  held: HeldItem[];
   /** Items here that this source can't sync now (a project not linked here): left out, never read as deleted. */
   skipped: string[];
   /** Settings files whose tokens were taken out before they sync, with the MCP servers (or settings) they belong to. */
@@ -114,8 +114,8 @@ export type ToolEntry =
   | { type: 'file'; path: string; format: 'text' | 'json' | 'toml' | 'claude-md' | 'codex-md'; restart: boolean }
   /** Each matching file in a folder (a few levels down) is an item: rules, agents, commands, memories. */
   | { type: 'tree'; dir: string; ext: readonly string[]; depth: number; restart: boolean; deferWhenBusy?: boolean; exclude?: readonly string[] }
-  /** Each folder in a folder is one item with all its text files: skills. */
-  | { type: 'bundles'; dir: string; restart: boolean };
+  /** Each folder in a folder is one item with all its text files: skills. `exclude` names folders another app syncs. */
+  | { type: 'bundles'; dir: string; restart: boolean; exclude?: readonly string[] };
 
 export interface ToolFilesOptions {
   /** `claude/<sync as>/`. */
@@ -131,6 +131,8 @@ export interface ToolFilesOptions {
   busy?: () => Promise<boolean>;
   /** Claude Code's plugin marketplaces (`plugins/known_marketplaces.json`) as an item of their own. */
   marketplaces?: boolean;
+  /** The profile's name, on what is held back, so two profiles' `skills/x` can be told apart. */
+  profileName?: string;
 }
 
 /** The text files of a folder, a few levels down, as `rel/path` (with `/`) → absolute path. Links are left out. */
@@ -168,6 +170,13 @@ export class ToolFilesSource implements ItemSource {
     this.prefix = o.prefix;
   }
 
+  /** Everything under the prefix but the folders another app syncs (`skills/synced`), which this device neither reads nor writes. */
+  owns(id: string): boolean {
+    if (!id.startsWith(this.prefix)) return false;
+    const rest = id.slice(this.prefix.length);
+    return !this.o.entries.some((e) => e.type === 'bundles' && e.exclude?.some((name) => rest === `${e.dir}/${name}`));
+  }
+
   watchDirs(): WatchedDir[] {
     // The config folder itself only for the files that sync: Claude Code writes its history and state there all the time.
     const files = this.o.entries.flatMap((e) => (e.type === 'file' ? [e.path] : []));
@@ -190,7 +199,7 @@ export class ToolFilesSource implements ItemSource {
       if (entry.type !== 'file' && rest.startsWith(`${entry.dir}/`) && rest.length > entry.dir.length + 1) {
         const rel = rest.slice(entry.dir.length + 1);
         if (rel.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) return null;
-        if (entry.type === 'bundles' && rel.includes('/')) return null;
+        if (entry.type === 'bundles' && (rel.includes('/') || entry.exclude?.includes(rel))) return null;
         return { entry, rel };
       }
     }
@@ -199,10 +208,12 @@ export class ToolFilesSource implements ItemSource {
 
   async read(): Promise<LocalRead> {
     const out: LocalRead = { items: [], held: [], skipped: [] };
-    const add = (id: string, label: string, files: ItemFiles, modified: number) => {
-      const secrets = Object.values(files).flatMap((text) => findSecrets(text));
-      if (secrets.length) out.held.push({ id, label, reason: `It has ${[...new Set(secrets)].join(' and ')} in it` });
-      else out.items.push({ id, label, files, modified });
+    // `root`: the folder the file names are in, so a hit can be opened.
+    const add = (id: string, label: string, files: ItemFiles, modified: number, root: string) => {
+      const item = { id, label, files, modified };
+      const held = holdIfSecret(item, root);
+      if (held) out.held.push(this.o.profileName ? { ...held, label: `${label} (${this.o.profileName})` } : held);
+      else out.items.push(item);
     };
     for (const entry of this.o.entries) {
       if (entry.type === 'file') {
@@ -221,17 +232,17 @@ export class ToolFilesSource implements ItemSource {
           this.o.vault.keep(id, stripped.secrets);
           if (stripped.secrets.length) (out.tokens ??= []).push({ id, label: entry.path, servers: [...new Set(stripped.secrets.map((s) => serverOf(s.pointer) ?? s.pointer.split(/[/.]/).filter(Boolean).pop() ?? s.pointer))] });
           out.items.push({ id, label: entry.path, files: { [name]: stripped.text }, modified: mtime(path) });
-        } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : entry.format === 'codex-md' ? withoutBlock(text, CODEX_MARKERS) : text }, mtime(path));
+        } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : entry.format === 'codex-md' ? withoutBlock(text, CODEX_MARKERS) : text }, mtime(path), dirname(path));
       } else if (entry.type === 'tree') {
         for (const [rel, path] of walk(join(this.o.home, entry.dir), entry.depth, (n) => entry.ext.some((ext) => n.endsWith(ext)) && !entry.exclude?.includes(n))) {
           const text = readTextFile(path);
           if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
-          add(`${this.prefix}${entry.dir}/${rel}`, `${entry.dir}/${rel}`, { [basename(rel)]: text }, mtime(path));
+          add(`${this.prefix}${entry.dir}/${rel}`, `${entry.dir}/${rel}`, { [basename(rel)]: text }, mtime(path), dirname(path));
         }
       } else {
         let folders: Dirent[];
         try {
-          folders = readdirSync(join(this.o.home, entry.dir), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.'));
+          folders = readdirSync(join(this.o.home, entry.dir), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.') && !entry.exclude?.includes(d.name));
         } catch {
           folders = [];
         }
@@ -249,7 +260,7 @@ export class ToolFilesSource implements ItemSource {
             files[rel] = text;
             modified = Math.max(modified, mtime(path));
           }
-          if (Object.keys(files).length) add(`${this.prefix}${entry.dir}/${folder.name}`, `${entry.dir}/${folder.name}`, files, modified);
+          if (Object.keys(files).length) add(`${this.prefix}${entry.dir}/${folder.name}`, `${entry.dir}/${folder.name}`, files, modified, root);
         }
       }
     }
@@ -376,7 +387,8 @@ export const CLAUDE_ENTRIES: readonly ToolEntry[] = [
   { type: 'file', path: 'settings.json', format: 'json', restart: true },
   { type: 'file', path: 'CLAUDE.md', format: 'claude-md', restart: true },
   { type: 'tree', dir: 'rules', ext: ['.md'], depth: 4, restart: true },
-  { type: 'bundles', dir: 'skills', restart: true },
+  // `skills/synced` is the Claude app's own copy of your account's skills: the app syncs it itself.
+  { type: 'bundles', dir: 'skills', restart: true, exclude: ['synced'] },
   { type: 'tree', dir: 'agents', ext: ['.md'], depth: 2, restart: true },
   { type: 'tree', dir: 'commands', ext: ['.md'], depth: 4, restart: true },
 ];

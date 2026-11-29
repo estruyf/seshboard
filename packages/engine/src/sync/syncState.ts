@@ -140,6 +140,18 @@ export class SyncStateStore {
     this.setJson('canvasConflicts', conflicts);
   }
 
+  /**
+   * Items that look like they hold a secret, synced anyway because you said so, by item id: the hash of their files
+   * then. A change to the files holds the item back again until you look. Never synced: each device decides its own.
+   */
+  includedHeld(): Record<string, string> {
+    return this.getJson<Record<string, string>>('includedHeld') ?? {};
+  }
+
+  setIncludedHeld(included: Record<string, string>): void {
+    this.setJson('includedHeld', included);
+  }
+
   /** How the first sync with the current location settles what both sides have; cleared once it is done. */
   pendingFirstSync(): 'merge' | 'replace' | null {
     return this.getJson<'merge' | 'replace'>('firstSync');

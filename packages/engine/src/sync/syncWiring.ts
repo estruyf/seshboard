@@ -194,6 +194,7 @@ export function createSync(deps: SyncDeps) {
           vault,
           trash,
           marketplaces: tool === 'claude',
+          profileName: entry.name,
           ...(tool === 'codex' ? { busy: async () => (deps.codexBusy ?? codexLocked)(home) } : {}),
         }),
       );
@@ -264,7 +265,7 @@ export function createSync(deps: SyncDeps) {
       builtIn: e.dir === null,
     }));
     const all = [...counts.values()];
-    return { groups, profiles, held: all.flatMap((c) => c.held), tokens: all.flatMap((c) => c.tokens) };
+    return { groups, profiles, held: all.flatMap((c) => c.held.map(({ id, label, reason }) => ({ id, label, reason }))), tokens: all.flatMap((c) => c.tokens) };
   };
 
   const handlers: Pick<
@@ -274,6 +275,7 @@ export function createSync(deps: SyncDeps) {
     | 'sync.preview'
     | 'sync.setUp'
     | 'sync.now'
+    | 'sync.includeHeld'
     | 'sync.turnOff'
     | 'sync.unlock'
     | 'sync.changePassphrase'
@@ -300,6 +302,7 @@ export function createSync(deps: SyncDeps) {
     'sync.checkGit': ({ url }) => service.checkGit(url),
     'sync.preview': ({ backend, unlock }) => service.preview(backend, unlock),
     'sync.setUp': (params) => service.setUp({ backend: params.backend, mode: params.mode, encryption: params.encryption, unlock: params.unlock, ...(params.deviceName ? { deviceName: params.deviceName } : {}) }),
+    'sync.includeHeld': ({ itemId }) => service.includeHeld(itemId),
     'sync.now': async () => {
       await service.syncNow('now');
       return {};
