@@ -250,6 +250,8 @@ interface Running {
   hash: string;
   info: CanvasInfo | null;
   ready: Promise<CanvasInfo>;
+  /** Fails `ready`: the canvas stopped before it called serve(), and an open waiting on it must not wait for ever. */
+  refuse(error: Error): void;
   opened: { url: string; title: string | null } | null;
   opening: Promise<{ url: string; title: string | null }> | null;
   pending: Map<number, Pending>;
@@ -797,7 +799,7 @@ export class CanvasHost {
       }, LOG_TOLD_MS);
       told.unref?.();
     };
-    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null };
+    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null };
     this.running.set(key, run);
     note(`Started ${canvas.id}`, 'info', 'seshboard');
     const late = setTimeout(() => refused(new CanvasError('FAILED', 'The canvas did not call serve() in time.')), this.timeouts.ready);
@@ -872,6 +874,7 @@ export class CanvasHost {
   }
 
   private settle(run: Running, error: Error): void {
+    run.refuse(error);
     for (const waiting of run.pending.values()) {
       clearTimeout(waiting.timer);
       waiting.reject(error);
