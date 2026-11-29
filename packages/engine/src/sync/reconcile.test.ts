@@ -67,6 +67,20 @@ describe('reconcile', () => {
     expect(run({ L: local('mine', 0), R: theirs })).toMatchObject([{ type: 'import' }]);
   });
 
+  it('merges a JSON settings file both sides changed, or a first sync with Merge, but not with Replace', () => {
+    const id = 'claude/personal/settings.json';
+    const item = (text: string, at: number) => newVersion({ id, files: { 'settings.json': text }, updatedAt: at, deviceId: 'other', label: 'settings.json' });
+    const synced = item('{}', 1);
+    const args = (L: LocalItem, R: SyncItem, B: BaseEntry | null, firstSync: 'merge' | 'replace' = 'merge'): ReconcileInput => ({ local: new Map([[id, L]]), remote: new Map([[id, R]]), base: new Map(B ? [[id, B]] : []), inScope: () => true, firstSync, deviceId: 'me', now: 10, mergeable: (x) => x === id });
+    const mine = { id, label: 'settings.json', files: { 'settings.json': '{"a":1}' }, modified: 5 };
+    const theirs = item('{"b":2}', 6);
+    expect(reconcile(args(mine, theirs, baseOf(synced)))).toMatchObject([{ type: 'merge', base: { version: synced.version } }]);
+    expect(reconcile(args(mine, theirs, null))).toMatchObject([{ type: 'merge', base: null }]);
+    expect(reconcile(args(mine, theirs, null, 'replace'))).toMatchObject([{ type: 'import' }]);
+    // One side only changed: no merge.
+    expect(reconcile(args({ ...mine, files: { 'settings.json': '{}' } }, theirs, baseOf(synced)))).toMatchObject([{ type: 'import' }]);
+  });
+
   it('leaves items out of scope alone (a project not linked here)', () => {
     const synced = remote('one', 1);
     expect(reconcile({ local: new Map(), remote: new Map([[ID, synced]]), base: new Map([[ID, baseOf(synced)]]), inScope: () => false, firstSync: 'merge', deviceId: 'me', now: 1 })).toEqual([]);

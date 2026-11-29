@@ -20,7 +20,8 @@ import { git as runGit } from '../git/gitChanges.ts';
 import type { GhCommand } from '../git/pullRequest.ts';
 import { syncedBy } from '../memory/personal.ts';
 import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, moveClone, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
-import { ITEM_FORMAT, STORE_FORMAT, isNewer, itemBytes, newVersion, type SyncItem } from './itemFormat.ts';
+import { ITEM_FORMAT, STORE_FORMAT, contentHash, isNewer, itemBytes, newVersion, type ItemFiles, type SyncItem } from './itemFormat.ts';
+import { isMergeableJson, mergeJsonText } from './jsonMerge.ts';
 import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
 import { projectOfItem } from './itemIds.ts';
 import type { ProjectLinker } from './projectLinker.ts';
@@ -82,6 +83,21 @@ const keyName = (backend: SyncBackendInput) => `sync-data-key:${createHash('sha2
 
 /** The words for "it has an item with this id", for the activity list. */
 const short = (label: string) => (label.length > 80 ? `${label.slice(0, 77)}…` : label);
+
+/** Each file of a JSON settings item merged three ways (a file on one side only is kept); a file that isn't JSON: the newer. */
+function mergeItemFiles(base: ItemFiles | null, local: ItemFiles, remote: ItemFiles, localNewer: boolean): ItemFiles {
+  const out: ItemFiles = {};
+  for (const name of new Set([...Object.keys(local), ...Object.keys(remote)])) {
+    const l = local[name];
+    const r = remote[name];
+    if (l === undefined || r === undefined) {
+      out[name] = (l ?? r)!;
+      continue;
+    }
+    out[name] = mergeJsonText(base?.[name] ?? null, l, r, localNewer) ?? (localNewer ? l : r);
+  }
+  return out;
+}
 
 /**
  * Device sync, this device's side (docs/device-sync.md): the loop (pull, read both sides, reconcile, write, publish),
@@ -255,8 +271,17 @@ export class SyncService {
         const a = store.decodeFile(name, upstream);
         const b = store.decodeFile(name, mine);
         if (!a || !b) return { text: a ? upstream : b ? mine : upstream, extra: [] };
+        const historyFile = (item: SyncItem) => ({ path: `history/${name}/${item.version.replace(/[^A-Za-z0-9-]/g, '')}.json`, text: store.encodeFile(item) });
+        // A JSON settings file both devices pushed at once: merged key by key against the version both came from.
+        if (isMergeableJson(a.id) && !a.deleted && !b.deleted && a.files && b.files) {
+          const parent = a.parent ?? b.parent;
+          const baseItem = parent ? (store.history(a.id).find((v) => v.version === parent) ?? null) : null;
+          const files = mergeItemFiles(baseItem?.files ?? null, b.files, a.files, isNewer(b, a));
+          const merged = newVersion({ id: a.id, files, updatedAt: Math.max(a.updatedAt, b.updatedAt) + 1, deviceId: this.o.state.deviceId(), label: a.label, parent: a.version });
+          return { text: store.encodeFile(merged), extra: [historyFile(a), historyFile(b)] };
+        }
         const [loser, text] = isNewer(a, b) ? [b, upstream] : [a, mine];
-        return { text, extra: [{ path: `history/${name}/${loser.version.replace(/[^A-Za-z0-9-]/g, '')}.json`, text: store.encodeFile(loser) }] };
+        return { text, extra: [historyFile(loser)] };
       }
       if (path === KEYFILE) {
         try {
@@ -328,7 +353,7 @@ export class SyncService {
       const firstSync: FirstSync = this.o.state.pendingFirstSync() ?? 'merge';
       const deviceId = this.o.state.deviceId();
       const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
-      const actions = reconcile({ local, remote, base: this.o.state.base(), inScope, firstSync, deviceId, now: this.now });
+      const actions = reconcile({ local, remote, base: this.o.state.base(), inScope, firstSync, deviceId, now: this.now, mergeable: isMergeableJson });
 
       if (firstSync === 'replace' && actions.some((a) => a.type === 'import' || a.type === 'remove')) this.backup([...local.values()]);
 
@@ -348,7 +373,7 @@ export class SyncService {
           if (action.type === 'settle') {
             bases.push({ id: action.item.id, version: action.item.version, hash: action.item.hash });
           } else if (action.type === 'export') {
-            const item = newVersion({ id: action.id, files: action.files, updatedAt: action.updatedAt, deviceId, label: action.label });
+            const item = newVersion({ id: action.id, files: action.files, updatedAt: action.updatedAt, deviceId, label: action.label, parent: action.previous?.version ?? null });
             store.writeItem(item, action.previous);
             wrote = true;
             bases.push({ id: item.id, version: item.version, hash: item.hash });
@@ -373,6 +398,40 @@ export class SyncService {
             applied.items.push({ id: item.id, label: item.label });
             noteRestart(outcome.restart, item.label);
             this.o.state.log({ kind: item.deleted ? 'removed' : 'imported', itemId: item.id, label: short(item.label), device: from, detail: outcome.missingSecrets?.length ? `needs a token here: ${outcome.missingSecrets.join(', ')}` : null });
+          } else if (action.type === 'merge') {
+            // Both sides of a JSON settings file changed: merged key by key against the version last synced here.
+            const { local: mine, item: theirs } = action;
+            const baseItem = action.base ? (theirs.version === action.base.version ? theirs : (store.history(theirs.id).find((v) => v.version === action.base!.version) ?? null)) : null;
+            const localNewer = mine.modified > 0 && isNewer({ updatedAt: mine.modified, deviceId, version: '' }, theirs);
+            const files = mergeItemFiles(baseItem?.files ?? null, mine.files, theirs.files ?? {}, localNewer);
+            const merged = newVersion({ id: theirs.id, files, updatedAt: Math.max(mine.modified, theirs.updatedAt + 1, this.now), deviceId, label: theirs.label, parent: theirs.version });
+            const from = devices.get(theirs.deviceId) ?? 'another device';
+            if (merged.hash === theirs.hash) {
+              // Nothing of this device's survived the merge: the synced version, as an import.
+              const outcome = await ownerOf(theirs.id)!.write(theirs);
+              if (outcome.deferred) continue;
+              store.saveHistory(newVersion({ id: theirs.id, files: mine.files, updatedAt: mine.modified, deviceId, label: mine.label }));
+              bases.push({ id: theirs.id, version: theirs.version, hash: theirs.hash });
+              noteRestart(outcome.restart, theirs.label);
+              applied.items.push({ id: theirs.id, label: theirs.label });
+              if (!applied.devices.includes(from)) applied.devices.push(from);
+              this.o.state.log({ kind: 'imported', itemId: theirs.id, label: short(theirs.label), device: from, detail: null });
+              wrote = true;
+              continue;
+            }
+            const outcome = merged.hash === contentHash(mine.files) ? {} : await ownerOf(theirs.id)!.write(merged);
+            if ('deferred' in outcome && outcome.deferred) continue;
+            // This device's version stays in history (Restore mine); the synced one goes there as the merge replaces it.
+            store.saveHistory(newVersion({ id: theirs.id, files: mine.files, updatedAt: mine.modified, deviceId, label: mine.label }));
+            store.writeItem(merged, theirs);
+            wrote = true;
+            bases.push({ id: merged.id, version: merged.version, hash: merged.hash });
+            if ('restart' in outcome) noteRestart(outcome.restart, theirs.label);
+            if (merged.hash !== contentHash(mine.files)) {
+              applied.items.push({ id: theirs.id, label: theirs.label });
+              if (!applied.devices.includes(from)) applied.devices.push(from);
+            }
+            this.o.state.log({ kind: 'merged', itemId: theirs.id, label: short(theirs.label), device: from, detail: null });
           } else if (action.type === 'remove') {
             const outcome = await ownerOf(action.local.id)!.remove(action.local.id);
             if (outcome.deferred) continue;
@@ -585,7 +644,7 @@ export class SyncService {
     const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
     const out = new Set(reads.flatMap((r) => [...r.skipped, ...r.held.map((h) => h.id)]));
     const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) && (this.o.partOn?.(id) ?? true);
-    const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId());
+    const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId(), isMergeableJson);
     return { encrypted, ...groups, held: reads.flatMap((r) => r.held), devices: store ? store.readDevices().map((d) => d.name) : [] };
   }
 

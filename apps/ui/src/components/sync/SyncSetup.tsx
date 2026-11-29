@@ -419,7 +419,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
         {preview.different.length > 0 && (
           <ul className="grid gap-0.5">
             {preview.different.slice(0, 8).map((d) => (
-              <SyncRow key={d.id} title={d.label} detail={mode === 'replace' ? 'The synced version replaces yours' : d.newer === 'here' ? 'Yours is newer: it is kept and synced' : 'The synced version is newer: it replaces yours, which stays in history'} />
+              <SyncRow key={d.id} title={d.label} detail={mode === 'replace' ? 'The synced version replaces yours' : d.newer === 'merged' ? 'Merged: both sides kept, key by key; where both changed a setting, the newer file’s value' : d.newer === 'here' ? 'Yours is newer: it is kept and synced' : 'The synced version is newer: it replaces yours, which stays in history'} />
             ))}
           </ul>
         )}

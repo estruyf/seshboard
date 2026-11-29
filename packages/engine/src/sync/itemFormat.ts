@@ -35,6 +35,11 @@ export interface SyncItem {
   files: ItemFiles | null;
   /** What to call it in lists ("skills/review", "settings.json"). */
   label: string;
+  /**
+   * The version this one was made from (the one it replaced in the sync), when known: the base of a three-way merge
+   * when two devices changed a JSON settings file at once. Missing in records written before it was kept.
+   */
+  parent?: string;
 }
 
 /** The kind an id belongs to, from its first part; null for an id this build doesn't know. */
@@ -55,7 +60,7 @@ export function contentHash(files: ItemFiles): string {
 export const itemBytes = (files: ItemFiles | null) => (files ? Object.values(files).reduce((n, text) => n + Buffer.byteLength(text, 'utf8'), 0) : 0);
 
 /** A new version of an item. */
-export function newVersion(input: { id: string; files: ItemFiles | null; updatedAt: number; deviceId: string; label: string }): SyncItem {
+export function newVersion(input: { id: string; files: ItemFiles | null; updatedAt: number; deviceId: string; label: string; parent?: string | null }): SyncItem {
   const kind = kindOf(input.id);
   if (!kind) throw new Error(`Unknown sync item: ${input.id}`);
   return {
@@ -69,6 +74,7 @@ export function newVersion(input: { id: string; files: ItemFiles | null; updated
     hash: input.files === null ? null : contentHash(input.files),
     files: input.files,
     label: input.label,
+    ...(input.parent ? { parent: input.parent } : {}),
   };
 }
 
@@ -115,6 +121,7 @@ export function parseItem(raw: unknown): { item: SyncItem } | { problem: ParsePr
       hash: files ? contentHash(files) : null,
       files,
       label: typeof r.label === 'string' ? r.label : (r.id as string),
+      ...(typeof r.parent === 'string' ? { parent: r.parent } : {}),
     },
   };
 }

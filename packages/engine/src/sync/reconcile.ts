@@ -37,7 +37,12 @@ export type SyncAction =
   /** Both sides are the same already: only the base moves. */
   | { type: 'settle'; item: SyncItem }
   /** Replace with synced: an item only this device has is taken off it (after the backup). */
-  | { type: 'remove'; local: LocalItem; item: SyncItem | null };
+  | { type: 'remove'; local: LocalItem; item: SyncItem | null }
+  /**
+   * Both sides of a JSON settings file changed (or it is new on both, a first sync with Merge): the two are merged key by
+   * key (`jsonMerge.ts`) against the base (null: none), written here, and sent as the new version.
+   */
+  | { type: 'merge'; local: LocalItem; item: SyncItem; base: BaseEntry | null };
 
 export interface ReconcileInput {
   local: ReadonlyMap<string, LocalItem>;
@@ -49,6 +54,8 @@ export interface ReconcileInput {
   firstSync: FirstSync;
   deviceId: string;
   now: number;
+  /** Whether a clash on this item merges the two sides (JSON settings files) instead of the newer winning whole. */
+  mergeable?(id: string): boolean;
 }
 
 const hashOf = (item: LocalItem) => contentHash(item.files);
@@ -95,6 +102,10 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       }
       // A time of 0 is a local version whose history isn't known (preferences reported for the first time): the synced
       // one wins over it.
+      if (!replace && input.mergeable?.(id)) {
+        actions.push({ type: 'merge', local: L, item: R, base: null });
+        continue;
+      }
       const localWins = !replace && L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);
       actions.push(localWins ? exportLocal() : { type: 'import', item: R, localLost: L });
       continue;
@@ -130,6 +141,10 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       actions.push(exportLocal());
       continue;
     }
+    if (input.mergeable?.(id)) {
+      actions.push({ type: 'merge', local: L, item: R, base: B });
+      continue;
+    }
     const localWins = isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);
     actions.push(localWins ? exportLocal(R) : { type: 'import', item: R, localLost: L });
   }
@@ -138,13 +153,14 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
 
 /** How a first sync would go, item by item, for the preview (Different, New, Only here, Same). */
 export interface FirstSyncGroups {
-  different: Array<{ id: string; label: string; newer: 'here' | 'synced' }>;
+  /** `merged`: a JSON settings file, whose two sides Merge combines key by key. */
+  different: Array<{ id: string; label: string; newer: 'here' | 'synced' | 'merged' }>;
   incoming: Array<{ id: string; label: string }>;
   onlyHere: Array<{ id: string; label: string }>;
   same: Array<{ id: string; label: string }>;
 }
 
-export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: ReadonlyMap<string, SyncItem>, inScope: (id: string) => boolean, deviceId: string): FirstSyncGroups {
+export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: ReadonlyMap<string, SyncItem>, inScope: (id: string) => boolean, deviceId: string, mergeable: (id: string) => boolean = () => false): FirstSyncGroups {
   const groups: FirstSyncGroups = { different: [], incoming: [], onlyHere: [], same: [] };
   const ids = [...new Set([...local.keys(), ...remote.keys()])].filter(inScope).sort();
   for (const id of ids) {
@@ -153,7 +169,7 @@ export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: R
     const live = R && !R.deleted ? R : null;
     if (L && live) {
       if (hashOf(L) === live.hash) groups.same.push({ id, label: L.label });
-      else groups.different.push({ id, label: L.label, newer: L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId, version: '' }, live) ? 'here' : 'synced' });
+      else groups.different.push({ id, label: L.label, newer: mergeable(id) ? 'merged' : L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId, version: '' }, live) ? 'here' : 'synced' });
     } else if (L) groups.onlyHere.push({ id, label: L.label });
     else if (live) groups.incoming.push({ id, label: live.label });
   }

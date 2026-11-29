@@ -78,7 +78,8 @@ const PreviewEntry = z.object({ id: z.string(), label: z.string() });
 /** The first sync on a device with its own setup: what Merge or Replace would do, grouped. */
 export const SyncPreview = z.object({
   encrypted: z.boolean(),
-  different: z.array(PreviewEntry.extend({ newer: z.enum(['here', 'synced']) })),
+  /** `merged`: a JSON settings file, whose two sides Merge combines key by key. */
+  different: z.array(PreviewEntry.extend({ newer: z.enum(['here', 'synced', 'merged']) })),
   incoming: z.array(PreviewEntry),
   onlyHere: z.array(PreviewEntry),
   same: z.array(PreviewEntry),
@@ -118,7 +119,7 @@ export type SyncProject = z.infer<typeof SyncProject>;
 export const SyncActivityEntry = z.object({
   id: z.number(),
   at: z.number(),
-  kind: z.enum(['exported', 'imported', 'deleted', 'removed', 'conflict', 'restored', 'held', 'error', 'setup']),
+  kind: z.enum(['exported', 'imported', 'deleted', 'removed', 'conflict', 'merged', 'restored', 'held', 'error', 'setup']),
   itemId: z.string().nullable(),
   label: z.string(),
   /** The device the change came from, by name. */

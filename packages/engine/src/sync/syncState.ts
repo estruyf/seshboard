@@ -40,7 +40,7 @@ export interface ProjectLink {
 export interface ActivityRow {
   id: number;
   at: number;
-  kind: 'exported' | 'imported' | 'deleted' | 'removed' | 'conflict' | 'restored' | 'held' | 'error' | 'setup';
+  kind: 'exported' | 'imported' | 'deleted' | 'removed' | 'conflict' | 'merged' | 'restored' | 'held' | 'error' | 'setup';
   itemId: string | null;
   label: string;
   device: string | null;

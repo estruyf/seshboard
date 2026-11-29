@@ -488,6 +488,71 @@ describe('shared memory and sync', () => {
   });
 });
 
+describe('JSON settings merge key by key', () => {
+  const settings = (dir: string) => JSON.parse(read(join(dir, 'settings.json'))) as Record<string, unknown>;
+  it('a device joining with its own settings.json keeps both sides, and later edits of different keys both stay', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    write(join(a.claude, 'settings.json'), JSON.stringify({ model: 'opus', permissions: { allow: ['Read', 'Bash(npm test:*)'] } }, null, 2), 5_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    write(join(b.claude, 'settings.json'), JSON.stringify({ permissions: { allow: ['Read'] }, mcpServers: { github: { command: 'gh-mcp' } } }, null, 2), 9_000);
+    const preview = await b.service.preview({ kind: 'folder', path: shared }, null);
+    expect(preview.different).toEqual([{ id: 'claude/personal/settings.json', label: 'settings.json', newer: 'merged' }]);
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await a.service.syncNow();
+    for (const dir of [a.claude, b.claude]) {
+      expect(settings(dir)).toEqual({ permissions: { allow: ['Read', 'Bash(npm test:*)'] }, mcpServers: { github: { command: 'gh-mcp' } }, model: 'opus' });
+    }
+    expect(b.service.activity(10).some((e) => e.kind === 'merged' && e.device === 'A')).toBe(true);
+    // B's own version stays in history: Restore mine still has it.
+    expect(b.service.history('claude/personal/settings.json').some((h) => h.device === 'B' && !h.current)).toBe(true);
+
+    // Both change different keys before syncing: both changes stay.
+    write(join(a.claude, 'settings.json'), JSON.stringify({ ...settings(a.claude), model: 'sonnet' }, null, 2), Date.now());
+    write(join(b.claude, 'settings.json'), JSON.stringify({ ...settings(b.claude), permissions: { allow: ['Read', 'Bash(npm test:*)', 'WebFetch'] } }, null, 2), Date.now() + 1);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    await a.service.syncNow();
+    for (const dir of [a.claude, b.claude]) {
+      expect(settings(dir)).toMatchObject({ model: 'sonnet', permissions: { allow: ['Read', 'Bash(npm test:*)', 'WebFetch'] }, mcpServers: { github: { command: 'gh-mcp' } } });
+    }
+  });
+
+  it('Replace with synced takes the synced settings.json whole', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    write(join(a.claude, 'settings.json'), JSON.stringify({ model: 'opus' }), 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    write(join(b.claude, 'settings.json'), JSON.stringify({ mcpServers: { x: {} } }), 9_000);
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'replace' });
+    expect(settings(b.claude)).toEqual({ model: 'opus' });
+  });
+
+  it('merges a Git clash of two pushes key by key', async () => {
+    const url = join(tempDir('remote'), 'sync.git');
+    execFileSync('git', ['init', '--quiet', '--bare', url]);
+    const a = device('A');
+    const b = device('B');
+    write(join(a.claude, 'settings.json'), JSON.stringify({ model: 'opus' }, null, 2), 1_000);
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    // B offline changes one key and commits; A changes another and pushes; B comes back.
+    const bClone = join(b.data, 'sync', 'repo');
+    gitIn(bClone, 'remote', 'set-url', 'origin', 'https://127.0.0.1:9/nowhere.git');
+    write(join(b.claude, 'settings.json'), JSON.stringify({ model: 'opus', theme: 'dark' }, null, 2), Date.now());
+    await b.service.syncNow();
+    write(join(a.claude, 'settings.json'), JSON.stringify({ model: 'sonnet' }, null, 2), Date.now() + 1);
+    await a.service.syncNow();
+    gitIn(bClone, 'remote', 'set-url', 'origin', url);
+    await b.service.syncNow();
+    await b.service.syncNow();
+    await a.service.syncNow();
+    for (const dir of [a.claude, b.claude]) expect(settings(dir)).toEqual({ model: 'sonnet', theme: 'dark' });
+  });
+});
+
 describe("Seshboard's preferences", () => {
   it('a device joining with its defaults takes the synced preferences, and a later change there wins everywhere', async () => {
     const shared = join(tempDir('cloud'), 'sync');

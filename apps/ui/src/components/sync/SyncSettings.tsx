@@ -436,6 +436,8 @@ function activityText(entry: SyncActivityEntry): string {
       return `Removed ${entry.label}`;
     case 'removed':
       return `Removed ${entry.label} here`;
+    case 'merged':
+      return `Merged ${entry.label} with ${entry.device ? `${entry.device}'s` : 'the synced one'}`;
     case 'restored':
       return `Restored ${entry.label}`;
     case 'held':
