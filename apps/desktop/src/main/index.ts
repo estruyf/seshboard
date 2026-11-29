@@ -4479,7 +4479,8 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  if (pageCount !== 21) return `the menu lists ${pageCount} pages, not 21`;
+  // 22 with Canvases (#384).
+  if (pageCount !== 22) return `the menu lists ${pageCount} pages, not 22`;
 
   // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);

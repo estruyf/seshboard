@@ -425,7 +425,8 @@ function ActivityRow({ entry, now, client, onChanged }: { entry: SyncActivityEnt
       }
       detail={error ?? undefined}
       actions={
-        entry.kind === 'conflict' && entry.itemId ? (
+        // A canvas's clash keeps this device's version and waits for a choice (Settings › Canvases): nothing to restore.
+        entry.kind === 'conflict' && entry.itemId && !entry.itemId.startsWith('canvas/') ? (
           <Button size="sm" variant="quiet" icon={<RotateCcw size={12} aria-hidden />} disabled={busy} aria-busy={busy} onClick={restore} data-sync-restore-mine={entry.itemId}>
             {busy ? 'Restoring…' : 'Restore mine'}
           </Button>
