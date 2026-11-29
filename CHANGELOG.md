@@ -32,6 +32,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The active pane's line spans its rail too.** In split view, the accent line along the top of the active session now runs over its rail of tools as well, instead of stopping at it.
 - **A canvas keeps running after a failed request.** A request that fails without a handler, such as a missing favicon, goes to the canvas's log instead of stopping the canvas.
 - **A canvas tried on its own keeps its files out of the project.** Run by hand, a canvas keeps its data in a temporary folder of its own.
 - **Screenshots in the Browser panel.** When Claude takes a screenshot of a page, its tab now comes to the front of the session's Browser panel first, and a page that wasn't drawn yet gets a second try. When there is still nothing to capture, Claude gets a plain message, such as that the Browser panel is not on screen, instead of "UnknownVizError".

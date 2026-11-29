@@ -1984,12 +1984,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const changesSharedWidth = useMemo(() => (changesShared ? { width: panelWidth, setWidth: setRightWidth } : undefined), [changesShared, panelWidth, setRightWidth]);
   return (
     // The session's column, then its rail of tools at the right edge, full height.
-    <div className="flex h-full min-h-0" data-current-session={sessionId} data-project-root={projectRoot ?? undefined} data-cwd={cwd ?? undefined} data-drop-zone>
+    <div className="relative flex h-full min-h-0" data-current-session={sessionId} data-project-root={projectRoot ?? undefined} data-cwd={cwd ?? undefined} data-drop-zone>
+    {/* With two panes, the active one has an accent line along the top, over the rail too: the rail is part of the pane. */}
+    {tiled && active && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-accent" data-pane-active-line />}
     {/* `@container`: the header compacts itself when the pane is narrow (two sessions side by side). */}
     <div className="@container flex min-w-0 flex-1 flex-col">
-      {/* With two panes, the active one has an accent line along the top. */}
       <header
-        className={`${PANE_HEADER} ${tiled && active ? 'shadow-[inset_0_2px_0_var(--sb-accent)]' : ''}`}
+        className={PANE_HEADER}
         data-scrolled={!transcriptEdge.atTop || undefined}
         data-session-header
         data-pane={tiled ? sessionId : undefined}
