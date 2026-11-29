@@ -330,6 +330,17 @@ describe('stopping a canvas', () => {
     expect(await until(() => state() === 'stopped')).toBe(true);
   });
 
+  it('never stops a canvas while it opens, however slow its start', async () => {
+    await host.dispose();
+    host = idleHost(50);
+    // Its open() takes far longer than the wait.
+    write('notes', PAGE.replace('opens++;', 'opens++;\n    await new Promise((done) => setTimeout(done, 400));'));
+    const page = await host.open(project, 'notes');
+    expect(page.title).toBe('Notes of 1');
+    // The wait starts from the page: then it stops.
+    expect(await until(() => host.list(project).canvases[0]!.state === 'stopped')).toBe(true);
+  });
+
   it('tells when the log has new lines', async () => {
     await host.dispose();
     const logged: string[] = [];

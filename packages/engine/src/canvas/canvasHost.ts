@@ -318,7 +318,8 @@ export class CanvasHost {
     run.idle = null;
     if (this.viewers.has(key)) return;
     run.idle = setTimeout(() => {
-      if (this.running.get(key) !== run || this.viewers.has(key)) return;
+      // While it opens it is in use: the open starts the wait again once its page is there (or stops it when it fails).
+      if (this.running.get(key) !== run || this.viewers.has(key) || run.opening) return;
       run.note('Stopped: no session has it open', 'info', 'seshboard');
       const [folder] = key.split('\0') as [string, string];
       void this.stopRun(key, run).then(() => this.deps.changed(folder));
