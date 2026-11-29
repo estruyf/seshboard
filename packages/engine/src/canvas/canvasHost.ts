@@ -596,7 +596,7 @@ export class CanvasHost {
       throw error;
     } finally {
       // A long action is use too: the wait starts over when it ends.
-      if (this.running.get(this.key(folder, id)) === run) this.touch(this.key(folder, id), run);
+      if (this.running.get(key) === run) this.touch(key, run);
     }
   }
 
@@ -638,7 +638,8 @@ export class CanvasHost {
     const idle = this.idleMs(run);
     if (this.viewers.has(key) || idle === null) return;
     run.idle = setTimeout(() => {
-      if (this.running.get(key) !== run || this.viewers.has(key)) return;
+      // While it opens it is in use: the open starts the wait again once its page is there (or stops it when it fails).
+      if (this.running.get(key) !== run || this.viewers.has(key) || run.opening) return;
       run.note('Stopped: nobody has it open', 'info', 'seshboard');
       void this.stopRun(key, run).then(() => this.deps.changed(run.folder));
     }, idle);

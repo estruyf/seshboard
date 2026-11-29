@@ -308,7 +308,7 @@ describe('stopping a canvas', () => {
     await host.dispose();
     const state = () => host.list(project).canvases[0]!.state;
     // The wait ran out when the host wrote this (the stop itself takes a moment longer).
-    const idled = () => host.log(project, 'notes').some((l) => l.text === 'Stopped: no session has it open');
+    const idled = () => host.log(project, 'notes').some((l) => l.text === 'Stopped: nobody has it open');
     // The host's timers are fake, so the wait is counted exactly however slow the machine is; the process and its
     // messages still run for real.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -329,6 +329,17 @@ describe('stopping a canvas', () => {
       vi.useRealTimers();
     }
     expect(await until(() => state() === 'stopped')).toBe(true);
+  });
+
+  it('never stops a canvas while it opens, however slow its start', async () => {
+    await host.dispose();
+    host = idleHost(50);
+    // Its open() takes far longer than the wait.
+    write('notes', PAGE.replace('opens++;', 'opens++;\n    await new Promise((done) => setTimeout(done, 400));'));
+    const page = await host.open(project, 'notes');
+    expect(page.title).toBe('Notes of 1');
+    // The wait starts from the page: then it stops.
+    expect(await until(() => host.list(project).canvases[0]!.state === 'stopped')).toBe(true);
   });
 
   it('tells when the log has new lines', async () => {
