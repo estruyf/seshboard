@@ -5863,7 +5863,7 @@
     },
     {
       "id": "feature:canvases-activity-bar",
-      "name": "The Canvases item on the activity bar: your canvases in the panel with a run dot and a trust shield, a filter, Show on activity bar for a button of its own (or Pin from a session's rail), opened across the main area with a project picker",
+      "name": "The Canvases item on the activity bar: your canvases in the panel with a run dot and a trust shield, a filter, Show on activity bar for a button of its own (or Pin from a session's rail), opened across the main area with a project picker you type in to find a project",
       "page": "sessions/rail"
     },
     {

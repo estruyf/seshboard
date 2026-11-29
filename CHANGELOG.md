@@ -29,6 +29,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **`/create-canvas`.** Type `/create-canvas` in the message box, or run **Create a canvas…** from the command palette. Pick this project or all your projects, say what the canvas does, and send: the agent builds it and opens it beside the conversation. It works with every agent Seshboard runs.
 - **Canvases in your theme's colours.** Every canvas page gets the colours and fonts of the theme you picked, for light and dark, and new ones when you change the theme. Canvases the agent builds use them, unless you ask for other colours.
 - **Pick the project of your canvas in a session.** One of your canvases that works on several projects has a project picker in its panel's header, as it has across the main area. It also opens from a session in another project, on one of its own projects.
+- **Find a project in a canvas's project picker.** The project pickers of a canvas (in its header, in a session's panel and beside the message box) open with a search field. Type part of a project's name to find it, and press Enter to pick it. Each project shows its icon.
 
 ### Fixed
 

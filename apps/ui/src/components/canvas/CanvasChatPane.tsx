@@ -16,6 +16,7 @@ import { trustRepository } from '../../state/repoTrust.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useCanvasView } from '../../state/canvasViewStore.ts';
 import { Composer } from '../composer/Composer.tsx';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { AutoWand, ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, newSessionChoices, readLastMode, type Choices } from '../newSession/choices.ts';
 import { startNewSession } from '../newSession/startSession.ts';
@@ -182,6 +183,7 @@ export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: 
   const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
   const sessions = useSessions((s) => s.sessions);
+  const projects = useProjects((s) => s.projects);
   const key = canvasSessionKey(canvas.id, project);
   const started = prefs.canvasSessions[key];
   const listed = useMemo(() => canvasSessions(started, (id) => sessions.get(id)), [started, sessions]);
@@ -201,8 +203,9 @@ export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: 
             label="Project for its sessions"
             value={project}
             onChange={onProject}
-            options={(choices.some((c) => c.root === project) ? choices : [...choices, { root: project, name: project }]).map((c) => ({ value: c.root, label: c.name }))}
-            menuWidth={220}
+            options={(choices.some((c) => c.root === project) ? choices : [...choices, { root: project, name: project }]).map((c) => ({ value: c.root, label: c.name, icon: <ProjectIcon project={projects.get(c.root)} root={c.root} name={c.name} /> }))}
+            menuWidth={240}
+            search="Find a project"
             className="field h-7 max-w-36 shrink-0 px-2.5 text-ui outline-none"
             dataAttrs={{ 'data-canvas-chat-project': true }}
           />

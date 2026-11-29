@@ -12,6 +12,7 @@ import { composeElsewhere } from './composeElsewhere.ts';
 import type { CanvasComposed } from './CanvasPanel.tsx';
 import { useCanvasView } from '../../state/canvasViewStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { CanvasPanel } from './CanvasPanel.tsx';
@@ -28,6 +29,7 @@ export function CanvasView() {
   const id = useCanvasView((s) => s.id);
   const picks = useCanvasView((s) => s.projects);
   const listed = useProjects((s) => s.listed);
+  const projects = useProjects((s) => s.projects);
   const { canvases, loaded } = useMyCanvases();
   const mine = canvases.find((c) => c.id === id) ?? null;
   // The projects you added; before you added any, every project with sessions here.
@@ -110,8 +112,9 @@ export function CanvasView() {
         label="Project"
         value={project ?? ''}
         onChange={(root) => useCanvasView.getState().setProject(id, root)}
-        options={offered.map((p) => ({ value: p.root, label: p.name }))}
-        menuWidth={220}
+        options={offered.map((p) => ({ value: p.root, label: p.name, icon: <ProjectIcon project={projects.get(p.root)} root={p.root} name={p.name} /> }))}
+        menuWidth={240}
+        search="Find a project"
         className="field h-7 max-w-56 shrink-0 px-2.5 text-ui outline-none"
         dataAttrs={{ 'data-canvas-view-project': true }}
       />

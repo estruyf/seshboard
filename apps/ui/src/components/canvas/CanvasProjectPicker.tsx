@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useCanvasPanels } from '../../state/canvasPanelStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Select } from '../ui/Select.tsx';
 import { panelProjects } from './canvasView.ts';
 import { useMyCanvases } from './useMyCanvases.ts';
@@ -15,6 +16,7 @@ export function CanvasProjectPicker({ sessionId, canvasId, sessionProject, shown
   const client = connection.status === 'connected' ? connection.client : null;
   const { canvases } = useMyCanvases();
   const listed = useProjects((s) => s.listed);
+  const projects = useProjects((s) => s.projects);
   const scope = canvases.find((c) => c.id === canvasId)?.settings.projects;
   const added = useMemo(() => listed.filter((p) => p.exists).map((p) => ({ root: p.root, name: p.name })), [listed]);
   const offered = useMemo(() => panelProjects(scope, added, sessionProject), [scope, added, sessionProject]);
@@ -29,8 +31,9 @@ export function CanvasProjectPicker({ sessionId, canvasId, sessionProject, shown
       label="Project"
       value={shown ?? sessionProject ?? ''}
       onChange={pick}
-      options={offered.map((p) => ({ value: p.root, label: p.name }))}
-      menuWidth={220}
+      options={offered.map((p) => ({ value: p.root, label: p.name, icon: <ProjectIcon project={projects.get(p.root)} root={p.root} name={p.name} /> }))}
+      menuWidth={240}
+      search="Find a project"
       className="field h-7 max-w-44 shrink-0 px-2.5 text-ui outline-none"
       dataAttrs={{ 'data-canvas-panel-project': true }}
     />

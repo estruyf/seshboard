@@ -17156,6 +17156,14 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // Found by its value, not in a selector: a Windows path's backslashes are escapes in CSS.
     const rootOption = `[...document.querySelectorAll('[role=option]')].find((o) => o.dataset.optionValue === ${JSON.stringify(root)})`;
     if (!(await waitInPage(win, `!!${rootOption}`, 3_000))) return `failed: the picker does not offer the session's project ${root}`;
+    // The list opens with a search field that has the keys, and filters by name.
+    if (!(await waitInPage(win, "document.activeElement?.matches('[data-select-search]') === true", 2_000))) return 'failed: the project picker did not focus its search field';
+    const rootName = (await js(`${rootOption}.dataset.optionLabel`)) as string;
+    const search = (text: string) => js(`(() => { const f = document.querySelector('[data-select-search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, ${JSON.stringify(text)}); f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await search('~no project is called this~');
+    if (!(await waitInPage(win, "!!document.querySelector('[data-select-list] [data-select-empty]') && !document.querySelector('[data-select-list] [role=option]')", 2_000))) return 'failed: a search that matches nothing still lists projects';
+    await search(rootName);
+    if (!(await waitInPage(win, `!!${rootOption}`, 2_000))) return `failed: searching for ${rootName} does not find it`;
     await js(`${rootOption}.click()`);
     const anyView = '[data-canvas-panel="~smoke-any"][data-canvas-variant="view"]';
     if (!(await waitInPage(win, `document.querySelector('${anyView}')?.dataset.canvasView === 'trust'`, 5_000))) return 'failed: an untrusted canvas did not ask across the main area';
