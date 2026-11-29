@@ -55,7 +55,9 @@ import { CanvasPanel } from '../canvas/CanvasPanel.tsx';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { removeFromBar, showOnBar } from '../canvas/canvasNav.ts';
 import { useCanvases } from '../canvas/useCanvases.ts';
-import { useCanvasPanels, useOpenCanvases } from '../../state/canvasPanelStore.ts';
+import { canvasProjectKey, useCanvasPanels, useOpenCanvases } from '../../state/canvasPanelStore.ts';
+import { CanvasProjectPicker } from '../canvas/CanvasProjectPicker.tsx';
+import { useCanvasesAt } from '../canvas/useCanvasesAt.ts';
 import { ModFooterChips } from '../mods/ModFooterChips.tsx';
 import { ModsChip } from '../mods/ModsChip.tsx';
 import { shownMods } from '../mods/modVisibility.ts';
@@ -648,8 +650,25 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     [sessionMods.state.attached, sessionMods.panes.panes, modPrefs, profileId],
   );
   // The project's canvases (docs/canvases.md): each has a button on the rail, and the open ones are tabs too.
-  const { canvases } = useCanvases(cwd);
+  const { canvases: hereCanvases } = useCanvases(cwd);
   const openCanvasIds = useOpenCanvases(sessionId);
+  // One of yours shown on another project (open_canvas with a project, or the panel's picker) runs there: its button
+  // and panel show it as it runs on that project, also when it does not work on this one.
+  const canvasProjects = useCanvasPanels((s) => s.projects);
+  const elsewhereEntries = useMemo(
+    () =>
+      openCanvasIds.flatMap((id) => {
+        const project = canvasProjects.get(canvasProjectKey(sessionId, id));
+        return project ? [{ cwd: project, id }] : [];
+      }),
+    [openCanvasIds, canvasProjects, sessionId],
+  );
+  const elsewhere = useCanvasesAt(elsewhereEntries);
+  const canvases = useMemo(() => {
+    if (elsewhere.length === 0) return hereCanvases;
+    const shown = new Map(elsewhere.map((c) => [c.id, c]));
+    return [...hereCanvases.map((c) => shown.get(c.id) ?? c), ...elsewhere.filter((c) => !hereCanvases.some((h) => h.id === c.id))];
+  }, [hereCanvases, elsewhere]);
   const openCanvases = useMemo(() => openCanvasIds.filter((id) => canvases.some((c) => c.id === id)), [openCanvasIds, canvases]);
   const right = rightPanel({ changes: showChanges, ask: ask.open, agents: showAgents, commands: showCommands, note: showNote, files: showFiles, web: showWeb, terminal: terminalOnRight }, rightTab, modPanes.map((p) => p.id), openCanvases);
   const modPaneFront = paneOfTab(right.tab);
@@ -2646,9 +2665,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             sessionId={sessionId}
             sessionTitle={title}
             active={active}
-            cwd={cwd}
+            cwd={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? cwd}
             projectRoot={projectRoot}
             canvas={frontCanvas}
+            headerExtra={frontCanvas.source === 'user' ? <CanvasProjectPicker sessionId={sessionId} canvasId={frontCanvas.id} sessionProject={projectRoot ?? null} shown={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? null} /> : undefined}
             width={panelWidth}
             onWidth={setRightWidth}
             full={sharedFull}

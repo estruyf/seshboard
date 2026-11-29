@@ -26,9 +26,13 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Suggested replies on other computers.** A session on another computer now offers the reply Claude Code expects, as a session here does: click it to send it, or press Tab to put it in the box. In the remote app with a keyboard, Tab puts it in the box too, and the box shows it in grey. **Settings › Conversation › Suggested replies** hides it here.
 - **Canvases open links in Seshboard's browser.** A canvas can open a page, such as a pull request, in the Browser panel beside the session, with your logins there. Opened from the activity bar, it opens in the Browser view.
 - **Build your own dashboards as canvases.** A canvas can read your sessions and how each is doing, your plan usage, where your tokens went and what each session did per day, the numbers the Usage and Activity views show. It can bring a session to the front, open a file in your editor, put a count on its icon (such as the pull requests that wait for you) and send a notification. It can also start several sessions at once, such as one per pull request in its own worktree, after you say yes in a dialog that lists them.
+- **Pick the project of your canvas in a session.** One of your canvases that works on several projects has a project picker in its panel's header, as it has across the main area. It also opens from a session in another project, on one of its own projects.
 
 ### Fixed
 
+- **A canvas keeps running after a failed request.** A request that fails without a handler, such as a missing favicon, goes to the canvas's log instead of stopping the canvas.
+- **A canvas tried on its own keeps its files out of the project.** Run by hand, a canvas keeps its data in a temporary folder of its own.
+- **Screenshots in the Browser panel.** When Claude takes a screenshot of a page, its tab now comes to the front of the session's Browser panel first, and a page that wasn't drawn yet gets a second try. When there is still nothing to capture, Claude gets a plain message, such as that the Browser panel is not on screen, instead of "UnknownVizError".
 - **Quote stays clear of the phone's own menu in the remote app.** On a phone, the Quote button for selected text now sits at the bottom of the conversation, where Copy, Look Up and the selection handles can't cover it.
 - **No blur over the top of the remote app on iOS 27.** Added to your Home Screen, the remote app no longer has iOS's blur over its header.
 - **The whole rule on Always allow in a narrow pane.** On a permission card, the Always allow button now wraps its rule onto a second line instead of cutting it off.

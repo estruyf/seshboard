@@ -288,6 +288,11 @@ export interface BrowserAgentTargetRequest {
    * so it can use two accounts at once; the other tools work on the one it opened last.
    */
   profileId?: string | null;
+  /**
+   * For a screenshot: bring the page's tab in front and the session's panel open, then answer once the page is placed
+   * (or a moment passed), so there is something drawn to capture.
+   */
+  show?: boolean;
 }
 
 /** The page's contents id (null: no page yet), the address its tab shows and its browser profile; `error` when the window can't. */
@@ -296,6 +301,8 @@ export interface BrowserAgentTarget {
   url: string | null;
   /** The tab's browser profile, null for the Default one. */
   profileId?: string | null;
+  /** Whether the page is drawn over its slot in the window now (false: parked off screen, its panel not on show). */
+  onScreen?: boolean;
   error?: string;
 }
 

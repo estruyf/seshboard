@@ -5887,6 +5887,11 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-panel-project",
+      "name": "A project picker in a session's canvas panel for one of your canvases that works on several projects; the agent opens it on another project with open_canvas's project",
+      "page": "sessions/rail"
+    },
+    {
       "id": "feature:canvas-change",
       "name": "The ⋯ menu in a canvas's header (Change with an agent, Restart, Reload the page, Show in Finder, the log, Stop); Change with an agent starts a session in the canvas's own folder (on the activity bar) or fills the session's message box (on a rail), with the error and log of a canvas that failed; Restart runs it again with its latest code",
       "page": "sessions/rail"

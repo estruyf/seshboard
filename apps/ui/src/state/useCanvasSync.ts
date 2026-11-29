@@ -18,8 +18,11 @@ export function useCanvasSync(): void {
   const client = connection.status === 'connected' ? connection.client : null;
   useEffect(
     () =>
-      client?.on('canvases.show', ({ sessionId, id, cwd }) => {
-        useCanvasPanels.getState().setOpen(sessionId, id, true, cwd);
+      client?.on('canvases.show', ({ sessionId, id, cwd, project }) => {
+        // On another project (open_canvas with one), the panel shows it there; the session's folder stays its own.
+        if (project) useCanvasPanels.getState().setProject(sessionId, id, project);
+        else useCanvasPanels.getState().setProject(sessionId, id, null);
+        useCanvasPanels.getState().setOpen(sessionId, id, true, project ? undefined : cwd);
         useRightPanel.getState().setTab(sessionId, canvasTab(id));
       }),
     [client],
@@ -30,8 +33,8 @@ export function useCanvasSync(): void {
     // A new connection knows nothing of this window: everything open is told again.
     let told = new Set<string>();
     const tell = () => {
-      const { open, folders } = useCanvasPanels.getState();
-      const now = viewedCanvases(open, folders);
+      const { open, folders, projects } = useCanvasPanels.getState();
+      const now = viewedCanvases(open, folders, projects);
       // The canvas across the main area counts too, on the project it shows (none: an empty folder).
       const view = useSessions.getState().view === 'canvas' ? useCanvasView.getState().id : null;
       const viewFolder = useCanvasView.getState().folder;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canvasPageKey, pagesToDrop } from './canvasPages.ts';
-import { viewedCanvases } from '../../state/canvasPanelStore.ts';
+import { canvasProjectKey, viewedCanvases } from '../../state/canvasPanelStore.ts';
 
 describe('pagesToDrop', () => {
   const page = (key: string, shownAt: number, shown = false) => ({ key, shown, shownAt });
@@ -21,5 +21,10 @@ describe('what a window has open', () => {
     const open = new Map([['s1', ['notes', 'board']], ['s2', ['notes']], ['s3', ['notes']], ['s4', []]]);
     const folders = new Map([['s1', '/repo'], ['s2', '/repo'], ['s3', '/repo/.claude/worktrees/w1']]);
     expect([...viewedCanvases(open, folders)].sort()).toEqual(['/repo\nboard', '/repo\nnotes', '/repo/.claude/worktrees/w1\nnotes']);
+  });
+  it('tells the project a canvas shows on, when not the session folder', () => {
+    const open = new Map([['s1', ['~blog', 'notes']]]);
+    const folders = new Map([['s1', '/repo']]);
+    expect([...viewedCanvases(open, folders, new Map([[canvasProjectKey('s1', '~blog'), '/blog']]))].sort()).toEqual(['/blog\n~blog', '/repo\nnotes']);
   });
 });

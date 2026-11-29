@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule, Trigger } from '@seshboard/protocol';
 import { CanvasSettings } from '@seshboard/protocol';
-import { NOTIFY_PER_HOUR, SessionTools, type SessionToolsDeps } from './sessionTools.ts';
+import { canvasTryCommand, NOTIFY_PER_HOUR, SessionTools, type SessionToolsDeps } from './sessionTools.ts';
 
 // The tools check paths with this platform's AbsolutePath, which takes only a drive path on Windows.
 const BASE = process.platform === 'win32' ? 'C:/work' : '/work';
@@ -341,6 +341,37 @@ describe('canvases', () => {
     expect(asks).toEqual([]);
   });
 
+  it('opens one of yours on another project, and its actions go there too', async () => {
+    const opened: Array<{ cwd: string; project: string | null | undefined }> = [];
+    const acted: string[] = [];
+    const projects = new Map<string, string>();
+    const { tools } = setup({
+      canvases: {
+        list: () => [],
+        myFolder: () => null,
+        mine: () => [{ id: '~site', name: 'Site', settings: CanvasSettings.parse({ projects: [{ folder: OTHER, remote: null }] }), icon: null }],
+        saveSettings: async () => {},
+        profiles: () => [],
+        open: async (_session, cwd, _id, _input, project) => {
+          opened.push({ cwd, project });
+          if (cwd !== OTHER) throw Object.assign(new Error('This canvas does not work on this project.'), { code: 'NOT_FOUND' });
+          return { title: null };
+        },
+        projectFor: (session, id) => projects.get(`${session}\n${id}`) ?? null,
+        useProject: (session, id, project) => void (project ? projects.set(`${session}\n${id}`, project) : projects.delete(`${session}\n${id}`)),
+        log: () => [],
+        action: async (cwd) => (acted.push(cwd), {}),
+      },
+    });
+    const refused = await tools.run('s1', 'open_canvas', { canvas: '~site' });
+    expect(refused.text).toBe("The canvas ~site does not work on this session's project. It works on site: call open_canvas again with project set to one of them.");
+    expect((await tools.run('s1', 'open_canvas', { canvas: '~site', project: 'app' })).text).toBe('The canvas ~site does not work on app. It works on site.');
+    expect((await tools.run('s1', 'open_canvas', { canvas: '~site', project: 'site' })).error).toBeUndefined();
+    expect(opened.at(-1)).toEqual({ cwd: OTHER, project: OTHER });
+    await tools.run('s1', 'canvas_action', { canvas: '~site', action: 'current' });
+    expect(acted).toEqual([OTHER]);
+  });
+
   it('runs an action and marks what comes back as data', async () => {
     const { tools } = setup();
     const result = await tools.run('s1', 'canvas_action', { canvas: 'notes', action: 'current', input: { a: 1 } });
@@ -362,6 +393,14 @@ describe('canvases', () => {
     expect(guide).toContain('.seshboard/canvases/<id>/canvas.mjs');
     expect(guide).toContain("import { canvas, serve } from '@seshboard/canvas';");
     expect(guide).toContain("The user's canvases folder on this computer: /home/me/.seshboard/canvases");
+  });
+
+  it('says how to run a canvas on its own, in the shell of each platform', () => {
+    const runner = { command: '/Applications/Seshboard.app/Contents/MacOS/Seshboard', args: ['/app/canvas-runner.js', '/app/canvas-sdk.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    expect(canvasTryCommand(runner, 'darwin')).toContain('    ELECTRON_RUN_AS_NODE="1" "/Applications/Seshboard.app/Contents/MacOS/Seshboard" "/app/canvas-runner.js" "/app/canvas-sdk.js" <path to canvas.mjs>');
+    const windows = { command: 'C:\\Seshboard\\Seshboard.exe', args: ['C:\\app\\canvas-runner.js', 'C:\\app\\canvas-sdk.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    expect(canvasTryCommand(windows, 'win32')).toContain('    $env:ELECTRON_RUN_AS_NODE="1"; & "C:\\Seshboard\\Seshboard.exe" "C:\\app\\canvas-runner.js" "C:\\app\\canvas-sdk.js" <path to canvas.mjs>');
+    expect(canvasTryCommand(runner, 'linux')).toContain('SESHBOARD_CANVAS_STANDIN=1');
   });
 });
 

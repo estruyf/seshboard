@@ -606,6 +606,8 @@ export function createEngine(options: EngineOptions): Engine {
   let memoryChangedHook: () => void = () => {};
   /** Set once device sync exists: Seshboard saved something that syncs, so a sync runs a moment later. */
   let syncHook: () => void = () => {};
+  /** The project a session's panel shows one of your canvases on, when not the session's own, by `sessionId\nid`. */
+  const canvasSessionProjects = new Map<string, string>();
   /** How long a canvas's `host.startSessions` waits for your answer before nothing starts. */
   const CANVAS_START_ASK_MS = 5 * 60_000;
   /** A canvas's `host.startSessions` waiting for your answer (`canvases.startAnswer`), by its id. */
@@ -1636,15 +1638,18 @@ export function createEngine(options: EngineOptions): Engine {
     catchUp: (id) => catchUpStore.get(id),
     canvases: {
       myFolder: () => canvases.ensureMyFolder(),
+      runner: () => canvasRunner,
       mine: () => canvases.listMine().canvases,
       saveSettings: (id, settings) => canvases.saveSettings(id, settings),
       profiles: () => profiles.snapshot().profiles.map((p) => ({ id: p.id, name: p.name })),
       list: (cwd) => canvases.list(cwd).canvases.map((c) => ({ id: c.id, source: c.source, name: c.name, description: c.description, trusted: c.trusted, state: c.state, actions: canvases.actions(cwd, c.id) })),
-      open: (sessionId, cwd, id, input) => {
+      open: (sessionId, cwd, id, input, project = null) => {
         // The panel shows first: an untrusted canvas asks there.
-        broadcast('canvases.show', { sessionId, id, cwd });
+        broadcast('canvases.show', { sessionId, id, cwd, project });
         return canvases.open(cwd, id, input);
       },
+      projectFor: (sessionId, id) => canvasSessionProjects.get(`${sessionId}\n${id}`) ?? null,
+      useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
       log: (cwd, id) => canvases.log(cwd, id),
     },
@@ -4751,6 +4756,11 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'canvases.log': ({ cwd, id }) => ({ lines: canvases.log(cwd, id) }),
+    'canvases.useProject': ({ sessionId, id, project }) => {
+      if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
+      else canvasSessionProjects.delete(`${sessionId}\n${id}`);
+      return {};
+    },
     'canvases.startAnswer': ({ askId, allow }) => {
       canvasStartAsks.get(askId)?.(allow);
       return {};

@@ -18,6 +18,8 @@ const agentKey = (sessionId: string, profileId: string | null) => `${sessionId}\
 
 /** How long a new tab's page may take to attach. */
 const ATTACH_MS = 5_000;
+/** How long a page brought forward for a screenshot may take to be placed over its slot. */
+const PLACE_MS = 1_500;
 
 const tabExists = (id: string | undefined) => (id ? useWebPreview.getState().tabs.some((t) => t.id === id) : false);
 
@@ -26,6 +28,16 @@ async function contentsOf(tabId: string): Promise<number | null> {
   for (;;) {
     const id = previewPage(tabId)?.contentsId() ?? null;
     if (id !== null || Date.now() > until) return id;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** Whether the tab's page is over its slot, waiting up to `ms` for it (the panel renders, then places its pages). */
+async function placedSoon(tabId: string, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  for (;;) {
+    const placed = previewPage(tabId)?.placed() ?? false;
+    if (placed || Date.now() > until) return placed;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
@@ -55,7 +67,14 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     useWebPreview.getState().open(sessionId);
     contentsId = await contentsOf(tab.id);
   } else if (contentsId === null && request.open) contentsId = await contentsOf(tab.id);
-  return { contentsId, url: tab.url, profileId: tab.profileId };
+  // A screenshot needs the page drawn: its tab in front and the panel open. It doesn't switch the window to the
+  // session, so a session that isn't on screen still answers that its page is parked.
+  if (contentsId !== null && request.show) {
+    useWebPreview.getState().selectTab(tab.id);
+    useWebPreview.getState().open(sessionId);
+  }
+  const onScreen = contentsId !== null && (await placedSoon(tab.id, request.show ? PLACE_MS : 0));
+  return { contentsId, url: tab.url, profileId: tab.profileId, onScreen };
 }
 
 /** Listens for main's questions in this window. Returns the way to stop. */

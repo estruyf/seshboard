@@ -28,6 +28,17 @@ export function pickerProjects(scope: CanvasSettings['projects'], added: readonl
   return [...added];
 }
 
+/**
+ * The projects a session's panel offers for one of your canvases: its list, when it has several or the session's
+ * project is not on it (the canvas can't run there). None for a canvas without a list: it runs on the session's project.
+ */
+export function panelProjects(scope: CanvasSettings['projects'] | undefined, added: readonly PickerProject[], sessionProject: string | null): PickerProject[] {
+  if (!Array.isArray(scope)) return [];
+  const here = placed(scope);
+  if (here.length < 2 && here.some((p) => p.folder === sessionProject)) return [];
+  return here.map((p) => added.find((a) => a.root === p.folder) ?? { root: p.folder, name: p.folder.split(/[\\/]/).filter(Boolean).pop() ?? p.folder });
+}
+
 /** The folder the view uses: the canvas's one project, the one picked (when still offered), else the first offered. */
 export function pickedProject(scope: CanvasSettings['projects'], offered: readonly PickerProject[], picked: string | undefined): string | null {
   if (scope === 'none') return null;

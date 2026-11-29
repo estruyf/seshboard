@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -82,5 +82,20 @@ describe('a session that changes a canvas', () => {
     expect(line).toContain('"Blog posts" (~blog-posts)');
     expect(line).toContain('canvas_guide');
     expect(canvasFirstMessage(line, '', 'Add a tag filter')).toBe(`${line}\n\nAdd a tag filter`);
+  });
+});
+
+describe('the project picker in a session panel', () => {
+  const added = [
+    { root: '/code/blog', name: 'Blog' },
+    { root: '/code/intranet', name: 'Intranet' },
+  ];
+  const list = (...folders: string[]) => folders.map((folder) => ({ folder, remote: null }));
+  it('offers the canvas list when it has several, or when the session project is not on it', () => {
+    expect(panelProjects(list('/code/blog', '/code/intranet'), added, '/code/blog').map((p) => p.name)).toEqual(['Blog', 'Intranet']);
+    expect(panelProjects(list('/code/blog'), added, '/code/app').map((p) => p.name)).toEqual(['Blog']);
+    expect(panelProjects(list('/code/blog'), added, '/code/blog')).toEqual([]);
+    expect(panelProjects(undefined, added, '/code/blog')).toEqual([]);
+    expect(panelProjects('none', added, '/code/blog')).toEqual([]);
   });
 });

@@ -1027,6 +1027,8 @@ export const contract = {
     'canvases.checkFolder': { params: z.object({ folder: z.string().max(1024) }), result: z.object({ problem: z.string().nullable() }) },
     /** The end of the canvas's log: what it wrote (stdout, stderr, `host.log`) and what Seshboard did with it. */
     'canvases.log': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ lines: z.array(CanvasLogLine) }) },
+    /** A session's panel shows one of your canvases on another project (its picker), or on the session's own (null). */
+    'canvases.useProject': { params: z.object({ sessionId: SessionId, id: CanvasId, project: AbsolutePath.nullable() }), result: z.object({}) },
     /** Your answer to a canvas's `host.startSessions` (`canvases.startAsk`): start them, or not. The first answer counts. */
     'canvases.startAnswer': { params: z.object({ askId: z.string().max(100), allow: z.boolean() }), result: z.object({}) },
 
@@ -2077,7 +2079,7 @@ export const contract = {
     /** A canvas of this folder started, stopped, failed or was trusted. */
     'canvases.changed': z.object({ folder: z.string() }),
     /** The agent opened a canvas (`open_canvas`): the session's panel shows it. */
-    'canvases.show': z.object({ sessionId: z.string(), id: z.string(), cwd: z.string() }),
+    'canvases.show': z.object({ sessionId: z.string(), id: z.string(), cwd: z.string(), /** The project it shows, when not the session's own. */ project: z.string().nullable().default(null) }),
     /** A canvas's log has new lines. */
     'canvases.logged': z.object({ folder: z.string(), id: z.string() }),
     /** A canvas asked for text and chips in the message box of the session that shows it (`host.compose`). Nothing is sent. */

@@ -286,6 +286,37 @@ serve(canvas({
     expect(said.filter((text) => text.includes('did not open'))).toHaveLength(2);
   });
 
+  it('keeps running after a request fails without a handler, and logs why', async () => {
+    write(
+      'sloppy',
+      `
+import { canvas, serve } from '@seshboard/canvas';
+serve(canvas({
+  api: 1,
+  name: 'Sloppy',
+  description: 'Forgets to await',
+  open: () => ({ url: 'http://127.0.0.1:9/' }),
+  actions: {
+    // A handler that starts work and never waits for it, as \`return this.sendFile(...)\` without await does.
+    reject: { description: 'Rejects with nobody waiting', run: () => { void Promise.reject(new Error('favicon.ico not found')); return 'sent'; } },
+    throw: { description: 'Throws later', run: () => { setTimeout(() => { throw new Error('late failure'); }, 0); return 'sent'; } },
+    alive: { description: 'Still here', run: () => 'alive' },
+  },
+}));
+`,
+    );
+    trust('sloppy');
+    await host.open(project, 'sloppy');
+    expect(await host.action(project, 'sloppy', 'reject', null)).toBe('sent');
+    expect(await host.action(project, 'sloppy', 'throw', null)).toBe('sent');
+    await settled(() => host.log(project, 'sloppy').some((l) => l.text.includes('late failure')));
+    expect(await host.action(project, 'sloppy', 'alive', null)).toBe('alive');
+    const errors = host.log(project, 'sloppy').filter((l) => l.level === 'error').map((l) => l.text);
+    expect(errors.some((text) => text.startsWith('Unhandled rejection: Error: favicon.ico not found'))).toBe(true);
+    expect(errors.some((text) => text.startsWith('Uncaught exception: Error: late failure'))).toBe(true);
+    expect(host.list(project).canvases.find((c) => c.id === 'sloppy')?.state).toBe('running');
+  });
+
   it('keeps only chips that are a file or text', () => {
     expect(composeItems(project, undefined)).toEqual([]);
     expect(composeItems(project, [{ file: '' }, { file: 'a.md', lines: [4, 2] }, { title: '', text: 'x' }] as never)).toEqual([{ kind: 'text', source: 'selection', label: 'From a canvas', text: 'x' }]);

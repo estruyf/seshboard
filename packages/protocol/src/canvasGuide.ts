@@ -175,7 +175,8 @@ Every canvas shows an icon on the session's rail, the activity bar, the Canvases
 
 ## After you wrote or changed one
 
+- One of the user's canvases that works on other projects than this session's opens with \`project\` set to one of them (by name); canvas_action and canvas_log then use that project too.
 - Call open_canvas with its id. The first time, and after every change to canvas.mjs, the panel asks the user to trust it: tell them, and call open_canvas again after they did.
 - If it fails, the panel shows why, with its log. canvas_log gives you the same lines. Fix the file and open it again.
-- To try it without Seshboard there is no shortcut: \`@seshboard/canvas\` only resolves when Seshboard starts the canvas.
+- To try it without the panel, run it on its own with Seshboard's runner: the command is at the end of this guide.
 `;

@@ -87,13 +87,22 @@ export interface SessionToolsDeps {
     list(cwd: string): Array<{ id: string; source: 'project' | 'user'; name: string; description: string | null; trusted: boolean; state: string; actions: Array<{ name: string; description: string; input?: unknown }> | null }>;
     /** The user's canvases folder on this computer, made if it isn't there; null without one. */
     myFolder(): string | null;
+    /** How Seshboard starts a canvas (its runner and SDK), for canvas_guide's command to try one on its own. */
+    runner?(): { command: string; args: string[]; env: Record<string, string> } | null;
     /** The user's own canvases, with their settings. */
     mine(): Array<{ id: string; name: string; settings: CanvasSettings; icon: CanvasIconInfo | null }>;
     saveSettings(id: string, settings: CanvasSettingsInput): Promise<unknown>;
     /** The profiles a canvas's sessions can start with. */
     profiles(): Array<{ id: string; name: string }>;
     /** Shows the canvas in the session's panel and starts it. Throws with the reason, UNTRUSTED among them (`code`). */
-    open(sessionId: string, cwd: string, id: string, input: unknown): Promise<{ title: string | null }>;
+    /**
+     * Shows the canvas in the session's panel and starts it, in `cwd`. `project` is the project it shows when that is not
+     * the session's own (one of yours with a projects list), or null for the session's.
+     */
+    open(sessionId: string, cwd: string, id: string, input: unknown, project?: string | null): Promise<{ title: string | null }>;
+    /** The project a session's panel shows a canvas on, when not the session's own (open_canvas, or its picker). */
+    projectFor?(sessionId: string, id: string): string | null;
+    useProject?(sessionId: string, id: string, project: string | null): void;
     action(cwd: string, id: string, name: string, input: unknown): Promise<unknown>;
     log(cwd: string, id: string): Array<{ at: number; level: string; from: string; text: string }>;
   };
@@ -102,6 +111,29 @@ export interface SessionToolsDeps {
 }
 
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
+
+/**
+ * canvas_guide's way to try a canvas without Seshboard's panel: the same runner and SDK Seshboard starts it with, in
+ * the shell of this platform. Run from the folder the canvas works in; it prints the page's address.
+ */
+export function canvasTryCommand(runner: { command: string; args: string[]; env: Record<string, string> }, platform: NodeJS.Platform): string {
+  const q = (part: string) => `"${part.replace(/"/g, platform === 'win32' ? '`"' : '\\"')}"`;
+  const parts = [runner.command, ...runner.args].map(q).join(' ');
+  const env = Object.entries(runner.env);
+  const line =
+    platform === 'win32'
+      ? `${env.map(([k, v]) => `$env:${k}=${q(v)}; `).join('')}& ${parts} <path to canvas.mjs>`
+      : `${env.map(([k, v]) => `${k}=${q(v)} `).join('')}${parts} <path to canvas.mjs>`;
+  return [
+    '## Trying it on its own',
+    '',
+    "Run this from the folder the canvas works in (a project's folder). Seshboard's own runner resolves `@seshboard/canvas`, calls `open` once and prints the page's address: fetch it to check the page and its routes. It keeps running until you stop it.",
+    '',
+    `    ${line}`,
+    '',
+    "On its own, `ctx.dataDir` is a folder of its own in the system's temporary folder, and the calls to Seshboard (`host.sessions`, `host.badge`, …) throw \"needs Seshboard\". Set `SESHBOARD_CANVAS_STANDIN=1` for empty answers instead, or `SESHBOARD_CANVAS_STANDIN=<file.json>` with `sessions`, `usage`, `tokens` and `activity` to answer with; each call is printed to stderr. A failed request or an unhandled rejection goes to the log and the canvas keeps running.",
+  ].join('\n');
+}
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 /** A value as JSON carries it, for a card's draft. */
 const plain = <T>(value: T): ApprovalCard['draft'] => JSON.parse(JSON.stringify(value)) as ApprovalCard['draft'];
@@ -234,10 +266,18 @@ export class SessionTools {
     return this.deps.session(sessionId)?.cwd ?? null;
   }
 
+  /** Where a canvas runs for this session: the project its panel shows it on, else the session's folder. */
+  private canvasCwdFor(sessionId: string, id: string): string | null {
+    return (id ? this.deps.canvases.projectFor?.(sessionId, id) : null) ?? this.canvasCwd(sessionId);
+  }
+
   /** The guide, with where the user's own canvases go on this computer. */
   private canvasGuide(): string {
     const folder = this.deps.canvases.myFolder();
-    return folder ? `${CANVAS_GUIDE}\nThe user's canvases folder on this computer: ${folder}\n` : CANVAS_GUIDE;
+    const runner = this.deps.canvases.runner?.() ?? null;
+    let text = folder ? `${CANVAS_GUIDE}\nThe user's canvases folder on this computer: ${folder}\n` : CANVAS_GUIDE;
+    if (runner) text += `\n${canvasTryCommand(runner, process.platform)}\n`;
+    return text;
   }
 
   private listCanvases(sessionId: string): OrchestratorToolResult {
@@ -261,23 +301,45 @@ export class SessionTools {
   }
 
   private async openCanvas(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const cwd = this.canvasCwd(sessionId);
+    const own = this.canvasCwd(sessionId);
     const id = typeof args.canvas === 'string' ? args.canvas.trim() : '';
-    if (!cwd) return fail('This session has no folder on this computer, so no canvases.');
+    if (!own) return fail('This session has no folder on this computer, so no canvases.');
     if (!id) return fail('open_canvas needs a canvas id, from list_canvases.');
+    // One of the user's canvases on another project than the session's: by name or folder, from its projects list.
+    let cwd = own;
+    let project: string | null = null;
+    const mine = id.startsWith('~') ? this.deps.canvases.mine().find((c) => c.id === id) : undefined;
+    const scope = mine && Array.isArray(mine.settings.projects) ? mine.settings.projects : null;
+    const named = (folder: string) => this.deps.projects().find((p) => p.root === folder)?.name ?? folder;
+    if (typeof args.project === 'string' && args.project.trim()) {
+      const word = args.project.trim();
+      const projects = this.deps.projects();
+      const found = projects.find((p) => p.root === word) ?? projects.find((p) => p.name.toLowerCase() === word.toLowerCase());
+      if (!found) return fail(`No project called "${word}". Pick from: ${projects.map((p) => p.name).join(', ')}.`);
+      if (scope && !scope.some((p) => p.folder === found.root)) return fail(`The canvas ${id} does not work on ${found.name}. It works on ${scope.map((p) => named(p.folder)).join(', ')}.`);
+      const sessionProject = this.deps.session(sessionId)?.projectRoot ?? null;
+      if (found.root !== sessionProject) {
+        cwd = found.root;
+        project = found.root;
+      }
+    }
     try {
-      const opened = await this.deps.canvases.open(sessionId, cwd, id, args.input);
+      const opened = await this.deps.canvases.open(sessionId, cwd, id, args.input, project);
+      this.deps.canvases.useProject?.(sessionId, id, project);
       const canvas = this.deps.canvases.list(cwd).find((c) => c.id === id);
       return { text: `${opened.title ?? canvas?.name ?? id} is open in the session's side panel.\nIts actions, for canvas_action:\n${json(canvas?.actions ?? [])}` };
     } catch (error) {
       if ((error as { code?: string }).code === 'UNTRUSTED') return fail(`The user has not trusted the canvas ${id} yet (or its canvas.mjs changed since). Its panel is open and asks them: tell them to choose Trust and run there, then call open_canvas again.`);
+      // Not this session's project: say which ones it works on, so the next call names one.
+      const sessionProject = this.deps.session(sessionId)?.projectRoot ?? null;
+      if (scope && project === null && !scope.some((p) => p.folder === sessionProject)) return fail(`The canvas ${id} does not work on this session's project. It works on ${scope.map((p) => named(p.folder)).join(', ')}: call open_canvas again with project set to one of them.`);
       return fail(`The canvas ${id} did not open: ${(error as Error).message}`);
     }
   }
 
   private canvasLog(sessionId: string, args: Record<string, unknown>): OrchestratorToolResult {
-    const cwd = this.canvasCwd(sessionId);
     const id = typeof args.canvas === 'string' ? args.canvas.trim() : '';
+    const cwd = this.canvasCwdFor(sessionId, id);
     if (!cwd || !id) return fail('canvas_log needs a canvas id, in a session with a folder.');
     const lines = this.deps.canvases.log(cwd, id).slice(-80);
     if (lines.length === 0) return { text: `The canvas ${id} has no log: it has not run since Seshboard started.` };
@@ -363,8 +425,8 @@ export class SessionTools {
   }
 
   private async canvasAction(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const cwd = this.canvasCwd(sessionId);
     const id = typeof args.canvas === 'string' ? args.canvas.trim() : '';
+    const cwd = this.canvasCwdFor(sessionId, id);
     const action = typeof args.action === 'string' ? args.action.trim() : '';
     if (!cwd) return fail('This session has no folder on this computer, so no canvases.');
     if (!id || !action) return fail('canvas_action needs a canvas id and an action name.');

@@ -7,6 +7,9 @@
  * Seshboard starts the file as a Node process and resolves this import itself, so a canvas installs nothing. The two
  * talk over Node's IPC channel: stdout and stderr are the canvas's own, and go to its log.
  */
+import { mkdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   CANVAS_API,
   type CanvasActivityQuery,
@@ -198,6 +201,47 @@ const describe = (definition: CanvasDefinition): CanvasInfo => ({
 });
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const stackText = (error: unknown) => (error instanceof Error ? (error.stack ?? error.message) : String(error));
+
+/**
+ * What a canvas run on its own gets for its calls when `SESHBOARD_CANVAS_STANDIN` is set: `1` for empty answers, or a
+ * JSON file with `sessions`, `usage`, `tokens` and `activity` to answer with. Each call is printed to stderr, so a
+ * canvas can try its session, badge and stats paths without Seshboard. Null without the variable.
+ */
+export function standInAnswers(setting: string | undefined, read: (path: string) => string = (path) => readFileSync(path, 'utf8')): ((method: CanvasCallMethod, params: unknown) => unknown) | null {
+  if (!setting) return null;
+  let data: Record<string, unknown> = {};
+  if (setting !== '1' && setting !== 'true') {
+    try {
+      data = JSON.parse(read(setting)) as Record<string, unknown>;
+    } catch (error) {
+      throw new Error(`SESHBOARD_CANVAS_STANDIN: couldn't read ${setting}: ${errorText(error)}`);
+    }
+  }
+  let started = 0;
+  return (method, params) => {
+    switch (method) {
+      case 'sessions':
+        return data.sessions ?? [];
+      case 'usage':
+        return data.usage ?? [];
+      case 'tokens':
+        return data.tokens ?? { period: (params as CanvasTokensQuery | null)?.period ?? 'day', from: 0, to: 0, bucket: 'day', totals: { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, sessions: 0, turns: 0, largestContext: 0 }, rows: [], buckets: [], scan: null };
+      case 'activity':
+        return data.activity ?? [];
+      case 'startSessions':
+        return ((params as { starts?: unknown[] } | null)?.starts ?? []).map(() => ({ sessionId: `stand-in-${++started}`, error: null }));
+      default:
+        return null;
+    }
+  };
+}
+
+/** The folder a canvas run on its own keeps its data in: one of its own in the system's temporary folder, never the project. */
+export function standaloneDataDir(entry: string | undefined, temp = tmpdir()): string {
+  const name = entry ? basename(dirname(resolve(entry))) : 'canvas';
+  return join(temp, 'seshboard-canvas', name || 'canvas');
+}
 
 /**
  * Runs the canvas for Seshboard: registers it, then answers open, close and the agent's actions. Started by hand
@@ -212,8 +256,13 @@ export function serve(definition: CanvasDefinition): CanvasHost {
   // The canvas's calls on Seshboard, by their number, until each is answered.
   const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let nextCall = 1;
+  const standIn = process.send ? null : standInAnswers(process.env.SESHBOARD_CANVAS_STANDIN);
   const call = <T>(method: CanvasCallMethod, params: unknown = null): Promise<T> => {
-    if (!process.send) return Promise.reject(new Error(`host.${method} needs Seshboard: this canvas runs on its own.`));
+    if (standIn) {
+      console.error(`[stand-in] host.${method} ${JSON.stringify(params)}`);
+      return Promise.resolve(standIn(method, params) as T);
+    }
+    if (!process.send) return Promise.reject(new Error(`host.${method} needs Seshboard: this canvas runs on its own. Set SESHBOARD_CANVAS_STANDIN=1 to try it with a stand-in.`));
     const id = nextCall++;
     return new Promise<T>((resolve, reject) => {
       calls.set(id, { resolve: resolve as (value: unknown) => void, reject });
@@ -247,8 +296,17 @@ export function serve(definition: CanvasDefinition): CanvasHost {
   };
   const context = (ctx: CanvasContext): CanvasHandlerContext => ({ ...ctx, host });
 
+  // A failed request, or a promise nobody waited for, goes to the log: one bad handler must not end the canvas, with
+  // every page it serves. Seshboard's panel shows the log.
+  process.on('unhandledRejection', (reason) => host.log(`Unhandled rejection: ${stackText(reason)}`, 'error'));
+  process.on('uncaughtException', (error) => host.log(`Uncaught exception: ${stackText(error)}`, 'error'));
+
   if (!process.send) {
-    void Promise.resolve(definition.open(context({ instance: 'standalone', folder: process.cwd(), dataDir: process.cwd(), projects: [], settings: {} }))).then(
+    // Run on its own (Seshboard's runner, or with the import resolved another way): its data goes to a folder of its
+    // own, never into the project it runs in.
+    const dataDir = standaloneDataDir(process.env.SESHBOARD_CANVAS_ENTRY ?? process.argv[1]);
+    mkdirSync(dataDir, { recursive: true });
+    void Promise.resolve(definition.open(context({ instance: 'standalone', folder: process.cwd(), dataDir, projects: [], settings: {} }))).then(
       (opened) => console.log(opened.url),
       (error) => {
         console.error(errorText(error));

@@ -379,6 +379,11 @@ class PreviewPage {
     if (style.left !== next.left || style.top !== next.top || style.width !== next.width || style.height !== next.height) Object.assign(style, next);
   }
 
+  /** Whether it is over its slot on screen now, not parked (a screenshot has nothing to capture while parked). */
+  placed(): boolean {
+    return this.element.style.left !== PARKED.left;
+  }
+
   /** While the panel is resized: the page would take the pointer as it crosses it. */
   setPointer(on: boolean) {
     this.element.style.pointerEvents = on ? '' : 'none';
