@@ -598,7 +598,14 @@ export class SyncService {
     const base: SyncGitCheck = { url, reachable: false, empty: true, hasSync: false, encrypted: false, visibility: 'unknown', problem: null };
     try {
       mkdirSync(join(this.o.dataDir, 'sync'), { recursive: true });
-      await this.git(join(this.o.dataDir, 'sync'), ['clone', '--quiet', '--depth', '1', '--', url, probe], { env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeout: 120_000 });
+      // Every branch, not only the one the repository's HEAD names: sync's commits are on `main`, and a repository
+      // whose HEAD says `master` (Git's default on many setups) would otherwise look empty.
+      await this.git(join(this.o.dataDir, 'sync'), ['clone', '--quiet', '--depth', '1', '--no-single-branch', '--', url, probe], { env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }, timeout: 120_000 });
+      const hasHead = await this.git(probe, ['rev-parse', '--verify', '--quiet', 'HEAD']).then(() => true, () => false);
+      if (!hasHead) {
+        const hasMain = await this.git(probe, ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main']).then(() => true, () => false);
+        if (hasMain) await this.git(probe, ['checkout', '--quiet', '-B', 'main', 'origin/main']);
+      }
       const manifest = readManifest(probe);
       const empty = isEmptyFolder(probe);
       const visibility = await repoVisibility(url, { git: this.git, gh: this.o.gh ?? null, env, cwd: join(this.o.dataDir, 'sync') });
