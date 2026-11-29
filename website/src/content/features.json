@@ -762,6 +762,11 @@
       "page": "settings"
     },
     {
+      "id": "palette:settings-canvases",
+      "name": "Settings: Canvases",
+      "page": "settings"
+    },
+    {
       "id": "palette:settings-mods",
       "name": "Settings: Mods",
       "page": "settings"
@@ -1995,6 +2000,11 @@
       "id": "settings:diagnostics",
       "name": "Settings: Diagnostics",
       "page": "settings"
+    },
+    {
+      "id": "settings:canvases",
+      "name": "Settings: Canvases",
+      "page": "sessions/tool-rail"
     },
     {
       "id": "settings:mods",
@@ -5829,6 +5839,41 @@
     {
       "id": "feature:nav-rail-panels",
       "name": "Every nav rail item but Home and Computers has its list in the panel: Upcoming and Activity filter by project there, Settings shows its sections, Running what counts; Computers is a menu on hover or click",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvases",
+      "name": "Canvases: a project's own web apps (.seshboard/canvases) on a session's rail, each in a side panel, run after you trust it; the agent lists, opens and uses them, and writes one when asked",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:my-canvases",
+      "name": "Your canvases: canvases in ~/.seshboard/canvases (or a folder you pick) on every project's rail, with Trust, On and Stop when idle in Settings › Canvases, and Copy to my canvases on a project's canvas",
+      "page": "sessions/tool-rail"
+    },
+    {
+      "id": "feature:canvases-activity-bar",
+      "name": "The Canvases item on the activity bar: your canvases in the panel with a run dot and a trust shield, a filter, Show on activity bar for a button of its own (or Pin from a session's rail), opened across the main area with a project picker",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-message-box",
+      "name": "The message box beside a canvas on the activity bar: starts a session for the canvas's project when you send, then shows it; a picker switches between the sessions the canvas started",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-settings",
+      "name": "Settings for your canvases: the projects each works on, the agent, model, mode and instructions of the sessions it starts, and its own settings as a form; the agent saves them with save_canvas after you allow it",
+      "page": "sessions/seshboard-tools"
+    },
+    {
+      "id": "feature:canvas-compose-target",
+      "name": "A canvas's message for another project: a pull request or issue as a chip, a new session in that project (a new worktree on the pull request's branch), or an offer to clone a repository you don't have",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-icons",
+      "name": "Canvas icons: a lucide icon by name or the canvas's own icon.svg, checked and drawn in the text colour on the rails, the Canvases list, Settings and the save_canvas card; the letter otherwise",
       "page": "sessions/rail"
     },
     {

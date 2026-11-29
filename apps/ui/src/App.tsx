@@ -18,6 +18,8 @@ import { RemindDialog } from './components/notes/RemindDialog.tsx';
 import { UnsentList } from './components/drafts/UnsentList.tsx';
 import { useDraftsSync } from './state/useDraftsSync.ts';
 import { useCompanionSync } from './state/useCompanionSync.ts';
+import { CanvasView } from './components/canvas/CanvasView.tsx';
+import { useCanvasSync } from './state/useCanvasSync.ts';
 import { AddContextDialogHost } from './components/composer/AddContextDialog.tsx';
 import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
@@ -265,6 +267,7 @@ export function App() {
   useQueueToasts();
   useSidebarSectionsSync();
   useCompanionSync();
+  useCanvasSync();
   useWorktreesSync();
   useNavHistorySync();
   useBrowserTabsSync();
@@ -321,6 +324,8 @@ export function App() {
           <BrowserView />
         ) : behind === 'activity' ? (
           <ActivityView />
+        ) : behind === 'canvas' ? (
+          <CanvasView />
         ) : hasPanes ? (
           <SplitPanes />
         ) : (

@@ -1,5 +1,6 @@
 import type { ApprovalCard } from '@seshboard/protocol/client';
 import { Checkbox } from '../ui/Checkbox.tsx';
+import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 
 /**
  * What Seshboard's approval card shows (docs/seshboard-tools.md): a short preview as a tree, every prompt and command in
@@ -8,6 +9,18 @@ import { Checkbox } from '../ui/Checkbox.tsx';
 export function ApprovalBody({ card, ticked, onTick }: { card: ApprovalCard; ticked: Record<string, boolean>; onTick(key: string, on: boolean): void }) {
   return (
     <>
+      {card.icon && (
+        // A canvas's icon, at the rail's size and the list's, so you see it before it is saved.
+        <div className="flex items-center gap-3 text-ui text-text" data-approval-icon={card.icon.kind}>
+          <span className="font-medium">Icon</span>
+          <span className="flex size-9 items-center justify-center rounded-[9px] bg-text/6 text-text">
+            <CanvasIcon name="" icon={card.icon} size={21} />
+          </span>
+          <span className="flex size-6 items-center justify-center text-muted">
+            <CanvasIcon name="" icon={card.icon} size={17} />
+          </span>
+        </div>
+      )}
       {card.lines.length > 0 && (
         <ul className="grid gap-0.5 rounded-lg bg-text/6 px-3 py-2" data-approval-lines>
           {card.lines.map((line, i) => (

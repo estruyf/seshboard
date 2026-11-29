@@ -2,6 +2,7 @@ import { Check, FolderOpen, GitBranch, Image, Plus, RotateCcw, Settings2 } from 
 import { useEffect, useMemo, useState } from 'react';
 import { anyFactsPending, MAX_ORCHESTRATOR_INSTRUCTIONS, MAX_PLAN_MODE_INSTRUCTIONS, type ListedAction, type ProjectDefaults, type ProjectInfo } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { Switch } from '../ui/Toggle.tsx';
 import { formatShortcut } from '../../lib/shortcuts.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useKeptSessions } from '../../state/keptSessions.ts';
@@ -588,6 +589,11 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
           data-project-session-tools-choice
         />
       </SettingRow>
+      <ProjectCanvases root={project.root} off={project.defaults.canvasesOff ?? []} onChange={async (canvasesOff) => {
+        if (!client) return;
+        await client.call('projects.setDefaults', { root: project.root, defaults: { ...project.defaults, canvasesOff } });
+        reload();
+      }} />
       <SettingRow
         label="Plan mode instructions"
         hint="Replaces the steps Claude Code follows in plan mode: what to look at, what the plan lists, when to ask. Its read-only rules stay. Claude Code sessions only, read when a session starts, so it applies to sessions started from now on."
@@ -618,5 +624,36 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
       </SettingRow>
       {removing && <RemoveProjectDialog root={project.root} name={project.name} onClose={() => setRemoving(false)} />}
     </div>
+  );
+}
+
+/**
+ * The project's own canvases (`.seshboard/canvases`, docs/canvases.md), each with an On switch: off, it runs nowhere and
+ * shows on no session's rail. Shown only when the project has canvases.
+ */
+function ProjectCanvases({ root, off, onChange }: { root: string; off: readonly string[]; onChange(off: string[]): Promise<void> }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [canvases, setCanvases] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    if (!client) return;
+    let cancelled = false;
+    client.call('canvases.ofProject', { root }).then((r) => !cancelled && setCanvases(r.canvases), () => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, root]);
+  if (canvases.length === 0) return null;
+  return (
+    <SettingRow label="Canvases" hint="The project's own canvases, from its .seshboard/canvases folder. Off, a canvas runs nowhere and shows on no session's rail." data-project-canvases>
+      <ul className="grid gap-1.5">
+        {canvases.map((canvas) => (
+          <li key={canvas.id} className="flex items-center justify-between gap-3 text-ui" data-project-canvas={canvas.id}>
+            <span className="min-w-0 truncate">{canvas.name}</span>
+            <Switch checked={!off.includes(canvas.id)} label={`${canvas.name} on`} onChange={(on) => void onChange(on ? off.filter((id) => id !== canvas.id) : [...off, canvas.id])} dataAttrs={{ 'data-project-canvas-on': true }} />
+          </li>
+        ))}
+      </ul>
+    </SettingRow>
   );
 }

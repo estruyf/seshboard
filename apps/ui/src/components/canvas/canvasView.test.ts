@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { canvasFirstMessage, canvasLine, canvasSessions, composeRoute, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
+
+const added = [
+  { root: '/blog', name: 'Blog' },
+  { root: '/site', name: 'Site' },
+  { root: '/app', name: 'App' },
+];
+
+describe('the canvas view\'s project picker', () => {
+  it('offers nothing with no project or one', () => {
+    expect(pickerProjects('none', added)).toEqual([]);
+    expect(pickerProjects([{ folder: '/blog', remote: null }], added)).toEqual([]);
+    expect(pickedProject('none', [], undefined)).toBeNull();
+    expect(pickedProject([{ folder: '/blog', remote: null }], [], undefined)).toBe('/blog');
+  });
+
+  it('offers the canvas\'s projects, with their names, or every project for any', () => {
+    expect(pickerProjects([{ folder: '/blog', remote: null }, { folder: '/gone/notes', remote: null }], added)).toEqual([
+      { root: '/blog', name: 'Blog' },
+      { root: '/gone/notes', name: 'notes' },
+    ]);
+    expect(pickerProjects(undefined, added)).toEqual(added);
+  });
+
+  it('keeps the pick while it is offered, else the first', () => {
+    expect(pickedProject(undefined, added, '/site')).toBe('/site');
+    expect(pickedProject(undefined, added, '/elsewhere')).toBe('/blog');
+    expect(pickedProject(undefined, [], undefined)).toBeNull();
+  });
+
+  it('keys the view\'s page apart from a session\'s', () => {
+    expect(viewPageKey('~a', '/blog')).not.toBe(viewPageKey('~a', '/site'));
+    expect(viewPageKey('~a', null)).toBe('view\n~a\n');
+  });
+});
+
+describe('the sessions a canvas starts', () => {
+  it('starts with a line about the canvas, then its instructions and what you typed', () => {
+    const line = canvasLine('Blog', '~blog', '/blog');
+    expect(line).toBe('(Seshboard: I have the canvas "Blog" (~blog) open on /blog. Use canvas_action to read what I picked in it.)');
+    expect(canvasFirstMessage(line, ' Write in my voice. ', 'A post about XYZ')).toBe(`${line}\n\nWrite in my voice.\n\nA post about XYZ`);
+    expect(canvasFirstMessage('l', '', 't')).toBe('l\n\nt');
+  });
+
+  it('lists the ones still here and not done, newest first', () => {
+    const here = (id: string) => ({ a: { title: 'A', archivedAt: null }, b: { title: 'B', archivedAt: 5 }, c: { title: 'C', archivedAt: null } })[id];
+    expect(canvasSessions(['a', 'b', 'c', 'gone'], here)).toEqual([
+      { id: 'c', title: 'C' },
+      { id: 'a', title: 'A' },
+    ]);
+    expect(canvasSessions(undefined, here)).toEqual([]);
+  });
+
+  it('remembers each once, at most 20', () => {
+    expect(withCanvasSession(['a', 'b'], 'a')).toEqual(['b', 'a']);
+    expect(withCanvasSession(Array.from({ length: 20 }, (_, i) => `s${i}`), 'new')).toHaveLength(20);
+  });
+});
+
+describe('composeRoute', () => {
+  it('keeps a message for this project here, sends one for another to a new session there, and offers a clone for a stranger', () => {
+    expect(composeRoute(null, '/blog')).toEqual({ kind: 'here' });
+    expect(composeRoute({ folder: '/blog', repo: 'me/blog' }, '/blog')).toEqual({ kind: 'here' });
+    expect(composeRoute({ folder: '/site', repo: null }, '/blog')).toEqual({ kind: 'project', folder: '/site' });
+    expect(composeRoute({ folder: '/site', repo: null }, null)).toEqual({ kind: 'project', folder: '/site' });
+    expect(composeRoute({ folder: null, repo: 'me/other' }, '/blog')).toEqual({ kind: 'clone', repo: 'me/other' });
+    expect(composeRoute({ folder: null, repo: null }, '/blog')).toEqual({ kind: 'here' });
+  });
+});

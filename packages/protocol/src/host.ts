@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CANVAS_ICONS } from './canvasIcon.ts';
 import { OPTIONAL_PROVIDERS } from './providerConstants.ts';
 import { isBranchName } from './githubRepo.ts';
 import { UsageLimitHit } from './usageLimit.ts';
@@ -187,7 +188,7 @@ export type SessionHostInfo = z.infer<typeof SessionHostInfo>;
  * Seshboard's approval card (docs/seshboard-tools.md): a tool on a session's `seshboard` server wants to save or start
  * something. The card shows what matters for its kind, in full, and you allow, deny or open it in the editor.
  */
-export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone'] as const;
+export const APPROVAL_KINDS = ['pipeline', 'trigger', 'schedule', 'action', 'pause', 'delete', 'run', 'later', 'worktrees', 'handOff', 'clone', 'canvas'] as const;
 export const APPROVAL_EDITORS = ['pipeline', 'trigger', 'schedule', 'action'] as const;
 export type ApprovalEditor = (typeof APPROVAL_EDITORS)[number];
 export const ApprovalCard = z.object({
@@ -204,6 +205,8 @@ export const ApprovalCard = z.object({
   editor: z.enum(APPROVAL_EDITORS).nullable(),
   /** What the editor opens with: the draft as the save RPC takes it, plus its project. */
   draft: z.json().nullable(),
+  /** A canvas's icon (save_canvas), drawn on the card as the rails will draw it. */
+  icon: z.union([z.object({ kind: z.literal('lucide'), name: z.enum(CANVAS_ICONS) }), z.object({ kind: z.literal('svg'), svg: z.string().max(16_384) })]).nullable().optional(),
 });
 export type ApprovalCard = z.infer<typeof ApprovalCard>;
 

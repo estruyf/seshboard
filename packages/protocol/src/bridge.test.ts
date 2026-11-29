@@ -51,7 +51,7 @@ describe('sidebarCollapsed preference (removed)', () => {
 
 describe('nav rail preferences', () => {
   it('shows every item in the default order by default', () => {
-    expect(DEFAULT_PREFERENCES.navRailOrder).toEqual(['home', 'sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running']);
+    expect(DEFAULT_PREFERENCES.navRailOrder).toEqual(['home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
     expect(DEFAULT_PREFERENCES.navRailHidden).toEqual([]);
   });
 
@@ -62,10 +62,11 @@ describe('nav rail preferences', () => {
 
   it("keeps the rail's order with every item once, a missing one at its own place", () => {
     expect(sanitizePreferences({ navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'projects', 'computers', 'running'] })).toEqual({
-      navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'projects', 'computers', 'running'],
+      // Canvases, which came later, goes right after Activity.
+      navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'canvases', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: ['activity', 'home', 'new', 'settings', 'activity'] })).toEqual({
-      navRailOrder: ['activity', 'sessions', 'upcoming', 'home', 'browser', 'projects', 'computers', 'running'],
+      navRailOrder: ['activity', 'canvases', 'sessions', 'upcoming', 'home', 'browser', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: 'home' })).toEqual({});
   });

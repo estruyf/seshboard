@@ -64,11 +64,11 @@ describe('customizing', () => {
 
   it('moves an item among the shown ones, the hidden ones keeping their places', () => {
     const order = [...NAV_RAIL_ITEMS];
-    expect(moveNavItem(order, 'browser', 1)).toEqual(['home', 'browser', 'sessions', 'upcoming', 'activity', 'projects', 'computers', 'running']);
-    expect(moveNavItem(order, 'home', 7)).toEqual(['sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running', 'home']);
+    expect(moveNavItem(order, 'browser', 1)).toEqual(['home', 'browser', 'sessions', 'upcoming', 'activity', 'canvases', 'projects', 'computers', 'running']);
+    expect(moveNavItem(order, 'home', 8)).toEqual(['sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'home']);
     // Upcoming is hidden: Browser moved up one place on the rail lands before Activity, Upcoming stays where it was.
-    const shown = order.filter((id) => id !== 'upcoming');
-    expect(moveNavItem(order, 'browser', 2, shown)).toEqual(['home', 'sessions', 'upcoming', 'browser', 'activity', 'projects', 'computers', 'running']);
+    const shown = order.filter((id) => id !== 'upcoming' && id !== 'canvases');
+    expect(moveNavItem(order, 'browser', 2, shown)).toEqual(['home', 'sessions', 'upcoming', 'browser', 'activity', 'canvases', 'projects', 'computers', 'running']);
   });
 
   it('steps an item up or down, not past either end', () => {
@@ -82,5 +82,14 @@ describe('customizing', () => {
 
   it('resets to every item in the default order', () => {
     expect(resetNav()).toEqual({ navRailOrder: [...NAV_RAIL_ITEMS], navRailHidden: [] });
+  });
+});
+
+describe('the Canvases item', () => {
+  it('shows after Activity once a canvas of yours is on, and can be hidden', () => {
+    const withCanvases = { browser: true, computers: true, running: true, canvases: true };
+    expect(rows(navRailEntries(withCanvases))).toEqual(['home', '|', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', '~', 'projects', 'computers', 'running']);
+    expect(rows(navRailEntries(withCanvases, ['canvases']))).not.toContain('canvases');
+    expect(rows(navRailEntries({ ...withCanvases, canvases: false }))).not.toContain('canvases');
   });
 });

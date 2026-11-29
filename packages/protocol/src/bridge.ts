@@ -16,6 +16,7 @@ import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstim
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
+import { CANVAS_IDLE_MINUTES, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
 export * from "./autoModel.ts";
@@ -375,7 +376,9 @@ export type RailTool = (typeof RAIL_TOOLS)[number];
 /** The rail's tools in their default order, as `railOrder` starts (the mods' panes keep their own place). */
 export const RAIL_ORDER: readonly Exclude<RailTool, "mods">[] = RAIL_TOOLS.filter((tool): tool is Exclude<RailTool, "mods"> => tool !== "mods");
 /** The nav rail's items at the window's left edge, in their default order. New session (first) and Settings (last) always show and don't move. */
-export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "activity", "browser", "projects", "computers", "running"] as const;
+export * from "./canvasPrefs.ts";
+
+export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "activity", "canvases", "browser", "projects", "computers", "running"] as const;
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
 /** An editor id as `editors.list` gives it, for `railApps`. */
 const RAIL_APP_ID = /^[a-z0-9-]{1,40}$/;
@@ -738,6 +741,16 @@ export interface Preferences {
   navRailHidden: NavRailItem[];
   /** Apps pinned to the rail (its right-click menu), by editor id (`editors.list`), top to bottom. A click opens the session's folder in one. */
   railApps: string[];
+  /** Settings › Canvases: your canvases folder; empty is `~/.seshboard/canvases` (docs/canvases.md). */
+  canvasesFolder: string;
+  /** Settings › Canvases: how many minutes a canvas runs with nobody using it, unless it sets its own. */
+  canvasIdleMinutes: CanvasIdleMinutes;
+  /** Settings › Canvases: each of your canvases' choices (on, Stop when idle), by `~id`. */
+  canvasPrefs: Record<string, CanvasPref>;
+  /** Your canvases with a button of their own on the activity bar (the nav rail), below its Canvases item, in order. */
+  navCanvases: string[];
+  /** The sessions each canvas started, by `canvasSessionKey` (canvas and project), newest last. */
+  canvasSessions: Record<string, string[]>;
   /**
    * Settings › Browser › Site actions: Start session in the browser's address bar and page menu on the pages each names
    * (`sitePages.ts`). The built-in GitHub ones come first unless you moved them; they can be turned off, never removed.
@@ -838,6 +851,11 @@ export const DEFAULT_PREFERENCES: Preferences = {
   navRailOrder: [...NAV_RAIL_ITEMS],
   navRailHidden: [],
   railApps: [],
+  canvasesFolder: "",
+  canvasIdleMinutes: 5,
+  canvasPrefs: {},
+  navCanvases: [],
+  canvasSessions: {},
   siteActions: DEFAULT_SITE_ACTIONS.map((action) => ({ ...action })),
   quickActions: true,
   quickActionsShow: "all",
@@ -1086,10 +1104,20 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   // Every item once, as railOrder: the ones the list leaves out (an item added later) go where they are by default.
   if (Array.isArray(raw.navRailOrder)) {
     const known = NAV_RAIL_ITEMS.filter((item) => (raw.navRailOrder as unknown[]).includes(item)).sort((a, b) => (raw.navRailOrder as unknown[]).indexOf(a) - (raw.navRailOrder as unknown[]).indexOf(b));
-    out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailItem[]>((order, item) => (order.includes(item) ? order : [...order.slice(0, NAV_RAIL_ITEMS.indexOf(item)), item, ...order.slice(NAV_RAIL_ITEMS.indexOf(item))]), known);
+    // A missing item goes at its own place; Canvases, which came later, right after Activity, wherever you moved it.
+    out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailItem[]>((order, item) => {
+      if (order.includes(item)) return order;
+      const at = item === 'canvases' && order.includes('activity') ? order.indexOf('activity') + 1 : NAV_RAIL_ITEMS.indexOf(item);
+      return [...order.slice(0, at), item, ...order.slice(at)];
+    }, known);
   }
   if (Array.isArray(raw.railApps))
     out.railApps = [...new Set(raw.railApps.filter((id): id is string => typeof id === "string" && RAIL_APP_ID.test(id)))].slice(0, RAIL_APPS_MAX);
+  if (typeof raw.canvasesFolder === "string" && raw.canvasesFolder.length <= 1024) out.canvasesFolder = raw.canvasesFolder;
+  if ((CANVAS_IDLE_MINUTES as readonly unknown[]).includes(raw.canvasIdleMinutes)) out.canvasIdleMinutes = raw.canvasIdleMinutes as CanvasIdleMinutes;
+  if (raw.canvasPrefs !== undefined) out.canvasPrefs = sanitizeCanvasPrefs(raw.canvasPrefs);
+  if (raw.navCanvases !== undefined) out.navCanvases = sanitizeNavCanvases(raw.navCanvases);
+  if (raw.canvasSessions !== undefined) out.canvasSessions = sanitizeCanvasSessions(raw.canvasSessions);
   if (Array.isArray(raw.siteActions)) out.siteActions = sanitizeSiteActions(raw.siteActions);
   if (typeof raw.quickActions === "boolean") out.quickActions = raw.quickActions;
   if (oneOf(["archive", "all"] as const, raw.quickActionsShow))

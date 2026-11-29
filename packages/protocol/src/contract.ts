@@ -44,6 +44,8 @@ import { LimitsState } from './usageLimit.ts';
 import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
+import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
+import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
 import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
@@ -98,6 +100,10 @@ import {
   ModToast,
 } from './mods.ts';
 import { ExportCandidate, HealthFinding, LoadEntry, MemoryHit, MemoryImportPreview, MemoryList, PersonalMemory, SharedMemoryStatus, SectionCopy, SharePreview, ShareTarget } from './memory.ts';
+
+
+/** A canvas's id: a project's by its folder name, one of yours with `~` before it. */
+const CanvasId = z.string().regex(CANVAS_ID);
 
 export const ClaudeInstall = z.object({
   path: z.string(),
@@ -992,6 +998,35 @@ export const contract = {
       params: z.object({ sessionId: SessionId, projectRoot: AbsolutePath, cwd: AbsolutePath, id: z.string() }),
       result: ActionRunResult,
     },
+
+    // --- Canvases (docs/canvases.md) -------------------------------------------------------------
+    // `cwd`: the session's folder, or the project picked on the activity bar's canvas view; null for no project.
+    /** The canvases a session in `cwd` can open (`.seshboard/canvases` in its checkout), with what each is doing. Nothing is run. */
+    'canvases.list': { params: z.object({ cwd: AbsolutePath }), result: z.object({ folder: z.string().nullable(), canvases: z.array(CanvasListed) }) },
+    /** You said yes to running this canvas, as `hash` showed it: CHANGED when its file is no longer that. */
+    'canvases.trust': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, hash: z.string().max(128) }), result: z.object({}) },
+    /** Starts the canvas if it isn't running and returns its page. UNTRUSTED before you trusted it. */
+    'canvases.open': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ url: z.string(), title: z.string().nullable() }) },
+    /** Stops the canvas's process; opening it again starts it fresh. `hold`: you stopped it, so no panel starts it again by itself. */
+    'canvases.stop': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, hold: z.boolean().optional() }), result: z.object({}) },
+    /** This window has the canvas open in a session's panel (or no longer): a canvas no window has open stops after a while. */
+    'canvases.view': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, viewing: z.boolean() }), result: z.object({}) },
+    /** This window shows the canvas in this session's panel, in this look: the canvas hears it (`host.context()`). */
+    'canvases.shown': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, sessionId: SessionId.nullable(), title: z.string().max(300), theme: z.enum(['light', 'dark']) }), result: z.object({}) },
+    /** Your canvases (the ones that are off too), for Settings › Canvases and the activity bar. `create` makes the folder first. */
+    'canvases.mine': { params: z.object({ create: z.boolean().optional() }), result: z.object({ folder: z.string().nullable(), canvases: z.array(MyCanvas) }) },
+    /** Saves one of your canvases' settings.json (Settings › Canvases): its projects, what its sessions start with, its own settings. */
+    'canvases.saveSettings': { params: z.object({ id: CanvasId, settings: CanvasSettings }), result: z.object({}) },
+    /** A project's own canvases on disk (`.seshboard/canvases` in its root), the ones it turned off too, for its settings. */
+    /** One canvas as it is for `cwd` (a session's folder, a project picked on the activity bar, or null): NOT_FOUND when it is not there, off, or not for that project. */
+    'canvases.get': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: CanvasListed },
+    'canvases.ofProject': { params: z.object({ root: AbsolutePath }), result: z.object({ canvases: z.array(z.object({ id: z.string(), name: z.string() })) }) },
+    /** Copies a project's canvas into your canvases folder (Copy to my canvases); the copy's id. It asks for trust before it runs. */
+    'canvases.copyToMine': { params: z.object({ cwd: AbsolutePath, id: CanvasId }), result: z.object({ id: z.string() }) },
+    /** What is wrong with a folder for your canvases, or null when it is fine (Settings › Canvases › Change). */
+    'canvases.checkFolder': { params: z.object({ folder: z.string().max(1024) }), result: z.object({ problem: z.string().nullable() }) },
+    /** The end of the canvas's log: what it wrote (stdout, stderr, `host.log`) and what Seshboard did with it. */
+    'canvases.log': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ lines: z.array(CanvasLogLine) }) },
 
     // --- Saved prompts ---------------------------------------------------------------------------
     /**
@@ -2029,6 +2064,21 @@ export const contract = {
     'actions.changed': z.object({ root: z.string().nullable() }),
     /** Saved prompts changed (saved, moved, deleted, or the shared file changed, as after a pull): `root` null for global ones. */
     'savedPrompts.changed': z.object({ root: z.string().nullable() }),
+    /** A canvas of this folder started, stopped, failed or was trusted. */
+    'canvases.changed': z.object({ folder: z.string() }),
+    /** The agent opened a canvas (`open_canvas`): the session's panel shows it. */
+    'canvases.show': z.object({ sessionId: z.string(), id: z.string(), cwd: z.string() }),
+    /** A canvas's log has new lines. */
+    'canvases.logged': z.object({ folder: z.string(), id: z.string() }),
+    /** A canvas asked for text and chips in the message box of the session that shows it (`host.compose`). Nothing is sent. */
+    'canvases.compose': z.object({
+      folder: z.string(),
+      id: z.string(),
+      text: z.string(),
+      items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS),
+      /** For a new session in another project (its folder), or a repository none of your projects is (`repo`, to clone). */
+      target: z.object({ folder: z.string().nullable(), repo: z.string().nullable() }).nullable().default(null),
+    }),
     /** Settings were imported: reload projects and actions. */
     'settings.imported': z.object({}),
     /** Sync's state on this device changed (a sync ran, it went offline, it needs the person). */

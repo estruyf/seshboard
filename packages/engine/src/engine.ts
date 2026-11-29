@@ -128,6 +128,9 @@ import { FRESH_MS, GitStatusHub } from './git/gitStatusHub.ts';
 import { installedPlugins } from './host/capabilities.ts';
 import { hookedCacheKey, listMods } from './host/modsCatalog.ts';
 import { ActionStore, expandCommand, suggestActions } from './actions/actionStore.ts';
+import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
+import { originRemote } from './canvas/originRemote.ts';
+import { canvasIdleMs, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
@@ -248,6 +251,13 @@ import pkg from '../package.json' with { type: 'json' };
 import { createSync, SYNC_AFTER_EVENTS } from './sync/syncWiring.ts';
 import type { SyncSecretBridge } from './sync/secretVault.ts';
 import type { McpStdioServer } from './providers/provider.ts';
+
+/** Settings › Canvases as main sends it: your canvases folder (empty: the default), the idle time, each canvas's choices. */
+export interface CanvasPrefsMessage {
+  folder: string;
+  idleMinutes: CanvasIdleMinutes;
+  prefs: Record<string, CanvasPref>;
+}
 
 export interface EngineOptions {
   /** Where the app keeps its own data (the cache database lives here). */
@@ -508,6 +518,10 @@ export interface Engine {
    * started or resumed as an orchestrator gets, whatever its agent (docs/orchestrator.md).
    */
   setOrchestratorServer(server: McpStdioServer | null): void;
+  /** How a canvas's process starts (Seshboard's binary as Node, its runner and SDK, from main): docs/canvases.md. */
+  setCanvasRunner(runner: CanvasRunner | null): void;
+  /** Settings › Canvases (from main's preferences): your canvases folder, the idle time, each canvas's choices. */
+  setCanvasPrefs(prefs: CanvasPrefsMessage): void;
   /**
    * The smoke test (`stubQueueStarts` only): makes a stand-in session an orchestrator of a project, and runs one of its
    * tools as its agent would. Starts are stand-ins too, so no prompt reaches an agent.
@@ -1612,6 +1626,20 @@ export function createEngine(options: EngineOptions): Engine {
       return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
     },
     catchUp: (id) => catchUpStore.get(id),
+    canvases: {
+      myFolder: () => canvases.ensureMyFolder(),
+      mine: () => canvases.listMine().canvases,
+      saveSettings: (id, settings) => canvases.saveSettings(id, settings),
+      profiles: () => profiles.snapshot().profiles.map((p) => ({ id: p.id, name: p.name })),
+      list: (cwd) => canvases.list(cwd).canvases.map((c) => ({ id: c.id, source: c.source, name: c.name, description: c.description, trusted: c.trusted, state: c.state, actions: canvases.actions(cwd, c.id) })),
+      open: (sessionId, cwd, id, input) => {
+        // The panel shows first: an untrusted canvas asks there.
+        broadcast('canvases.show', { sessionId, id, cwd });
+        return canvases.open(cwd, id, input);
+      },
+      action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
+      log: (cwd, id) => canvases.log(cwd, id),
+    },
     brief: async (from, id, label) => {
       await links.warm(id);
       return links.expand(from, writeStub(label, id));
@@ -2052,6 +2080,55 @@ export function createEngine(options: EngineOptions): Engine {
 
   const actions = new ActionStore(cache.db);
   const savedPrompts = new SavedPromptStore(cache.db);
+  /** The projects' canvases (docs/canvases.md): one process per canvas and folder, trusted like a shared action. */
+  let canvasRunner: CanvasRunner | null = null;
+  let canvasPrefs: CanvasPrefsMessage = { folder: '', idleMinutes: 5, prefs: {} };
+  /** Each project's git remote, read once: one of your canvases knows its projects by it. */
+  const remotes = new Map<string, string | null>();
+  const remoteOf = (root: string): string | null => {
+    if (!remotes.has(root)) remotes.set(root, originRemote(resolver.resolve(root).gitDir));
+    return remotes.get(root) ?? null;
+  };
+  const canvases = new CanvasHost({
+    runner: () => canvasRunner,
+    projectRoot: (folder) => resolver.resolve(folder).root,
+    checkout: (cwd) => {
+      const location = resolver.resolve(cwd);
+      return location.worktree?.path ?? location.root;
+    },
+    remote: (root) => remoteOf(root),
+    myFolder: () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder) ? canvasPrefs.folder : defaultMyFolder()),
+    myPref: (id) => ({ on: canvasPrefs.prefs[id]?.on !== false, idleMs: canvasIdleMs(canvasPrefs.prefs[id], canvasPrefs.idleMinutes) }),
+    idleMs: () => canvasPrefs.idleMinutes * 60_000,
+    projectOff: (root) => projects.defaultsOf(root).canvasesOff ?? [],
+    dataRoot: join(options.dataDir, 'canvases'),
+    isTrusted: (root, hash) => actions.isTrustedHash(root, hash),
+    trust: (root, hash) => actions.trustHash(root, hash),
+    changed: (folder) => broadcast('canvases.changed', { folder }),
+    compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
+    branch: (folder) => resolver.branch(resolver.resolve(folder)),
+    logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
+    projectByRepo: (repo) => {
+      const wanted = `github.com/${repo}`.toLowerCase();
+      return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
+    githubItem: async (repo, number, type) => {
+      for (const kind of type ? [type] : (['pr', 'issue'] as const)) {
+        const found = await github.detail(kind, repo, number).catch(() => null);
+        if (found) return { type: kind, title: found.title, url: found.url };
+      }
+      return null;
+    },
+  });
+  /** A canvas's refusal as the window reads it (UNTRUSTED, CHANGED, NOT_FOUND), anything else as it is. */
+  const canvasViewers = new WeakSet<object>();
+  const canvasCall = async <T>(run: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (error) {
+      throw error instanceof CanvasError ? new RpcError(error.code, error.message) : error;
+    }
+  };
   /** A pull (or anyone) changing a project's .seshboard.json updates its shared actions and prompts in every window. */
   const sharedFileWatcher = new SharedFileWatcher((root) => {
     broadcast('actions.changed', { root });
@@ -4074,13 +4151,16 @@ export function createEngine(options: EngineOptions): Engine {
       questions.assertNotProject(root);
       // The orchestrator's and plan mode's instructions have their own editors: a save that doesn't name them (the
       // defaults editor, Save as project default) keeps them, and an empty text takes them away.
-      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, ...rest } = defaults;
+      const { orchestratorInstructions: named, planModeInstructions: namedPlan, sessionTools: namedTools, canvasesOff: namedOff, ...rest } = defaults;
       const saved = projects.defaultsOf(root);
       const instructions = (named === undefined ? saved.orchestratorInstructions : named)?.trim();
       const planInstructions = (namedPlan === undefined ? saved.planModeInstructions : namedPlan)?.trim();
       // The same for which tools its sessions get: only the setting's own control names it.
       const toolSet = namedTools ?? saved.sessionTools;
-      projects.setDefaults(root, { ...rest, ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}) });
+      // And for its canvases turned off: only the project's Canvases switches name them.
+      const canvasesOff = namedOff ?? saved.canvasesOff ?? [];
+      projects.setDefaults(root, { ...rest, ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
+      if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();
       return {};
@@ -4580,6 +4660,31 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'actions.suggest': ({ projectRoot }) => ({ suggestions: suggestActions(projectRoot) }),
+
+    'canvases.list': ({ cwd }) => canvases.list(cwd),
+    'canvases.trust': ({ cwd, id, hash }) => canvasCall(() => (canvases.trust(cwd, id, hash), {})),
+    'canvases.open': ({ cwd, id }) => canvasCall(() => canvases.open(cwd, id)),
+    'canvases.stop': async ({ cwd, id, hold }) => (await canvases.stop(cwd, id, hold === true), {}),
+    'canvases.view': ({ cwd, id, viewing }, context) => {
+      // The window's connection is who has it open: when the window goes, so does its hold on the canvas.
+      if (!canvasViewers.has(context)) {
+        canvasViewers.add(context);
+        context.onDispose(() => canvases.dropViewer(context));
+      }
+      canvases.view(cwd, id, context, viewing);
+      return {};
+    },
+    'canvases.log': ({ cwd, id }) => ({ lines: canvases.log(cwd, id) }),
+    'canvases.shown': ({ cwd, id, sessionId, title, theme }) => (canvases.shown(cwd, id, sessionId ? { id: sessionId, title } : null, theme), {}),
+    'canvases.mine': ({ create }) => {
+      if (create) canvases.ensureMyFolder();
+      return canvases.listMine();
+    },
+    'canvases.get': ({ cwd, id }) => canvasCall(() => canvases.get(cwd, id)),
+    'canvases.saveSettings': ({ id, settings }) => canvasCall(async () => (await canvases.saveSettings(id, settings), {})),
+    'canvases.ofProject': ({ root }) => ({ canvases: findCanvases(root).map((c) => ({ id: c.id, name: canvasNameFromId(c.id) })) }),
+    'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
+    'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder) : null }),
     'actions.run': async ({ sessionId, projectRoot, cwd, id }) => {
       const action = findAction(projectRoot, id);
       const vars = actionVars(sessionId, projectRoot, cwd);
@@ -5650,6 +5755,15 @@ export function createEngine(options: EngineOptions): Engine {
     setOrchestratorServer: (server) => {
       orchestratorBase = server;
     },
+    setCanvasRunner: (runner) => {
+      canvasRunner = runner;
+      void canvases.startKept();
+    },
+    setCanvasPrefs: (prefs) => {
+      canvasPrefs = prefs;
+      broadcast('canvases.changed', { folder: '' });
+      void canvases.prefsChanged();
+    },
     smokeSessionTool: async ({ sessionId, tool, args }) => {
       if (!options.stubQueueStarts) return;
       const server = await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId, 'session');
@@ -5710,6 +5824,7 @@ export function createEngine(options: EngineOptions): Engine {
       gitStatus.stop();
       browserBridge.close();
       orchestratorBridge.close();
+      void canvases.dispose();
       clearInterval(providerLiveTimer);
       // Providers' runtimes (a headless `copilot`) stop with the engine.
       providerProfiles.dispose();
