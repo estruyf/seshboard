@@ -243,6 +243,8 @@ export class CanvasHost {
       if (!url) throw new CanvasError('FAILED', 'The canvas answered open() without a page on this computer (http://127.0.0.1 or localhost).');
       current.opened = { url, title: typeof answer?.title === 'string' && answer.title ? answer.title.slice(0, 80) : null };
       current.note(`Opened ${url}`, 'info', 'seshboard');
+      // The wait for an unused canvas counts from its page, not from the start: a slow start doesn't eat into it.
+      if (this.running.get(key) === current) this.touch(key, current);
       return current.opened;
     })();
     current.opening = opening;
@@ -277,6 +279,9 @@ export class CanvasHost {
     } catch (error) {
       run.note(`Action ${name} failed: ${error instanceof Error ? error.message : String(error)}`, 'error', 'seshboard');
       throw error;
+    } finally {
+      // A long action is use too: the wait starts over when it ends.
+      if (this.running.get(this.key(folder, id)) === run) this.touch(this.key(folder, id), run);
     }
   }
 
@@ -362,15 +367,38 @@ export class CanvasHost {
     return [...(this.running.get(key)?.log ?? this.failed.get(key)?.log ?? this.lastLog.get(key) ?? [])];
   }
 
-  /** The app is quitting: every canvas goes with it. */
-  dispose(): void {
+  /**
+   * The app is quitting: every canvas goes with it. The kill is sent at once; the promise settles once every process
+   * exited, for whoever has to wait before deleting the folders they ran in (Windows refuses while a process has its
+   * working folder there).
+   */
+  dispose(): Promise<void> {
+    const exits: Array<Promise<void>> = [];
     for (const [key, run] of this.running) {
       run.stopped = true;
       if (run.idle) clearTimeout(run.idle);
       this.settle(run, new CanvasError('UNAVAILABLE', 'Seshboard is quitting.'));
+      exits.push(this.exited(run.child));
       run.child.kill();
       this.running.delete(key);
     }
+    return Promise.all(exits).then(() => {});
+  }
+
+  /** Settles once the process has exited, and kills it for good when SIGTERM didn't do it in a few seconds. */
+  private exited(child: ChildProcess): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const force = setTimeout(() => child.kill('SIGKILL'), 5_000);
+      force.unref?.();
+      const done = () => {
+        clearTimeout(force);
+        resolve();
+      };
+      child.once('exit', done);
+      // A process that never started has no exit to wait for.
+      child.once('error', done);
+    });
   }
 
   private context = (folder: string, id: string, input?: unknown): CanvasContext => ({ instance: `${id}:${sha(folder).slice(0, 12)}`, folder, ...(input !== undefined ? { input } : {}) });
@@ -488,13 +516,8 @@ export class CanvasHost {
     if (failure) this.failed.set(key, { error: failure, log: [...run.log] });
     else this.lastLog.set(key, [...run.log]);
     if (run.child.exitCode !== null || run.child.signalCode !== null) return;
-    await new Promise<void>((resolve) => {
-      const force = setTimeout(() => run.child.kill('SIGKILL'), 5_000);
-      run.child.once('exit', () => {
-        clearTimeout(force);
-        resolve();
-      });
-      run.child.kill();
-    });
+    const exited = this.exited(run.child);
+    run.child.kill();
+    await exited;
   }
 }
