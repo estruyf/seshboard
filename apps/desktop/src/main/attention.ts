@@ -1,7 +1,7 @@
 import { agentName, PROVIDER_NAMES, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
-  kind: 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder';
+  kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder';
   sessionId: string;
   title: string;
   body: string;
@@ -11,6 +11,8 @@ export interface AttentionEvent {
   scheduleId?: string;
   /** A trigger's news without a session (an issue picked up, a pause): a click opens this project on its Triggers tab. */
   triggerRoot?: string;
+  /** Device sync needs you on this device: a click opens Settings › Sync. */
+  sync?: true;
 }
 
 /**

@@ -79,6 +79,7 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     reviewComments: 0,
     canContinueInVSCode: false,
     computers: [],
+    sync: null,
     ...over,
   };
 }
@@ -607,6 +608,16 @@ describe('project pages and worktrees', () => {
     byId(ctx, 'triggers-here')!.run!(api, ctx);
     expect(api.openProject).toHaveBeenCalledWith('/work/app', 'triggers');
     expect(ids(context({ projects: [] }))).not.toContain('triggers-page');
+  });
+});
+
+describe('device sync', () => {
+  it('offers Sync now while sync is on, and Set up sync… only while it is off', () => {
+    expect(ids(context({ sync: 'on' }))).toContain('sync-now');
+    expect(ids(context({ sync: 'on' }))).not.toContain('sync-setup');
+    expect(ids(context({ sync: 'off' }))).toContain('sync-setup');
+    expect(ids(context({ sync: 'off' }))).not.toContain('sync-now');
+    expect(ids(context({ sync: null }))).not.toContain('sync-now');
   });
 });
 

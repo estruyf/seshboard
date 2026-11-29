@@ -88,7 +88,8 @@ Most of the time in a feature goes into rerunning slow checks and re-reading the
   Linux takes the POSIX side of each (paths, `$SHELL`, the Ctrl keys of Windows); where macOS calls an app by its bundle (`open -a`), Linux uses a command on `PATH` or `xdg-open`.
 
   Pure helpers take the platform as a parameter, so the macOS tests run on Windows and the other way round.
-- **Schema changes** go through a new migration appended to `packages/engine/src/db/migrations.ts`. The cache is derived from `~/.claude` and may be dropped and rebuilt; `owned_sessions`, `session_flags`, `project_settings`, `project_actions`, `action_order`, `provider_notes`, `browser_tabs`, `browser_favorites`, `browser_bookmarks`, `browser_profiles`, `orchestrators` and `orchestrator_workers` hold user choices or what nothing else has, and must survive.
+- **`~/.seshboard`** is Seshboard's folder in the home folder, for files people read and edit (the sync's clone, later canvases), through the one helper, `seshboardHome()` (`apps/desktop/src/main/seshboardHome.ts`), which main hands the engine as `--seshboard-home`; `~/.seshboard-dev` for development builds, a folder in the throwaway profile for scripted runs, `SESHBOARD_HOME` to override. The app's own data stays in its support folder.
+- **Schema changes** go through a new migration appended to `packages/engine/src/db/migrations.ts`. The cache is derived from `~/.claude` and may be dropped and rebuilt; `owned_sessions`, `session_flags`, `project_settings`, `project_actions`, `action_order`, `provider_notes`, `browser_tabs`, `browser_favorites`, `browser_bookmarks`, `browser_profiles`, `orchestrators`, `orchestrator_workers` and device sync's `sync_settings`, `sync_projects`, `sync_base` and `sync_activity` hold user choices or what nothing else has, and must survive.
 
 ### UI
 
@@ -138,4 +139,4 @@ The steps to prepare and publish a release, a hotfix or a beta, the release work
 
 - Commit, push, tag or publish only when the user asks.
 - Never handle passwords, certificates or app-specific passwords, and never change keychain or system settings. The user runs `notarytool store-credentials` and adds CI secrets themselves.
-- Deleting is always to the Trash (`shell.trashItem` in main), guarded by `apps/desktop/src/main/trashGuard.ts`: session files only, or new files inside a git repository for a revert.
+- Deleting is always to the Trash (`shell.trashItem` in main), guarded by `apps/desktop/src/main/trashGuard.ts`: session files only, new files inside a git repository for a revert, memory files, and (device sync's scope, `isTrashableSyncPath`) only the files sync owns in a tool's config folder or a memory folder, when an item deleted on another device comes off this one.

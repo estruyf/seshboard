@@ -69,6 +69,8 @@ export interface ProviderHostsDeps {
   keepNotes?(sessionId: string, messages: RawSessionMessage[]): void;
   /** Text for after the provider's own system prompt, at each start and resume (Skim's marks); null for none. */
   appendSystem?(): string | null;
+  /** The personal memory for a provider's sessions (its index and folder), while that provider uses it; null otherwise. */
+  personalMemory?(provider: OptionalProvider): { text: string; dir: string } | null;
   /** Seshboard's own throwaway sessions (Ask's forks), which the sidebar never lists. */
   ephemeral?: { add(sessionId: string): void };
   /** A session is a pipeline's read-only step: when it resumes, only tools that read run. */
@@ -170,7 +172,7 @@ export class ProviderHosts {
     host.appendSystem = params.appendSystem?.trim() || null;
     let session: DriverSession;
     try {
-      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host) }, this.eventsFor(host));
+      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
@@ -275,6 +277,12 @@ export class ProviderHosts {
     const result = await adapter.driver.ask({ sessionId, cwd, model, prompt, onText, onFork: (id) => this.deps.ephemeral?.add(id) });
     if (result.spent) this.deps.log('info', `Ask about ${sessionId}: ${Math.round(result.spent * 100) / 100} premium requests`);
     return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: [] };
+  }
+
+  /** The personal memory for a session of this provider, as a start's config. */
+  private memoryFor(adapter: ProviderAdapter): { personalMemory?: { text: string; dir: string } } {
+    const memory = this.deps.personalMemory?.(adapter.id) ?? null;
+    return memory ? { personalMemory: memory } : {};
   }
 
   /** What goes after the provider's system prompt now, as a start's config. */
@@ -522,7 +530,7 @@ export class ProviderHosts {
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
-      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host) }, this.eventsFor(host));
+      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       this.hosts.delete(sessionId);
       this.update(host, { state: 'closed' });

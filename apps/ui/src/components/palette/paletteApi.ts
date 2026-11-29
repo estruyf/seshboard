@@ -37,6 +37,7 @@ import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { popOut } from '../../state/popoutsStore.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useSync } from '../../state/syncStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { openActivity } from '../../state/activityStore.ts';
@@ -160,6 +161,23 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
         }
       }),
     backup: (kind) => useBackup.getState().show(kind),
+    syncNow: () =>
+      call('sync', async (c) => {
+        const pending = toast('Syncing…', { durationMs: 60_000 });
+        try {
+          await c.call('sync.now', {});
+          const status = await c.call('sync.status', {});
+          useSync.getState().setStatus(status);
+          if (status.state === 'paused') toast(`Sync paused: ${status.lastError ?? 'it failed'}`);
+          else toast(status.state === 'offline' ? `Offline: ${status.waiting} waiting` : 'Synced', status.state === 'offline' ? {} : { tone: 'ok' });
+        } finally {
+          useToasts.getState().dismiss(pending);
+        }
+      }),
+    setUpSync: () => {
+      useSessions.getState().openSettings('sync');
+      useSync.getState().open('setup');
+    },
     selectTheme: (id) => useThemes.getState().select(id, { announce: true }),
     importTheme: () => void useThemes.getState().chooseImport(),
     exportTheme: () => {

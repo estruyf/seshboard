@@ -1081,4 +1081,35 @@ export const migrations: readonly string[] = [
   ALTER TABLE triggers ADD COLUMN done_when_finished INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE trigger_events ADD COLUMN done_at INTEGER;
   `,
+  // v70: Device sync (docs/device-sync.md). What sync keeps on this device and never syncs: its settings and device id
+  // (`sync_settings`), the map from project id to this device's folder (`sync_projects`), what each item was the last
+  // time this device synced it (`sync_base`, so a change on either side is told from one on both) and the activity
+  // list. All are this device's own choices or state nothing else has: never dropped.
+  `
+  CREATE TABLE sync_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE sync_projects (
+    project_id TEXT PRIMARY KEY,
+    path       TEXT,
+    how        TEXT NOT NULL,
+    linked_at  INTEGER NOT NULL
+  );
+  CREATE TABLE sync_base (
+    item_id   TEXT PRIMARY KEY,
+    version   TEXT NOT NULL,
+    hash      TEXT,
+    synced_at INTEGER NOT NULL
+  );
+  CREATE TABLE sync_activity (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    at        INTEGER NOT NULL,
+    kind      TEXT NOT NULL,
+    item_id   TEXT,
+    label     TEXT NOT NULL,
+    device    TEXT,
+    detail    TEXT
+  );
+  `,
 ];
