@@ -57,6 +57,12 @@ const groupOf = (prefix: string): SyncGroup => {
 };
 
 /**
+ * Seshboard's own lines in What to sync, by item kind, in the order they show. Every one is listed, even with nothing
+ * in it yet, so its switch can be set before the first item comes.
+ */
+export const SESHBOARD_PARTS: Record<string, string> = { preferences: 'Preferences', themes: 'Themes', choices: 'App choices', project: 'Project defaults', action: 'Actions', schedule: 'Schedules', trigger: 'Triggers', pipeline: 'Pipelines' };
+
+/**
  * The kind of item an id is, for What to sync's lines ("Skills", "CLAUDE.md and rules"): its key and its label. Pure.
  */
 export function partOf(id: string): { key: string; label: string } {
@@ -89,8 +95,7 @@ export function partOf(id: string): { key: string; label: string } {
   if (tool === 'project-memory') return { key: 'projectMemory', label: 'Project memory' };
   if (tool === 'seshboard') {
     const kind = id.split('/')[1] ?? '';
-    const labels: Record<string, string> = { preferences: 'Preferences', themes: 'Themes', choices: 'App choices', project: 'Project defaults', action: 'Actions', schedule: 'Schedules', trigger: 'Triggers', pipeline: 'Pipelines' };
-    return { key: `seshboard:${kind}`, label: labels[kind] ?? 'Seshboard' };
+    return { key: `seshboard:${kind}`, label: SESHBOARD_PARTS[kind] ?? 'Seshboard' };
   }
   return { key: `${tool}:other`, label: 'Other files' };
 }
@@ -208,6 +213,11 @@ export function createSync(deps: SyncDeps) {
           part.bytes += item.bytes;
           parts.set(key, part);
         }
+      }
+      if (group === 'seshboard') {
+        // Every line of Seshboard's, in a fixed order: one with nothing in it yet can still be switched off.
+        const all = Object.entries(SESHBOARD_PARTS).map(([kind, label]) => parts.get(`seshboard:${kind}`) ?? { key: `seshboard:${kind}`, label, count: 0, bytes: 0, enabled: what.parts[`seshboard:${kind}`] !== false });
+        return { group, enabled: what.groups[group], items, bytes, held, parts: all };
       }
       return { group, enabled: what.groups[group], items, bytes, held, parts: [...parts.values()] };
     });

@@ -13,6 +13,7 @@ import { Switch } from '../ui/Toggle.tsx';
 import { NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
 import { ChooseClone, message, ProjectFixActions, RecoveryKeyBox, SyncRow, usePathText, useSyncClient } from './syncParts.tsx';
 import { passphraseStrength } from '../../state/syncView.ts';
+import { reportAppSettings } from '../../state/useSyncSync.ts';
 
 const CREATE_STEPS = ['Where', 'This device', 'What', 'Projects', 'Protect', 'Review'] as const;
 const JOIN_STEPS = ['Where and unlock', 'Profiles and first sync', 'Projects'] as const;
@@ -67,7 +68,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
   const backend = { kind: 'git' as const, url: url.trim() };
 
   useEffect(() => {
-    void client?.call('sync.what', {}).then(setInfo, () => {});
+    void reportAppSettings(client ?? null).then(() => client?.call('sync.what', {})).then((info) => info && setInfo(info), () => {});
   }, [client]);
 
   const runCheck = async () => {

@@ -11,6 +11,18 @@ import { useThemes } from './themeStore.ts';
 const importedThemes = () => useThemes.getState().themes.filter((t) => !t.builtIn).map((t) => t.file);
 
 /**
+ * Hands this window's preferences and imported themes to the engine, which syncs them. What to sync calls it before
+ * it counts, so they show up even when the app opened a moment ago. Never fails.
+ */
+export function reportAppSettings(client: { call(method: 'sync.setAppSettings', params: { preferences: Record<string, unknown>; themes: ReturnType<typeof sortedThemes> }): Promise<unknown> } | null): Promise<void> {
+  if (!client || secondaryWindow) return Promise.resolve();
+  return client.call('sync.setAppSettings', { preferences: syncedPreferences({ ...usePreferences.getState().prefs }), themes: sortedThemes(importedThemes()) }).then(
+    () => {},
+    () => {},
+  );
+}
+
+/**
  * Mirrors device sync into `useSync` (`sync.changed`, `sync.applied`), for Settings › Sync, the sidebar footer, Home
  * and the restart banner. The main window also hands Seshboard's preferences and imported themes to the engine, which
  * syncs them, and applies the ones another device synced (`sync.appSettings`); a session told to restart after its
@@ -41,15 +53,15 @@ export function useSyncSync(): void {
     return () => offs.forEach((off) => off());
   }, [client]);
 
-  // Preferences and themes as they are here, a moment after a change, while sync is on (the engine passes on a change only).
+  // Preferences and themes as they are here, a moment after a change (the engine passes on a change only). Also while
+  // sync is off, so What to sync counts them before the first sync.
   useEffect(() => {
     if (!client || secondaryWindow) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const report = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        if (!useSync.getState().status || useSync.getState().status?.state === 'off') return;
-        void client.call('sync.setAppSettings', { preferences: syncedPreferences({ ...usePreferences.getState().prefs }), themes: sortedThemes(importedThemes()) }).catch(() => {});
+        void reportAppSettings(client);
       }, 1_000);
     };
     report();

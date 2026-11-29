@@ -7,6 +7,7 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { SyncSetup } from './SyncSetup.tsx';
 import { filled, NewPassphrase, passphraseReady, ProfilesEditor, UnlockFields, WhatEditor, whatTotal, type ProfileEdits, type WhatEdits } from './syncEditors.tsx';
 import { message, RecoveryKeyBox, useSyncClient, type SyncClient } from './syncParts.tsx';
+import { reportAppSettings } from '../../state/useSyncSync.ts';
 
 /** The dialog Settings › Sync has open, if any. */
 export function SyncDialogs() {
@@ -53,7 +54,7 @@ function WhatDialog({ which, client, onClose }: { which: 'what' | 'profiles'; cl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    void client?.call('sync.what', {}).then(setInfo, (e: Error) => setError(e.message));
+    void reportAppSettings(client ?? null).then(() => client?.call('sync.what', {})).then((info) => info && setInfo(info), (e: Error) => setError(e.message));
   }, [client]);
   const save = async () => {
     if (!client || busy) return;
