@@ -23,9 +23,11 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A shorter sync setup.** **Set up sync…** skips the Projects step when every project matches by its Git remote. Review shows how many matched.
 - **Canvases that start work in other projects.** A canvas can put a pull request or issue in the message box and name the project it is for: Seshboard opens a new session there (in a new worktree on the pull request's branch), or offers to clone a repository you don't have. A canvas with no project picks the project in its message box.
 - **Get the browser extension from Settings.** Settings › Browser extension links to the Seshboard extension in the Chrome Web Store.
+- **Suggested replies on other computers.** A session on another computer now offers the reply Claude Code expects, as a session here does: click it to send it, or press Tab to put it in the box. In the remote app with a keyboard, Tab puts it in the box too, and the box shows it in grey. **Settings › Conversation › Suggested replies** hides it here.
 
 ### Fixed
 
+- **Quote stays clear of the phone's own menu in the remote app.** On a phone, the Quote button for selected text now sits at the bottom of the conversation, where Copy, Look Up and the selection handles can't cover it.
 - **No blur over the top of the remote app on iOS 27.** Added to your Home Screen, the remote app no longer has iOS's blur over its header.
 - **The whole rule on Always allow in a narrow pane.** On a permission card, the Always allow button now wraps its rule onto a second line instead of cutting it off.
 - **No raw tag in messages from another session.** When the other session had read Artifacts written by other people, its message showed Claude Code's `<artifact-content-authored-by-others/>` tag and notice. It now shows a short note under the message instead.
