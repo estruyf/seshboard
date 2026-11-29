@@ -10,6 +10,7 @@ const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
   deviceId: 'd',
   deviceName: 'MacBook Pro',
   lastSyncAt: NOW - 2 * 60_000,
+  cloneDir: '/Users/me/.seshboard/sync',
   lastError: null,
   waiting: 0,
   items: 10,

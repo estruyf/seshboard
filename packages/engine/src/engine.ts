@@ -362,6 +362,13 @@ export interface EngineOptions {
    * the run (tests). `appVersion` is the app's, for the device registry.
    */
   sync?: { secrets?: SyncSecretBridge; appVersion?: string };
+  /**
+   * Seshboard's own folder in the home folder (`~/.seshboard`, `~/.seshboard-dev` for development builds), which main
+   * works out (`seshboardHome()` in `apps/desktop/src/main/seshboardHome.ts`). It holds files people read and edit:
+   * the sync's clone (`sync/`), and later the canvases (#384). Defaults to a folder in `dataDir`, so tests never write
+   * to the real home folder.
+   */
+  seshboardHome?: string;
 }
 
 /** See `EngineOptions.demoUsage`. */
@@ -3047,6 +3054,7 @@ export function createEngine(options: EngineOptions): Engine {
   // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
   const sync = createSync({
     dataDir: options.dataDir,
+    seshboardHome: options.seshboardHome ?? join(options.dataDir, 'seshboard-home'),
     db: cache.db,
     home: homedir(),
     profiles,

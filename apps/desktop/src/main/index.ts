@@ -23,6 +23,7 @@ import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreen
 import { linuxPicker, NO_LINUX_PICKER, SNIP_URI, snipRunning, waitForSnip, type PickerCommand } from './screenshotPickers.ts';
 import { remoteIdentity, throwawayRemoteKey } from './remoteIdentity.ts';
 import { setSyncSecret, syncSecret } from './syncSecrets.ts';
+import { seshboardHome } from './seshboardHome.ts';
 import { adoptLegacyEnv, cameFromSwitchboard, legacyDataFolder } from './rename.ts';
 import { DEEP_LINK_SCHEME, isShowLink, LEGACY_DEEP_LINK_SCHEME, linkFromArgv, parseDeepLink } from './deepLink.ts';
 import { Notifier, type RecordedAlert } from './notifier.ts';
@@ -6986,6 +6987,10 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   await lightShot(win, 'sync-on-light.png');
   const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n');
   if (!files.includes('seshboard-sync.json') || !files.includes('keyfile.json')) return `the repository has no sync data: ${files.slice(0, 5).join(', ')}`;
+  // The clone is in Seshboard's folder, which a scripted run keeps in its throwaway profile (never the real ~/.seshboard).
+  const clone = join(app.getPath('userData'), '.seshboard', 'sync');
+  if (!existsSync(join(clone, '.git'))) return `the clone is not in the throwaway profile's .seshboard/sync`;
+  if (!(await d.js(`(document.querySelector('[data-sync-clone-dir]')?.getAttribute('data-tooltip') ?? '') === ${JSON.stringify(clone)} && !!document.querySelector('[data-sync-show-clone]')`))) return 'Settings › Sync does not show where the clone is, with Show in the file manager';
   const items = files.filter((f) => f.startsWith('items/'));
   if (items.some((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))) return `an item file has a readable name: ${items.find((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))}`;
   const author = execFileSync('git', ['--git-dir', repo, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim();
@@ -17148,6 +17153,7 @@ app.whenReady().then(() => {
   engine = new EngineProcess({
     entry: join(here, 'engine.js'),
     dataDir: app.getPath('userData'),
+    seshboardHome: seshboardHome({ home: app.getPath('home'), packaged: app.isPackaged, env: process.env, scriptedProfile: scripted ? app.getPath('userData') : null }),
     appVersion: app.getVersion(),
     onRequest: handleEngineRequest,
     onRestarted: () => {

@@ -3,7 +3,7 @@ import type { SyncIssue, SyncStatus } from '@seshboard/protocol/client';
 import { SyncAlerts } from './syncAlerts.ts';
 
 const issue = (kind: SyncIssue['kind'], key: string): SyncIssue => ({ key, kind, label: key, detail: null, itemId: null, projectId: null });
-const status = (issues: SyncIssue[], state: SyncStatus['state'] = 'idle'): SyncStatus => ({ state, backend: { kind: 'git', location: 'x' }, encrypted: false, deviceId: 'd', deviceName: 'Mac', lastSyncAt: 1, lastError: null, waiting: 0, items: 0, issues });
+const status = (issues: SyncIssue[], state: SyncStatus['state'] = 'idle'): SyncStatus => ({ state, backend: { kind: 'git', location: 'x' }, encrypted: false, deviceId: 'd', deviceName: 'Mac', lastSyncAt: 1, cloneDir: '/h/.seshboard/sync', lastError: null, waiting: 0, items: 0, issues });
 
 describe('SyncAlerts', () => {
   it('notifies each issue once, projects not here as one, and again once it comes back after a fix', () => {

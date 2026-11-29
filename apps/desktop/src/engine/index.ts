@@ -31,6 +31,8 @@ const trash = (paths: string[], scope: TrashScope) =>
   });
 
 const appVersion = argValue('--app-version') ?? '0.0.0';
+/** Seshboard's own folder in the home folder, which main works out (`main/seshboardHome.ts`). */
+const seshboardHome = argValue('--seshboard-home');
 
 /** The browser tools: the pages live in the app's windows, so main drives them (main/browserAgent.ts). */
 let nextBrowserId = 1;
@@ -86,6 +88,7 @@ const engine = createEngine({
   trash,
   browser,
   sync: { secrets: syncSecrets, appVersion },
+  ...(seshboardHome ? { seshboardHome } : {}),
   // The VS Code companion connects over a socket; SESHBOARD_NO_COMPANION=1 leaves it closed.
   ...(process.env.SESHBOARD_NO_COMPANION === '1' ? {} : { companion: { appVersion } }),
   // Remote, for a paired phone. SESHBOARD_REMOTE_APP_URL points it at a development build of the remote app

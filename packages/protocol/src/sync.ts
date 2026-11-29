@@ -49,6 +49,8 @@ export const SyncStatus = z.object({
   deviceId: z.string(),
   deviceName: z.string(),
   lastSyncAt: z.number().nullable(),
+  /** Where Seshboard keeps its Git clone of the sync (`~/.seshboard/sync`), whether or not sync is on. */
+  cloneDir: z.string(),
   lastError: z.string().nullable(),
   /** Git: commits made here that haven't reached the repository yet. */
   waiting: z.number().int(),

@@ -24,6 +24,7 @@ import { SecretVault, memoryBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { SyncService } from './syncService.ts';
+import { moveClone } from './backends.ts';
 import { SyncStateStore } from './syncState.ts';
 
 const CHEAP = { N: 2 ** 10, r: 8, p: 1 };
@@ -484,6 +485,45 @@ describe('shared memory and sync', () => {
     expect(text).toContain('# Rules');
     expect(text).toContain('C:\\Users\\b\\memory\\a.md');
     expect(text).not.toContain('/Users/a/');
+  });
+});
+
+describe("the clone in Seshboard's folder", () => {
+  it('moves a clone from the app data folder to its new place once, and syncs from there', async () => {
+    const url = join(tempDir('remote'), 'sync.git');
+    execFileSync('git', ['init', '--quiet', '--bare', url]);
+    const a = device('A');
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'one'));
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    const old = join(a.data, 'sync', 'repo');
+    expect(existsSync(join(old, '.git'))).toBe(true);
+    // An app that keeps the clone in ~/.seshboard/sync now (a temporary one here): the next start moves it.
+    a.service.close();
+    const home = join(tempDir('seshboard-home'), '.seshboard');
+    const moved = new SyncService({ dataDir: a.data, cloneDir: join(home, 'sync'), state: a.state, linker: a.linker, vault: new SecretVault(a.bridge), sources: () => [new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => a.personal, personal: true, home: a.home, trash: async () => {} })], appVersion: '1.6.0', defaultDeviceName: 'A', log: () => {}, changed: () => {}, applied: () => {}, manual: true, gh: null });
+    services.push(moved);
+    await moved.start();
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(join(home, 'sync', '.git'))).toBe(true);
+    expect(moved.status()).toMatchObject({ state: 'idle', cloneDir: join(home, 'sync') });
+    write(join(a.personal, 'prefs.md'), memory('prefs', 'd', 'two'), Date.now() + 1000);
+    await moved.syncNow();
+    expect(gitIn(url, 'log', '--oneline', '--all').split('\n').filter(Boolean).length).toBeGreaterThan(1);
+  });
+
+  it('never moves over a folder that is already there, or what isn’t a clone', () => {
+    const root = tempDir('move');
+    const from = join(root, 'old');
+    const to = join(root, 'new');
+    mkdirSync(from, { recursive: true });
+    expect(moveClone(from, to)).toBe(false);
+    execFileSync('git', ['init', '--quiet', from]);
+    mkdirSync(to, { recursive: true });
+    expect(moveClone(from, to)).toBe(false);
+    rmSync(to, { recursive: true });
+    expect(moveClone(from, to)).toBe(true);
+    expect(existsSync(join(to, '.git'))).toBe(true);
+    expect(existsSync(from)).toBe(false);
   });
 });
 

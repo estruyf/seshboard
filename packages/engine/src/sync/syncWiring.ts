@@ -19,6 +19,8 @@ import { SyncStateStore } from './syncState.ts';
 /** What the engine gives sync: its stores and folders. Keeps the wiring out of engine.ts. */
 export interface SyncDeps {
   dataDir: string;
+  /** Seshboard's own folder in the home folder (`~/.seshboard`): the sync's clone is its `sync` folder. */
+  seshboardHome: string;
   db: DatabaseSync;
   home: string;
   profiles: ProfileStore;
@@ -187,6 +189,7 @@ export function createSync(deps: SyncDeps) {
 
   const service = new SyncService({
     dataDir: deps.dataDir,
+    cloneDir: join(deps.seshboardHome, 'sync'),
     state,
     linker,
     vault,

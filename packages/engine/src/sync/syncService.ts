@@ -19,7 +19,7 @@ import {
 import { git as runGit } from '../git/gitChanges.ts';
 import type { GhCommand } from '../git/pullRequest.ts';
 import { syncedBy } from '../memory/personal.ts';
-import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
+import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, moveClone, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
 import { ITEM_FORMAT, STORE_FORMAT, isNewer, itemBytes, newVersion, type SyncItem } from './itemFormat.ts';
 import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
 import { projectOfItem } from './itemIds.ts';
@@ -40,6 +40,12 @@ const DEVICE_RECORD_EVERY_MS = 15 * 60_000;
 
 export interface SyncServiceOptions {
   dataDir: string;
+  /**
+   * Where Seshboard keeps its Git clone of the sync: `sync` in Seshboard's own folder in the home folder
+   * (`~/.seshboard/sync`, `~/.seshboard-dev/sync` for development builds), where people look for their files. The
+   * setup's probe clones and Replace's backups stay in `dataDir`: they are the app's own.
+   */
+  cloneDir?: string;
   state: SyncStateStore;
   linker: ProjectLinker;
   vault: SecretVault;
@@ -120,6 +126,11 @@ export class SyncService {
     return this.o.platform ?? process.platform;
   }
 
+  /** The Git clone's folder (whether or not sync is on). */
+  get cloneDir(): string {
+    return this.o.cloneDir ?? join(this.o.dataDir, 'sync', 'repo');
+  }
+
   deviceName(): string {
     return this.o.state.deviceName() ?? this.o.defaultDeviceName;
   }
@@ -128,6 +139,12 @@ export class SyncService {
 
   /** On launch: sync once if it is on, then on the timer. */
   async start(): Promise<void> {
+    // The clone used to live in the app's data folder: it moves to Seshboard's folder in the home folder once.
+    try {
+      if (moveClone(join(this.o.dataDir, 'sync', 'repo'), this.cloneDir)) this.o.log('info', `Sync: moved the clone to ${this.cloneDir}`);
+    } catch (error) {
+      this.o.log('warn', `Sync: couldn't move the clone to ${this.cloneDir}: ${(error as Error).message}`);
+    }
     const config = this.o.state.backend();
     if (!config) return this.emit();
     await this.open(config).catch((error: Error) => this.fail(error));
@@ -204,7 +221,7 @@ export class SyncService {
   // --- Opening a location --------------------------------------------------------------------------------------------
 
   private makeBackend(config: SyncBackendInput): SyncBackend {
-    return config.kind === 'git' ? new GitBackend(config.url, join(this.o.dataDir, 'sync', 'repo'), this.git, () => this.deviceName()) : new FolderBackend(config.path);
+    return config.kind === 'git' ? new GitBackend(config.url, this.cloneDir, this.git, () => this.deviceName()) : new FolderBackend(config.path);
   }
 
   /** Makes the backend ready and opens the store with the data key this device keeps (locked without it). */
@@ -482,6 +499,7 @@ export class SyncService {
       deviceId: this.o.state.deviceId(),
       deviceName: this.deviceName(),
       lastSyncAt: last?.at ?? null,
+      cloneDir: this.cloneDir,
       lastError: config ? this.lastError : null,
       waiting: this.lastBackend?.waiting ?? 0,
       items: this.remoteCount,

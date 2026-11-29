@@ -16,7 +16,7 @@ These were settled in the discussion on #59. Don't reopen them without asking.
 - **Whitelist only.** Never synced: logins and credentials (`.credentials.json`, Codex's `auth.json`, Copilot's `config.json`), `~/.claude.json`, transcripts, databases (`*.sqlite`), project trust (kept by absolute path), Copilot's `permissions-config.json`.
 - **Two backends.** Folder (iCloud Drive, Dropbox, OneDrive, Syncthing: the cloud does transport, Seshboard watches the folder) and Git (Seshboard runs the loop). **For now the app offers Git only:** the Folder backend's code and tests stay in the engine (they test the shared parts), but no request the app calls reaches it (the contract's `SyncBackendInput` is a Git URL, and `sync.checkFolder` is gone).
 - **Git: the user's own `git`**, shelled out through the engine's `git()` helper, never a bundled library. Auth is the user's Git setup (SSH agent, credential helper, `gh`, Git Credential Manager on Windows). Seshboard never stores a Git token.
-  - Its own clone in the app's data folder, never inside `~/.claude`.
+  - Its own clone in Seshboard's folder in the home folder (`~/.seshboard/sync`), never inside `~/.claude`.
   - On a local change: debounce a few seconds, write item files, commit, `pull --rebase`, push.
   - Pull on launch, on a timer (every few minutes), after sleep, and before a session starts.
   - The user never sees a Git conflict: clashes resolve by item timestamp, the losing version goes to history.
@@ -149,7 +149,7 @@ Every file is written whole (to a hidden file, then renamed). A file that is mis
 
 `GitBackend` in `backends.ts`, with the engine's `git()` (never a shell) and the user's own sign-in.
 
-- The clone is `<data>/sync/repo`. A clone of another repository there (sync was moved) is renamed aside, never deleted. An empty repository's first device names the branch `main`.
+- The clone is `sync` in Seshboard's folder in the home folder (`~/.seshboard/sync`; see [Seshboard's folder](#seshboards-folder-seshboard)). A clone of another repository there (sync was moved) is renamed aside, never deleted. An empty repository's first device names the branch `main`.
 - The clone's own Git settings, over the user's: `user.name Seshboard (<device name>)` (this device's name from the registry, set again before each commit, so a rename applies to the next one), `user.email sync@seshboard.invalid`, `commit.gpgsign false`, `core.hooksPath` an empty folder in `.git`, `core.autocrlf false`. Git runs with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: a missing sign-in fails and says so.
 - Pull: `fetch --prune origin`, then `rebase origin/<branch>` (this device's commits on top). A clash on a file is settled without a conflict: an item file by `isNewer`, the loser written into `history/` in the same step; `keyfile.json` by its `updatedAt`; this device's own record by this device; anything else by the repository's side. Then `rebase --continue` (or `--skip` when nothing is left), until done; `rebase --abort` if it can't.
 - Publish: `add --all`, `commit --no-verify`, pull as above, push; a push refused because another device pushed first fetches, rebases and tries again (three times).
@@ -245,3 +245,17 @@ Slice 7 stopped at its first question: whether the Agent SDK can bring a session
 - `forkSession()` with `sessionStore` reads and writes the store, not the local folder.
 
 So the session can't continue as a normal local session without Seshboard writing Claude Code's transcript file by hand, which AGENTS.md doesn't allow. **Decided:** hand-off waits for an SDK call that imports a session into the local folder. Nothing of it is on this branch; the design above stays as it is for then.
+
+## Seshboard's folder: `~/.seshboard`
+
+People look for their files in their home folder, so the sync's Git clone lives in Seshboard's own folder there (issue #384's "The `~/.seshboard` folder"): `~/.seshboard/sync` (`%USERPROFILE%\.seshboard\sync` on Windows). Seshboard makes the folder when a feature first needs it. #384's canvases will be `canvases/` beside it, and can never be `sync/` or inside it. The app's own data (the cache, preferences, the setup's probe clones, Replace's backups, the keychain file) stays in the app's support folder.
+
+- **One helper:** `seshboardHome()` in `apps/desktop/src/main/seshboardHome.ts` (pure, tested). Main works it out once and passes it to the engine as `--seshboard-home`; the engine has it as `EngineOptions.seshboardHome` and hands `<it>/sync` to sync (`SyncServiceOptions.cloneDir`). Canvases take the same option.
+  - The installed app: `~/.seshboard`.
+  - A development build (`!app.isPackaged`): `~/.seshboard-dev`, so a dev build next to the installed app never shares a clone with another sync state.
+  - `SESHBOARD_HOME` (an absolute path) overrides both: tests and odd setups.
+  - A scripted run (the smoke test, the screenshots, a driven app): `.seshboard` in its throwaway profile. The plain `npm run smoke` runs against the real home folder and must never write to the real `~/.seshboard`; `smoke:demo` fakes the home folder as well.
+  - The engine without the option (its tests) uses `seshboard-home` in its data folder.
+- **The move:** on start, a clone in the old place (`<app data>/sync/repo`) moves to the new one once, when nothing is there yet (`moveClone` in `backends.ts`): a rename on the same disk, else a copy and then the old one taken away. Tested with a real repository.
+- **Shown:** `sync.status` has `cloneDir`. The setup's Review says where the clone goes; Settings › Sync shows it with **Show in Finder** (Explorer, Files: `fileManagerName()`), through the engine's `editors.open` with the file manager.
+- **Trash:** the folder isn't a Trash scope. Nothing in the clone goes to the Trash; the sync scope (`isTrashableSyncPath`) is for the files sync owns in a tool's config folder or a memory folder, and doesn't look at the clone.

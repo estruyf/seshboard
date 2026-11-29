@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { git as runGit, GitError } from '../git/gitChanges.ts';
 import { firstUsefulLine, runGh, type GhCommand } from '../git/pullRequest.ts';
@@ -310,4 +310,22 @@ export function isEmptyFolder(path: string): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * Moves the sync's Git clone from where an older Seshboard kept it to where it goes now, once: only when the old one
+ * is there and nothing is at the new place yet. A rename on the same disk; on another one a copy, then the old one
+ * taken away (it is Seshboard's own clone, and the copy has all of it). Answers whether it moved.
+ */
+export function moveClone(from: string, to: string): boolean {
+  if (from === to || !existsSync(join(from, '.git')) || existsSync(to)) return false;
+  mkdirSync(dirname(to), { recursive: true });
+  try {
+    renameSync(from, to);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+    rmSync(from, { recursive: true, force: true });
+  }
+  return true;
 }

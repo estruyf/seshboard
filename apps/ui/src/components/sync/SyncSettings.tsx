@@ -1,4 +1,5 @@
-import { Brain, FolderGit2, KeyRound, Laptop, MoreHorizontal, Pencil, RefreshCw, RotateCcw, Settings2, Trash2 } from 'lucide-react';
+import { fileManagerName } from '../../lib/platform.ts';
+import { Brain, FolderGit2, FolderSearch, KeyRound, Laptop, MoreHorizontal, Pencil, RefreshCw, RotateCcw, Settings2, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu } from '../Menu.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
@@ -111,9 +112,19 @@ function SyncOn({ status }: { status: SyncStatus }) {
         title="Sync"
         attr="data-sync-on"
         description={
-          <span data-sync-status={status.state} className={status.state === 'paused' ? 'text-error' : ''}>
-            {statusLine(status, now)}
-          </span>
+          <>
+            <span data-sync-status={status.state} className={status.state === 'paused' ? 'text-error' : ''}>
+              {statusLine(status, now)}
+            </span>
+            <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-mono text-meta" data-tooltip={status.cloneDir} data-sync-clone-dir>
+                Clone: {pathText(status.cloneDir)}
+              </span>
+              <Button size="sm" variant="quiet" icon={<FolderSearch size={12} aria-hidden />} onClick={() => void client?.call('editors.open', { path: status.cloneDir, editorId: 'finder' }).catch((e: Error) => setError(e.message))} data-sync-show-clone>
+                Show in {fileManagerName()}
+              </Button>
+            </span>
+          </>
         }
         action={
           <Button variant="primary" icon={<RefreshCw size={13} className={busy ? 'animate-spin' : ''} aria-hidden />} disabled={busy || !client} aria-busy={busy} onClick={() => void syncNow()} data-sync-now>

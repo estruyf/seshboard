@@ -361,7 +361,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     <div className="grid gap-4" data-sync-step="review">
       <ul className="grid gap-0.5">
         {[
-          { label: 'Where', value: url.trim(), detail: check?.visibility === 'public' ? 'Public Git repo, encrypted' : 'Private Git repo, your own Git login', at: 0 },
+          { label: 'Where', value: url.trim(), detail: `${check?.visibility === 'public' ? 'Public Git repo, encrypted' : 'Private Git repo, your own Git login'}. Seshboard's clone goes in ${status ? pathText(status.cloneDir) : '~/.seshboard/sync'}.`, at: 0 },
           { label: 'This device', value: deviceName.trim() || status?.deviceName || 'This device', detail: info ? `${info.profiles.filter((p) => p.provider !== 'antigravity' && (p.profileId in profiles ? profiles[p.profileId] : p.syncAs) !== null).length} profiles` : '', at: 1 },
           { label: 'What', value: info ? whatTotal(info, what) : '', detail: info && info.held.length ? `${info.held.length} held back for a token` : 'Nothing held back', at: 2 },
           { label: 'Projects', value: projects ? `${projects.filter((p) => p.state === 'linked').length + Object.keys(clones).length} matched` : '', detail: Object.values(noRemote).filter((c) => c === 'sync').length ? 'Some without a remote, linked by hand elsewhere' : '', at: 3 },
