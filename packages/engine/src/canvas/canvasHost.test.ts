@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isCanvasPartition } from '@seshboard/protocol';
 import { CanvasHost, canvasFolder, canvasNameFromId, canvasTrustKey, composeItems, findCanvases, type CanvasRunner } from './canvasHost.ts';
 
@@ -72,9 +72,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
-  host.dispose();
-  rmSync(home, { recursive: true, force: true });
+afterEach(async () => {
+  // Every canvas has exited before its folder goes: Windows won't delete a process's working folder.
+  await host.dispose();
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe('finding canvases', () => {
@@ -288,7 +289,7 @@ describe('stopping a canvas', () => {
   });
 
   it('stops by itself once no window has it open, and not while one has', async () => {
-    host.dispose();
+    await host.dispose();
     host = idleHost(150);
     write('notes', PAGE);
     const window = {};
@@ -304,19 +305,34 @@ describe('stopping a canvas', () => {
   });
 
   it('counts an agent\'s use: an action starts the wait over', async () => {
-    host.dispose();
-    host = idleHost(300);
-    write('notes', PAGE);
-    await host.open(project, 'notes');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await host.action(project, 'notes', 'count', null);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(host.list(project).canvases[0]!.state).toBe('running');
-    expect(await until(() => host.list(project).canvases[0]!.state === 'stopped')).toBe(true);
+    await host.dispose();
+    const state = () => host.list(project).canvases[0]!.state;
+    // The wait ran out when the host wrote this (the stop itself takes a moment longer).
+    const idled = () => host.log(project, 'notes').some((l) => l.text === 'Stopped: no session has it open');
+    // The host's timers are fake, so the wait is counted exactly however slow the machine is; the process and its
+    // messages still run for real.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      host = idleHost(60_000);
+      write('notes', PAGE);
+      await host.open(project, 'notes');
+      vi.advanceTimersByTime(59_000);
+      expect(idled()).toBe(false);
+      await host.action(project, 'notes', 'count', null);
+      // Past the minute since it opened, short of the minute since the action.
+      vi.advanceTimersByTime(59_000);
+      expect(idled()).toBe(false);
+      expect(state()).toBe('running');
+      vi.advanceTimersByTime(1_000);
+      expect(idled()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await until(() => state() === 'stopped')).toBe(true);
   });
 
   it('tells when the log has new lines', async () => {
-    host.dispose();
+    await host.dispose();
     const logged: string[] = [];
     host = new CanvasHost({ runner: () => runner, projectRoot: () => project, isTrusted: () => true, trust: () => {}, changed: () => {}, logged: (_folder, id) => void logged.push(id), home });
     write('notes', PAGE);

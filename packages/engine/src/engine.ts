@@ -5692,7 +5692,7 @@ export function createEngine(options: EngineOptions): Engine {
       gitStatus.stop();
       browserBridge.close();
       orchestratorBridge.close();
-      canvases.dispose();
+      void canvases.dispose();
       clearInterval(providerLiveTimer);
       // Providers' runtimes (a headless `copilot`) stop with the engine.
       providerProfiles.dispose();
