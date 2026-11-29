@@ -56,6 +56,15 @@ const groupOf = (prefix: string): SyncGroup => {
   return 'seshboard';
 };
 
+/** The AI tools' groups, each with the provider of the profiles it syncs. */
+const TOOL_GROUPS: Partial<Record<SyncGroup, string>> = { claude: 'claude', codex: 'codex', copilot: 'copilot' };
+
+/** Whether What to sync shows a group: a tool's only while a profile of that tool is set up here. Pure. */
+export function toolShown(group: SyncGroup, providers: ReadonlySet<string>): boolean {
+  const provider = TOOL_GROUPS[group];
+  return provider === undefined || providers.has(provider);
+}
+
 /**
  * Seshboard's own lines in What to sync, by item kind, in the order they show. Every one is listed, even with nothing
  * in it yet, so its switch can be set before the first item comes.
@@ -196,7 +205,9 @@ export function createSync(deps: SyncDeps) {
   const whatInfo = async (): Promise<SyncWhatInfo> => {
     const what = state.what();
     const counts = await service.counts();
-    const groups = SYNC_GROUPS.map((group) => {
+    // A tool's group shows only when Seshboard has a profile of that tool here: no Codex profile, no Codex group.
+    const configured = new Set<string>(deps.profiles.exportEntries().map((e) => e.provider));
+    const groups = SYNC_GROUPS.filter((group) => toolShown(group, configured)).map((group) => {
       const parts = new Map<string, { key: string; label: string; count: number; bytes: number; enabled: boolean }>();
       let items = 0;
       let bytes = 0;

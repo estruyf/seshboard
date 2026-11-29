@@ -19,7 +19,7 @@ import { PERSONAL_MEMORY, projectMemoryPrefix, toolPrefix } from './itemIds.ts';
 import { CLAUDE_ENTRIES, CODEX_ENTRIES, ToolFilesSource, type ItemSource } from './itemSources.ts';
 import { MemoryFolderSource } from './memoryItems.ts';
 import { folderForProject, ProjectLinker } from './projectLinker.ts';
-import { partOf } from './syncWiring.ts';
+import { partOf, toolShown } from './syncWiring.ts';
 import { SecretVault, memoryBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
@@ -578,6 +578,11 @@ describe('setup helpers', () => {
   });
 
   it('names what each item is for What to sync', () => {
+    // What to sync shows a tool only while a profile of it is set up here; the other groups always.
+    expect(toolShown('codex', new Set(['claude', 'copilot']))).toBe(false);
+    expect(toolShown('copilot', new Set(['claude', 'copilot']))).toBe(true);
+    expect(toolShown('memory', new Set(['claude']))).toBe(true);
+    expect(toolShown('seshboard', new Set())).toBe(true);
     expect(partOf('claude/personal/skills/review')).toEqual({ key: 'claude:skills', label: 'Skills' });
     expect(partOf('claude/work/rules/a.md')).toEqual({ key: 'claude:instructions', label: 'CLAUDE.md and rules' });
     expect(partOf('codex/codex/memories/x.md')).toEqual({ key: 'codex:memories', label: 'Memories' });
