@@ -128,6 +128,7 @@ import { FRESH_MS, GitStatusHub } from './git/gitStatusHub.ts';
 import { installedPlugins } from './host/capabilities.ts';
 import { hookedCacheKey, listMods } from './host/modsCatalog.ts';
 import { ActionStore, expandCommand, suggestActions } from './actions/actionStore.ts';
+import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { originRemote } from './canvas/originRemote.ts';
 import { canvasIdleMs, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
@@ -223,7 +224,7 @@ import { TranscriptHub } from './sessions/transcriptHub.ts';
 import { diagnoseTranscript } from './sessions/transcriptDiagnosis.ts';
 import { continueInEditor, detectEditors, openInEditor } from './system/editors.ts';
 import { CompanionHub } from './companion/companionHub.ts';
-import { companionStatus } from './companion/companionSessions.ts';
+import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -605,6 +606,12 @@ export function createEngine(options: EngineOptions): Engine {
   let memoryChangedHook: () => void = () => {};
   /** Set once device sync exists: Seshboard saved something that syncs, so a sync runs a moment later. */
   let syncHook: () => void = () => {};
+  /** How long a canvas's `host.startSessions` waits for your answer before nothing starts. */
+  const CANVAS_START_ASK_MS = 5 * 60_000;
+  /** A canvas's `host.startSessions` waiting for your answer (`canvases.startAnswer`), by its id. */
+  const canvasStartAsks = new Map<string, (allow: boolean) => void>();
+  /** Set once the canvases exist: the ones that watch sessions (`host.onSessions`) hear a change. */
+  let canvasSessionsHook: () => void = () => {};
   let memorySyncTimer: ReturnType<typeof setTimeout> | undefined;
   /** The broadcast events a connection asked for (`events.only`); a connection that never asked gets them all. */
   const eventFilters = new WeakMap<HandlerContext<Contract>, ReadonlySet<string>>();
@@ -629,6 +636,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (name === 'sessions.changed' || name === 'sessions.live' || name === 'session.host' || name === 'session.permission' || name === 'session.permissionResolved') {
       companion?.sessionsChanged();
       remote?.sessionsChanged();
+      canvasSessionsHook();
     }
     // Pushes to paired phones: a prompt opened, a turn ended.
     if (name === 'session.permission') remote?.permissionAsked(payload as PermissionRequest);
@@ -2112,6 +2120,53 @@ export function createEngine(options: EngineOptions): Engine {
     changed: (folder) => broadcast('canvases.changed', { folder }),
     compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
     openUrl: (folder, id, url) => broadcast('canvases.openUrl', { folder, id, url }),
+    // What a canvas reads and asks for (`host.sessions`, `host.usage`, …): what Seshboard's own views show.
+    calls: new CanvasCalls({
+      sessions: () => companionSessions({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }, { scope: 'all', archiveAfterDays: retention.archiveAfterDays }),
+      repoOf: (root) => /^github\.com\/(.+\/.+)$/i.exec(remoteOf(root) ?? '')?.[1] ?? null,
+      prsOf: (id) => linkStore.prsOf(id).map(({ repo, number, url, state }) => ({ repo, number, url, state })),
+      showSession: (folder, id, sessionId) => broadcast('canvases.showSession', { folder, id, sessionId }),
+      openFile: async (path, line) => void (await openPathInEditor(path, line ?? undefined)),
+      // Every profile with plan usage: Claude Code's, and a provider's whose driver reports it (Codex). Copilot's answers null.
+      profiles: () => profiles.exportEntries().map((p) => ({ id: p.id, name: p.name })),
+      hasProfile: (id) => profiles.has(id),
+      defaultProfile: () => profiles.defaultId(),
+      planUsage: (profileId) => planUsage(profileId, false),
+      tokens: (profileId, params) => insights.breakdown(profileId, params),
+      activity: (params) => activity.range(params),
+      notify: (folder, id, name, title, body) => broadcast('canvases.notice', { folder, id, name, title, body }),
+      timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      now: () => Date.now(),
+      projectByRepo: (repo) => {
+        const wanted = `github.com/${repo}`.toLowerCase();
+        return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+      },
+      projectRoot: (folder) => resolver.resolve(folder).root,
+      projectName: (root) => listProjects().find((p) => p.root === root)?.name ?? basename(root),
+      pullRequest: async (repo, number) => {
+        const found = await github.detail('pr', repo, number);
+        if (!found || !('headRefName' in found) || !found.headRefName) return null;
+        const fork = found.isCrossRepository === true;
+        return { title: found.title, branch: fork && found.headOwner ? `${found.headOwner}/${found.headRefName}` : found.headRefName, fork };
+      },
+      askStart: (caller, starts) =>
+        new Promise<boolean>((resolve) => {
+          const askId = randomUUID();
+          const done = (allow: boolean) => {
+            clearTimeout(timer);
+            canvasStartAsks.delete(askId);
+            broadcast('canvases.startDone', { askId });
+            resolve(allow);
+          };
+          // Nobody answered (the window closed, or the dialog went unseen): nothing starts.
+          const timer = setTimeout(() => done(false), CANVAS_START_ASK_MS);
+          timer.unref?.();
+          canvasStartAsks.set(askId, done);
+          broadcast('canvases.startAsk', { askId, folder: caller.folder, id: caller.id, name: caller.name, starts: starts.map((s) => ({ cwd: s.cwd, projectName: s.projectName, text: s.text, title: s.title, pullRequest: s.pullRequest ? { repo: s.pullRequest.repo, number: s.pullRequest.number, title: s.pullRequest.title } : null })) });
+        }),
+      // Without a title of its own, the first line of what it was asked, as a queued item's.
+      start: (draft, title) => startScheduled(draft, title ?? (draft.prompt.split('\n')[0] ?? '').trim().slice(0, 80)),
+    }),
     branch: (folder) => resolver.branch(resolver.resolve(folder)),
     logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
     projectByRepo: (repo) => {
@@ -2126,6 +2181,7 @@ export function createEngine(options: EngineOptions): Engine {
       return null;
     },
   });
+  canvasSessionsHook = () => canvases.sessionsChanged();
   /** A canvas's refusal as the window reads it (UNTRUSTED, CHANGED, NOT_FOUND), anything else as it is. */
   const canvasViewers = new WeakSet<object>();
   const canvasCall = async <T>(run: () => T | Promise<T>): Promise<T> => {
@@ -3913,6 +3969,20 @@ export function createEngine(options: EngineOptions): Engine {
     return remote;
   };
 
+  /** Opens a file in an editor (the default one, without `editorId`); the environment it looked editors up in. */
+  const openPathInEditor = async (path: string, line?: number, editorId?: string) => {
+    const env = await editorEnv();
+    const stored = appState.get(defaultEditorKey);
+    const id = editorId ?? (typeof stored === 'string' ? stored : detectEditors(env).find((e) => e.kind === 'editor')?.id);
+    if (!id) throw new RpcError('NO_EDITOR', 'No editor found. Install one or pick one in the Open in menu.');
+    if (!existsSync(path)) throw new RpcError('NOT_FOUND', `Not found: ${path}`);
+    // A file opens in the window of its checkout (the worktree, or the repository), not whichever window was used last.
+    const location = resolver.resolve(dirname(path));
+    const folder = location.gitDir ? (location.worktree?.path ?? location.root) : undefined;
+    openInEditor(id, path, line, env, folder);
+    return env;
+  };
+
   const handlers: Handlers<Contract> = {
     ...sync.handlers,
     'system.info': async (): Promise<SystemInfo> => {
@@ -4588,15 +4658,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { editors, defaultId };
     },
     'editors.open': async ({ path, line, editorId, keepDefault }) => {
-      const env = await editorEnv();
-      const stored = appState.get(defaultEditorKey);
-      const id = editorId ?? (typeof stored === 'string' ? stored : detectEditors(env).find((e) => e.kind === 'editor')?.id);
-      if (!id) throw new RpcError('NO_EDITOR', 'No editor found. Install one or pick one in the Open in menu.');
-      if (!existsSync(path)) throw new RpcError('NOT_FOUND', `Not found: ${path}`);
-      // A file opens in the window of its checkout (the worktree, or the repository), not whichever window was used last.
-      const location = resolver.resolve(dirname(path));
-      const folder = location.gitDir ? (location.worktree?.path ?? location.root) : undefined;
-      openInEditor(id, path, line, env, folder);
+      const env = await openPathInEditor(path, line, editorId);
       if (editorId && !keepDefault && detectEditors(env).find((e) => e.id === editorId)?.kind === 'editor') appState.set(defaultEditorKey, editorId);
       return {};
     },
@@ -4689,6 +4751,10 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'canvases.log': ({ cwd, id }) => ({ lines: canvases.log(cwd, id) }),
+    'canvases.startAnswer': ({ askId, allow }) => {
+      canvasStartAsks.get(askId)?.(allow);
+      return {};
+    },
     'canvases.shown': ({ cwd, id, sessionId, title, theme }) => (canvases.shown(cwd, id, sessionId ? { id: sessionId, title } : null, theme), {}),
     'canvases.mine': ({ create }) => {
       if (create) canvases.ensureMyFolder();

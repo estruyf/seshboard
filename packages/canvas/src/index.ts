@@ -7,10 +7,77 @@
  * Seshboard starts the file as a Node process and resolves this import itself, so a canvas installs nothing. The two
  * talk over Node's IPC channel: stdout and stderr are the canvas's own, and go to its log.
  */
-import { CANVAS_API, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type CanvasLogLevel, type FromCanvas, type ToCanvas } from './wire.ts';
+import {
+  CANVAS_API,
+  type CanvasActivityQuery,
+  type CanvasCallMethod,
+  type CanvasChip,
+  type CanvasCompose,
+  type CanvasContext,
+  type CanvasHostContext,
+  type CanvasInfo,
+  type CanvasLogLevel,
+  type CanvasNotice,
+  type CanvasPlanLimit,
+  type CanvasPlanUsage,
+  type CanvasSession,
+  type CanvasSessionFilter,
+  type CanvasSessionPr,
+  type CanvasSessionStatus,
+  type CanvasStart,
+  type CanvasStarted,
+  type CanvasTokensQuery,
+  type FromCanvas,
+  type ToCanvas,
+} from './wire.ts';
 
 export { CANVAS_API };
-export type { CanvasChip, CanvasCompose, CanvasContext, CanvasHostContext, CanvasLogLevel };
+export type { CanvasActivityQuery, CanvasChip, CanvasCompose, CanvasContext, CanvasHostContext, CanvasLogLevel, CanvasNotice, CanvasPlanLimit, CanvasPlanUsage, CanvasSession, CanvasSessionFilter, CanvasSessionPr, CanvasSessionStatus, CanvasStart, CanvasStarted, CanvasTokensQuery };
+
+/**
+ * What `host.tokens` answers, as Seshboard's Usage view reads it: the period, its totals, one row per session, project,
+ * model or day (`groupBy`), and the tokens per hour or day (`buckets`). `cost` is an estimate at API list prices, in
+ * US dollars, never a charge. `scan` is set while Seshboard still reads transcripts for the first time.
+ */
+export interface CanvasTokens {
+  period: CanvasTokensQuery['period'];
+  from: number;
+  to: number;
+  bucket: 'hour' | 'day';
+  totals: { tokens: CanvasTokenCounts; cost?: number; sessions: number; turns: number; largestContext: number };
+  rows: Array<{ key: string; label: string; sessionId: string | null; projectRoot: string | null; model: string | null; sessions: number; turns: number; tokens: CanvasTokenCounts; cost?: number; share: number }>;
+  buckets: Array<{ start: number; tokens: CanvasTokenCounts } & Record<string, unknown>>;
+  scan: unknown;
+}
+
+/** Tokens by type. Thinking tokens are part of `output`. */
+export interface CanvasTokenCounts {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+/** What one session did on one day, as Seshboard's Activity view shows it. A session over several days has a day each. */
+export interface CanvasActivityDay {
+  day: string;
+  sessionId: string;
+  title: string;
+  projectRoot: string | null;
+  projectName: string;
+  firstAt: number;
+  lastAt: number;
+  /** The time Claude worked that day, without the pauses. */
+  activeMs: number;
+  /** Your prompts that day. */
+  turns: number;
+  /** At API list prices, in US dollars. Null when no model's price is known. */
+  costUsd: number | null;
+  tokens?: number;
+  /** The working time per local hour, 24 values. */
+  hours?: number[];
+  [more: string]: unknown;
+}
 
 /** What a handler can ask of Seshboard. */
 export interface CanvasHost {
@@ -27,6 +94,42 @@ export interface CanvasHost {
    * in the system browser. Nothing opens while the canvas is not on screen. At most five pages in ten seconds.
    */
   openUrl(url: string): void;
+  /**
+   * The sessions Seshboard's sidebar shows outside Done, newest first, with how each is doing. `filter` narrows them:
+   * by GitHub repository (`owner/name`), project folder, branch or status.
+   */
+  sessions(filter?: CanvasSessionFilter): Promise<CanvasSession[]>;
+  /**
+   * Called when sessions change (one starts, works, needs you, finishes), at most once a second. Read them again with
+   * `sessions()`. Returns a function that stops it.
+   */
+  onSessions(listener: () => void): () => void;
+  /** Brings a session to the front in Seshboard, as a click on its row in the sidebar does. */
+  showSession(sessionId: string): Promise<void>;
+  /** Opens a file in the user's editor, at a line when given. A path is absolute, or from the canvas's folder. */
+  openFile(path: string, line?: number): Promise<void>;
+  /** Each Claude Code profile's plan usage (the 5-hour and weekly limits), as the Usage view shows it. */
+  usage(): Promise<CanvasPlanUsage[]>;
+  /** Where the tokens went in a period, by session, project, model or day, as the Usage view's Tokens tab reads it. */
+  tokens(query: CanvasTokensQuery): Promise<CanvasTokens>;
+  /** What every session did per day, as the Activity view reads it. */
+  activity(query: CanvasActivityQuery): Promise<CanvasActivityDay[]>;
+  /**
+   * A count or a short word on the canvas's icon (on the session's rail, the activity bar and the Canvases list), such
+   * as how many pull requests wait for you. 0, '' or null takes it away. A number over 99 shows as 99+.
+   */
+  badge(value: number | string | null): Promise<void>;
+  /**
+   * A system notification, with the canvas's name. Seshboard's notification settings apply. At most one a minute and
+   * ten an hour: one over that throws.
+   */
+  notify(notice: CanvasNotice): Promise<void>;
+  /**
+   * Starts sessions, at most 10, after the user says yes in a dialog that lists them: a canvas never starts one by
+   * itself. The canvas must be on screen. Sessions start with the canvas's session settings (Settings › Canvases), else
+   * the project's. Answers one entry per start, in order; throws when the user says no.
+   */
+  startSessions(starts: CanvasStart[]): Promise<CanvasStarted[]>;
   /** Where the canvas shows now: the folder, its branch, light or dark, the session beside it. Null until Seshboard said. */
   context(): CanvasHostContext | null;
   /** Called when that changes. Returns a function that stops it. */
@@ -105,10 +208,37 @@ export function serve(definition: CanvasDefinition): CanvasHost {
   const send = (message: FromCanvas) => void process.send?.(message);
   let latest: CanvasHostContext | null = null;
   const listeners = new Set<(context: CanvasHostContext) => void>();
+  const sessionListeners = new Set<() => void>();
+  // The canvas's calls on Seshboard, by their number, until each is answered.
+  const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+  let nextCall = 1;
+  const call = <T>(method: CanvasCallMethod, params: unknown = null): Promise<T> => {
+    if (!process.send) return Promise.reject(new Error(`host.${method} needs Seshboard: this canvas runs on its own.`));
+    const id = nextCall++;
+    return new Promise<T>((resolve, reject) => {
+      calls.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      send({ type: 'call', call: id, method, params });
+    });
+  };
   const host: CanvasHost = {
     log: (message, level = 'info') => (process.send ? send({ type: 'log', level, message: String(message) }) : void console.error(`[${level}] ${message}`)),
     compose: (compose) => (process.send ? send({ type: 'compose', compose }) : void console.error(`[compose] ${JSON.stringify(compose)}`)),
     openUrl: (url) => (process.send ? send({ type: 'openUrl', url: String(url) }) : void console.error(`[openUrl] ${url}`)),
+    sessions: (filter) => call<CanvasSession[]>('sessions', filter ?? {}),
+    onSessions: (listener) => {
+      // Seshboard tells only a canvas that asked: the first listener asks.
+      if (sessionListeners.size === 0) void call('watchSessions').catch((error: Error) => host.log(`onSessions: ${error.message}`, 'error'));
+      sessionListeners.add(listener);
+      return () => void sessionListeners.delete(listener);
+    },
+    showSession: (sessionId) => call('showSession', { sessionId }),
+    openFile: (path, line) => call('openFile', { path, ...(line !== undefined ? { line } : {}) }),
+    usage: () => call<CanvasPlanUsage[]>('usage'),
+    tokens: (query) => call<CanvasTokens>('tokens', query),
+    activity: (query) => call<CanvasActivityDay[]>('activity', query),
+    badge: (value) => call('badge', { value }),
+    notify: (notice) => call('notify', notice),
+    startSessions: (starts) => call<CanvasStarted[]>('startSessions', { starts }),
     context: () => latest,
     onContext: (listener) => {
       listeners.add(listener);
@@ -128,7 +258,7 @@ export function serve(definition: CanvasDefinition): CanvasHost {
     return host;
   }
 
-  const run = async (message: Exclude<ToCanvas, { type: 'context' }>): Promise<unknown> => {
+  const run = async (message: Extract<ToCanvas, { id: number }>): Promise<unknown> => {
     if (message.type === 'open') {
       const opened = await definition.open(context(message.ctx));
       return { url: opened?.url, title: opened?.title };
@@ -151,7 +281,24 @@ export function serve(definition: CanvasDefinition): CanvasHost {
       }
       return;
     }
-    if (!message || typeof message.id !== 'number') return;
+    if (message?.type === 'answer') {
+      const pending = calls.get(message.call);
+      calls.delete(message.call);
+      if (message.ok) pending?.resolve(message.value);
+      else pending?.reject(new Error(message.error));
+      return;
+    }
+    if (message?.type === 'sessions') {
+      for (const listener of sessionListeners) {
+        try {
+          listener();
+        } catch (error) {
+          host.log(`onSessions failed: ${errorText(error)}`, 'error');
+        }
+      }
+      return;
+    }
+    if (!message || !('id' in message) || typeof message.id !== 'number') return;
     void run(message).then(
       (value) => send({ type: 'result', id: message.id, ok: true, value }),
       (error) => send({ type: 'result', id: message.id, ok: false, error: errorText(error) }),

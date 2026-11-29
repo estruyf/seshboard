@@ -4,6 +4,7 @@ import type { CanvasListed, CanvasLogLine, ContextItem } from '@seshboard/protoc
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 import { fileManagerName } from '../../lib/platform.ts';
@@ -17,6 +18,7 @@ import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from
 import { atLogEnd, canvasStartsItself, canvasView, changeContext, composeHere, logTime, logTone } from './canvasPanel.ts';
 import { composeRoute } from './canvasView.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
+import { CanvasStartDialog, type CanvasStartAsk } from './CanvasStartDialog.tsx';
 
 /** What a canvas asked to put in a message box (`host.compose`). */
 export interface CanvasComposed {
@@ -220,6 +222,45 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
     [client, canvas.id, runsIn, sessionId, active, pageKey],
   );
 
+  // `host.showSession`: the session comes to the front, as a click on its row does. The same panel as a compose takes it.
+  useEffect(
+    () =>
+      client?.on('canvases.showSession', (event) => {
+        if (event.id !== canvas.id || event.folder !== runsIn) return;
+        if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
+        useSessions.getState().select(event.sessionId);
+      }),
+    [client, canvas.id, runsIn, active, pageKey],
+  );
+
+  // `host.startSessions`: the panel that would take a compose asks you. Another window's answer, or the wait running
+  // out, closes the dialog here too.
+  const [startAsk, setStartAsk] = useState<CanvasStartAsk | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    const asked = client.on('canvases.startAsk', (event) => {
+      if (event.id !== canvas.id || event.folder !== runsIn) return;
+      if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
+      setStartAsk({ askId: event.askId, name: event.name, starts: event.starts });
+    });
+    const done = client.on('canvases.startDone', ({ askId }) => setStartAsk((shown) => (shown?.askId === askId ? null : shown)));
+    return () => {
+      asked();
+      done();
+    };
+  }, [client, canvas.id, runsIn, active, pageKey]);
+  const answerStart = async (allow: boolean) => {
+    const ask = startAsk;
+    if (!ask || !client) return;
+    try {
+      await client.call('canvases.startAnswer', { askId: ask.askId, allow });
+    } catch (e) {
+      toast(`Couldn't answer ${ask.name}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setStartAsk((shown) => (shown?.askId === ask.askId ? null : shown));
+    }
+  };
+
   // Change this canvas: the folder, and after a failure the reason and the log, in a message box. Nothing is sent.
   const failure = view === 'failed' ? (error ?? canvas.error ?? 'it stopped.') : null;
   const changeWith = (items: ContextItem[], text: string) => {
@@ -375,6 +416,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         </div>
       )}
       {logShows && <CanvasLog lines={log} tall={view === 'failed'} />}
+      {startAsk && <CanvasStartDialog key={startAsk.askId} ask={startAsk} onAnswer={answerStart} />}
     </aside>
   );
 }

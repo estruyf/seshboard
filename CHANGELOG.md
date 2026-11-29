@@ -25,6 +25,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Get the browser extension from Settings.** Settings › Browser extension links to the Seshboard extension in the Chrome Web Store.
 - **Suggested replies on other computers.** A session on another computer now offers the reply Claude Code expects, as a session here does: click it to send it, or press Tab to put it in the box. In the remote app with a keyboard, Tab puts it in the box too, and the box shows it in grey. **Settings › Conversation › Suggested replies** hides it here.
 - **Canvases open links in Seshboard's browser.** A canvas can open a page, such as a pull request, in the Browser panel beside the session, with your logins there. Opened from the activity bar, it opens in the Browser view.
+- **Build your own dashboards as canvases.** A canvas can read your sessions and how each is doing, your plan usage, where your tokens went and what each session did per day, the numbers the Usage and Activity views show. It can bring a session to the front, open a file in your editor, put a count on its icon (such as the pull requests that wait for you) and send a notification. It can also start several sessions at once, such as one per pull request in its own worktree, after you say yes in a dialog that lists them.
 
 ### Fixed
 

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
+import { CanvasCallError, type CanvasCalls } from './canvasCalls.ts';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
 import { CANVAS_ICON_FILE, checkCanvasIcon, isCanvasIconName, type CanvasIconInfo, canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, type ContextItem, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
 
@@ -37,6 +38,8 @@ export interface CanvasHostDeps {
   compose?(folder: string, id: string, message: { text: string; items: ContextItem[]; target: ComposeTarget | null }): void;
   /** A canvas asked to open a web page in Seshboard's browser (`host.openUrl`), beside the session that shows it. */
   openUrl?(folder: string, id: string, url: string): void;
+  /** Answers a canvas's calls (`host.sessions`, `host.usage`, …); without it, each call fails. */
+  calls?: CanvasCalls;
   /** Your project whose origin is this GitHub repository (`owner/name`), or null. */
   projectByRepo?(repo: string): string | null;
   /** A pull request's or issue's title, link and kind, for its chip; null when gh can't say. */
@@ -264,6 +267,8 @@ const COMPOSE_TEXT = 20_000;
 /** At most this many `host.openUrl` pages in `OPEN_URL_WINDOW_MS`: a canvas in a loop can't fill the browser with tabs. */
 const OPEN_URL_BURST = 5;
 const OPEN_URL_WINDOW_MS = 10_000;
+/** How long sessions changing waits before the canvases that watch them hear it, so a burst is one message. */
+const SESSIONS_TOLD_MS = 1_000;
 
 interface Pending {
   resolve(value: unknown): void;
@@ -318,6 +323,17 @@ interface Running {
   context: CanvasHostContext | null;
   /** When its last `host.openUrl` pages went out, for `OPEN_URL_BURST`. */
   openedUrls: number[];
+  /** What it put on its icon (`host.badge`), or null. */
+  badge: string | null;
+  /** It asked to hear when sessions change (`host.onSessions`). */
+  watchesSessions: boolean;
+}
+
+/** A badge as the icon shows it: a count up to 99 (then 99+), or a short word; null for none. */
+export function badgeText(value: unknown): string | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value <= 0 ? null : value > 99 ? '99+' : String(Math.floor(value));
+  if (typeof value === 'string') return value.trim().slice(0, 12) || null;
+  return null;
 }
 
 export class CanvasError extends Error {
@@ -463,6 +479,7 @@ export class CanvasHost {
       error: failure?.error ?? null,
       // It runs an older version than its files now (changed by the agent, or synced from another computer).
       newer: run !== undefined && run.hash !== target.canvas.hash,
+      badge: run?.badge ?? null,
     };
   }
 
@@ -512,6 +529,7 @@ export class CanvasHost {
         hash: canvas.hash,
         trusted: this.deps.isTrusted(MY_TRUST, canvasTrustKey(id, canvas.hash)),
         running: [...this.running.values()].some((run) => run.id === id),
+        badge: [...this.running.values()].find((run) => run.id === id && run.badge !== null)?.badge ?? null,
         settings,
         settingsError: error,
         schema: info?.settings ?? null,
@@ -777,6 +795,8 @@ export class CanvasHost {
    * working folder there).
    */
   dispose(): Promise<void> {
+    if (this.sessionsTold) clearTimeout(this.sessionsTold);
+    this.sessionsTold = null;
     const exits: Array<Promise<void>> = [];
     for (const [key, run] of this.running) {
       run.stopped = true;
@@ -803,6 +823,39 @@ export class CanvasHost {
       // A process that never started has no exit to wait for.
       child.once('error', done);
     });
+  }
+
+  /** A canvas's call on Seshboard: its badge and session watching here, the rest through `deps.calls`. */
+  private async called(run: Running, method: string, params: unknown): Promise<unknown> {
+    if (method === 'badge') {
+      const badge = badgeText((params as { value?: unknown } | null)?.value);
+      if (badge !== run.badge) {
+        run.badge = badge;
+        this.deps.changed(run.folder);
+      }
+      return null;
+    }
+    if (method === 'watchSessions') {
+      run.watchesSessions = true;
+      return null;
+    }
+    if (!this.deps.calls) throw new Error(`host.${method} is not available here.`);
+    const onScreen = this.viewers.has(this.key(run.folder, run.id));
+    return this.deps.calls.run({ id: run.id, folder: run.folder, name: run.info?.name ?? canvasNameFromId(run.id), onScreen, session: run.target.settings.session }, method, params);
+  }
+
+  private sessionsTold: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Sessions changed (one started, works, needs you, finished): the canvases that watch them hear it, at most once a
+   * second, and read them again with `host.sessions()`.
+   */
+  sessionsChanged(): void {
+    if (this.sessionsTold) return;
+    this.sessionsTold = setTimeout(() => {
+      this.sessionsTold = null;
+      for (const run of this.running.values()) if (run.watchesSessions && run.child.connected) run.child.send({ type: 'sessions' } satisfies ToCanvas);
+    }, SESSIONS_TOLD_MS);
+    this.sessionsTold.unref?.();
   }
 
   /** A canvas's `host.compose`, with its GitHub chips looked up and its target found among your projects. */
@@ -857,7 +910,7 @@ export class CanvasHost {
       }, LOG_TOLD_MS);
       told.unref?.();
     };
-    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null, openedUrls: [] };
+    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null, openedUrls: [], badge: null, watchesSessions: false };
     this.running.set(key, run);
     note(`Started ${canvas.id}`, 'info', 'seshboard');
     const late = setTimeout(() => refused(new CanvasError('FAILED', 'The canvas did not call serve() in time.')), this.timeouts.ready);
@@ -874,6 +927,17 @@ export class CanvasHost {
         run.openedUrls.push(now);
         note(`Opened ${message.url} in the browser`, 'info', 'seshboard');
         return this.deps.openUrl?.(folder, id, message.url);
+      }
+      if (message.type === 'call') {
+        void this.called(run, message.method, message.params).then(
+          (value) => child.connected && child.send({ type: 'answer', call: message.call, ok: true, value: value ?? null } satisfies ToCanvas),
+          (error: Error) => {
+            // A refusal the canvas can fix goes to its log too; an engine failure only to the canvas.
+            if (error instanceof CanvasCallError) note(error.message, 'warn', 'seshboard');
+            if (child.connected) child.send({ type: 'answer', call: message.call, ok: false, error: error.message.slice(0, 2000) } satisfies ToCanvas);
+          },
+        );
+        return;
       }
       if (message.type === 'compose') {
         void this.composed(folder, id, message.compose).catch((error: Error) => note(`host.compose failed: ${error.message}`, 'error', 'seshboard'));

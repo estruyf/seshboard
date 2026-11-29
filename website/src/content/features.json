@@ -5882,6 +5882,11 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-dashboards",
+      "name": "Canvas dashboards: a canvas reads your sessions and how each is doing, plan usage, tokens and activity, brings a session to the front, opens a file in your editor, puts a count on its icon, sends a notification, and starts sessions after you say yes in a dialog",
+      "page": "sessions/rail"
+    },
+    {
       "id": "feature:canvas-change",
       "name": "The ⋯ menu in a canvas's header (Change with an agent, Restart, Reload the page, Show in Finder, the log, Stop); Change with an agent starts a session in the canvas's own folder (on the activity bar) or fills the session's message box (on a rail), with the error and log of a canvas that failed; Restart runs it again with its latest code",
       "page": "sessions/rail"

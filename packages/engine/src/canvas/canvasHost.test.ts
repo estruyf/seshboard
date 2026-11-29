@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isCanvasPartition } from '@seshboard/protocol';
+import { CanvasCalls } from './canvasCalls.ts';
 import { CanvasHost, canvasFolder, canvasNameFromId, canvasTrustKey, composeItems, findCanvases, type CanvasRunner } from './canvasHost.ts';
 
 const sdk = resolve(import.meta.dirname, '../../../canvas/src');
@@ -429,5 +430,86 @@ const host = serve(canvas({
     expect(composed[0]).toMatchObject({ text: 'Review it.', items: [{ kind: 'github', type: 'pr', repo: 'me/blog', number: 12, title: 'Add a post' }], target: { folder: '/code/blog', repo: 'me/blog' } });
     // Not among your projects: the repository is kept, to offer a clone; gh did not know it, so its chip is a guess.
     expect(composed[1]).toMatchObject({ items: [{ kind: 'github', type: 'pr', repo: 'me/elsewhere', number: 12, title: 'me/elsewhere#12', url: 'https://github.com/me/elsewhere/pull/12' }], target: { folder: null, repo: 'me/elsewhere' } });
+  });
+});
+
+describe('a canvas calls Seshboard', () => {
+  const CALLS = `
+import { canvas, serve } from '@seshboard/canvas';
+let heard = 0;
+const host = serve(canvas({
+  api: 1,
+  name: 'Board',
+  description: 'A dashboard',
+  open: () => ({ url: 'http://127.0.0.1:9/' }),
+  actions: {
+    sessions: { description: 'The sessions', run: (input) => host.sessions(input) },
+    badge: { description: 'A badge', run: async (input) => (await host.badge(input), 'ok') },
+    bad: { description: 'A call this Seshboard lacks', run: async () => { try { await host.activity({ from: '2026-11-02', to: '2026-11-01' }); return 'no'; } catch (error) { return error.message; } } },
+    watch: { description: 'Hear sessions change', run: () => (host.onSessions(() => { heard++; }), 'watching') },
+    heard: { description: 'How often', run: () => heard },
+  },
+}));
+`;
+  it('reads sessions, sets its badge, hears sessions change, and gets the reason for a refusal', async () => {
+    await host.dispose();
+    let changed = 0;
+    host = new CanvasHost({
+      runner: () => runner,
+      projectRoot: () => project,
+      isTrusted: () => true,
+      trust: () => {},
+      changed: () => void changed++,
+      calls: new CanvasCalls({
+        sessions: () => [{ id: 's1', title: 'Fix the build', cwd: project, projectRoot: project, branch: 'fix', status: 'needs-you', updatedAt: 5, inApp: true }],
+        repoOf: () => 'me/blog',
+        prsOf: () => [],
+        showSession: () => {},
+        openFile: async () => {},
+        profiles: () => [],
+        hasProfile: () => false,
+        defaultProfile: () => 'p1',
+        planUsage: async () => null,
+        tokens: () => ({}),
+        activity: async () => [],
+        notify: () => {},
+        timeZone: () => 'UTC',
+        now: () => Date.now(),
+        projectByRepo: () => null,
+        projectRoot: (folder) => folder,
+        projectName: () => 'project',
+        pullRequest: async () => null,
+        askStart: async () => false,
+        start: async () => 's',
+      }),
+      home,
+    });
+    write('board', CALLS);
+    await host.open(project, 'board');
+    expect(await host.action(project, 'board', 'sessions', { repo: 'me/blog' })).toEqual([{ id: 's1', title: 'Fix the build', folder: project, project, repo: 'me/blog', branch: 'fix', status: 'needs-you', updatedAt: 5, inApp: true, pullRequests: [] }]);
+    expect(await host.action(project, 'board', 'sessions', { repo: 'me/other' })).toEqual([]);
+
+    const before = changed;
+    expect(await host.action(project, 'board', 'badge', 3)).toBe('ok');
+    expect(host.list(project).canvases.find((c) => c.id === 'board')?.badge).toBe('3');
+    expect(changed).toBe(before + 1);
+    await host.action(project, 'board', 'badge', 250);
+    expect(host.list(project).canvases.find((c) => c.id === 'board')?.badge).toBe('99+');
+    await host.action(project, 'board', 'badge', 0);
+    expect(host.list(project).canvases.find((c) => c.id === 'board')?.badge).toBeNull();
+
+    expect(await host.action(project, 'board', 'bad', null)).toBe('host.activity: from is after to.');
+    expect(host.log(project, 'board').some((l) => l.from === 'seshboard' && l.text === 'host.activity: from is after to.')).toBe(true);
+
+    // Only after it asked, and a burst of changes is one message.
+    host.sessionsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(await host.action(project, 'board', 'heard', null)).toBe(0);
+    expect(await host.action(project, 'board', 'watch', null)).toBe('watching');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    host.sessionsChanged();
+    host.sessionsChanged();
+    for (let i = 0; i < 100 && (await host.action(project, 'board', 'heard', null)) === 0; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await host.action(project, 'board', 'heard', null)).toBe(1);
   });
 });

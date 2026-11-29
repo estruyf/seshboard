@@ -26,6 +26,11 @@ const host = serve(
     },
     actions: {
       where: { description: 'Where the canvas shows', run: () => host.context() },
+      // A dashboard's calls: the sessions, and a count on its icon.
+      sessions: { description: 'The sessions Seshboard lists', run: () => host.sessions() },
+      badge: { description: 'A count on its icon', input: { type: 'object', properties: { value: {} } }, run: async (input) => (await host.badge(input?.value ?? null), { badge: input?.value ?? null }) },
+      // Asks you before it starts anything: the smoke run answers no.
+      start: { description: 'Asks to start a session', run: async () => { try { return await host.startSessions([{ text: 'A session from the smoke canvas', title: 'Smoke start' }]); } catch (error) { return { refused: error.message }; } } },
       // Its own page, so the session's browser opens a page on this computer and nothing goes out.
       browse: { description: 'Opens its page in the browser', run: () => (host.openUrl(`http://127.0.0.1:${server.address().port}/smoke-open-url`), { opened: true }) },
       ask: {

@@ -80,6 +80,11 @@ export function CanvasList() {
                   <CanvasIcon name={canvas.name} icon={canvas.icon} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{canvas.name}</span>
+                {canvas.badge && (
+                  <span className="shrink-0 rounded-full bg-border px-1.5 text-meta leading-4 font-semibold text-text tabular-nums" data-canvas-list-badge>
+                    {canvas.badge}
+                  </span>
+                )}
                 {!canvas.trusted && (
                   <span className="shrink-0 text-caution" data-tooltip="Waits for your trust" data-canvas-list-untrusted>
                     <ShieldAlert size={13} aria-label="Waits for your trust" />

@@ -1027,6 +1027,8 @@ export const contract = {
     'canvases.checkFolder': { params: z.object({ folder: z.string().max(1024) }), result: z.object({ problem: z.string().nullable() }) },
     /** The end of the canvas's log: what it wrote (stdout, stderr, `host.log`) and what Seshboard did with it. */
     'canvases.log': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: z.object({ lines: z.array(CanvasLogLine) }) },
+    /** Your answer to a canvas's `host.startSessions` (`canvases.startAsk`): start them, or not. The first answer counts. */
+    'canvases.startAnswer': { params: z.object({ askId: z.string().max(100), allow: z.boolean() }), result: z.object({}) },
 
     // --- Saved prompts ---------------------------------------------------------------------------
     /**
@@ -2089,6 +2091,23 @@ export const contract = {
     }),
     /** A canvas asked to open a web page in Seshboard's browser (`host.openUrl`), beside the session that shows it. */
     'canvases.openUrl': z.object({ folder: z.string(), id: z.string(), url: z.string().max(4096) }),
+    /** A canvas asked to bring a session to the front (`host.showSession`): the window that shows the canvas does. */
+    'canvases.showSession': z.object({ folder: z.string(), id: z.string(), sessionId: z.string() }),
+    /**
+     * A canvas asks to start sessions (`host.startSessions`): the window that shows it asks you, and answers with
+     * `canvases.startAnswer`. Nothing starts without it.
+     */
+    'canvases.startAsk': z.object({
+      askId: z.string(),
+      folder: z.string(),
+      id: z.string(),
+      name: z.string(),
+      starts: z.array(z.object({ cwd: z.string(), projectName: z.string(), text: z.string(), title: z.string().nullable(), pullRequest: z.object({ repo: z.string(), number: z.number(), title: z.string().nullable() }).nullable() })),
+    }),
+    /** A `canvases.startAsk` was answered (or timed out): every window closes its dialog. */
+    'canvases.startDone': z.object({ askId: z.string() }),
+    /** A canvas's notification (`host.notify`), for main to show with Seshboard's notification settings. */
+    'canvases.notice': z.object({ folder: z.string(), id: z.string(), name: z.string(), title: z.string(), body: z.string() }),
     /** Settings were imported: reload projects and actions. */
     'settings.imported': z.object({}),
     /** Sync's state on this device changed (a sync ran, it went offline, it needs the person). */

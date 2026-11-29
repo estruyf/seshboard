@@ -1695,6 +1695,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const ready = id === 'ask' && ask.ready && !ask.open;
     const pane = paneOfTab(id);
     const canvasId = canvasOfTab(id);
+    // What the canvas put on its icon (`host.badge`), in its tooltip and accessible name too.
+    const badge = canvasId !== null ? (canvases.find((c) => c.id === canvasId)?.badge ?? null) : null;
     return {
       id,
       icon:
@@ -1707,10 +1709,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         ) : (
           RAIL_ICONS[id as keyof typeof RAIL_ICONS]
         ),
-      label: `${railLabel(id, railCounts, { name })}${ready ? ' · An answer is ready' : ''}`,
-      ariaLabel: `${railLabel(id, railCounts, { name, separator: ', ' })}${ready ? ', an answer is ready' : ''}`,
+      label: `${railLabel(id, railCounts, { name })}${ready ? ' · An answer is ready' : ''}${badge ? ` · ${badge}` : ''}`,
+      ariaLabel: `${railLabel(id, railCounts, { name, separator: ', ' })}${ready ? ', an answer is ready' : ''}${badge ? `, ${badge}` : ''}`,
       kbd: shortcut ? formatKeys(keysFor(shortcut)) : undefined,
       count: railCounts[id as keyof typeof railCounts],
+      badge,
       // An answer in Ask, or a server running in the session for the browser to show.
       dot: ready || (id === 'web' && !showWeb && serverOffers.length > 0),
       state,

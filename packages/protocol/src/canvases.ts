@@ -53,6 +53,8 @@ export const CanvasListed = z.object({
   error: z.string().nullable(),
   /** It runs, and its code changed since it started: Restart runs the new version (after trust, when that changed). */
   newer: z.boolean().default(false),
+  /** What the canvas put on its icon (`host.badge`): a count or a short word, while it runs. */
+  badge: z.string().max(12).nullable().default(null),
 });
 export type CanvasListed = z.infer<typeof CanvasListed>;
 
@@ -110,6 +112,8 @@ export const MyCanvas = z.object({
   trusted: z.boolean(),
   /** It runs somewhere now. */
   running: z.boolean(),
+  /** What it put on its icon (`host.badge`) where it runs, while it runs. */
+  badge: z.string().max(12).nullable().default(null),
   settings: CanvasSettings,
   /** What is wrong with its settings.json, when it can't be read. */
   settingsError: z.string().nullable(),

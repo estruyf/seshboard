@@ -85,7 +85,12 @@ export type ToCanvas =
   | { type: 'close'; id: number; ctx: CanvasContext }
   | { type: 'action'; id: number; name: string; input: unknown; ctx: CanvasContext }
   /** Where the canvas shows changed (a theme switch, another session, a branch). No answer. */
-  | { type: 'context'; context: CanvasHostContext };
+  | { type: 'context'; context: CanvasHostContext }
+  /** Seshboard's answer to one of the canvas's calls (`call` is the canvas's own number for it). */
+  | { type: 'answer'; call: number; ok: true; value: unknown }
+  | { type: 'answer'; call: number; ok: false; error: string }
+  /** The sessions changed, for a canvas that watches them (`host.onSessions`). No answer. */
+  | { type: 'sessions' };
 
 /** The canvas to Seshboard. */
 export type FromCanvas =
@@ -95,7 +100,116 @@ export type FromCanvas =
   | { type: 'log'; level: CanvasLogLevel; message: string }
   | { type: 'compose'; compose: CanvasCompose }
   /** `host.openUrl`: a web page for Seshboard's browser, beside the session that shows the canvas. */
-  | { type: 'openUrl'; url: string };
+  | { type: 'openUrl'; url: string }
+  /** The canvas asks Seshboard for something (`host.sessions`, `host.usage`, …): one `answer` with the same `call`. */
+  | { type: 'call'; call: number; method: string; params: unknown };
+
+/** What a canvas can call on Seshboard, each answered once. */
+export const CANVAS_CALLS = ['sessions', 'watchSessions', 'showSession', 'openFile', 'usage', 'tokens', 'activity', 'badge', 'notify', 'startSessions'] as const;
+export type CanvasCallMethod = (typeof CANVAS_CALLS)[number];
+
+/** How a session is doing, as Seshboard's sidebar shows it, most urgent first. */
+export type CanvasSessionStatus = 'needs-you' | 'working' | 'background' | 'error' | 'unread' | 'idle' | 'stopped';
+
+/** A session as `host.sessions` lists it: the ones the sidebar shows outside Done. */
+export interface CanvasSession {
+  id: string;
+  title: string;
+  /** The folder it works in (a worktree's, for a session in one), when known. */
+  folder: string | null;
+  /** Its project: the repository's main folder (worktrees fold into it), or the folder outside git. */
+  project: string;
+  /** The project's GitHub repository (`owner/name`), when its origin is on GitHub. */
+  repo: string | null;
+  branch: string | null;
+  status: CanvasSessionStatus;
+  /** Its last activity, in ms. */
+  updatedAt: number;
+  /** Started, forked or continued in Seshboard. */
+  inApp: boolean;
+  /** Its pull requests: the ones it opened, and the one on its branch. */
+  pullRequests: CanvasSessionPr[];
+}
+
+/** A pull request a session opened or works on, as Seshboard last saw it on GitHub. */
+export interface CanvasSessionPr {
+  repo: string;
+  number: number;
+  url: string;
+  state: 'open' | 'merged' | 'closed';
+}
+
+/** Which sessions `host.sessions` lists. Every field narrows the list. */
+export interface CanvasSessionFilter {
+  /** A GitHub repository, `owner/name`. */
+  repo?: string;
+  /** A project's folder, or a folder inside it. */
+  folder?: string;
+  branch?: string;
+  status?: CanvasSessionStatus[];
+}
+
+/** One plan meter, as Seshboard's Usage view shows it. */
+export interface CanvasPlanLimit {
+  /** `session` (the 5-hour window), `weekly_all`, `weekly_scoped`, … */
+  kind: string;
+  /** Share of the window used, 0 to 100. */
+  percent: number;
+  resetsAt: number | null;
+  /** What a scoped meter is for, such as a model. */
+  scope: string | null;
+  severity: string;
+}
+
+/** `host.usage`: each Claude Code profile's plan usage. `usage` is null without a plan (signed out, an API key). */
+export interface CanvasPlanUsage {
+  profile: { id: string; name: string };
+  usage: { fetchedAt: number; limits: CanvasPlanLimit[] } | null;
+  error: string | null;
+}
+
+/** What `host.tokens` reads: a period, how to group it, and whose (the default profile when left out). */
+export interface CanvasTokensQuery {
+  period: 'window' | 'day' | 'week' | 'month';
+  groupBy?: 'session' | 'project' | 'model' | 'day';
+  model?: string;
+  profile?: string;
+}
+
+/** What `host.activity` reads: local days, `YYYY-MM-DD`, at most 62 of them. `git: false` leaves out the commits. */
+export interface CanvasActivityQuery {
+  from: string;
+  to: string;
+  git?: boolean;
+}
+
+/** One session `host.startSessions` asks to start. */
+export interface CanvasStart {
+  /** Its first message: what the session is asked to do. */
+  text: string;
+  /** Its title in the sidebar, when not the one Claude Code gives it. */
+  title?: string;
+  /**
+   * The project it starts in: a GitHub repository among your projects (`owner/name`), or a project's folder. Left out:
+   * the pull request's repository, else the project the canvas works in.
+   */
+  target?: { repo?: string; folder?: string };
+  /** A pull request to work on: the session starts in a new worktree on its branch, with its title and review comments. */
+  pullRequest?: { repo: string; number: number };
+}
+
+/** What became of one start, in the order asked. */
+export interface CanvasStarted {
+  sessionId: string | null;
+  /** Why it did not start. */
+  error: string | null;
+}
+
+/** `host.notify`: a system notification from the canvas. Seshboard's notification settings apply. */
+export interface CanvasNotice {
+  title: string;
+  body?: string;
+}
 
 /** The longest address `host.openUrl` takes. */
 export const OPEN_URL_MAX = 4096;
@@ -152,6 +266,10 @@ export function readFromCanvas(raw: unknown): FromCanvas | null {
     } catch {
       return null;
     }
+  }
+  // A method this Seshboard doesn't know still gets an answer (an error), so the canvas never waits for ever.
+  if (message.type === 'call' && typeof message.call === 'number' && typeof message.method === 'string') {
+    return { type: 'call', call: message.call, method: message.method.slice(0, 64), params: message.params ?? null };
   }
   if (message.type === 'result' && typeof message.id === 'number') {
     return message.ok === true ? { type: 'result', id: message.id, ok: true, value: message.value } : { type: 'result', id: message.id, ok: false, error: typeof message.error === 'string' ? message.error.slice(0, 2000) : 'The canvas failed.' };

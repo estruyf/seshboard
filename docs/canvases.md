@@ -50,13 +50,21 @@ serve(canvas({
 
 A canvas's id is its folder's name (lowercase letters, digits and dashes), so two canvases of a project can't share one. Started by hand (`node canvas.mjs`, with the import resolved some other way) `serve` opens one instance in the current folder and prints the page's address.
 
-What the canvas can call back (`ctx.host` in a handler, `host` from `serve`):
+What the canvas can call back (`ctx.host` in a handler, `host` from `serve`). The calls that answer go as a `call` message with the canvas's own number, and Seshboard sends one `answer` for each, with the value or the reason it refused (which goes to the canvas's log too). A call this Seshboard doesn't know answers with an error, so a canvas written for a newer Seshboard fails with a reason and never waits:
 
 | Call | What it does |
 |---|---|
 | `host.log(message, level)` | A line in the canvas's log. Built |
 | `host.compose({ text, chips })` | Fills the message box of the session that shows the canvas. A chip is a file and lines, or a title with data. It never sends |
 | `host.openUrl(url)` | Opens a web page in Seshboard's browser: the Browser panel of the session that shows the canvas, or the Browser view across the main area. Only http and https, five in ten seconds, and only from the panel that would take a compose (`composeHere`), so a canvas nobody looks at opens nothing. The browser off, the system browser |
+| `host.sessions(filter)` | The sessions the sidebar shows outside Done, as the VS Code companion lists them (`companionSessions`), with each project's GitHub repository, narrowed by repository, folder, branch or status (`canvasCalls.ts`) |
+| `host.onSessions(fn)` | Called when sessions change, at most once a second (`sessionsChanged`, from the engine's session events), once the canvas asked (`watchSessions`) |
+| `host.usage()`, `host.tokens(query)`, `host.activity(query)` | The Usage and Activity views' numbers: each profile's plan usage, `usage.breakdown` and `activity.range`, in this computer's time zone |
+| `host.showSession(id)` | Brings a listed session to the front, in the window whose panel would take a compose |
+| `host.openFile(path, line)` | Opens a file in the default editor (`openPathInEditor`), five in ten seconds |
+| `host.badge(value)` | A count (99+ above 99) or a word of at most 12 characters on the canvas's icon: the rail, the activity bar's button and the Canvases list (`CanvasListed.badge`, `MyCanvas.badge`). It goes when the canvas stops |
+| `host.startSessions(starts)` | At most 10, each as a queued item starts (`startScheduled`), with the canvas's session settings over the project's, a pull request in a worktree on its branch (`draftWorkspace`). Only while a window has the canvas open; the engine checks every start first (the project, the pull request through gh), then asks (`canvases.startAsk`): the panel that would take a compose shows `CanvasStartDialog`, and `canvases.startAnswer` says yes or no. No answer in five minutes is a no. `canvases.startDone` closes the dialog in every window |
+| `host.notify({ title, body })` | A notification from main's notifier (`canvases.notice`, kind `canvas`), one a minute and ten an hour per canvas |
 | `host.context()` | The session beside it, its folder and branch, light or dark |
 | `host.onContext(fn)` | Called when that changes |
 

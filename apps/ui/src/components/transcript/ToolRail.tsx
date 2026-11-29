@@ -24,6 +24,8 @@ export interface RailButton {
   /** The shortcut, as `formatKeys` writes it. */
   kbd?: string;
   count?: number;
+  /** A word or count of its own on the icon (a canvas's `host.badge`), in place of `count`. */
+  badge?: string | null;
   /** Something to look at without a count: an answer in Ask, a server running for the browser. */
   dot?: boolean;
   state: RailToolState;
@@ -224,7 +226,7 @@ export const ToolRail = memo(function ToolRail({ items }: { items: readonly Rail
           // An app opens elsewhere: a plain button, not a toggle.
           pressed: item.id.startsWith('app:') ? undefined : item.state === 'front',
           state: item.state,
-          icon: <Badged icon={item.icon} count={item.count} dot={item.dot ? 'link' : false} ring="chrome" minimal={minimal} data={{ 'data-rail-badge': true }} />,
+          icon: <Badged icon={item.icon} count={item.count} text={item.badge} dot={item.dot ? 'link' : false} ring="chrome" minimal={minimal} data={{ 'data-rail-badge': true }} />,
           data: { ...item.data, 'data-rail-tool': item.id },
           onClick: item.onClick,
           movable: railGroup(item.id) !== null,

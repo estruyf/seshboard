@@ -16876,12 +16876,27 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
       updatePreferences({ browserEnabled: false });
     }
     if (!(await waitInPage(win, `document.querySelector('${button}')?.dataset.railState === 'front' || (document.querySelector('${button}').click(), false)`, 5_000))) return 'failed: the canvas did not come back in front after the browser closed';
+    // A dashboard's calls: it lists this session, and puts a count on its rail button until it takes it away.
+    const listedSessions = await call('canvas_action', { canvas: 'smoke-canvas', action: 'sessions' });
+    if (!listedSessions || listedSessions.error || !listedSessions.text.includes(sessionId)) return `failed: host.sessions did not list the session: ${listedSessions?.text.slice(0, 300)}`;
+    const badged = await call('canvas_action', { canvas: 'smoke-canvas', action: 'badge', input: { value: 2 } });
+    if (!badged || badged.error) return `failed: canvas_action badge said: ${badged?.text}`;
+    if (!(await waitInPage(win, `document.querySelector('${button} [data-rail-badge]')?.textContent === '2'`, 5_000))) return 'failed: host.badge did not put its count on the rail button';
+    await call('canvas_action', { canvas: 'smoke-canvas', action: 'badge', input: { value: null } });
+    if (!(await waitInPage(win, `!document.querySelector('${button} [data-rail-badge]')`, 5_000))) return 'failed: the count stayed on the rail button after host.badge(null)';
+    // host.startSessions asks first, and Cancel starts nothing: the canvas hears that you said no.
+    const starting = call('canvas_action', { canvas: 'smoke-canvas', action: 'start' });
+    if (!(await waitInPage(win, `!!document.querySelector('[data-canvas-start-ask] [data-canvas-start-row]')?.innerText.includes('Smoke start')`, 8_000))) return 'failed: host.startSessions did not ask in a dialog';
+    await js(`[...document.querySelectorAll('[data-canvas-start-ask] button')].find((b) => b.innerText === 'Cancel').click()`);
+    const refused = await starting;
+    if (!refused?.text.includes('did not start them')) return `failed: Cancel did not refuse host.startSessions: ${refused?.text}`;
+    if (!(await waitInPage(win, `!document.querySelector('[data-canvas-start-ask]')`, 3_000))) return 'failed: the dialog stayed after Cancel';
     await js(`document.querySelector('${button}').click()`);
     const logged = await call('canvas_log', { canvas: 'smoke-canvas' });
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
     if (!guide?.text.includes("import { canvas, serve } from '@seshboard/canvas';")) return 'failed: canvas_guide has no guide';
-    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending and opened a page in the session browser';
+    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending, opened a page in the session browser, listed the sessions, put a count on its button and asked before it started a session';
   } finally {
     rmSync(join(cwd, '.seshboard', 'canvases', 'smoke-canvas'), { recursive: true, force: true });
     await js("window.dispatchEvent(new Event('focus'))").catch(() => {});
