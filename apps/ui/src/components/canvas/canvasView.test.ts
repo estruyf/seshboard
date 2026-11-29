@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasFirstMessage, canvasLine, canvasSessions, composeRoute, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -66,5 +66,14 @@ describe('composeRoute', () => {
     expect(composeRoute({ folder: '/site', repo: null }, null)).toEqual({ kind: 'project', folder: '/site' });
     expect(composeRoute({ folder: null, repo: 'me/other' }, '/blog')).toEqual({ kind: 'clone', repo: 'me/other' });
     expect(composeRoute({ folder: null, repo: null }, '/blog')).toEqual({ kind: 'here' });
+  });
+});
+
+describe('a session that changes a canvas', () => {
+  it('says which canvas, and to read the guide first', () => {
+    const line = canvasChangeLine('Blog posts', '~blog-posts');
+    expect(line).toContain('"Blog posts" (~blog-posts)');
+    expect(line).toContain('canvas_guide');
+    expect(canvasFirstMessage(line, '', 'Add a tag filter')).toBe(`${line}\n\nAdd a tag filter`);
   });
 });

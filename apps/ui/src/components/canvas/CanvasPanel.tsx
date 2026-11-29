@@ -1,13 +1,17 @@
-import { AppWindow, RotateCw, ScrollText, Square, X } from 'lucide-react';
+import { AppWindow, Ellipsis, FolderOpen, RefreshCw, RotateCw, ScrollText, Sparkles, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CanvasListed, CanvasLogLine, ContextItem } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { useHosts } from '../../state/hostsStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { fileManagerName } from '../../lib/platform.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { useDark } from '../transcript/VisualBlock.tsx';
+import { Menu, type MenuEntry } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from './canvasPages.ts';
-import { atLogEnd, canvasStartsItself, canvasView, composeHere, logTime, logTone } from './canvasPanel.ts';
+import { atLogEnd, canvasStartsItself, canvasView, changeContext, composeHere, logTime, logTone } from './canvasPanel.ts';
 import { composeRoute } from './canvasView.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
 
@@ -39,6 +43,11 @@ interface CanvasPanelProps {
   headerExtra?: ReactNode;
   /** Where `host.compose` goes, in place of the session's message box. */
   onCompose?(composed: CanvasComposed): void;
+  /**
+   * Change this canvas: where its chips go (the canvas's folder, and after a failure its log), in place of the
+   * session's message box.
+   */
+  onChangeCanvas?(items: ContextItem[]): void;
   width?: number;
   onWidth?(width: number): void;
   /** Full: the panel takes the whole session area (`useRightPanel().full`). */
@@ -46,6 +55,9 @@ interface CanvasPanelProps {
   onFull?(full: boolean): void;
   onClose?(): void;
 }
+
+/** The width of the header's ⋯ menu. */
+const MORE_WIDTH = 230;
 
 const TONE = { quiet: 'text-muted', plain: 'text-text', warn: 'text-caution', error: 'text-error' } as const;
 
@@ -86,7 +98,7 @@ function CanvasLog({ lines, tall }: { lines: CanvasLogLine[]; tall: boolean }) {
  * changed) it asks, because a canvas is the project's code running with your rights. Its page lives outside the panel
  * (`canvasPages.ts`), so it is as you left it when the panel comes back to the front.
  */
-export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot, canvas, variant = 'panel', pageKey: givenKey, headerExtra, onCompose, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
+export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot, canvas, variant = 'panel', pageKey: givenKey, headerExtra, onCompose, onChangeCanvas, width = 0, onWidth, full = false, onFull, onClose }: CanvasPanelProps) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const [opening, setOpening] = useState(false);
@@ -132,6 +144,18 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
     if (!client) return;
     setError(null);
     await client.call('canvases.stop', { cwd, id: canvas.id }).catch(() => {});
+  };
+  // Restart from the header: the canvas runs its latest code (after an agent changed it). A changed canvas.mjs asks for
+  // trust first; otherwise the panel starts it again by itself.
+  const [restarting, setRestarting] = useState(false);
+  const restartNow = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    try {
+      await restart();
+    } finally {
+      setRestarting(false);
+    }
   };
   // Stop from the header: it stays stopped, here and in every other session, until Start.
   const stop = () => void client?.call('canvases.stop', { cwd, id: canvas.id, hold: true }).catch(() => {});
@@ -181,6 +205,38 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
     [client, canvas.id, runsIn, sessionId, active, pageKey, onCompose, projectRoot],
   );
 
+  // Change this canvas: the folder, and after a failure the reason and the log, in a message box. Nothing is sent.
+  const failure = view === 'failed' ? (error ?? canvas.error ?? 'it stopped.') : null;
+  const changeCanvas = () => {
+    const items = changeContext(canvas, failure, failure === null ? [] : log);
+    if (onChangeCanvas) return onChangeCanvas(items);
+    if (!sessionId) return;
+    useDrafts.getState().addContext(sessionId, items);
+    useDrafts.getState().requestQuote(sessionId, `Change the canvas "${canvas.name}". Call canvas_guide before you change it.`, { plain: true });
+  };
+  const canChange = canvas.trusted && (onChangeCanvas !== undefined || sessionId !== null);
+
+  // The header's ⋯ menu: what you do with the canvas less often than look at it.
+  const [more, setMore] = useState<{ x: number; y: number } | null>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  // Show in Finder: the canvas's own folder (its code), through the file manager Seshboard lists.
+  const finder = useHosts((s) => s.editors.find((editor) => editor.kind === 'finder'));
+  const showFolder = () => {
+    if (!client || !finder) return;
+    client.call('editors.open', { path: canvas.dir, editorId: finder.id, keepDefault: true }).catch((e: unknown) => toast(`Couldn't open the folder: ${e instanceof Error ? e.message : String(e)}`));
+  };
+  const moreEntries: MenuEntry[] = [
+    ...(canChange ? [{ label: 'Change with an agent…', icon: <Sparkles size={13} aria-hidden />, onSelect: changeCanvas, data: { 'data-canvas-change': true } } satisfies MenuEntry] : []),
+    ...((view === 'page' || view === 'failed') && !restarting ? [{ label: 'Restart with its latest code', icon: <RefreshCw size={13} aria-hidden />, disabled: !client, onSelect: () => void restartNow(), data: { 'data-canvas-restart': true } } satisfies MenuEntry] : []),
+    ...(view === 'page' ? [{ label: 'Reload the page', icon: <RotateCw size={13} aria-hidden />, onSelect: () => canvasPageElement(pageKey)?.reload(), data: { 'data-canvas-reload': true } } satisfies MenuEntry] : []),
+    ...(finder ? [{ label: `Show in ${fileManagerName()}`, icon: <FolderOpen size={13} aria-hidden />, disabled: !client, onSelect: showFolder, data: { 'data-canvas-show-folder': true } } satisfies MenuEntry] : []),
+    ...(canvas.trusted ? [{ label: showLog ? 'Hide the log' : 'Show the log', icon: <ScrollText size={13} aria-hidden />, onSelect: () => setShowLog((on) => !on), data: { 'data-canvas-log-toggle': true } } satisfies MenuEntry] : []),
+  ];
+  if (view === 'page' || view === 'starting') {
+    if (moreEntries.length) moreEntries.push('separator');
+    moreEntries.push({ label: 'Stop', icon: <Square size={12} aria-hidden />, disabled: !client, onSelect: stop, data: { 'data-canvas-stop': true } });
+  }
+
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || view === 'page' || !onClose) return;
     if (event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
@@ -204,12 +260,33 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         <AppWindow size={14} aria-hidden className="mr-1 shrink-0 text-muted" />
         <h2 className={`min-w-0 flex-1 truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
         {headerExtra}
-        {view === 'page' && <Button variant="quiet" size="sm" iconOnly icon={<RotateCw size={14} aria-hidden />} aria-label="Reload the page" data-tooltip="Reload the page" onClick={() => canvasPageElement(pageKey)?.reload()} data-canvas-reload />}
-        {canvas.trusted && <Button variant="quiet" size="sm" iconOnly icon={<ScrollText size={14} aria-hidden />} aria-label="Log" aria-pressed={showLog} data-tooltip={showLog ? 'Hide the log' : 'Show the log'} onClick={() => setShowLog((on) => !on)} data-canvas-log-toggle />}
-        {(view === 'page' || view === 'starting') && <Button variant="quiet" size="sm" iconOnly icon={<Square size={13} aria-hidden />} aria-label={`Stop ${canvas.name}`} data-tooltip="Stop the canvas" onClick={stop} disabled={!client} data-canvas-stop />}
+        {restarting && (
+          <span role="status" aria-label={`Restarting ${canvas.name}…`} data-tooltip="Restarting…" className="flex size-7 shrink-0 items-center justify-center text-muted" data-canvas-restarting>
+            <RefreshCw size={14} aria-hidden className="animate-spin" />
+          </span>
+        )}
+        {moreEntries.length > 0 && (
+          <Button
+            ref={moreButton}
+            variant="quiet"
+            size="sm"
+            iconOnly
+            icon={<Ellipsis size={15} aria-hidden />}
+            aria-label={`More for ${canvas.name}`}
+            aria-haspopup="menu"
+            aria-expanded={more !== null}
+            data-tooltip="More"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setMore(more ? null : { x: rect.right - MORE_WIDTH, y: rect.bottom + 4 });
+            }}
+            data-canvas-more
+          />
+        )}
         {onFull && <PanelSize full={full} onChange={onFull} />}
         {onClose && <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label={`Close ${title}`} onClick={onClose} data-canvas-close />}
       </header>
+      {more && moreEntries.length > 0 && <Menu x={more.x} y={more.y} entries={moreEntries} width={MORE_WIDTH} label={`More for ${canvas.name}`} anchor={moreButton} onClose={() => setMore(null)} />}
       {view === 'page' ? (
         <div ref={slot} className="min-h-0 flex-1 bg-white" data-canvas-slot />
       ) : (

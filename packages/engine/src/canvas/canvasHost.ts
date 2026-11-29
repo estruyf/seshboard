@@ -64,10 +64,13 @@ export interface CanvasHostDeps {
 
 /** The folders of a project's canvases, from the checkout's top. */
 export const CANVASES_DIR = join('.seshboard', 'canvases');
-/** Your canvases folder unless you picked another one (Settings › Canvases). */
-export const defaultMyFolder = (home = homedir()): string => join(home, '.seshboard', 'canvases');
+/**
+ * Your canvases folder unless you picked another one (Settings › Canvases): `canvases` in Seshboard's own folder, so
+ * `~/.seshboard/canvases`, and `~/.seshboard-dev/canvases` for a development build.
+ */
+export const defaultMyFolder = (seshboardHome: string): string => join(seshboardHome, 'canvases');
 /** Where #59 keeps its sync items: never your canvases folder, nor a folder above or inside it. */
-export const syncFolder = (home = homedir()): string => join(home, '.seshboard', 'sync');
+export const syncFolder = (seshboardHome: string): string => join(seshboardHome, 'sync');
 /** What your canvases are trusted under, in place of a project. */
 export const MY_TRUST = '~mine';
 const ENTRY = 'canvas.mjs';
@@ -115,10 +118,10 @@ export const findCanvases = (folder: string): FoundCanvas[] => findCanvasesIn(jo
 const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
 
 /** What is wrong with a folder for your canvases (Settings › Canvases), or null when it is fine. */
-export function myFolderProblem(folder: string, home = homedir()): string | null {
+export function myFolderProblem(folder: string, seshboardHome: string, home = homedir()): string | null {
   if (!isAbsolute(folder)) return 'Pick a folder by its full path.';
   if (folder === home) return 'Pick a folder inside your home folder, not the home folder itself.';
-  const sync = syncFolder(home);
+  const sync = syncFolder(seshboardHome);
   if (within(folder, sync) || within(sync, folder)) return 'Your canvases cannot live in the sync folder, nor hold it.';
   return null;
 }

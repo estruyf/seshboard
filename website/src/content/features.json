@@ -5872,6 +5872,11 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-change",
+      "name": "The ⋯ menu in a canvas's header (Change with an agent, Restart, Reload the page, Show in Finder, the log, Stop); Change with an agent starts a session in the canvas's own folder (on the activity bar) or fills the session's message box (on a rail), with the error and log of a canvas that failed; Restart runs it again with its latest code",
+      "page": "sessions/rail"
+    },
+    {
       "id": "feature:canvas-icons",
       "name": "Canvas icons: a lucide icon by name or the canvas's own icon.svg, checked and drawn in the text colour on the rails, the Canvases list, Settings and the save_canvas card; the letter otherwise",
       "page": "sessions/rail"

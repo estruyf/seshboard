@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { PanelRightOpen } from 'lucide-react';
-import { canvasSessionKey } from '@seshboard/protocol/client';
+import { canvasSessionKey, type ContextItem } from '@seshboard/protocol/client';
 import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -54,7 +54,8 @@ export function CanvasView() {
   const hidden = useCanvasView((s) => (id ? s.paneHidden.has(id) : false));
   const paneOverride = useCanvasView((s) => (id ? s.paneProjects.get(id) : undefined));
   const paneFolder = paneOverride ?? (scope === 'none' ? (added[0]?.root ?? null) : project);
-  const paneChoices = scope === 'none' || paneOverride ? added : undefined;
+  // The canvas's own folder is a choice too: Change this canvas starts a session there.
+  const paneChoices = scope === 'none' || paneOverride ? (mine ? [...added, { root: mine.dir, name: `Code of ${mine.name}` }] : added) : undefined;
   const chatKey = id ? canvasSessionKey(id, paneFolder) : '';
   const picked = useCanvasView((s) => s.chat.get(chatKey));
   const started = usePreferences((s) => s.prefs.canvasSessions[chatKey]);
@@ -84,6 +85,23 @@ export function CanvasView() {
       else useDrafts.getState().requestFocus(key);
     },
     [id, paneFolder, picked, started, sessions],
+  );
+
+  /** Change this canvas: a new session in the canvas's own folder, in the pane, with the log after a failure. */
+  const onChangeCanvas = useCallback(
+    (items: ContextItem[]) => {
+      if (!id || !mine) return;
+      const view = useCanvasView.getState();
+      view.setPaneHidden(id, false);
+      view.setPaneProject(id, mine.dir);
+      view.setChat(canvasSessionKey(id, mine.dir), 'new');
+      const key = newDraftKey(mine.dir);
+      // The session works in that folder, so the folder's own chip says nothing more.
+      const chips = items.filter((item) => !(item.kind === 'file' && item.path === mine.dir));
+      if (chips.length) useDrafts.getState().addContext(key, chips);
+      useDrafts.getState().requestFocus(key);
+    },
+    [id, mine],
   );
 
   if (!id) return null;
@@ -127,6 +145,7 @@ export function CanvasView() {
           canvas={canvas}
           pageKey={viewPageKey(id, project)}
           onCompose={onCompose}
+          onChangeCanvas={onChangeCanvas}
           headerExtra={
             <>
               {picker}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { atLogEnd, idleLabel, canvasInitial, canvasStartsItself, canvasView, composeHere, logTime, logTone, toggleCanvas } from './canvasPanel.ts';
+import { atLogEnd, changeContext, idleLabel, canvasInitial, canvasStartsItself, canvasView, composeHere, logTime, logTone, toggleCanvas } from './canvasPanel.ts';
 
 const canvas = (over: Partial<{ trusted: boolean; state: 'stopped' | 'starting' | 'running' | 'failed'; url: string | null; held: boolean }> = {}) => ({ trusted: true, state: 'stopped' as const, url: null, held: false, ...over });
 
@@ -80,5 +80,36 @@ describe('small things', () => {
   it('knows when the log is at its end', () => {
     expect(atLogEnd(180, 120, 300)).toBe(true);
     expect(atLogEnd(100, 120, 300)).toBe(false);
+  });
+});
+
+describe('Change this canvas', () => {
+  const canvas = { name: 'Blog posts', dir: '/home/me/.seshboard/canvases/blog-posts' };
+  const at = new Date(2026, 10, 29, 9, 44, 57).getTime();
+
+  it('gives the canvas\'s folder when it runs', () => {
+    expect(changeContext(canvas, null, [{ at, level: 'error', from: 'canvas', text: 'old' }])).toEqual([{ kind: 'file', path: canvas.dir, directory: true }]);
+  });
+
+  it('adds why it failed and the end of its log', () => {
+    const items = changeContext(canvas, 'The canvas stopped by itself (exit code 1).', [
+      { at, level: 'info', from: 'seshboard', text: 'Started blog-posts' },
+      { at, level: 'error', from: 'canvas', text: "Cannot find package 'js-yaml'" },
+    ]);
+    expect(items).toHaveLength(2);
+    expect(items[1]).toEqual({
+      kind: 'text',
+      source: 'output',
+      label: 'Log of Blog posts',
+      text: "Blog posts didn't start: The canvas stopped by itself (exit code 1).\n\n09:44:57 Seshboard: Started blog-posts\n09:44:57 error: Cannot find package 'js-yaml'",
+    });
+  });
+
+  it('keeps the end of a long log', () => {
+    const lines = Array.from({ length: 200 }, (_, n) => ({ at, level: 'error' as const, from: 'canvas' as const, text: `line ${n} ${'x'.repeat(300)}` }));
+    const text = changeContext(canvas, 'failed', lines)[1];
+    expect(text?.kind === 'text' && text.text.length).toBe(12_000);
+    expect(text?.kind === 'text' && text.text.includes('line 199')).toBe(true);
+    expect(text?.kind === 'text' && text.text.includes('line 139 ')).toBe(false);
   });
 });

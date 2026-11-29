@@ -2082,6 +2082,8 @@ export function createEngine(options: EngineOptions): Engine {
   const savedPrompts = new SavedPromptStore(cache.db);
   /** The projects' canvases (docs/canvases.md): one process per canvas and folder, trusted like a shared action. */
   let canvasRunner: CanvasRunner | null = null;
+  /** Seshboard's own folder (`~/.seshboard`, `~/.seshboard-dev` for a development build): your canvases and sync's clone. */
+  const seshboardDir = options.seshboardHome ?? join(options.dataDir, 'seshboard-home');
   let canvasPrefs: CanvasPrefsMessage = { folder: '', idleMinutes: 5, prefs: {} };
   /** Each project's git remote, read once: one of your canvases knows its projects by it. */
   const remotes = new Map<string, string | null>();
@@ -2097,7 +2099,7 @@ export function createEngine(options: EngineOptions): Engine {
       return location.worktree?.path ?? location.root;
     },
     remote: (root) => remoteOf(root),
-    myFolder: () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder) ? canvasPrefs.folder : defaultMyFolder()),
+    myFolder: () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder, seshboardDir) ? canvasPrefs.folder : defaultMyFolder(seshboardDir)),
     myPref: (id) => ({ on: canvasPrefs.prefs[id]?.on !== false, idleMs: canvasIdleMs(canvasPrefs.prefs[id], canvasPrefs.idleMinutes) }),
     idleMs: () => canvasPrefs.idleMinutes * 60_000,
     projectOff: (root) => projects.defaultsOf(root).canvasesOff ?? [],
@@ -3131,7 +3133,7 @@ export function createEngine(options: EngineOptions): Engine {
   // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
   const sync = createSync({
     dataDir: options.dataDir,
-    seshboardHome: options.seshboardHome ?? join(options.dataDir, 'seshboard-home'),
+    seshboardHome: seshboardDir,
     db: cache.db,
     home: homedir(),
     profiles,
@@ -4684,7 +4686,7 @@ export function createEngine(options: EngineOptions): Engine {
     'canvases.saveSettings': ({ id, settings }) => canvasCall(async () => (await canvases.saveSettings(id, settings), {})),
     'canvases.ofProject': ({ root }) => ({ canvases: findCanvases(root).map((c) => ({ id: c.id, name: canvasNameFromId(c.id) })) }),
     'canvases.copyToMine': ({ cwd, id }) => canvasCall(() => ({ id: canvases.copyToMine(cwd, id) })),
-    'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder) : null }),
+    'canvases.checkFolder': ({ folder }) => ({ problem: folder ? myFolderProblem(folder, seshboardDir) : null }),
     'actions.run': async ({ sessionId, projectRoot, cwd, id }) => {
       const action = findAction(projectRoot, id);
       const vars = actionVars(sessionId, projectRoot, cwd);

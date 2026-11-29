@@ -80,6 +80,12 @@ const screenshotOutDir = process.env.SESHBOARD_SCREENSHOTS_OUT;
 // only has to run on a throwaway profile, like the tours above.
 const driven = process.env.SESHBOARD_DRIVEN === '1';
 const scripted = Boolean(smokeOutDir || screenshotOutDir || driven);
+/**
+ * Seshboard's own folder (`seshboardHome()`): `~/.seshboard`, `~/.seshboard-dev` for a development build, one in the
+ * throwaway profile for scripted runs. The engine gets it, and the smoke steps put your canvases in it. Read when
+ * needed, as the profile's folder is set later.
+ */
+const seshboardDir = (): string => seshboardHome({ home: app.getPath('home'), packaged: app.isPackaged, env: process.env, scriptedProfile: scripted ? app.getPath('userData') : null });
 
 // `Seshboard --version` prints the version for scripts and support, before any window opens.
 if (process.argv.includes('--version')) {
@@ -16786,18 +16792,18 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${other}').click()`);
     await js(`document.querySelector('${other}').dataset.railState === 'front' && document.querySelector('${other}').click()`);
     // The log: what the canvas wrote and what Seshboard did, live.
-    await js(`document.querySelector('${panel} [data-canvas-log-toggle]').click()`);
+    if (!(await canvasMenuItem(win, panel, 'data-canvas-log-toggle'))) return 'failed: the ⋯ menu has no Show the log';
     const logText = `(document.querySelector('${panel} [data-canvas-log]')?.innerText ?? '')`;
     if (!(await waitInPage(win, `${logText}.includes('Seshboard: Started smoke-canvas') && ${logText}.includes('serving on')`, 5_000))) return `failed: the log does not show the canvas's lines and Seshboard's: ${await js(logText)}`;
     await shot(win, 'canvas-log.png');
     // Stop: it stays stopped until Start, and its page goes.
-    await js(`document.querySelector('${panel} [data-canvas-stop]').click()`);
+    if (!(await canvasMenuItem(win, panel, 'data-canvas-stop'))) return 'failed: the ⋯ menu has no Stop';
     if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'stopped' && !!document.querySelector('${panel} [data-canvas-start]')`, 8_000))) return 'failed: Stop did not leave the canvas stopped with a Start button';
     if (!(await until(() => !guest(), 5_000))) return 'failed: the page stayed after Stop';
     if (!(await waitInPage(win, `${logText}.includes('Stopped by you')`, 3_000))) return 'failed: the log does not say you stopped it';
     await js(`document.querySelector('${panel} [data-canvas-start]').click()`);
     if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 15_000)) || !(await until(() => !!guest(), 5_000))) return 'failed: Start did not bring the page back';
-    await js(`document.querySelector('${panel} [data-canvas-log-toggle]').click()`);
+    await canvasMenuItem(win, panel, 'data-canvas-log-toggle');
     await js(`document.querySelector('${button}').click()`);
     if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 5_000))) return 'failed: a click on the rail button in front did not close the panel';
     if (!(await until(() => !guest(), 5_000))) return 'failed: the page stayed after its canvas was closed';
@@ -16862,7 +16868,7 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
   // The demo home (the engine's HOME), never the real one: Electron's home path is read before the launcher sets HOME.
   const home = process.env.HOME ?? process.env.USERPROFILE;
   if (!home || !home.includes('seshboard-demo')) return 'failed: the demo home is not where HOME points';
-  const mine = join(home, '.seshboard', 'canvases');
+  const mine = join(seshboardDir(), 'canvases');
   const dir = join(mine, 'smoke-mine');
   mkdirSync(dir, { recursive: true });
   copyFileSync(fixture, join(dir, 'canvas.mjs'));
@@ -16946,6 +16952,15 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
  * activity bar gives it a button below the item, and Remove from activity bar takes it off; a canvas pinned from a
  * session's rail shows there too, with the project picker of one that works on any project. Only in the demo home.
  */
+/** Picks an entry of a canvas panel's ⋯ menu (the `data-canvas-…` hook on it), as a click would. False when it is not there. */
+async function canvasMenuItem(win: BrowserWindow, panel: string, item: string): Promise<boolean> {
+  await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(`${panel} [data-canvas-more]`)})?.click()`);
+  const entry = JSON.stringify(`[data-popover] [${item}]`);
+  if (!(await waitInPage(win, `!!document.querySelector(${entry})`, 3_000))) return false;
+  await win.webContents.executeJavaScript(`document.querySelector(${entry}).click()`);
+  return true;
+}
+
 async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
   const fixture = process.env.SESHBOARD_SMOKE_CANVAS;
   if (!process.env.SESHBOARD_SMOKE_DEMO || !fixture || !existsSync(fixture)) return 'ok: skipped, it writes into ~/.seshboard, so only in the demo home (npm run smoke:demo)';
@@ -16953,7 +16968,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
   const home = process.env.HOME ?? process.env.USERPROFILE;
   if (!home || !home.includes('seshboard-demo')) return 'failed: the demo home is not where HOME points';
   const js = (code: string) => win.webContents.executeJavaScript(code);
-  const mine = join(home, '.seshboard', 'canvases');
+  const mine = join(seshboardDir(), 'canvases');
   const made = ['smoke-bar', 'smoke-any'].map((name) => join(mine, name));
   // None of yours yet: no Canvases item, and Settings says how to get one.
   await js("window.dispatchEvent(new Event('focus'))");
@@ -17082,6 +17097,24 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!document.querySelector('${pane}') && !!document.querySelector('${anyView} [data-canvas-chat-show]')`, 3_000))) return 'failed: Hide did not hide the message box';
     await js(`document.querySelector('${anyView} [data-canvas-chat-show]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box]')`, 3_000))) return 'failed: Show did not bring the message box back';
+    // Change this canvas: the box starts a session in the canvas's own folder, and the project picker takes it back.
+    // Show in Finder is in the ⋯ menu (not picked: it would open the file manager).
+    await js(`document.querySelector('${anyView} [data-canvas-more]').click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-popover] [data-canvas-show-folder]')", 3_000))) return 'failed: the ⋯ menu has no Show in the file manager';
+    await js(`document.querySelector('${anyView} [data-canvas-more]').click()`);
+    if (!(await waitInPage(win, "!document.querySelector('[data-popover] [data-canvas-show-folder]')", 3_000))) return 'failed: the ⋯ button did not close its menu';
+    if (!(await canvasMenuItem(win, anyView, 'data-canvas-change'))) return 'failed: the ⋯ menu has no Change with an agent';
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-note="change"]') && !!document.querySelector('${pane} [data-canvas-chat-project]')`, 3_000))) return 'failed: Change this canvas did not open a message box for its own folder';
+    await js(`document.querySelector('${pane} [data-canvas-chat-project]').click()`);
+    if (!(await waitInPage(win, `!!${rootOption}`, 3_000))) return "failed: the message box's project picker does not offer the session's project";
+    await js(`${rootOption}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-note="use"]')`, 3_000))) return 'failed: the message box did not go back to the project';
+    // Restart: the canvas stops and runs again (its latest code). The panel's states are recorded, as they pass quickly.
+    await js(`(() => { const panel = document.querySelector('${anyView}'); window.__smokeCanvasViews = []; const seen = new MutationObserver(() => window.__smokeCanvasViews.push(panel.dataset.canvasView)); seen.observe(panel, { attributes: true, attributeFilter: ['data-canvas-view'] }); window.__smokeCanvasSeen = seen; })()`);
+    if (!(await canvasMenuItem(win, anyView, 'data-canvas-restart'))) return 'failed: the ⋯ menu has no Restart';
+    const restarted = await waitInPage(win, `window.__smokeCanvasViews.some((v) => v !== 'page') && document.querySelector('${anyView}')?.dataset.canvasView === 'page' && !document.querySelector('${anyView} [data-canvas-restarting]')`, 20_000);
+    const views = (await js('(() => { window.__smokeCanvasSeen?.disconnect(); return (window.__smokeCanvasViews ?? []).join(" > "); })()')) as string;
+    if (!restarted) return `failed: the canvas did not stop and run again after Restart (${views || 'no change'})`;
     // host.compose goes into that box, and nothing is sent.
     const logFile = join(app.getPath('userData'), 'smoke-session-tools.jsonl');
     const asked = () => {
@@ -17108,7 +17141,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
-    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
+    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();
@@ -17247,17 +17280,17 @@ async function runLiveCanvasStep(win: BrowserWindow, cwd: string, canvasesFolder
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'trust'`, 10_000))) return `failed: it did not ask for trust across the main area (${await js(`document.querySelector('${view}')?.dataset.canvasView`)})`;
     await click(`${view} [data-canvas-trust]`);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 30_000))) {
-      await click(`${view} [data-canvas-log-toggle]`).catch(() => {});
+      await canvasMenuItem(win, view, 'data-canvas-log-toggle').catch(() => false);
       return `failed: its page did not show (${await js(`document.querySelector('${view}')?.dataset.canvasView + ': ' + (document.querySelector('${view} [data-canvas-error]')?.innerText ?? '') + ' ' + (document.querySelector('${view} [data-canvas-log]')?.innerText ?? '')`)})`;
     }
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     await shot(win, 'live-canvas.png');
-    await click(`${view} [data-canvas-log-toggle]`);
+    await canvasMenuItem(win, view, 'data-canvas-log-toggle');
     if (!(await waitInPage(win, `!!document.querySelector('${view} [data-canvas-log]')`, 3_000))) return 'failed: its log did not open';
     await new Promise((resolve) => setTimeout(resolve, 500));
     const errors = (await js(`[...document.querySelectorAll('${view} [data-canvas-log-level="error"]')].map((l) => l.innerText)`)) as string[];
     if (errors.length) return `failed: its log has errors: ${errors.join(' | ')}`;
-    await click(`${view} [data-canvas-log-toggle]`);
+    await canvasMenuItem(win, view, 'data-canvas-log-toggle');
     results.push('trusted, its page showed, no errors in its log');
     // 7. The message box beside it starts a Haiku session in the sandbox.
     const pane = `[data-canvas-chat-pane="${id}"]`;
@@ -17731,7 +17764,7 @@ app.whenReady().then(() => {
   engine = new EngineProcess({
     entry: join(here, 'engine.js'),
     dataDir: app.getPath('userData'),
-    seshboardHome: seshboardHome({ home: app.getPath('home'), packaged: app.isPackaged, env: process.env, scriptedProfile: scripted ? app.getPath('userData') : null }),
+    seshboardHome: seshboardDir(),
     appVersion: app.getVersion(),
     onRequest: handleEngineRequest,
     onRestarted: () => {

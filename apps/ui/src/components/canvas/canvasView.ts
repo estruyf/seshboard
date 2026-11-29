@@ -41,6 +41,14 @@ export function canvasLine(name: string, id: string, project: string | null): st
   return `(Seshboard: I have the canvas "${name}" (${id}) open${where}. Use canvas_action to read what I picked in it.)`;
 }
 
+/**
+ * The line a session that changes a canvas starts with: which canvas, that its code is the session's folder, and that
+ * the agent reads the guide first. The canvas's own instructions are for using it, so they are left out.
+ */
+export function canvasChangeLine(name: string, id: string): string {
+  return `(Seshboard: I want to change the canvas "${name}" (${id}). Its code is in this folder. Call canvas_guide before you change it. When you are done, tell me to press Restart in the canvas's header. If canvas.mjs changed, I trust it again first.)`;
+}
+
 /** The first message of a session the canvas starts: the canvas's line, its instructions, then what you typed. */
 export function canvasFirstMessage(line: string, instructions: string, typed: string): string {
   return [line, instructions.trim(), typed].filter(Boolean).join('\n\n');

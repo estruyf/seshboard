@@ -22,7 +22,7 @@ import { startNewSession } from '../newSession/startSession.ts';
 import { TranscriptView } from '../transcript/TranscriptView.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
-import { canvasFirstMessage, canvasLine, canvasSessions, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, withCanvasSession } from './canvasView.ts';
 import { prBranch } from '../github/githubStart.ts';
 
 /** The pane's width beside the canvas. */
@@ -83,11 +83,13 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
   const workspace = changes.workspace ?? (pr && git ? 'worktree' : d.workspace);
   const worktree = workspace === 'worktree' && git !== null;
   const [error, setError] = useState<string | null>(null);
+  // A session in the canvas's own folder changes the canvas (Change this canvas), not the project.
+  const changing = project === canvas.dir;
 
   const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = []): Promise<void | false> => {
     if (!client) return false;
     setError(null);
-    const prompt = canvasFirstMessage(canvasLine(canvas.name, canvas.id, project), session.instructions, text);
+    const prompt = changing ? canvasFirstMessage(canvasChangeLine(canvas.name, canvas.id), '', text) : canvasFirstMessage(canvasLine(canvas.name, canvas.id, project), session.instructions, text);
     let github: Parameters<typeof startNewSession>[0]['github'];
     if (pr?.kind === 'github' && worktree) {
       const found = await client.call('github.pr', { root: project, ref: pr.url }).catch(() => null);
@@ -127,7 +129,7 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
 
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-3" data-canvas-start-box>
-      <p className="text-meta text-muted">{`A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
+      <p className="text-meta text-muted" data-canvas-start-note={changing ? 'change' : 'use'}>{changing ? `A new session in the folder of ${canvas.name}, to change it. Nothing starts until you send.` : `A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
       {error && (
         <p role="alert" className="text-meta text-error">
           {error}
@@ -137,7 +139,7 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
         draftKey={newDraftKey(project)}
         cwd={project}
         commands={[]}
-        placeholder={`What should the session do with ${canvas.name}?`}
+        placeholder={changing ? `What should change in ${canvas.name}?` : `What should the session do with ${canvas.name}?`}
         submitLabel="Start"
         disabledReason={!client ? 'Connecting to the engine…' : null}
         onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}

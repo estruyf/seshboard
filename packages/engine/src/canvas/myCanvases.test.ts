@@ -200,11 +200,12 @@ describe('Settings › Canvases', () => {
   });
 
   it('refuses a canvases folder in or around the sync folder', () => {
-    expect(myFolderProblem(join(home, 'code', 'canvases'), home)).toBeNull();
-    expect(myFolderProblem(join(syncFolder(home), 'canvases'), home)).toMatch(/sync folder/);
-    expect(myFolderProblem(join(home, '.seshboard'), home)).toMatch(/sync folder/);
-    expect(myFolderProblem('canvases', home)).toMatch(/full path/);
-    expect(myFolderProblem(home, home)).toMatch(/home folder/);
+    const own = join(home, '.seshboard-dev');
+    expect(myFolderProblem(join(home, 'code', 'canvases'), own, home)).toBeNull();
+    expect(myFolderProblem(join(syncFolder(own), 'canvases'), own, home)).toMatch(/sync folder/);
+    expect(myFolderProblem(own, own, home)).toMatch(/sync folder/);
+    expect(myFolderProblem('canvases', own, home)).toMatch(/full path/);
+    expect(myFolderProblem(home, own, home)).toMatch(/home folder/);
   });
 
   it('copies a project\'s canvas to yours, without node_modules, under a free name', () => {

@@ -1,4 +1,4 @@
-import type { CanvasIdle, CanvasIdleMinutes, CanvasListed, CanvasLogLine } from '@seshboard/protocol/client';
+import type { CanvasIdle, CanvasIdleMinutes, CanvasListed, CanvasLogLine, ContextItem } from '@seshboard/protocol/client';
 
 /*
  * A project's canvas in a session's side panel (docs/canvases.md): what the panel shows, as pure functions of what the
@@ -57,3 +57,24 @@ export const logTone = (line: Pick<CanvasLogLine, 'level' | 'from'>): 'quiet' | 
 
 /** Whether the log's end is in view (within a line of it), so new lines keep it there. */
 export const atLogEnd = (scrollTop: number, clientHeight: number, scrollHeight: number): boolean => scrollHeight - scrollTop - clientHeight < 24;
+
+/** The log lines a failed canvas's chip carries, newest last. */
+const CHANGE_LOG_LINES = 60;
+/** At most this much of the log goes in the chip, from its end. */
+const CHANGE_LOG_CHARS = 12_000;
+
+/**
+ * The chips Change this canvas puts in the message box: the canvas's folder, and, when it failed, why and the end of
+ * its log, so the agent starts from the error.
+ */
+export function changeContext(canvas: Pick<CanvasListed, 'name' | 'dir'>, failure: string | null, lines: readonly CanvasLogLine[]): ContextItem[] {
+  const items: ContextItem[] = [{ kind: 'file', path: canvas.dir, directory: true }];
+  if (failure === null) return items;
+  const log = lines
+    .slice(-CHANGE_LOG_LINES)
+    .map((line) => `${logTime(line.at)} ${line.from === 'seshboard' ? 'Seshboard' : line.level}: ${line.text}`)
+    .join('\n');
+  const text = [`${canvas.name} didn't start: ${failure}`, log].filter(Boolean).join('\n\n');
+  items.push({ kind: 'text', source: 'output', label: `Log of ${canvas.name}`.slice(0, 200), text: text.length > CHANGE_LOG_CHARS ? text.slice(-CHANGE_LOG_CHARS) : text });
+  return items;
+}
