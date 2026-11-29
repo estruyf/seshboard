@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasOn, listedCanvases, navCanvasIds, removeFromBar, showOnBar } from './canvasNav.ts';
+import { canvasMarks, canvasOn, listedCanvases, navCanvasIds, removeFromBar, showOnBar } from './canvasNav.ts';
 
 describe('your canvases on the activity bar', () => {
   const prefs = { '~b': { on: false } };
@@ -25,5 +25,20 @@ describe('your canvases on the activity bar', () => {
     expect(listedCanvases(all, prefs, '').map((c) => c.id)).toEqual(['~a', '~prs']);
     expect(listedCanvases(all, prefs, 'pull').map((c) => c.id)).toEqual(['~prs']);
     expect(listedCanvases(all, prefs, '~a').map((c) => c.id)).toEqual(['~a']);
+  });
+});
+
+describe('canvasMarks', () => {
+  it('marks only the button of a canvas on screen that has one', () => {
+    expect(canvasMarks('~a', ['~a', '~b'], true)).toEqual({ item: false, button: '~a' });
+    expect(canvasMarks('~a', ['~a'], false)).toEqual({ item: false, button: '~a' });
+  });
+  it('marks only the Canvases item for a canvas on screen without a button', () => {
+    expect(canvasMarks('~c', ['~a'], false)).toEqual({ item: true, button: null });
+    expect(canvasMarks('~c', [], true)).toEqual({ item: true, button: null });
+  });
+  it('marks the item while the panel shows its list and no canvas is on screen', () => {
+    expect(canvasMarks(null, ['~a'], true)).toEqual({ item: true, button: null });
+    expect(canvasMarks(null, ['~a'], false)).toEqual({ item: false, button: null });
   });
 });

@@ -28,3 +28,12 @@ export function listedCanvases<T extends { id: string; name: string }>(canvases:
 
 /** The list shows a filter field once it is this long. */
 export const CANVAS_FILTER_FROM = 8;
+
+/**
+ * Which one the activity bar marks as selected for your canvases: with a canvas on screen, its own button when it has
+ * one, else the Canvases item; never both. With no canvas on screen, the Canvases item while the panel shows its list.
+ */
+export function canvasMarks(onScreen: string | null, shown: readonly string[], listOpen: boolean): { item: boolean; button: string | null } {
+  if (onScreen !== null) return shown.includes(onScreen) ? { item: false, button: onScreen } : { item: true, button: null };
+  return { item: listOpen, button: null };
+}

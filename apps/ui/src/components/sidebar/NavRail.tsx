@@ -32,7 +32,7 @@ import { Popover } from '../ui/Popover.tsx';
 import { FOCUS_RAIL_TEXT } from '../focus/FocusCounter.tsx';
 import { Badged } from '../ui/Badged.tsx';
 import { Button } from '../ui/Button.tsx';
-import { canvasOn, navCanvasIds, removeFromBar } from '../canvas/canvasNav.ts';
+import { canvasMarks, canvasOn, navCanvasIds, removeFromBar } from '../canvas/canvasNav.ts';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { useMyCanvases } from '../canvas/useMyCanvases.ts';
 import { openCanvasView, useCanvasView } from '../../state/canvasViewStore.ts';
@@ -87,6 +87,8 @@ interface ItemLook {
   shortcut?: ShortcutId;
   /** Its page is in the main area (Upcoming, Activity, a project, Settings): the text colour while the panel shows another list. */
   current?: boolean;
+  /** Selected by a rule of its own, in place of "the panel shows its list" (Canvases: `canvasMarks`). */
+  selected?: boolean;
   badge?: { count?: number; tone?: 'default' | 'ok' | 'warn' | 'accent'; data?: Record<`data-${string}`, boolean | string | number> };
   /** In place of the icon (Running's count under its target). */
   icon?: ReactNode;
@@ -138,6 +140,12 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const canvasView = useCanvasView((s) => s.id);
   const myIds = myCanvases.map((c) => c.id);
   const shownCanvases = navCanvasIds(prefs.navCanvases, prefs.canvasPrefs, myIds).map((id) => myCanvases.find((c) => c.id === id)!);
+  // One mark for your canvases: the on-screen canvas's own button, else the Canvases item (`canvasMarks`).
+  const marks = canvasMarks(
+    behind === 'canvas' ? canvasView : null,
+    shownCanvases.map((c) => c.id),
+    panelOpen && list === 'canvases',
+  );
   const [canvasMenu, setCanvasMenu] = useState<string | null>(null);
   const [focused, setFocused] = useState(0);
   const peek = usePeek(!panelOpen);
@@ -205,7 +213,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       data: { 'data-activity-nav': true, 'data-nav': 'activity' },
       onClick: () => select('activity'),
     },
-    canvases: { label: 'Canvases', current: behind === 'canvas', data: { 'data-nav': 'canvases' }, onClick: () => select('canvases') },
+    canvases: { label: 'Canvases', selected: marks.item, data: { 'data-nav': 'canvases' }, onClick: () => select('canvases') },
     browser: { label: 'Browser', shortcut: 'browser.view', current: behind === 'browser', data: { 'data-nav': 'browser' }, onClick: () => select('browser') },
     projects: { label: 'Projects', current: behind === 'projects' || behind === 'project', data: { 'data-open-projects': true }, onClick: () => select('projects') },
     computers: {
@@ -279,7 +287,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
    */
   const itemButton = (id: NavRailItem | 'settings', look: ItemLook, index: number, movable: boolean) => {
     // Computers opens a menu: pressed while it shows, never a list.
-    const selected = id === 'computers' ? computers.open : id !== 'home' && panelOpen && list === id;
+    const selected = look.selected ?? (id === 'computers' ? computers.open : id !== 'home' && panelOpen && list === id);
     const hint = !selected && !!look.current;
     const kbd = look.shortcut ? formatKeys(keysFor(look.shortcut)) : undefined;
     const mark = movable ? drag.markFor(id) : null;
@@ -318,7 +326,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
 
   /** One of your canvases on the bar: a click shows it across the main area. */
   const canvasButton = (canvas: (typeof shownCanvases)[number], at: number) => {
-    const current = behind === 'canvas' && canvasView === canvas.id;
+    const current = marks.button === canvas.id;
     return (
       <button
         key={canvas.id}

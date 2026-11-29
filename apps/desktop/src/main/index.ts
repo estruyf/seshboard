@@ -16628,6 +16628,10 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await until(() => guestIds().length > 0, 5_000))) return 'failed: no page of the canvas attached';
     const pages = guestIds();
     if (!(await js(`document.querySelector('${barButton}').getAttribute('aria-current') === 'page'`))) return 'failed: the canvas button is not marked as the page on screen';
+    // One mark: a canvas with its own button marks only that button, not the Canvases item.
+    const marked = () => js(`({ item: document.querySelector('${item}')?.hasAttribute('data-selected') ?? false, button: [...document.querySelectorAll('[data-nav-rail] [data-nav-canvas][data-selected]')].map((b) => b.dataset.navCanvas) })`) as Promise<{ item: boolean; button: string[] }>;
+    const pinnedMarks = await marked();
+    if (pinnedMarks.item || JSON.stringify(pinnedMarks.button) !== '["~smoke-bar"]') return `failed: a pinned canvas on screen marks ${JSON.stringify(pinnedMarks)}, not only its own button`;
     // The page sits over the view, not parked, and shows the canvas.
     if (!(await waitInPage(win, `(() => { const p = document.querySelector('webview[data-canvas-page="~smoke-bar"]'); const s = document.querySelector('${view} [data-canvas-slot]')?.getBoundingClientRect(); return !!p && !!s && Math.abs(parseFloat(p.style.left) - s.left) < 2 && Math.abs(parseFloat(p.style.width) - s.width) < 2; })()`, 5_000))) return 'failed: the page is not over the view';
     const shown = electronWebContents.fromId(pages[0]!);
@@ -16652,6 +16656,8 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-nav-canvas-remove=\"~smoke-bar\"]').click()");
     if (!(await waitInPage(win, `!document.querySelector('${barButton}')`, 3_000))) return 'failed: Remove from activity bar left the button';
     if (!(await waitInPage(win, `!!document.querySelector('${listRow}')`, 3_000))) return 'failed: the canvas left the Canvases list too';
+    // Still on screen without a button of its own: only the Canvases item is marked.
+    if (!(await waitInPage(win, `document.querySelector('${item}')?.hasAttribute('data-selected') && !document.querySelector('[data-nav-rail] [data-nav-canvas][data-selected]')`, 3_000))) return `failed: an unpinned canvas on screen marks ${JSON.stringify(await marked())}, not only the Canvases item`;
     // Pinned from a session's rail: one that works on any project shows the project picker.
     openSession(smokeSessionId);
     if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
@@ -16708,7 +16714,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
-    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
+    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();
