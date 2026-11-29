@@ -16674,8 +16674,10 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-view-project]')", 5_000))) return 'failed: a canvas for any project has no project picker across the main area';
     // The session's project, picked in the header.
     await js("document.querySelector('[data-canvas-view-project]').click()");
-    if (!(await waitInPage(win, `!!document.querySelector('[role=option][data-option-value=${JSON.stringify(root)}]')`, 3_000))) return `failed: the picker does not offer the session's project ${root}`;
-    await js(`document.querySelector('[role=option][data-option-value=${JSON.stringify(root)}]').click()`);
+    // Found by its value, not in a selector: a Windows path's backslashes are escapes in CSS.
+    const rootOption = `[...document.querySelectorAll('[role=option]')].find((o) => o.dataset.optionValue === ${JSON.stringify(root)})`;
+    if (!(await waitInPage(win, `!!${rootOption}`, 3_000))) return `failed: the picker does not offer the session's project ${root}`;
+    await js(`${rootOption}.click()`);
     const anyView = '[data-canvas-panel="~smoke-any"][data-canvas-variant="view"]';
     if (!(await waitInPage(win, `document.querySelector('${anyView}')?.dataset.canvasView === 'trust'`, 5_000))) return 'failed: an untrusted canvas did not ask across the main area';
     await js(`document.querySelector('${anyView} [data-canvas-trust]').click()`);
