@@ -35,6 +35,8 @@ export interface CanvasHostDeps {
    * `target` (a project's folder, or a repository not among your projects, by `repo`).
    */
   compose?(folder: string, id: string, message: { text: string; items: ContextItem[]; target: ComposeTarget | null }): void;
+  /** A canvas asked to open a web page in Seshboard's browser (`host.openUrl`), beside the session that shows it. */
+  openUrl?(folder: string, id: string, url: string): void;
   /** Your project whose origin is this GitHub repository (`owner/name`), or null. */
   projectByRepo?(repo: string): string | null;
   /** A pull request's or issue's title, link and kind, for its chip; null when gh can't say. */
@@ -259,6 +261,9 @@ export function canvasIcon(dir: string, names: ReadonlyArray<unknown>): { icon: 
 
 /** The longest text a canvas puts in the message box. */
 const COMPOSE_TEXT = 20_000;
+/** At most this many `host.openUrl` pages in `OPEN_URL_WINDOW_MS`: a canvas in a loop can't fill the browser with tabs. */
+const OPEN_URL_BURST = 5;
+const OPEN_URL_WINDOW_MS = 10_000;
 
 interface Pending {
   resolve(value: unknown): void;
@@ -311,6 +316,8 @@ interface Running {
   idle: ReturnType<typeof setTimeout> | null;
   /** Where it shows, as the window that shows it said last. */
   context: CanvasHostContext | null;
+  /** When its last `host.openUrl` pages went out, for `OPEN_URL_BURST`. */
+  openedUrls: number[];
 }
 
 export class CanvasError extends Error {
@@ -850,7 +857,7 @@ export class CanvasHost {
       }, LOG_TOLD_MS);
       told.unref?.();
     };
-    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null };
+    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null, openedUrls: [] };
     this.running.set(key, run);
     note(`Started ${canvas.id}`, 'info', 'seshboard');
     const late = setTimeout(() => refused(new CanvasError('FAILED', 'The canvas did not call serve() in time.')), this.timeouts.ready);
@@ -860,6 +867,14 @@ export class CanvasHost {
       const message = readFromCanvas(raw);
       if (!message) return;
       if (message.type === 'log') return note(message.message, message.level);
+      if (message.type === 'openUrl') {
+        const now = Date.now();
+        run.openedUrls = run.openedUrls.filter((at) => now - at < OPEN_URL_WINDOW_MS);
+        if (run.openedUrls.length >= OPEN_URL_BURST) return note(`host.openUrl: ${OPEN_URL_BURST} pages in ${OPEN_URL_WINDOW_MS / 1000} seconds is the most. ${message.url} did not open.`, 'warn', 'seshboard');
+        run.openedUrls.push(now);
+        note(`Opened ${message.url} in the browser`, 'info', 'seshboard');
+        return this.deps.openUrl?.(folder, id, message.url);
+      }
       if (message.type === 'compose') {
         void this.composed(folder, id, message.compose).catch((error: Error) => note(`host.compose failed: ${error.message}`, 'error', 'seshboard'));
         return;

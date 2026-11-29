@@ -24,6 +24,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Canvases that start work in other projects.** A canvas can put a pull request or issue in the message box and name the project it is for: Seshboard opens a new session there (in a new worktree on the pull request's branch), or offers to clone a repository you don't have. A canvas with no project picks the project in its message box.
 - **Get the browser extension from Settings.** Settings › Browser extension links to the Seshboard extension in the Chrome Web Store.
 - **Suggested replies on other computers.** A session on another computer now offers the reply Claude Code expects, as a session here does: click it to send it, or press Tab to put it in the box. In the remote app with a keyboard, Tab puts it in the box too, and the box shows it in grey. **Settings › Conversation › Suggested replies** hides it here.
+- **Canvases open links in Seshboard's browser.** A canvas can open a page, such as a pull request, in the Browser panel beside the session, with your logins there. Opened from the activity bar, it opens in the Browser view.
 
 ### Fixed
 

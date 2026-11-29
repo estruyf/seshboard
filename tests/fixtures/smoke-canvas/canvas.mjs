@@ -26,6 +26,8 @@ const host = serve(
     },
     actions: {
       where: { description: 'Where the canvas shows', run: () => host.context() },
+      // Its own page, so the session's browser opens a page on this computer and nothing goes out.
+      browse: { description: 'Opens its page in the browser', run: () => (host.openUrl(`http://127.0.0.1:${server.address().port}/smoke-open-url`), { opened: true }) },
       ask: {
         description: 'Fills the message box',
         input: { type: 'object', properties: { text: { type: 'string' }, repo: { type: 'string' } } },

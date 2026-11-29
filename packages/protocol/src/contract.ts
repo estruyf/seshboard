@@ -2087,6 +2087,8 @@ export const contract = {
       /** For a new session in another project (its folder), or a repository none of your projects is (`repo`, to clone). */
       target: z.object({ folder: z.string().nullable(), repo: z.string().nullable() }).nullable().default(null),
     }),
+    /** A canvas asked to open a web page in Seshboard's browser (`host.openUrl`), beside the session that shows it. */
+    'canvases.openUrl': z.object({ folder: z.string(), id: z.string(), url: z.string().max(4096) }),
     /** Settings were imported: reload projects and actions. */
     'settings.imported': z.object({}),
     /** Sync's state on this device changed (a sync ran, it went offline, it needs the person). */

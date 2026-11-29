@@ -93,7 +93,12 @@ export type FromCanvas =
   | { type: 'result'; id: number; ok: true; value: unknown }
   | { type: 'result'; id: number; ok: false; error: string }
   | { type: 'log'; level: CanvasLogLevel; message: string }
-  | { type: 'compose'; compose: CanvasCompose };
+  | { type: 'compose'; compose: CanvasCompose }
+  /** `host.openUrl`: a web page for Seshboard's browser, beside the session that shows the canvas. */
+  | { type: 'openUrl'; url: string };
+
+/** The longest address `host.openUrl` takes. */
+export const OPEN_URL_MAX = 4096;
 
 const ACTION_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
@@ -139,6 +144,14 @@ export function readFromCanvas(raw: unknown): FromCanvas | null {
         ...(repo || folder ? { target: { ...(repo ? { repo } : {}), ...(folder ? { folder } : {}) } } : {}),
       },
     };
+  }
+  // Only a web page: anything else (file:, javascript:, an app's scheme) is dropped here, before Seshboard sees it.
+  if (message.type === 'openUrl' && typeof message.url === 'string' && message.url.length <= OPEN_URL_MAX && /^https?:\/\//i.test(message.url)) {
+    try {
+      return { type: 'openUrl', url: new URL(message.url).href };
+    } catch {
+      return null;
+    }
   }
   if (message.type === 'result' && typeof message.id === 'number') {
     return message.ok === true ? { type: 'result', id: message.id, ok: true, value: message.value } : { type: 'result', id: message.id, ok: false, error: typeof message.error === 'string' ? message.error.slice(0, 2000) : 'The canvas failed.' };

@@ -5877,6 +5877,11 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-open-url",
+      "name": "A canvas opens a web page in Seshboard's browser (host.openUrl): the Browser panel of the session beside it, or the Browser view when it is open on the activity bar",
+      "page": "sessions/rail"
+    },
+    {
       "id": "feature:canvas-change",
       "name": "The ⋯ menu in a canvas's header (Change with an agent, Restart, Reload the page, Show in Finder, the log, Stop); Change with an agent starts a session in the canvas's own folder (on the activity bar) or fills the session's message box (on a rail), with the error and log of a canvas that failed; Restart runs it again with its latest code",
       "page": "sessions/rail"

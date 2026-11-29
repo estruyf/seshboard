@@ -16864,12 +16864,24 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     await shot(win, 'canvas-compose.png');
     // Leave the message box as it was.
     await js(`(() => { document.querySelectorAll('[data-current-session] [data-context-chip-remove]').forEach((b) => b.click()); const t = ${box}; if (t) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+    // host.openUrl opens a page in the session's browser (its own page, so nothing leaves this computer).
+    updatePreferences({ browserEnabled: true });
+    try {
+      const browsed = await call('canvas_action', { canvas: 'smoke-canvas', action: 'browse' });
+      if (!browsed || browsed.error) return `failed: canvas_action browse said: ${browsed?.text}`;
+      const address = "document.querySelector('[data-current-session] [data-web-preview] [data-browser-address]')";
+      if (!(await waitInPage(win, `!!${address}?.value.includes('smoke-open-url')`, 8_000))) return 'failed: host.openUrl did not open the page in the session\'s browser';
+      await js("document.querySelector('[data-current-session] [data-web-preview-close]')?.click()");
+    } finally {
+      updatePreferences({ browserEnabled: false });
+    }
+    if (!(await waitInPage(win, `document.querySelector('${button}')?.dataset.railState === 'front' || (document.querySelector('${button}').click(), false)`, 5_000))) return 'failed: the canvas did not come back in front after the browser closed';
     await js(`document.querySelector('${button}').click()`);
     const logged = await call('canvas_log', { canvas: 'smoke-canvas' });
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
     if (!guide?.text.includes("import { canvas, serve } from '@seshboard/canvas';")) return 'failed: canvas_guide has no guide';
-    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; the agent listed it, opened it in the panel and ran its actions; it heard its session and filled the message box without sending';
+    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending and opened a page in the session browser';
   } finally {
     rmSync(join(cwd, '.seshboard', 'canvases', 'smoke-canvas'), { recursive: true, force: true });
     await js("window.dispatchEvent(new Event('focus'))").catch(() => {});

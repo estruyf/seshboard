@@ -5,6 +5,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import { openWebLink } from '../../state/browserActions.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { useDark } from '../transcript/VisualBlock.tsx';
@@ -205,6 +206,18 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         else useDrafts.getState().requestFocus(sessionId);
       }),
     [client, canvas.id, runsIn, sessionId, active, pageKey, onCompose, projectRoot],
+  );
+
+  // `host.openUrl`: a web page in this session's browser, or across the main area the Browser view. Only the panel that
+  // would take a compose opens it, so a canvas nobody looks at opens nothing.
+  useEffect(
+    () =>
+      client?.on('canvases.openUrl', (event) => {
+        if (event.id !== canvas.id || event.folder !== runsIn) return;
+        if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
+        openWebLink(event.url, sessionId);
+      }),
+    [client, canvas.id, runsIn, sessionId, active, pageKey],
   );
 
   // Change this canvas: the folder, and after a failure the reason and the log, in a message box. Nothing is sent.

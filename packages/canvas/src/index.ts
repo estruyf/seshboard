@@ -21,6 +21,12 @@ export interface CanvasHost {
    * It never sends: a canvas can't spend the person's tokens.
    */
   compose(message: CanvasCompose): void;
+  /**
+   * Opens a web page (`http` or `https`) in Seshboard's browser: in the Browser panel of the session that shows the
+   * canvas, or the Browser view when the canvas is open across the main area. With Seshboard's browser off, it opens
+   * in the system browser. Nothing opens while the canvas is not on screen. At most five pages in ten seconds.
+   */
+  openUrl(url: string): void;
   /** Where the canvas shows now: the folder, its branch, light or dark, the session beside it. Null until Seshboard said. */
   context(): CanvasHostContext | null;
   /** Called when that changes. Returns a function that stops it. */
@@ -102,6 +108,7 @@ export function serve(definition: CanvasDefinition): CanvasHost {
   const host: CanvasHost = {
     log: (message, level = 'info') => (process.send ? send({ type: 'log', level, message: String(message) }) : void console.error(`[${level}] ${message}`)),
     compose: (compose) => (process.send ? send({ type: 'compose', compose }) : void console.error(`[compose] ${JSON.stringify(compose)}`)),
+    openUrl: (url) => (process.send ? send({ type: 'openUrl', url: String(url) }) : void console.error(`[openUrl] ${url}`)),
     context: () => latest,
     onContext: (listener) => {
       listeners.add(listener);

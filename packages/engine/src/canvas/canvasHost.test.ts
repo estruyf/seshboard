@@ -43,6 +43,7 @@ let host: CanvasHost;
 let trusted: Set<string>;
 let changes: string[];
 let composed: Array<{ folder: string; id: string; text: string; items: unknown[]; target: unknown }>;
+let openedUrls: Array<{ folder: string; id: string; url: string }>;
 
 const write = (id: string, source: string, root = project) => {
   mkdirSync(join(root, '.seshboard', 'canvases', id), { recursive: true });
@@ -59,6 +60,7 @@ beforeEach(() => {
   trusted = new Set();
   changes = [];
   composed = [];
+  openedUrls = [];
   host = new CanvasHost({
     runner: () => runner,
     projectRoot: () => project,
@@ -66,6 +68,7 @@ beforeEach(() => {
     trust: (root, hash) => void trusted.add(`${root}:${hash}`),
     changed: (folder) => void changes.push(folder),
     compose: (folder, id, message) => void composed.push({ folder, id, ...message }),
+    openUrl: (folder, id, url) => void openedUrls.push({ folder, id, url }),
     branch: () => 'main',
     timeouts: { ready: 5_000, call: 5_000 },
     home,
@@ -252,6 +255,34 @@ describe('a canvas and the session beside it', () => {
         target: null,
       },
     ]);
+  });
+
+  it('opens web pages in the browser, only http and https, at most five in ten seconds', async () => {
+    write(
+      'links',
+      `
+import { canvas, serve } from '@seshboard/canvas';
+serve(canvas({
+  api: 1,
+  name: 'Links',
+  description: 'Opens pages',
+  open: () => ({ url: 'http://127.0.0.1:9/' }),
+  actions: {
+    bad: { description: 'Pages that are not web pages', run: (_input, ctx) => { for (const url of ['file:///etc/hosts', 'javascript:alert(1)', 'vscode://open', 'not a url', 'https://']) ctx.host.openUrl(url); return 'bad'; } },
+    many: { description: 'Seven pages', run: (_input, ctx) => { for (let i = 1; i <= 7; i++) ctx.host.openUrl('https://github.com/me/blog/pull/' + i); return 'many'; } },
+  },
+}));
+`,
+    );
+    trust('links');
+    await host.open(project, 'links');
+    expect(await host.action(project, 'links', 'bad', null)).toBe('bad');
+    expect(await host.action(project, 'links', 'many', null)).toBe('many');
+    await settled(() => host.log(project, 'links').some((l) => l.text.includes('pull/7 did not open')));
+    expect(openedUrls).toEqual([1, 2, 3, 4, 5].map((n) => ({ folder: project, id: 'links', url: `https://github.com/me/blog/pull/${n}` })));
+    const said = host.log(project, 'links').filter((l) => l.from === 'seshboard').map((l) => l.text);
+    expect(said).toContain('Opened https://github.com/me/blog/pull/1 in the browser');
+    expect(said.filter((text) => text.includes('did not open'))).toHaveLength(2);
   });
 
   it('keeps only chips that are a file or text', () => {

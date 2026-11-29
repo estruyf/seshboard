@@ -2111,6 +2111,7 @@ export function createEngine(options: EngineOptions): Engine {
     trust: (root, hash) => actions.trustHash(root, hash),
     changed: (folder) => broadcast('canvases.changed', { folder }),
     compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
+    openUrl: (folder, id, url) => broadcast('canvases.openUrl', { folder, id, url }),
     branch: (folder) => resolver.branch(resolver.resolve(folder)),
     logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
     projectByRepo: (repo) => {

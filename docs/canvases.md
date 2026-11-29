@@ -56,6 +56,7 @@ What the canvas can call back (`ctx.host` in a handler, `host` from `serve`):
 |---|---|
 | `host.log(message, level)` | A line in the canvas's log. Built |
 | `host.compose({ text, chips })` | Fills the message box of the session that shows the canvas. A chip is a file and lines, or a title with data. It never sends |
+| `host.openUrl(url)` | Opens a web page in Seshboard's browser: the Browser panel of the session that shows the canvas, or the Browser view across the main area. Only http and https, five in ten seconds, and only from the panel that would take a compose (`composeHere`), so a canvas nobody looks at opens nothing. The browser off, the system browser |
 | `host.context()` | The session beside it, its folder and branch, light or dark |
 | `host.onContext(fn)` | Called when that changes |
 
@@ -92,7 +93,7 @@ Every canvas has a log of its last 200 lines (`CanvasLogLine`: time, level, who 
 - **The rail panel.** Each canvas gets a button on the rail of tools (a letter in a circle), in a group of its own after the mods' panes. It opens in the side panel with its sizes (Side, Half, Full): at Half the canvas and the conversation sit side by side, which is the layout for writing.
 - **Later: apps in the Activity panel**, for canvases that are not about one session.
 
-The page runs in a `<webview>` in a partition of its own per canvas and project, with no Node, no `window.seshboard` and no preload. It stays on this computer: other links open in the browser. Its `prefers-color-scheme` follows Seshboard's light or dark. The page lives outside the panel (`canvasPages.ts`), at the end of the window's body, drawn over the panel's slot and parked off screen while the panel is behind another one or its session is not on screen, as the browser's pages are. So it is as you left it when you come back. A window keeps six pages; the one shown longest ago goes first. A page goes when its canvas is closed in the session, stops or changes.
+The page runs in a `<webview>` in a partition of its own per canvas and project, with no Node, no `window.seshboard` and no preload. It stays on this computer: other links open in the system browser, and `host.openUrl` opens one in Seshboard's. Its `prefers-color-scheme` follows Seshboard's light or dark. The page lives outside the panel (`canvasPages.ts`), at the end of the window's body, drawn over the panel's slot and parked off screen while the panel is behind another one or its session is not on screen, as the browser's pages are. So it is as you left it when you come back. A window keeps six pages; the one shown longest ago goes first. A page goes when its canvas is closed in the session, stops or changes.
 
 ## The agent and the canvas
 
