@@ -195,7 +195,7 @@ Every file is written whole (to a hidden file, then renamed). A file that is mis
 
 - `normaliseRemote`: `host/path`, lowercased, without scheme, user, port and `.git`; Azure DevOps' https and SSH forms are one id. A remote that is a folder names nothing.
 - A folder's ids, best first: `origin`'s, then `upstream`'s, then any other remote's. A synced project links by itself to the one folder here whose `origin` (or, without one, first remote) is it; failing that, the one fork whose `upstream` is it. Two: `choose` (and an issue) until `sync.linkProject`. Worktrees and folders of one repository count once, as the main checkout.
-- Folders this device knows (Seshboard's projects and its sessions' folders) that aren't linked are linked under their own id, so their memory and settings sync. What git says about a folder is kept for an hour.
+- The projects added in Seshboard (Settings › Projects) that aren't linked are linked under their own id, so their memory and settings sync. What git says about a folder is kept for an hour. Folders Seshboard only knows from sessions never sync: add a project to sync it.
 - A repository without a remote: `noRemote` in the list; `sync.syncWithoutRemote` gives it a made-up id (`local:<uuid>`), which other devices link by hand. `sync.keepProjectHere` keeps a project on this device only; `sync.unlinkProject` leaves a synced project off it.
 
 ### Decisions made while building

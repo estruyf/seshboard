@@ -3060,7 +3060,8 @@ export function createEngine(options: EngineOptions): Engine {
     profiles,
     personalMemoryDir: () => memory.personal().dir,
     projectMemoryDir: (root) => memory.dirs(root)[0] ?? null,
-    knownFolders: () => listProjects().filter((p) => p.exists).map((p) => p.root),
+    // Only the projects added in Seshboard (Settings › Projects), never the folders it only knows from sessions.
+    knownFolders: () => listProjects().filter((p) => p.added && p.exists).map((p) => p.root),
     settingsStores,
     trash: (paths, scope) => trash(paths, scope),
     appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,

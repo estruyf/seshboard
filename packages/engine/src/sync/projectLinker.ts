@@ -76,7 +76,7 @@ export interface ProjectRow {
 
 export interface LinkerOptions {
   state: SyncStateStore;
-  /** The folders this device knows: Seshboard's projects, and the folders of Claude Code's sessions. */
+  /** The folders this device links: the projects added in Seshboard (Settings › Projects), nothing else. */
   knownFolders(): string[];
   git?: GitRunner;
   /** How many folders are asked about at once. */
@@ -105,7 +105,7 @@ export class ProjectLinker {
     const folders = [...new Set(this.o.knownFolders().map((f) => resolve(f)))];
     const facts = new Map<string, FolderFacts>();
     const batch = this.o.batch ?? 8;
-    // A folder asked about in the last hour isn't asked again: there can be hundreds of session folders.
+    // A folder asked about in the last hour isn't asked again: a device can have many projects.
     const now = Date.now();
     const ask = folders.filter((f) => !this.facts.has(f) || now - (this.askedAt.get(f) ?? 0) > FACTS_FOR_MS);
     for (const f of folders) if (!ask.includes(f) && this.facts.has(f)) facts.set(f, this.facts.get(f)!);
