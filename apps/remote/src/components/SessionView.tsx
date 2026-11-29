@@ -27,6 +27,7 @@ import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
 import { EffortChip, ModeChip, ModelChip, ModelModeChip } from './OptionChips.tsx';
 import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
+import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
 import { startState } from '../lib/newOptions.ts';
 import { DockedPrompt } from './PermissionCard.tsx';
 import { WorkingPanel } from './WorkingPanel.tsx';
@@ -874,7 +875,7 @@ function Composer({
   disabled: boolean;
   working: boolean;
   answering: boolean;
-  /** Claude Code's guess at your next message after its turn ("go"): a chip over the empty box sends it. */
+  /** Claude Code's guess at your next message after its turn ("go"): a chip over the empty box sends it, and with a keyboard Tab puts it in the box. */
   reply?: string | null;
   /** What the box says while Claude waits for you: a run's parent and a step the run waits on say what writing does. */
   idle?: string | undefined;
@@ -935,7 +936,7 @@ function Composer({
     }
   };
   // Only over an empty box after a turn, so it never covers or joins what you wrote.
-  const offered = reply?.trim() && !working && !answering && !disabled && !text && attachments.items.length === 0 ? reply.trim() : null;
+  const offered = offeredReply({ reply, text, attachments: attachments.items.length, working, answering, disabled });
   const sendReply = async (message: string) => {
     if (busy) return;
     setBusy(true);
@@ -955,15 +956,17 @@ function Composer({
           onClick={() => void sendReply(offered)}
           disabled={busy}
           aria-label={`Send suggested reply: ${offered}`}
+          title={fine ? `Send "${offered}". Tab puts it in the box.` : undefined}
           className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-text/6 px-3 py-1.5 text-ui text-text enabled:active:bg-selected disabled:opacity-50 pointer-fine:hover:bg-selected"
           data-remote-quick-reply
         >
           <CornerDownLeft className="size-3.5 shrink-0 text-muted" aria-hidden />
-          <span className="truncate">{offered.replace(/\s+/g, ' ')}</span>
+          <span className="truncate">{replyLabel(offered)}</span>
         </button>
       </div>
     ) : null;
-  const placeholder = disabled ? 'Sending waits for the connection' : answering ? 'Or tell Claude what to do instead' : working ? 'Add to Up next' : (idle ?? 'Message Claude');
+  // With a keyboard the box also shows the reply in grey, for Tab to take; a phone's box keeps its own words.
+  const placeholder = disabled ? 'Sending waits for the connection' : answering ? 'Or tell Claude what to do instead' : working ? 'Add to Up next' : ((fine ? offered : null) ?? idle ?? 'Message Claude');
   const sendLabel = answering ? 'Send instead' : working ? 'Add to Up next' : 'Send';
   const field = (className: string) => (
     <textarea
@@ -976,6 +979,14 @@ function Composer({
       onKeyDown={(event) => {
         // A new line on a list item starts the next one: Shift+Enter with a keyboard, Return on a phone's.
         if (continueListKey(event, fine, setText)) return;
+        // Tab takes the suggested reply into the empty box, to change it before it goes.
+        if (fine && offered && takesReply({ key: event.key, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, isComposing: event.nativeEvent.isComposing })) {
+          event.preventDefault();
+          const value = offered;
+          setText(value);
+          requestAnimationFrame(() => box.current?.setSelectionRange(value.length, value.length));
+          return;
+        }
         // With a keyboard, Enter sends and Shift+Enter starts a new line, as on the computer; ⌥↵ steers, ⌘⇧↵ sends now.
         const mode = fine ? sendKey({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, MAC) : null;
         if (mode) {

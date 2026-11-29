@@ -1,7 +1,7 @@
 import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, BookOpen, ChevronDown, ChevronRight, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
+import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
 import { agentName, apiRetryLine, localPreviewUrl, triggerOriginOf, type Computer, type Contract, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, shortcutGlyphs } from '../../lib/shortcuts.ts';
@@ -62,6 +62,7 @@ import { QueueButton } from '../composer/QueueButton.tsx';
 import { EscapeStopHint } from '../composer/EscapeStopHint.tsx';
 import { useEscapeStop } from '../composer/useEscapeStop.ts';
 import { queueButtonState, sendKeyMode } from '../composer/queueButton.ts';
+import { quickReplyLabel, quickReplyOf } from '../composer/quickReply.ts';
 import { Pill } from '../ui/Pill.tsx';
 import { callComputer, onComputerEvent } from './callComputer.ts';
 import { ComputerChip } from './ComputerChip.tsx';
@@ -763,7 +764,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             // Its provider can't continue it there (a read-only provider): that computer's command to continue it in its CLI.
             <ReadOnlyNotice provider={session.provider ?? null} sessionId={session.id} command={session.readOnly.resumeCommand} />
           ) : (
-            <RemoteComposer client={client} computer={computer} session={session} working={working} onSent={() => (atBottom.current = true)} onStop={stop} />
+            <RemoteComposer client={client} computer={computer} session={session} working={working} answering={prompts.length > 0} onSent={() => (atBottom.current = true)} onStop={stop} />
           )}
         </div>
         </div>
@@ -855,7 +856,7 @@ function ToolRun({ tools }: { tools: RemoteTool[] }) {
  * counts it, is on the right. Stop while Claude works, and a `remote` frame. Images and files go with the message
  * (`RemoteAttachments.tsx`): files only to a computer whose Seshboard takes them.
  */
-function RemoteComposer({ client, computer, session, working, onSent, onStop }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; onSent(): void; onStop(): void }) {
+function RemoteComposer({ client, computer, session, working, answering, onSent, onStop }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; working: boolean; answering: boolean; onSent(): void; onStop(): void }) {
   const localProfiles = useProfiles((s) => s.profiles);
   // What you typed stays with the session when you go elsewhere and come back, also after a restart, until it is sent.
   const draftKey = remoteSessionDraftKey(computer.id, session.id);
@@ -947,8 +948,38 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
       )
       .finally(() => setSending(false));
   };
+  // Claude Code's guess at your next message there ("go"), as for a local session: a chip over the empty box that
+  // sends it, and grey text that Tab puts in the box (Settings › Conversation › Suggested replies, this computer's).
+  const quickRepliesOn = usePreferences((p) => p.prefs.quickReplies);
+  const reply = quickReplyOf({
+    reply: session.provider ? null : session.suggestion,
+    enabled: quickRepliesOn,
+    text: draft,
+    chips: 0,
+    attachments: attachments.items.length,
+    busyWith: !!fillState,
+    running: working || answering,
+    disabled: !connected,
+  });
+  const sendReply = (value: string) => {
+    if (sending || !connected) return;
+    setSending(true);
+    onSent();
+    void callComputer(client, computer.id, 'session.send', { sessionId: session.id, text: value, mode: whileWorking, images: [] })
+      .catch((e: Error) => toast(e.message))
+      .finally(() => {
+        setSending(false);
+        areaRef.current?.focus();
+      });
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (savedPrompts.onMenuKey(event)) return;
+    if (reply && matches(event.nativeEvent, 'composer.take-reply')) {
+      event.preventDefault();
+      setDraft(reply);
+      requestAnimationFrame(() => areaRef.current?.setSelectionRange(reply.length, reply.length));
+      return;
+    }
     if (editKey(event, setDraft)) return;
     const mode = event.nativeEvent.isComposing ? null : sendKeyMode(event.nativeEvent, working, whileWorking);
     if (mode) {
@@ -1036,6 +1067,23 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
           </>
         )}
         <RemoteAttachmentList state={attachments} className="mb-2" />
+        {reply && (
+          <div className="mb-2 flex min-w-0 items-center gap-1.5" data-quick-reply-row>
+            <Button
+              size="sm"
+              icon={<CornerDownLeft size={12} aria-hidden />}
+              disabled={sending}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => sendReply(reply)}
+              aria-label={`Send suggested reply: ${reply}`}
+              data-tooltip={`Send "${reply}" on ${name}. ${formatKeys(keysFor('composer.take-reply'))} puts it in the box.`}
+              className="min-w-0 max-w-full"
+              data-quick-reply
+            >
+              <span className="truncate">{quickReplyLabel(reply)}</span>
+            </Button>
+          </div>
+        )}
         <textarea
           ref={areaRef}
           value={draft}
@@ -1048,7 +1096,7 @@ function RemoteComposer({ client, computer, session, working, onSent, onStop }: 
           onPaste={attachments.onPaste}
           rows={1}
           disabled={!connected}
-          placeholder={fillState ? 'Add more context… (optional, sent after the prompt)' : placeholder}
+          placeholder={fillState ? 'Add more context… (optional, sent after the prompt)' : (reply ?? placeholder)}
           aria-label={`Message Claude on ${name}`}
           aria-keyshortcuts={working ? ariaShortcut('escape') : undefined}
           className="block field-sizing-content max-h-[10lh] min-h-[3lh] w-full min-w-0 resize-none bg-transparent px-1 text-body leading-relaxed text-text outline-none placeholder:text-faint disabled:opacity-60"

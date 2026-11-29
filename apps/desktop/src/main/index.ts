@@ -5932,6 +5932,16 @@ async function remoteComposerEdits(win: BrowserWindow): Promise<string | null> {
   const box = `${view} [data-computer-composer]`;
   const remove = `${view} [data-remote-attachments] [data-attachments] button[aria-label^="Remove"]`;
   try {
+    // Claude Code's guess at the next message there (the demo's "commit it"): a chip over the empty box and grey text,
+    // which Tab puts in the box. The chip is never clicked: nothing is sent.
+    const chip = `${view} [data-remote-composer] [data-quick-reply]`;
+    if (!(await waitInPage(win, `document.querySelector('${chip}')?.innerText.trim() === 'commit it'`, 5_000))) return `no suggested reply over the empty remote message box (${String(await js(`document.querySelector('${view} [data-quick-reply-row]')?.innerText ?? 'none'`))})`;
+    if ((await js(`document.querySelector('${box}').placeholder`)) !== 'commit it') return `the remote message box does not show the suggested reply in grey (${String(await js(`document.querySelector('${box}').placeholder`))})`;
+    await js(`document.querySelector('${box}').focus()`);
+    pressKey(win, 'Tab');
+    if (!(await waitInPage(win, `document.querySelector('${box}').value === 'commit it' && !document.querySelector('${chip}')`, 3_000))) return `Tab did not put the suggested reply in the remote message box (${JSON.stringify(await js(`document.querySelector('${box}').value`))})`;
+    await setFieldValue(win, box, '');
+    if (!(await waitInPage(win, `document.querySelector('${chip}')`, 3_000))) return 'the suggested reply did not come back once the remote message box was empty again';
     await setFieldValue(win, box, '- one');
     await js(`(() => { const box = document.querySelector('${box}'); box.focus(); box.setSelectionRange(box.value.length, box.value.length); })()`);
     pressKey(win, 'Enter', ['shift']);
@@ -17725,7 +17735,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("remote app on a phone: a session's ⋯ has Ask about this session", runPhoneSessionMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Quote under a reply, over a selection and in Read', runPhoneQuoteStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote opens in a sheet', runPhoneFileStep, { timeoutMs: 75_000 });
-  await step('remote app on a phone: ⇧↵ continues a list, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session with a Copilot or Codex profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });
