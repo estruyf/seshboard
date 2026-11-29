@@ -3,6 +3,7 @@ import { SYNC_PASSPHRASE_MIN, type SyncGroup, type SyncUnlock, type SyncWhatInfo
 import { sizeText } from '../../state/syncView.ts';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Button } from '../ui/Button.tsx';
+import { Checkbox } from '../ui/Checkbox.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { usePathText } from './syncParts.tsx';
@@ -98,37 +99,40 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
       )}
       {info.groups.map((g) => {
         const on = groups[g.group] ?? g.enabled;
+        const partOn = (key: string, enabled: boolean) => edits.parts[key] ?? enabled;
+        const offParts = g.parts.filter((p) => !partOn(p.key, p.enabled)).length;
+        // The tool's box stands for its lines: part-checked while some are off. Checking it turns every line on.
+        const groupChecked = !on ? false : offParts === 0 ? true : offParts === g.parts.length ? false : 'mixed';
+        const setGroup = (next: boolean) =>
+          onChange({ ...edits, groups: { ...groups, [g.group]: next }, parts: next ? { ...edits.parts, ...Object.fromEntries(g.parts.map((p) => [p.key, true])) } : edits.parts });
         return (
-          <section key={g.group} className="grid gap-1.5 rounded-lg bg-text/6 p-3" data-sync-group={g.group}>
-            <label className="flex cursor-pointer items-center gap-3">
-              <span className="min-w-0 flex-1">
-                <span className="block text-ui font-semibold text-text">{GROUP_INFO[g.group].name}</span>
-                <span className="block text-meta text-muted">
-                  {g.items} {g.items === 1 ? 'item' : 'items'} · {sizeText(g.bytes)}
-                  {g.held > 0 && ` · ${g.held} held back`}
-                </span>
+          // Check boxes, not switches: these choices are saved with the step or the dialog, not at once.
+          <section key={g.group} className="grid gap-1 rounded-lg bg-text/6 p-3" data-sync-group={g.group}>
+            <Checkbox checked={groupChecked} onChange={setGroup} className="w-full" dataAttrs={{ 'data-sync-group-on': g.group }}>
+              <span className="block text-ui font-semibold text-text">{GROUP_INFO[g.group].name}</span>
+              <span className="block text-meta text-muted">
+                {g.items} {g.items === 1 ? 'item' : 'items'} · {sizeText(g.bytes)}
+                {g.held > 0 && ` · ${g.held} held back`}
               </span>
-              <Switch checked={on} label={`Sync ${GROUP_INFO[g.group].name}`} onChange={(next) => onChange({ ...edits, groups: { ...groups, [g.group]: next } })} dataAttrs={{ 'data-sync-group-on': g.group }} />
-            </label>
+            </Checkbox>
             {on && g.parts.length > 0 && (
-              <ul className="grid gap-0.5 text-meta text-muted">
+              <ul className="ml-[22px] grid">
                 {g.parts.map((part) => {
-                  const partOn = edits.parts[part.key] ?? part.enabled;
+                  const lineOn = partOn(part.key, part.enabled);
                   return (
-                    <li key={part.key}>
-                      <label className="flex cursor-pointer items-center gap-3 rounded-md px-1 py-0.5 hover:bg-border/45" data-sync-part={part.key}>
-                        <span className={`min-w-0 flex-1 truncate ${partOn ? 'text-text' : 'text-muted line-through'}`}>{part.label}</span>
-                        <span className="shrink-0 tabular-nums">
-                          {part.count} · {sizeText(part.bytes)}
-                        </span>
-                        <Switch checked={partOn} label={`Sync ${part.label} of ${GROUP_INFO[g.group].name}`} onChange={(next) => onChange({ ...edits, parts: { ...edits.parts, [part.key]: next } })} dataAttrs={{ 'data-sync-part-on': part.key }} />
-                      </label>
+                    <li key={part.key} className="flex items-center gap-3 rounded-md py-0.5 pr-1 hover:bg-border/45" data-sync-part={part.key}>
+                      <Checkbox checked={lineOn} onChange={(next) => onChange({ ...edits, parts: { ...edits.parts, [part.key]: next } })} className="min-w-0 flex-1 text-ui" dataAttrs={{ 'data-sync-part-on': part.key }}>
+                        <span className={`block truncate ${lineOn ? 'text-text' : 'text-muted'}`}>{part.label}</span>
+                      </Checkbox>
+                      <span className={`shrink-0 text-meta tabular-nums ${lineOn ? 'text-muted' : 'text-faint'}`}>
+                        {part.count} · {sizeText(part.bytes)}
+                      </span>
                     </li>
                   );
                 })}
               </ul>
             )}
-            {on && GROUP_INFO[g.group].note && <p className="text-meta text-faint">{GROUP_INFO[g.group].note}</p>}
+            {on && GROUP_INFO[g.group].note && <p className="ml-[22px] pt-1 text-meta text-faint">{GROUP_INFO[g.group].note}</p>}
           </section>
         );
       })}
