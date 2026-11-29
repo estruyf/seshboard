@@ -84,9 +84,10 @@ beforeEach(() => {
   host = make();
 });
 
-afterEach(() => {
-  host.dispose();
-  rmSync(home, { recursive: true, force: true });
+afterEach(async () => {
+  // Every canvas has exited before its folder goes: Windows won't delete a process's working folder.
+  await host.dispose();
+  rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 describe('your canvases on a session\'s rail', () => {
@@ -225,7 +226,7 @@ describe('stopping one of yours', () => {
   };
 
   it('keeps a canvas set to never stop running, and starts it with the app', async () => {
-    host.dispose();
+    await host.dispose();
     host = make(100);
     writeMine('prs', WHERE, { projects: 'none' });
     writeMine('dash', WHERE, { projects: 'none' });

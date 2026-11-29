@@ -16718,7 +16718,21 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();
-    for (const dir of made) rmSync(dir, { recursive: true, force: true });
+    // Turned off first, so the engine stops them: Windows won't delete the folder a canvas still runs in (~smoke-bar
+    // runs in its own), so each folder goes once it can.
+    const before = preferences.get().canvasPrefs;
+    updatePreferences({ canvasPrefs: { ...before, '~smoke-bar': { ...before['~smoke-bar'], on: false }, '~smoke-any': { ...before['~smoke-any'], on: false } } });
+    for (const dir of made) {
+      const removed = await until(() => {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+          return true;
+        } catch {
+          return false;
+        }
+      }, 15_000);
+      if (!removed) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
     const { ['~smoke-bar']: _bar, ['~smoke-any']: _any, ...rest } = preferences.get().canvasPrefs;
     void _bar;
     void _any;

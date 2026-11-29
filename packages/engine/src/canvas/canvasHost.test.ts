@@ -378,7 +378,7 @@ const host = serve(canvas({
 }));
 `;
   it('finds the repository among your projects and looks the pull request up', async () => {
-    host.dispose();
+    await host.dispose();
     host = new CanvasHost({
       runner: () => runner,
       projectRoot: () => project,
