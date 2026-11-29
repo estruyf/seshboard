@@ -715,6 +715,16 @@ export class HostManager {
     }
   }
 
+  /**
+   * Stops a session's process and starts it again on the same session: Claude Code reads its settings, skills and MCP
+   * servers only at start. Nothing is sent; the conversation stays.
+   */
+  async restart(sessionId: string): Promise<void> {
+    if (!this.has(sessionId)) return;
+    await this.release(sessionId);
+    await this.ensureHost(sessionId, false, 'This session is open in another Claude Code window. Close it there to restart it here.');
+  }
+
   /** Stops a session this app runs (if it does) and waits for its process to leave the registry. */
   async release(sessionId: string): Promise<void> {
     if (!this.has(sessionId)) return;

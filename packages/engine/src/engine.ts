@@ -149,6 +149,7 @@ import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
 import { MemoryWatcher } from './memory/watcher.ts';
+import { SharedMemory } from './memory/sharedMemory.ts';
 import { MemorySearch, type IndexedFolder } from './memory/memorySearch.ts';
 import { candidatesFromPaste, candidatesOf } from './memory/claudeExport.ts';
 import { readExport } from './memory/memoryImport.ts';
@@ -244,6 +245,8 @@ import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
+import { createSync, SYNC_AFTER_EVENTS } from './sync/syncWiring.ts';
+import type { SyncSecretBridge } from './sync/secretVault.ts';
 import type { McpStdioServer } from './providers/provider.ts';
 
 export interface EngineOptions {
@@ -353,6 +356,19 @@ export interface EngineOptions {
   stubQueueStarts?: boolean;
   /** Run scheduled sessions (#173). Off in tests that don't look at them, so no timer outlives them. */
   schedules?: boolean;
+  /**
+   * Device sync (docs/device-sync.md). `secrets` asks main to keep a value in the system's keychain (`safeStorage`):
+   * an encrypted sync's data key and the tokens taken out of synced settings. Without it they are kept in memory for
+   * the run (tests). `appVersion` is the app's, for the device registry.
+   */
+  sync?: { secrets?: SyncSecretBridge; appVersion?: string };
+  /**
+   * Seshboard's own folder in the home folder (`~/.seshboard`, `~/.seshboard-dev` for development builds), which main
+   * works out (`seshboardHome()` in `apps/desktop/src/main/seshboardHome.ts`). It holds files people read and edit:
+   * the sync's clone (`sync/`), and later the canvases (#384). Defaults to a folder in `dataDir`, so tests never write
+   * to the real home folder.
+   */
+  seshboardHome?: string;
 }
 
 /** See `EngineOptions.demoUsage`. */
@@ -412,7 +428,17 @@ export interface ArchivedCleanup {
  * What may go to the Trash, which main checks again: a Claude profile's session files, a Copilot profile's session
  * folders, a Codex profile's rollout files, new files in a repository, memory.
  */
-export type TrashScope = { configDir: string } | { copilotHome: string } | { codexHome: string } | { agyHome: string } | { repoRoot: string } | MemoryTrashScope;
+export type TrashScope =
+  | { configDir: string }
+  | { copilotHome: string }
+  | { codexHome: string }
+  | { agyHome: string }
+  | { repoRoot: string }
+  | MemoryTrashScope
+  /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
+  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' }
+  /** Seshboard's own Copilot instructions file for the personal memory, when Copilot stops using it. */
+  | { copilotMemoryFile: string };
 
 export interface Engine {
   /** Serves the contract over a transport (one per window). Returns a detach function. */
@@ -563,6 +589,8 @@ export function createEngine(options: EngineOptions): Engine {
   let breakThroughHook: () => void = () => {};
   /** Set once memory search exists: every memory change (Seshboard's or a watcher's) re-indexes the files that changed. */
   let memoryChangedHook: () => void = () => {};
+  /** Set once device sync exists: Seshboard saved something that syncs, so a sync runs a moment later. */
+  let syncHook: () => void = () => {};
   let memorySyncTimer: ReturnType<typeof setTimeout> | undefined;
   /** The broadcast events a connection asked for (`events.only`); a connection that never asked gets them all. */
   const eventFilters = new WeakMap<HandlerContext<Contract>, ReadonlySet<string>>();
@@ -613,6 +641,7 @@ export function createEngine(options: EngineOptions): Engine {
       remote?.usageChanged(profileId, usage);
     }
     if (name === 'memory.changed') memoryChangedHook();
+    if (SYNC_AFTER_EVENTS.has(name)) syncHook();
   };
 
   // Slow-ish (login shell), so start it now and await on demand. Before any transcript is read: the
@@ -1731,7 +1760,10 @@ export function createEngine(options: EngineOptions): Engine {
   /** Other providers' sessions (GitHub Copilot), run through their drivers, reporting like Claude Code's hosts. */
   /** Main sends Settings › Conversation › Let the agent mark its key sentences at start and after each change. */
   let skimMarksOn = true;
+  /** Set once shared memory exists (it needs the memory service): what a Codex or Copilot session gets of the personal memory. */
+  let personalMemoryFor: (provider: OptionalProvider) => { text: string; dir: string } | null = () => null;
   const providerHosts = new ProviderHosts({
+    personalMemory: (provider) => personalMemoryFor(provider),
     providers: () => providerProfiles.adapters(),
     browserServer,
     orchestratorServer,
@@ -2776,13 +2808,47 @@ export function createEngine(options: EngineOptions): Engine {
   memoryChangedHook = () => {
     // A burst of changes (Claude writing a memory and its index line) is indexed once.
     clearTimeout(memorySyncTimer);
-    memorySyncTimer = setTimeout(() => syncMemorySearch(), 500);
+    memorySyncTimer = setTimeout(() => {
+      syncMemorySearch();
+      // What Codex and Copilot read of the personal memory follows its index.
+      sharedMemory.refresh();
+    }, 500);
     memorySyncTimer.unref?.();
   };
   const startupMemorySync = setTimeout(() => syncMemorySearch(), 2_000);
   startupMemorySync.unref?.();
   /** Claude writes memory during sessions, and sync tools bring in other Macs': follow the folders that are on screen. */
-  const memoryWatcher = new MemoryWatcher((root) => broadcast('memory.changed', { root }));
+  // --- Shared memory for every tool (docs/device-sync.md): the personal folder in Codex and Copilot too ---------------
+  const sharedMemory = new SharedMemory({
+    appState,
+    personalDir: () => memory.personal().dir,
+    home: homedir(),
+    homes: (tool) => profiles.exportEntries().flatMap((e) => (e.provider === tool && e.dir ? [{ profileId: e.id, name: e.name, home: e.dir }] : [])),
+    trashCopilotFile: (path, copilotHome) => trash([path], { copilotMemoryFile: copilotHome }),
+  });
+  personalMemoryFor = (provider) => (provider === 'codex' || provider === 'copilot' ? sharedMemory.forDriver(provider) : null);
+  // The index changed (a memory written, by Seshboard, Claude or a sync): what Codex and Copilot read follows it.
+  const sharedRefresh = setTimeout(() => sharedMemory.refresh(), 2_500);
+  sharedRefresh.unref?.();
+  /** Settings › Memory's switches: each tool, whether it uses the personal memory, and the smallest limit on the index. */
+  const sharedStatus = () => {
+    const claude = memory.personal().profiles;
+    const claudeOn = claude.some((p) => p.installed);
+    return {
+      tools: [
+        { tool: 'claude' as const, enabled: claudeOn, available: true, offerDismissed: true, files: claude.map((p) => ({ profileId: p.profileId, name: profiles.exportEntries().find((e) => e.id === p.profileId)?.name ?? p.profileId, path: p.claudeMd, installed: p.installed, upToDate: p.upToDate })) },
+        ...(['codex', 'copilot'] as const).map((tool) => {
+          const files = sharedMemory.files(tool);
+          return { tool, enabled: sharedMemory.enabled(tool), available: files.length > 0, offerDismissed: sharedMemory.offerDismissed(tool), files };
+        }),
+      ],
+      limit: sharedMemory.limit(claudeOn),
+    };
+  };
+  const memoryWatcher = new MemoryWatcher((root) => {
+    if (root === null) sharedMemory.refresh();
+    broadcast('memory.changed', { root });
+  });
   memoryWatcher.watch(null, [memory.personal().dir]);
 
   /** Runs an action's command in a terminal tab of the session and returns the terminal id. */
@@ -2985,6 +3051,40 @@ export function createEngine(options: EngineOptions): Engine {
 
   const defaultEditorKey = 'editor.default';
   const settingsStores: SettingsStores = { db: cache.db, appState, projects, profiles, actions, schedules, triggers, pipelines: pipelineStore };
+  // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
+  const sync = createSync({
+    dataDir: options.dataDir,
+    seshboardHome: options.seshboardHome ?? join(options.dataDir, 'seshboard-home'),
+    db: cache.db,
+    home: homedir(),
+    profiles,
+    personalMemoryDir: () => memory.personal().dir,
+    projectMemoryDir: (root) => memory.dirs(root)[0] ?? null,
+    // Only the projects added in Seshboard (Settings › Projects), never the folders it only knows from sessions.
+    knownFolders: () => listProjects().filter((p) => p.added && p.exists).map((p) => p.root),
+    settingsStores,
+    trash: (paths, scope) => trash(paths, scope),
+    appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
+    ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
+    gh: defaultGh(),
+    env: async () => Object.fromEntries(Object.entries((await shell.ready).env).filter((e): e is [string, string] => typeof e[1] === 'string')),
+    log,
+    broadcast: {
+      changed: (status) => broadcast('sync.changed', status),
+      applied: (summary) => broadcast('sync.applied', summary),
+      appSettings: (change) => broadcast('sync.appSettings', change),
+      settingsChanged: () => {
+        broadcast('settings.imported', {});
+        schedulesBroadcast();
+        scheduler.rearm();
+        triggersBroadcast();
+      },
+    },
+  });
+  syncHook = () => sync.service.queue('saved');
+  // Once the app has settled: a sync on launch, then on its timer.
+  const syncStart = setTimeout(() => void sync.service.start().catch((error: Error) => log('warn', `Sync didn't start: ${error.message}`)), options.watchSessions === false ? 0 : 3_000);
+  syncStart.unref?.();
   const editorEnv = () => shell.forLookup();
 
   /** Session count and latest activity per project folder, for the project list. */
@@ -3011,6 +3111,8 @@ export function createEngine(options: EngineOptions): Engine {
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
   const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null } = {}) => {
+    // Another device's new settings, skills and memory, before Claude Code reads them (a few seconds at most).
+    await sync.service.beforeSession().catch(() => {});
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
     if (params.orchestrator && questions.contains(params.cwd)) throw new RpcError('INVALID', 'A quick question can\'t be an orchestrator');
     const orchestratorRoot = params.orchestrator ? resolver.resolve(params.cwd).root : null;
@@ -3721,6 +3823,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   const handlers: Handlers<Contract> = {
+    ...sync.handlers,
     'system.info': async (): Promise<SystemInfo> => {
       const described = await shell.describe();
       return {
@@ -4226,6 +4329,20 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'session.close': ({ sessionId }) => {
       hosts.close(sessionId);
+      return {};
+    },
+    'session.restart': async ({ sessionId }) => {
+      const standIn = smokeHosts.get(sessionId);
+      const state = (hosts.list().hosts.find((h) => h.sessionId === sessionId) ?? standIn)?.state;
+      if (state === 'running' || state === 'needs-you' || state === 'starting') throw new RpcError('SESSION_BUSY', 'It restarts after this turn.');
+      if (standIn) {
+        // The smoke test's stand-in (never a real session): stopped and started again, as a host restarts.
+        standInHost({ sessionId, cwd: standIn.cwd, state: 'closed' });
+        standInHost({ sessionId, cwd: standIn.cwd, state: 'idle' });
+        log('info', `Restarted the stand-in session ${sessionId}`);
+        return {};
+      }
+      await hosts.restart(sessionId);
       return {};
     },
     'session.retry': async ({ sessionId }) => {
@@ -5159,6 +5276,18 @@ export function createEngine(options: EngineOptions): Engine {
       broadcast('memory.changed', { root: null });
       return memory.personal();
     },
+    'memory.shared': () => sharedStatus(),
+    'memory.sharedPreview': ({ tool }) => ({ files: sharedMemory.preview(tool) }),
+    'memory.dismissSharedOffer': ({ tool }) => {
+      sharedMemory.dismissOffer(tool);
+      return sharedStatus();
+    },
+    'memory.setShared': async ({ tool, enabled }) => {
+      await sharedMemory.set(tool, enabled);
+      log('info', `${enabled ? 'Gave' : 'Took'} ${tool === 'codex' ? 'Codex' : 'GitHub Copilot'} ${enabled ? '' : 'away '}the personal memory`);
+      broadcast('memory.changed', { root: null });
+      return sharedStatus();
+    },
     'memory.removeBlock': () => {
       memory.removeBlock();
       log('info', 'Removed the personal memory block from CLAUDE.md');
@@ -5573,6 +5702,9 @@ export function createEngine(options: EngineOptions): Engine {
     },
     deleteArchivedNow: runCleanup,
     close() {
+      clearTimeout(syncStart);
+      clearTimeout(sharedRefresh);
+      sync.service.close();
       clearInterval(dailyCleanup);
       search.stop();
       gitStatus.stop();

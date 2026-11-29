@@ -178,3 +178,80 @@ export function isTrashableInstructionFile(path: string, projectRoot: string): b
     return false;
   }
 }
+
+/** What device sync may take off a device in each kind of folder: the files it syncs there (`itemSources.ts` in the engine). */
+const SYNC_FILES: Record<'claude' | 'codex' | 'copilot', { files: readonly string[]; trees: ReadonlyArray<{ dir: string; ext: RegExp }> }> = {
+  claude: {
+    files: ['settings.json', 'CLAUDE.md'],
+    trees: [
+      { dir: 'rules', ext: /\.md$/ },
+      { dir: 'agents', ext: /\.md$/ },
+      { dir: 'commands', ext: /\.md$/ },
+    ],
+  },
+  codex: {
+    files: ['config.toml', 'AGENTS.md', 'hooks.json'],
+    trees: [
+      { dir: 'rules', ext: /\.(?:rules|md)$/ },
+      { dir: 'agents', ext: /\.toml$/ },
+      { dir: 'memories', ext: /\.(?:md|json|txt)$/ },
+    ],
+  },
+  copilot: {
+    files: ['settings.json', 'mcp-config.json', 'copilot-instructions.md'],
+    trees: [
+      { dir: 'instructions', ext: /\.md$/ },
+      { dir: 'agents', ext: /\.md$/ },
+      { dir: 'hooks', ext: /\.(?:json|sh|ps1|md)$/ },
+    ],
+  },
+};
+
+/**
+ * A file device sync owns, which an item deleted on another device takes off this one: in a tool's config folder
+ * (`claude`, `codex`, `copilot`), one of the files it syncs there (settings, instructions, a rule, agent, command, hook
+ * or Codex memory, a skill's folder or a file in it); in a memory folder (`memory`), a memory file directly in it, never
+ * `MEMORY.md`. Never the folder itself, the home folder, a hidden file or folder, a link, or anything reached through a
+ * linked folder. `home` is the user's home folder (a folder named for sync can't be it).
+ */
+export function isTrashableSyncPath(path: string, folder: string, kind: 'claude' | 'codex' | 'copilot' | 'memory', home: string): boolean {
+  if (resolve(path) !== path || resolve(folder) !== folder || folder === sep || folder === resolve(home) || dirname(folder) === folder) return false;
+  if (!path.startsWith(folder + sep)) return false;
+  const parts = path.slice(folder.length + 1).split(sep);
+  if (parts.some((part) => part === '' || part.startsWith('.'))) return false;
+  const rel = parts.join('/');
+  let want: 'file' | 'folder' | null = null;
+  if (kind === 'memory') {
+    if (parts.length === 1 && rel.endsWith('.md') && rel.toLowerCase() !== 'memory.md') want = 'file';
+  } else {
+    const spec = SYNC_FILES[kind];
+    if (parts.length === 1 && spec.files.includes(rel)) want = 'file';
+    else if (parts[0] === 'skills' && parts.length === 2) want = 'folder';
+    else if (parts[0] === 'skills' && parts.length > 2) want = 'file';
+    else if (parts.length > 1 && spec.trees.some((tree) => tree.dir === parts[0] && tree.ext.test(rel))) want = 'file';
+  }
+  if (!want) return false;
+  try {
+    // The folders above it must really be inside the folder: no linked folder leading out.
+    if (realpathSync(dirname(path)) !== join(realpathSync(folder), ...parts.slice(0, -1))) return false;
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return want === 'file' ? (stat?.isFile() ?? false) : (stat?.isDirectory() ?? false);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Seshboard's own instructions file for Copilot CLI's personal memory (`<COPILOT_HOME>/instructions/seshboard-memory.instructions.md`),
+ * when Copilot stops using the personal memory: that file and nothing else, a real file, not reached through a link.
+ */
+export function isTrashableCopilotMemoryFile(path: string, copilotHome: string): boolean {
+  if (resolve(path) !== path || resolve(copilotHome) !== copilotHome || copilotHome === sep) return false;
+  if (path !== join(copilotHome, 'instructions', 'seshboard-memory.instructions.md')) return false;
+  try {
+    if (realpathSync(dirname(path)) !== join(realpathSync(copilotHome), 'instructions')) return false;
+    return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}

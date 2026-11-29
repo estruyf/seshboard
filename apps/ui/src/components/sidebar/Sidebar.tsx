@@ -66,6 +66,8 @@ import { SidebarViewButton } from './SidebarViewButton.tsx';
 import { groupedByProject } from './sidebarView.ts';
 import { thisComputerName } from '../../lib/platform.ts';
 import { agentNameOf, minimalRowTooltip, rowLeading, sessionRowLabel } from './rowLabel.ts';
+import { useSync } from '../../state/syncStore.ts';
+import { SyncFooterState } from '../sync/SyncNotices.tsx';
 import { StarOnGithub } from './StarOnGithub.tsx';
 import { BrowserIntro } from './BrowserIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
@@ -402,6 +404,8 @@ export const SessionRow = memo(function SessionRow({
   const liveCwd = data.live?.cwd && !data.isWorktree && !inWorktree(data.live.cwd) ? data.live.cwd : null;
   const liveBranch = useCheckoutBranches((s) => (liveCwd && s.byCwd.has(liveCwd) ? (s.byCwd.get(liveCwd) ?? 'detached') : null));
   const branch = liveBranch ?? data.branch;
+  // New settings from a sync reached it: it restarts after its turn, or it can be restarted (its banner says how).
+  const syncMark = useSync((st) => (st.afterTurn.has(data.id) ? 'restarts after this turn' : st.notices.has(data.id) ? 'new settings' : null));
   // A reminder that came due (Remind me later): in the unread colour, with a bell, until you open it.
   const reminderText = !archived && !remote && data.summary?.remindAt != null && data.summary.remindedAt != null ? reminderLabel(data.summary.remindAt, data.summary.remindedAt) : null;
   const emphasised = status === 'needs-you' || status === 'running' || status === 'unread' || reminderText !== null;
@@ -704,6 +708,7 @@ export const SessionRow = memo(function SessionRow({
             {/* Finished with something you haven't read: say so where the branch would be. */}
             <span className="min-w-0 flex-1 truncate">
               {(status === 'unread' ? ['Finished, unread', filtered ? null : projectName].filter(Boolean) : place).join(' · ')}
+              {syncMark && <span data-row-sync-restart={syncMark}>{` · ${syncMark}`}</span>}
               {/* Another person's session on a shared computer: whose it is, or that a search found it among the hidden. */}
               {remote?.fromOthers ? (
                 <span data-row-from-others> (from others on {remote.computerName})</span>
@@ -1678,6 +1683,7 @@ export function Sidebar() {
           {waiting > 0 && <span className={minimal ? 'text-text' : 'text-warn'}>{` · ${waiting} waiting`}</span>}
           {!complete && loaded && ' · scanning…'}
         </button>
+        <SyncFooterState />
         {/* Minimal mode: no count pill here; catch-up stays in the palette. */}
         {openCount > 0 && !minimal && (
           <Pill

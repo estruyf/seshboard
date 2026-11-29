@@ -22,6 +22,7 @@ import { usePreferences } from '../../state/preferencesStore.ts';
 import { addedProjects } from '../../state/projectList.ts';
 import { useProjectPage } from '../../state/projectPageStore.ts';
 import { useCloneEnabled } from '../../state/cloneStore.ts';
+import { useSync } from '../../state/syncStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { isQuestionsFolder } from '../../lib/questions.ts';
 import { useRows } from '../../state/rowsStore.ts';
@@ -114,6 +115,7 @@ export function usePaletteContext(): PaletteContext {
   const projectFilter = useProjects((s) => s.filter);
   const questionsDir = useProjects((s) => s.questionsDir);
   const cloneEnabled = useCloneEnabled();
+  const syncState = useSync((s) => (s.status ? (s.status.state === 'off' ? 'off' : 'on') : null));
   const prefs = usePreferences((s) => s.prefs);
   const themes = useThemes((s) => s.themes);
   const activeTheme = useThemes((s) => s.active.entry.id);
@@ -273,5 +275,6 @@ export function usePaletteContext(): PaletteContext {
     cloneEnabled,
     lastPreviewableFile: id ? (lastWritten.get(id) ?? null) : null,
     computers: (computers ?? []).filter((c) => c.state === 'connected').map((c) => ({ id: c.id, name: c.name })),
+    sync: syncState,
   };
 }

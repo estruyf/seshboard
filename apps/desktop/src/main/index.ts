@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
@@ -22,6 +22,8 @@ import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
 import { linuxPicker, NO_LINUX_PICKER, SNIP_URI, snipRunning, waitForSnip, type PickerCommand } from './screenshotPickers.ts';
 import { remoteIdentity, throwawayRemoteKey } from './remoteIdentity.ts';
+import { setSyncSecret, syncSecret } from './syncSecrets.ts';
+import { seshboardHome } from './seshboardHome.ts';
 import { adoptLegacyEnv, cameFromSwitchboard, legacyDataFolder } from './rename.ts';
 import { DEEP_LINK_SCHEME, isShowLink, LEGACY_DEEP_LINK_SCHEME, linkFromArgv, parseDeepLink } from './deepLink.ts';
 import { Notifier, type RecordedAlert } from './notifier.ts';
@@ -55,7 +57,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -698,6 +700,18 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
     }
     return undefined;
   }
+  // Device sync's data key and tokens, kept in the keychain for the engine (main/syncSecrets.ts). Always answered.
+  if (request?.type === 'sync-secret' && typeof request.id === 'number') {
+    const { op, name, value } = request as { op?: unknown; name?: unknown; value?: unknown };
+    try {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9:_-]{1,100}$/.test(name)) throw new Error('bad name');
+      if (op === 'set') return { type: 'sync-secret-result', id: request.id, ok: setSyncSecret(app.getPath('userData'), name, typeof value === 'string' ? value : null, scripted) };
+      return { type: 'sync-secret-result', id: request.id, value: syncSecret(app.getPath('userData'), name, scripted) };
+    } catch (error) {
+      console.error('[main] Sync secret unavailable', error);
+      return { type: 'sync-secret-result', id: request.id, value: null, ok: false };
+    }
+  }
   // Remote's keys, only asked for once Remote is on or another computer is paired (so the keychain is left alone otherwise).
   if (request?.type === 'remote-identity' && typeof request.id === 'number') {
     try {
@@ -711,6 +725,14 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
   if (request?.type !== 'trash' || typeof request.id !== 'number' || !Array.isArray(request.paths)) return undefined;
   // Always answer: the engine waits for a reply to every trash request.
   try {
+    if (typeof (request as { copilotMemoryFile?: unknown }).copilotMemoryFile === 'string') {
+      const home = (request as { copilotMemoryFile: string }).copilotMemoryFile;
+      const paths = request.paths.filter((p): p is string => typeof p === 'string');
+      if (paths.length !== request.paths.length || paths.some((p) => !isTrashableCopilotMemoryFile(p, home))) return { type: 'trash-result', id: request.id, error: `Refusing to move these to the Trash: ${paths.join(', ')}` };
+      for (const path of paths) await shell.trashItem(path);
+      return { type: 'trash-result', id: request.id };
+    }
+    if (typeof (request as { syncFolder?: unknown }).syncFolder === 'string') return await trashSyncForEngine(request.id, request.paths, (request as { syncFolder: string }).syncFolder, (request as { syncKind?: unknown }).syncKind);
     if (typeof request.memoryDir === 'string' || typeof request.instructionsRoot === 'string') return await trashMemoryForEngine(request.id, request.paths, request.memoryDir, request.instructionsRoot);
     if (typeof request.copilotHome === 'string') return await trashCopilotForEngine(request.id, request.paths, request.copilotHome);
     if (typeof request.codexHome === 'string') return await trashCodexForEngine(request.id, request.paths, request.codexHome);
@@ -765,6 +787,21 @@ async function trashAgyForEngine(id: number, requested: unknown[], agyHome: stri
   const refused = paths.filter((p) => !isTrashableAgySession(p, agyHome));
   if (refused.length > 0 || paths.length !== requested.length) {
     return { type: 'trash-result', id, error: `Refusing to move files outside Antigravity's conversation folders: ${refused.join(', ')}` };
+  }
+  for (const path of paths) await shell.trashItem(path);
+  return { type: 'trash-result', id };
+}
+
+/**
+ * Device sync took an item off this device (deleted on another one): its files to the Trash, after checking each is a
+ * file sync owns in that tool's config folder or memory folder (`isTrashableSyncPath`).
+ */
+async function trashSyncForEngine(id: number, requested: unknown[], folder: string, kind: unknown): Promise<unknown> {
+  const paths = requested.filter((p): p is string => typeof p === 'string');
+  const syncKind = kind === 'claude' || kind === 'codex' || kind === 'copilot' || kind === 'memory' ? kind : null;
+  const refused = paths.filter((p) => !syncKind || !isTrashableSyncPath(p, folder, syncKind, homedir()));
+  if (refused.length > 0 || paths.length !== requested.length) {
+    return { type: 'trash-result', id, error: `Refusing to move files sync doesn't own to the Trash: ${refused.join(', ')}` };
   }
   for (const path of paths) await shell.trashItem(path);
   return { type: 'trash-result', id };
@@ -1419,7 +1456,7 @@ const quitApp = () => (smokeOutDir ? (quitRecorded = true) : app.quit());
 /** Set once the app is quitting, so closing its windows on the way out doesn't ask again. */
 let quitting = false;
 
-function openSettings(section: 'about' | null = null): void {
+function openSettings(section: 'about' | 'sync' | null = null): void {
   sendToWindow(showWindow(), IpcChannel.openSettings, section, { latestOnly: true });
 }
 
@@ -4421,10 +4458,10 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   if (order !== 'app:App, claude:Claude, work:Your work, connect:Connect, bottom:More') return `the groups were ${order}`;
   if (layout.some((g) => g.role !== 'group')) return 'a group is not a role="group"';
   const bottom = layout.at(-1)!;
-  if (bottom.pages.join(',') !== 'backup,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
+  if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  if (pageCount !== 20) return `the menu lists ${pageCount} pages, not 20`;
+  if (pageCount !== 21) return `the menu lists ${pageCount} pages, not 21`;
 
   // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);
@@ -6696,6 +6733,361 @@ async function runBackupStep(win: BrowserWindow): Promise<string> {
   if (existsSync(join(app.getPath('userData'), 'backups'))) return 'a backup was written without importing';
   if (!disabled) return `importing the file just exported would change something: ${summary}`;
   return `ok (${summary})`;
+}
+
+/**
+ * Settings › Memory's "Use your personal memory in …": a switch for Claude Code. In the demo home (its made-up Codex),
+ * a Codex profile is added for the step: Settings › Memory offers Codex once, with the preview of what changes and
+ * nothing written; Not now hides the card for good; the switch still turns it on (preview first: the block in the
+ * demo's AGENTS.md) and off (AGENTS.md as it was). The profile is removed again at the end.
+ */
+async function runSharedMemoryStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const openPage = async (section: string) => {
+    if (!(await d.js("Boolean(document.querySelector('[data-settings]'))"))) await d.click('[data-open-settings]');
+    if (!(await d.wait(d.has(`[data-settings-section="${section}"]`), 3_000))) return false;
+    await d.click(`[data-settings-section="${section}"]`);
+    return d.wait(d.has(`[data-settings-page="${section}"]`), 3_000);
+  };
+  if (!(await openPage('memory'))) return 'Settings has no Memory section';
+  if (!(await d.wait(d.has('[data-memory-shared-tool="claude"] [data-memory-shared-on="claude"]'), 5_000))) return 'Settings › Memory has no switch for Claude Code';
+  // Codex needs a profile here: only the demo's made-up Codex has one to add (its ~/.codex is the demo home's).
+  if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_CODEX !== '1') {
+    await d.click('[data-close-settings]');
+    return 'ok (Claude Code only; Codex needs the demo home)';
+  }
+  const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
+  const agents = join(process.env.HOME ?? '', '.codex', 'AGENTS.md');
+  const before = existsSync(agents) ? readFileSync(agents, 'utf8') : null;
+  let profileId: string | null = null;
+  try {
+    if (!(await openPage('profiles'))) return 'Settings has no Profiles section';
+    if (!(await d.wait(`!!${page}?.querySelector('[data-provider-offer="codex"] [data-provider-offer-add]')`, 15_000))) return 'no offer to add the demo Codex in Settings › Profiles';
+    await d.js(`${page}.querySelector('[data-provider-offer="codex"] [data-provider-offer-add]').click()`);
+    if (!(await d.wait(`!${page}.querySelector('[data-add-profile-next]').disabled`, 10_000))) return 'Add profile stays off for Codex';
+    await d.js(`${page}.querySelector('[data-add-profile-next]').click()`);
+    if (!(await d.wait(`!!${page}.querySelector('[data-add-profile-submit]')`, 5_000))) return 'Add profile has no submit';
+    await d.js(`${page}.querySelector('[data-add-profile-submit]').click()`);
+    if (!(await d.wait(`!!${page}.querySelector('[data-profile-ready]')`, 10_000))) return 'adding the Codex profile did not finish';
+    profileId = (await d.js(`${page}.querySelector('[data-profile-ready]').dataset.profileReady`)) as string;
+    await d.js(`${page}.querySelector('[data-profile-ready-done]')?.click()`);
+
+    // The one-time card: what turning it on changes, and nothing written until Turn on.
+    if (!(await openPage('memory'))) return 'Settings › Memory did not open again';
+    const card = '[data-memory-shared-offer="codex"]';
+    if (!(await d.wait(`document.querySelector('${card}')?.textContent.includes('Use your personal memory in Codex too') && !!document.querySelector('${card} [data-diff-line], ${card} pre, ${card} .font-mono')`, 10_000))) return 'no one-time card for Codex with its preview';
+    await shot(win, 'memory-shared-offer.png');
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== before) return 'the card changed AGENTS.md before Turn on';
+    // Not now hides it for good on this device; still nothing written.
+    await d.click(`${card} [data-memory-shared-offer-later]`);
+    if (!(await d.wait(`!${d.has(card)}`, 5_000))) return 'Not now did not hide the card';
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== before) return 'Not now changed AGENTS.md';
+    if (!(await openPage('profiles')) || !(await openPage('memory'))) return 'Settings › Memory did not open again';
+    await d.wait(d.has('[data-memory-shared-tool="codex"]'), 5_000);
+    if (await d.js(`Boolean(${d.has(card)})`)) return 'the card came back after Not now';
+    // The switch still turns it on (its preview first) and off, which leaves AGENTS.md as it was.
+    await d.click('[data-memory-shared-on="codex"]');
+    if (!(await d.wait(d.has('[data-memory-shared-dialog="codex"] [data-memory-shared-apply]:not([disabled])'), 5_000))) return 'the Codex switch showed no preview';
+    await d.click('[data-memory-shared-apply]');
+    if (!(await d.wait("document.querySelector('[data-memory-shared-on=\"codex\"]')?.getAttribute('aria-checked') === 'true'", 5_000))) return 'Codex did not turn on';
+    if (!readFileSync(agents, 'utf8').includes('<!-- seshboard:memory start -->')) return "turning Codex on wrote no block in the demo's AGENTS.md";
+    await d.click('[data-memory-shared-on="codex"]');
+    if (!(await d.wait("document.querySelector('[data-memory-shared-on=\"codex\"]')?.getAttribute('aria-checked') === 'false'", 5_000))) return 'Codex did not turn off';
+    if ((existsSync(agents) ? readFileSync(agents, 'utf8') : null) !== (before ?? '')) return 'turning Codex off did not give AGENTS.md back as it was';
+  } finally {
+    if (profileId && (await openPage('profiles'))) {
+      await d.js(`document.querySelector('[data-profile="${profileId}"] [data-remove-profile]')?.click()`);
+      const confirm = "[...document.querySelectorAll('[role=alertdialog] button, [role=dialog] button')].find((b) => b.textContent.trim() === 'Remove')";
+      if (await waitInPage(win, `!!${confirm}`, 3_000)) await d.js(`${confirm}.click()`);
+    }
+    await d.js("document.querySelector('[data-close-settings]')?.click()");
+  }
+  return 'ok (Claude Code switch; Codex card with its preview, Not now hides it for good and writes nothing, the switch on and off)';
+}
+
+/** A picture in light mode as well (the sync screens must read in both), then the scheme as it was. */
+async function lightShot(win: BrowserWindow, name: string): Promise<void> {
+  const before = preferences.get().colorScheme;
+  await setColorScheme(win, 'light');
+  await shot(win, name);
+  updatePreferences({ colorScheme: before });
+  await settle(win);
+}
+
+/** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
+const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
+
+/** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
+function syncDriver(win: BrowserWindow) {
+  const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const type = (selector: string, text: string) =>
+    js(`(() => { const f = document.querySelector(${JSON.stringify(selector)}); if (!f) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, ${JSON.stringify(text)}); f.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const wait = (expr: string, ms = 5_000) => waitInPage(win, expr, ms);
+  const has = (selector: string) => `document.querySelector(${JSON.stringify(selector)})`;
+  const openSync = async () => {
+    if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+    if (!(await wait(has('[data-settings-section="sync"]'), 3_000))) return false;
+    await click('[data-settings-section="sync"]');
+    return wait(has('[data-settings-page="sync"]'), 3_000);
+  };
+  const turnOff = async () => {
+    await click('[data-sync-open-turn-off]');
+    if (!(await wait(has('[data-sync-turn-off-dialog] [data-confirm]'), 2_000))) return false;
+    await click('[data-sync-turn-off-dialog] [data-confirm]');
+    return wait(has('[data-sync-off]'), 10_000);
+  };
+  /** Sets sync up, not encrypted, on `repo` through every step of the dialog; an error to report, or null. */
+  const setUpPlain = async (repo: string): Promise<string | null> => {
+    if (!(await openSync())) return 'Settings has no Sync section';
+    if (await wait(has('[data-sync-on]'), 500)) await turnOff();
+    await click('[data-sync-setup]');
+    if (!(await wait(has('[data-sync-url]')))) return 'the setup dialog did not open';
+    await type('[data-sync-url]', repo);
+    if (!(await wait(has('[data-sync-check="ok"]'), 30_000))) return 'the repository check did not pass';
+    for (const step of ['This device', 'What', 'Projects', 'Protect', 'Review']) {
+      // Continue waits for what the step reads (the projects are asked of git).
+      if (!(await wait("document.querySelector('[data-sync-setup-continue]')?.disabled === false", 30_000))) return `Continue stayed off before ${step}`;
+      await click('[data-sync-setup-continue]');
+      if (!(await wait(has(`[data-sync-setup-step="${step}"]`), 30_000))) return `Continue did not reach ${step}`;
+    }
+    await click('[data-sync-start]');
+    if (!(await wait(has('[data-sync-status="idle"]'), 60_000))) return 'sync did not settle after Start syncing';
+    return null;
+  };
+  return { js, click, type, wait, has, openSync, turnOff, setUpPlain };
+}
+
+/**
+ * Plays another device in a smoke sync repository: clones it aside, writes that device's record and the items given
+ * (in the format the engine reads), and pushes. Only ever a bare repository inside the throwaway profile.
+ */
+function pushAsOtherDevice(repo: string, work: string, items: Array<{ id: string; kind: string; files: Record<string, string>; label: string }>): void {
+  const gitIn = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  rmSync(work, { recursive: true, force: true });
+  execFileSync('git', ['clone', '--quiet', repo, work]);
+  const now = Date.now();
+  mkdirSync(join(work, 'items'), { recursive: true });
+  mkdirSync(join(work, 'devices'), { recursive: true });
+  for (const item of items) {
+    const name = `${item.id.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80).toLowerCase()}-${createHash('sha256').update(item.id).digest('hex').slice(0, 10)}`;
+    writeFileSync(join(work, 'items', `${name}.json`), `${JSON.stringify({ format: 1, id: item.id, kind: item.kind, version: randomUUID(), updatedAt: now, deviceId: 'smoke-other-device', deleted: false, files: item.files, label: item.label })}\n`);
+  }
+  writeFileSync(join(work, 'devices', 'smoke-other-device.json'), `${JSON.stringify({ format: 1, id: 'smoke-other-device', name: 'Smoke PC', os: 'windows', appVersion: '1.6.0', readsFormat: 1, lastSyncedAt: now - 4 * 60_000, profiles: 2 })}\n`);
+  gitIn('add', '--all');
+  gitIn('-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'Smoke PC: changes');
+  gitIn('push', '--quiet', 'origin', 'HEAD');
+}
+
+/**
+ * The restart banner, end to end: sync is set up on a sandbox repository, the session on screen runs as the engine's
+ * stand-in (never Claude Code), and another device sends a skill for this profile. The banner shows on the session;
+ * Restart while it works waits for the turn ("Restarts after this turn", and the same on its sidebar row); when the
+ * turn ends it restarts (the engine stops and starts the stand-in) and the banner and the row's mark go. Only in the
+ * demo home: the skill lands in its ~/.claude. Turns sync off at the end.
+ */
+async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped outside the demo home (it writes a skill into ~/.claude)';
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-restart');
+  const repo = join(root, 'restart.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  const failed = await d.setUpPlain(repo);
+  if (failed) return failed;
+  // This profile's items in the sync: their prefix is its Sync as name.
+  const listed = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith('items/'));
+  const ids = listed.map((f) => (JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${f}`], { encoding: 'utf8' })) as { id: string }).id);
+  const prefix = ids.find((id) => id.startsWith('claude/'))?.split('/').slice(0, 2).join('/');
+  if (!prefix) return `no Claude Code item was synced to learn the profile's name from: ${ids.join(', ')}`;
+  await d.click('[data-close-settings]');
+  // A session on screen (the demo home's sessions are made up): the one open, or the first in the sidebar.
+  if (!(await d.wait(d.has('[data-current-session]'), 500))) {
+    await d.click('[data-session-id]');
+    await d.wait(d.has('[data-current-session]'), 3_000);
+  }
+  const session = (await d.js("(() => { const v = document.querySelector('[data-current-session]'); return v ? { id: v.getAttribute('data-current-session'), cwd: v.dataset.cwd ?? '' } : null; })()")) as { id: string; cwd: string } | null;
+  if (!session?.id) return 'no session on screen';
+  const host = (state: 'running' | 'idle' | 'closed') => engine?.send({ type: 'smokeQueueHost', sessionId: session.id, cwd: session.cwd || app.getPath('userData'), state, ...(state === 'idle' ? { outcome: 'clean' } : {}) });
+  host('running');
+  try {
+    pushAsOtherDevice(repo, join(root, 'other'), [{ id: `${prefix}/skills/smoke-skill`, kind: 'claude', files: { 'SKILL.md': '---\nname: smoke-skill\ndescription: A skill from the smoke test\n---\n\nNothing to do.\n' }, label: 'skills/smoke-skill' }]);
+    if (!(await d.openSync())) return 'Settings has no Sync section';
+    await d.click('[data-sync-now]');
+    if (!(await d.wait(d.has('[data-sync-restart-notice]'), 30_000))) return 'Settings › Sync says no new settings reached a running session';
+    await d.click('[data-close-settings]');
+    const banner = `[data-sync-restart-banner="${session.id}"]`;
+    if (!(await d.wait(`document.querySelector(${JSON.stringify(banner)})?.textContent.includes('New settings from Smoke PC: a skill. Restart to use them.')`, 5_000))) return `the session shows no restart banner: ${String(await d.js(`document.querySelector(${JSON.stringify(banner)})?.textContent ?? 'none'`))}`;
+    const label = (await d.js(`document.querySelector('${banner} [data-sync-restart-session]')?.textContent ?? ''`)) as string;
+    if (label !== 'Restart after this turn') return `a working session offers "${label}"`;
+    await shot(win, 'sync-restart-banner.png');
+  await lightShot(win, 'sync-restart-banner-light.png');
+    await d.click(`${banner} [data-sync-restart-session]`);
+    if (!(await d.wait(d.has(`${banner} [data-sync-restart-after-turn]`), 3_000))) return 'Restart on a working session does not wait for its turn';
+    if (!(await d.wait(d.has(`[data-session-id="${session.id}"] [data-row-sync-restart="restarts after this turn"]`), 3_000))) return 'the sidebar row does not say it restarts after this turn';
+    host('idle');
+    if (!(await d.wait(`!${d.has(banner)} && !${d.has(`[data-session-id="${session.id}"] [data-row-sync-restart]`)}`, 10_000))) return 'the session did not restart once its turn ended';
+  } finally {
+    host('closed');
+  }
+  if (!(await d.openSync()) || !(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  await d.click('[data-close-settings]');
+  return 'ok (banner, restart after the turn, restarted)';
+}
+
+/**
+ * Settings › Sync, set up on the first device: a bare Git repository in the throwaway profile, every step (Where with
+ * its live check, This device, What, Projects, Protect with a passphrase and the recovery key, Review), then Start
+ * syncing pushes encrypted data there. Leaves sync on for the next step (join), which turns it off.
+ */
+async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const repo = smokeSyncRepo();
+  rmSync(join(app.getPath('userData'), 'smoke-sync'), { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  if (!(await d.openSync())) return 'Settings has no Sync section';
+  if (!(await d.wait(d.has('[data-sync-off] [data-sync-setup]')))) return 'Sync is not off with Set up sync…';
+  await d.click('[data-sync-setup]');
+  if (!(await d.wait(d.has('[data-sync-setup-dialog="create"] [data-sync-url]')))) return 'the setup dialog did not open on Where';
+  await d.type('[data-sync-url]', repo);
+  if (!(await d.wait(`${d.has('[data-sync-check="ok"]')} && document.querySelector('[data-sync-check]').textContent.includes('Empty repo')`, 30_000))) return `the repository check did not pass: ${String(await d.js("document.querySelector('[data-sync-check]')?.textContent ?? document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  await shot(win, 'sync-setup-where.png');
+  await lightShot(win, 'sync-setup-where-light.png');
+  const next = async (step: string) => {
+    await d.click('[data-sync-setup-continue]');
+    return d.wait(d.has(`[data-sync-setup-dialog][data-sync-setup-step="${step}"]`), 5_000);
+  };
+  if (!(await next('This device'))) return 'Continue did not go to This device';
+  if (!(await d.wait(d.has('[data-sync-profiles] [data-sync-profile-as]'), 10_000))) return 'This device lists no profiles';
+  if (!(await next('What'))) return 'Continue did not go to What';
+  if (!(await d.wait(d.has('[data-sync-what] [data-sync-group="claude"]'), 20_000))) return 'What lists no groups';
+  await lightShot(win, 'sync-setup-what-light.png');
+  if (!(await next('Projects'))) return 'Continue did not go to Projects';
+  if (!(await d.wait(d.has('[data-sync-step="projects"]'), 30_000))) return 'the projects were not listed';
+  if (!(await next('Protect'))) return 'Continue did not go to Protect';
+  await d.click('[data-sync-encrypt]');
+  if (!(await d.wait(d.has('[data-sync-passphrase]'), 2_000))) return 'turning on encryption shows no passphrase';
+  await d.type('[data-sync-passphrase]', 'smoke passphrase only');
+  await d.type('[data-sync-passphrase-again]', 'smoke passphrase only');
+  if (!(await d.wait(`${d.has('[data-sync-make-key]')} && !document.querySelector('[data-sync-make-key]').disabled`, 2_000))) return 'Make the recovery key stayed off with matching passphrases';
+  if (!(await d.js("document.querySelector('[data-sync-setup-continue]').disabled"))) return 'Continue was on before the recovery key';
+  await d.click('[data-sync-make-key]');
+  if (!(await d.wait(d.has('[data-sync-recovery-key]'), 15_000))) return 'no recovery key was shown';
+  if (!(await d.js("document.querySelector('[data-sync-setup-continue]').disabled"))) return 'Continue was on before the tick';
+  await d.click('[data-sync-key-saved]');
+  await shot(win, 'sync-setup-protect.png');
+  await lightShot(win, 'sync-setup-protect-light.png');
+  if (!(await next('Review'))) return 'Continue did not go to Review';
+  await d.click('[data-sync-start]');
+  if (!(await d.wait(`${d.has('[data-sync-on]')} && !${d.has('[data-sync-setup-dialog]')}`, 60_000))) return `Start syncing did not turn sync on: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  if (!(await d.wait(`${d.has('[data-sync-status="idle"]')} && ${d.has('[data-sync-device]')}`, 60_000))) return `sync did not settle: ${String(await d.js("document.querySelector('[data-sync-status]')?.textContent ?? ''"))}`;
+  await shot(win, 'sync-on.png');
+  await lightShot(win, 'sync-on-light.png');
+  const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n');
+  if (!files.includes('seshboard-sync.json') || !files.includes('keyfile.json')) return `the repository has no sync data: ${files.slice(0, 5).join(', ')}`;
+  // The clone is in Seshboard's folder, which a scripted run keeps in its throwaway profile (never the real ~/.seshboard).
+  const clone = join(app.getPath('userData'), '.seshboard', 'sync');
+  if (!existsSync(join(clone, '.git'))) return `the clone is not in the throwaway profile's .seshboard/sync`;
+  if (!(await d.js(`(document.querySelector('[data-sync-clone-dir]')?.getAttribute('data-tooltip') ?? '') === ${JSON.stringify(clone)} && !!document.querySelector('[data-sync-show-clone]')`))) return 'Settings › Sync does not show where the clone is, with Show in the file manager';
+  const items = files.filter((f) => f.startsWith('items/'));
+  if (items.some((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))) return `an item file has a readable name: ${items.find((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))}`;
+  const author = execFileSync('git', ['--git-dir', repo, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim();
+  if (!/^Seshboard \(.+\) <sync@seshboard\.invalid>$/.test(author)) return `the commit is by ${author}`;
+  return `ok (${items.length} items, encrypted)`;
+}
+
+/**
+ * Settings › Sync, joining: turns sync off on this device (the repository stays), then sets it up again on the same
+ * repository, which now has sync data, so the dialog joins it: the passphrase, Profiles and first sync with Merge, Join,
+ * and the projects. Needs "sync: set up" first. Turns sync off again at the end.
+ */
+async function runSyncJoinStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const repo = smokeSyncRepo();
+  if (!existsSync(repo)) return 'needs the step "sync: set up" first';
+  if (!(await d.openSync())) return 'Settings has no Sync section';
+  if (!(await d.wait(d.has('[data-sync-on]')))) return 'sync is not on';
+  if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  await d.click('[data-sync-setup]');
+  if (!(await d.wait(d.has('[data-sync-url]')))) return 'the setup dialog did not open';
+  await d.type('[data-sync-url]', repo);
+  if (!(await d.wait(d.has('[data-sync-setup-dialog="join"] [data-sync-unlock-field="passphrase"]'), 30_000))) return 'a repository with sync data did not switch to joining it with a passphrase';
+  await d.type('[data-sync-unlock-field="passphrase"]', 'not the passphrase');
+  await d.click('[data-sync-setup-continue]');
+  if (!(await d.wait(d.has('[data-sync-setup-error]'), 20_000))) return 'a wrong passphrase was not refused';
+  await d.type('[data-sync-unlock-field="passphrase"]', 'smoke passphrase only');
+  await d.click('[data-sync-setup-continue]');
+  if (!(await d.wait(d.has('[data-sync-setup-step="Profiles and first sync"] [data-sync-preview]'), 30_000))) return `the first sync preview did not open: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  if (!(await d.js("document.querySelector('[data-sync-mode=\"merge\"]').getAttribute('aria-checked') === 'true'"))) return 'Merge is not the default';
+  await shot(win, 'sync-join-merge.png');
+  await lightShot(win, 'sync-join-merge-light.png');
+  await d.click('[data-sync-join]');
+  if (!(await d.wait(d.has('[data-sync-setup-step="Projects"] [data-sync-step="projects"]'), 60_000))) return `Join did not reach Projects: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  await d.click('[data-sync-setup-done]');
+  if (!(await d.wait(`${d.has('[data-sync-on]')} && ${d.has('[data-sync-status="idle"]')}`, 60_000))) return 'sync is not on and idle after joining';
+  const devices = (await d.js("document.querySelectorAll('[data-sync-device]').length")) as number;
+  if (!(await d.turnOff())) return 'Turn off sync… did not turn it off at the end';
+  await d.click('[data-close-settings]');
+  return `ok (${devices} ${devices === 1 ? 'device' : 'devices'})`;
+}
+
+/**
+ * The sync's notices: sets sync up (not encrypted) on a fresh bare repository in the throwaway profile, then plays
+ * another device by writing its record and a project's memory into the repository (a project that isn't on this
+ * device), and syncs. The sidebar footer goes from Synced to "1 to fix" (caution), Home shows Sync needs you, Settings ›
+ * Sync lists the issue with Locate… and Ignore, the other device is in Devices with when it last synced, and Ignore
+ * clears it all. Turns sync off at the end.
+ */
+async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
+  const d = syncDriver(win);
+  const root = join(app.getPath('userData'), 'smoke-sync-notices');
+  const repo = join(root, 'notices.git');
+  rmSync(root, { recursive: true, force: true });
+  mkdirSync(repo, { recursive: true });
+  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  const failed = await d.setUpPlain(repo);
+  if (failed) return failed;
+  if (!(await d.wait(d.has('[data-footer-sync="synced"]'), 10_000))) return `the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
+  // Another device: its record, and memory of a project that isn't on this one.
+  pushAsOtherDevice(repo, join(root, 'other'), [{ id: `project-memory/${encodeURIComponent('github.com/acme/elsewhere')}/notes.md`, kind: 'project-memory', files: { 'notes.md': '---\nname: notes\ndescription: From the other device\n---\n\nHello.\n' }, label: 'notes.md' }]);
+
+  await d.click('[data-sync-now]');
+  if (!(await d.wait(`${d.has('[data-footer-sync="fix"]')} && document.querySelector('[data-footer-sync]').textContent === '1 to fix'`, 30_000))) return `the footer doesn't say 1 to fix: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'none'"))}`;
+  const caution = (await d.js("getComputedStyle(document.querySelector('[data-footer-sync]')).color === getComputedStyle(document.documentElement).getPropertyValue('--sb-caution').trim() || document.querySelector('[data-footer-sync]').className.includes('text-caution')")) as boolean;
+  if (!caution) return 'the footer state is not in the caution colour';
+  if (!(await d.wait(`${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-locate]')} && ${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]')}`, 5_000))) return 'Settings › Sync lists no project to fix with Locate… and Ignore';
+  if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke PC') && /Last synced [34] min ago/.test(r.textContent))`, 5_000))) return 'Devices does not list the other device with when it last synced';
+  await shot(win, 'sync-needs-you-settings.png');
+  // Slice 8's device list: rename this device, then take the other one (gone) out of the list after a confirm.
+  await d.click('[data-sync-device-rename]');
+  if (!(await d.wait(d.has('[data-sync-device-name-field]'), 2_000))) return 'Rename shows no field';
+  await d.type('[data-sync-device-name-field]', 'Smoke Mac');
+  await d.js("document.querySelector('[data-sync-device-name-field]').blur()");
+  if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke Mac') && r.textContent.includes('(this device)'))`, 10_000))) return 'the rename did not show in the device list';
+  await d.click('[data-sync-device-menu="smoke-other-device"]');
+  if (!(await d.wait(d.has('[data-sync-device-remove="smoke-other-device"]'), 2_000))) return "the other device's menu has no Remove";
+  await d.click('[data-sync-device-remove="smoke-other-device"]');
+  if (!(await d.wait(d.has('[data-sync-device-remove-dialog] [data-confirm]'), 2_000))) return 'Remove did not ask first';
+  await d.click('[data-sync-device-remove-dialog] [data-confirm]');
+  if (!(await d.wait(`!${d.has('[data-sync-device="smoke-other-device"]')}`, 10_000))) return 'the removed device is still listed';
+  await d.click('[data-close-settings]');
+  await d.click('[data-nav-rail] [data-nav-item="home"]');
+  // Home with projects, or the first-project page of the demo home (which shows the card too).
+  if (!(await d.wait(d.has('[data-home], [data-onboarding]'), 3_000))) return 'Home did not open';
+  if (!(await d.wait(d.has('[data-home-sync-needs-you="1"] [data-home-sync-issue="projectNotHere"]'), 5_000))) return 'Home shows no Sync needs you';
+  await shot(win, 'sync-needs-you-home.png');
+  await lightShot(win, 'sync-needs-you-home-light.png');
+  await d.click('[data-home-sync-open]');
+  if (!(await d.wait(d.has('[data-settings-page="sync"]'), 3_000))) return 'Open Sync did not open Settings › Sync';
+  if (!(await d.wait(d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]'), 5_000))) return 'Settings › Sync from Home shows no Ignore on the issue';
+  await d.click('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]');
+  if (!(await d.wait(`!${d.has('[data-sync-issues]')} && ${d.has('[data-footer-sync="synced"]')}`, 30_000))) return `Ignore did not clear the issue: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? ''"))}`;
+  if (!(await d.turnOff())) return 'Turn off sync… did not turn it off';
+  if (await d.js(`Boolean(${d.has('[data-footer-sync]')})`)) return 'the footer still shows a sync state with sync off';
+  await d.click('[data-close-settings]');
+  return 'ok (Synced, 1 to fix, Home card, renamed, removed a device, Ignore)';
 }
 
 /** `#rrggbb` as the page reports a computed colour. */
@@ -16682,6 +17074,12 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('new session project list: one column of nine, as many as fit, two and eight stacked, one and six, ⌘F finds, ⌘2 picks the second row, a picked effort stays', () => runProjectListStep(win), { timeoutMs: 90_000 });
   await step('about', () => runAboutStep(win));
   await step('backup', () => runBackupStep(win));
+  await step('settings › memory: use your personal memory in each tool', () => runSharedMemoryStep(win));
+  await step('sync: set up', () => runSyncSetupStep(win), { timeoutMs: 120_000 });
+  // Needs "sync: set up" (its repository and its passphrase).
+  await step('sync: join', () => runSyncJoinStep(win), { timeoutMs: 120_000 });
+  await step('sync: notices (footer, Home, Settings)', () => runSyncNoticesStep(win), { timeoutMs: 120_000 });
+  await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
@@ -16755,6 +17153,7 @@ app.whenReady().then(() => {
   engine = new EngineProcess({
     entry: join(here, 'engine.js'),
     dataDir: app.getPath('userData'),
+    seshboardHome: seshboardHome({ home: app.getPath('home'), packaged: app.isPackaged, env: process.env, scriptedProfile: scripted ? app.getPath('userData') : null }),
     appVersion: app.getVersion(),
     onRequest: handleEngineRequest,
     onRestarted: () => {
@@ -16782,6 +17181,22 @@ app.whenReady().then(() => {
     focusedSession: sessionOnScreen,
     openSession,
     openUpcoming: (scheduleId) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'upcoming', filter: null, scheduleId } satisfies MainWindowRequest),
+    openSyncSettings: () => openSettings('sync'),
+    // Which sync issues were notified, so a restart doesn't notify them again (a scripted run keeps them in memory).
+    syncNotified: {
+      load: () => {
+        if (scripted) return [];
+        try {
+          const keys = JSON.parse(readFileSync(join(app.getPath('userData'), 'sync-notified.json'), 'utf8')) as unknown;
+          return Array.isArray(keys) ? keys.filter((k): k is string => typeof k === 'string') : [];
+        } catch {
+          return [];
+        }
+      },
+      save: (keys) => {
+        if (!scripted) writeFileSync(join(app.getPath('userData'), 'sync-notified.json'), JSON.stringify(keys));
+      },
+    },
     openTriggers: (root) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'project', root, tab: 'triggers' } satisfies MainWindowRequest),
     showAllSessions: () => preferences.get().sessionScope === 'all',
     alerts: () => preferences.get(),

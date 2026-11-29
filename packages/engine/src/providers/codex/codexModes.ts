@@ -39,6 +39,6 @@ export function codexModeSettings(mode: PermissionMode, readOnly = false): Codex
 }
 
 /** A sandbox as `turn/start` takes it: Codex's own defaults, with the network off as in its CLI. */
-export function sandboxPolicy(sandbox: SandboxMode): SandboxPolicy {
-  return sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+export function sandboxPolicy(sandbox: SandboxMode, writableRoots: readonly string[] = []): SandboxPolicy {
+  return sandbox === 'read-only' ? { type: 'readOnly', networkAccess: false } : { type: 'workspaceWrite', writableRoots: [...writableRoots], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 }

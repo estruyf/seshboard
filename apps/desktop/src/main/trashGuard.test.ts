@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile } from './trashGuard.ts';
 
 // In this platform's form (C:Usersme.claude on Windows): the guard only takes normalised absolute paths.
 const config = resolve('/Users/me/.claude');
@@ -280,6 +280,88 @@ describe('isTrashableRepoFile', () => {
       expect(isConfigDir(join(repo, 'file.ts'))).toBe(false);
     } finally {
       rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isTrashableSyncPath', () => {
+  it('allows only the files device sync owns in a tool folder, and memory files in a memory folder', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trash-sync-')));
+    try {
+      const home = join(root, 'home');
+      const claude = join(home, '.claude');
+      const file = (...parts: string[]) => {
+        const at = join(claude, ...parts);
+        mkdirSync(join(at, '..'), { recursive: true });
+        writeFileSync(at, 'x');
+        return at;
+      };
+      for (const at of [file('settings.json'), file('CLAUDE.md'), file('rules', 'team', 'style.md'), file('agents', 'helper.md'), file('commands', 'deploy.md'), file('skills', 'review', 'SKILL.md')]) {
+        expect(isTrashableSyncPath(at, claude, 'claude', home)).toBe(true);
+      }
+      // A skill's own folder is one item.
+      expect(isTrashableSyncPath(join(claude, 'skills', 'review'), claude, 'claude', home)).toBe(true);
+      // Never the login, transcripts, other files, the folder itself, hidden files, or the skills folder.
+      for (const at of [file('.credentials.json'), file('projects', 'x', `${id}.jsonl`), file('history.jsonl'), file('rules', 'notes.txt'), file('.hidden', 'CLAUDE.md')]) {
+        expect(isTrashableSyncPath(at, claude, 'claude', home)).toBe(false);
+      }
+      expect(isTrashableSyncPath(claude, claude, 'claude', home)).toBe(false);
+      expect(isTrashableSyncPath(join(claude, 'skills'), claude, 'claude', home)).toBe(false);
+      // A file sync owns for Codex isn't one for Claude Code.
+      expect(isTrashableSyncPath(file('config.toml'), claude, 'claude', home)).toBe(false);
+      expect(isTrashableSyncPath(join(claude, 'config.toml'), claude, 'codex', home)).toBe(true);
+      // The home folder can't be named as a tool folder, nor a missing file pass.
+      writeFileSync(join(home, 'CLAUDE.md'), 'x');
+      expect(isTrashableSyncPath(join(home, 'CLAUDE.md'), home, 'claude', home)).toBe(false);
+      expect(isTrashableSyncPath(join(claude, 'agents', 'gone.md'), claude, 'claude', home)).toBe(false);
+      // Memory: a memory file directly in the folder, never MEMORY.md (in any case) or one in a folder inside.
+      const memory = join(root, 'memory');
+      mkdirSync(join(memory, 'sub'), { recursive: true });
+      for (const name of ['a.md', 'MEMORY.md', 'memory.md', 'sub/b.md']) writeFileSync(join(memory, ...name.split('/')), 'x');
+      expect(isTrashableSyncPath(join(memory, 'a.md'), memory, 'memory', home)).toBe(true);
+      expect(isTrashableSyncPath(join(memory, 'MEMORY.md'), memory, 'memory', home)).toBe(false);
+      expect(isTrashableSyncPath(join(memory, 'memory.md'), memory, 'memory', home)).toBe(false);
+      expect(isTrashableSyncPath(join(memory, 'sub', 'b.md'), memory, 'memory', home)).toBe(false);
+      // Not a path that isn't normalised.
+      expect(isTrashableSyncPath(`${claude}${sep}rules${sep}..${sep}CLAUDE.md`, claude, 'claude', home)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(canSymlink())('refuses a file reached through a linked folder, or a link itself', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trash-sync-link-')));
+    try {
+      const claude = join(root, '.claude');
+      const outside = join(root, 'outside');
+      mkdirSync(join(outside), { recursive: true });
+      writeFileSync(join(outside, 'style.md'), 'x');
+      mkdirSync(claude, { recursive: true });
+      symlinkSync(outside, join(claude, 'rules'));
+      expect(isTrashableSyncPath(join(claude, 'rules', 'style.md'), claude, 'claude', join(root, 'home'))).toBe(false);
+      symlinkSync(join(outside, 'style.md'), join(claude, 'CLAUDE.md'));
+      expect(isTrashableSyncPath(join(claude, 'CLAUDE.md'), claude, 'claude', join(root, 'home'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isTrashableCopilotMemoryFile', () => {
+  it("allows only Seshboard's own Copilot memory file", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'trash-copilot-memory-')));
+    try {
+      mkdirSync(join(home, 'instructions'), { recursive: true });
+      const own = join(home, 'instructions', 'seshboard-memory.instructions.md');
+      writeFileSync(own, 'x');
+      writeFileSync(join(home, 'instructions', 'mine.instructions.md'), 'x');
+      writeFileSync(join(home, 'copilot-instructions.md'), 'x');
+      expect(isTrashableCopilotMemoryFile(own, home)).toBe(true);
+      expect(isTrashableCopilotMemoryFile(join(home, 'instructions', 'mine.instructions.md'), home)).toBe(false);
+      expect(isTrashableCopilotMemoryFile(join(home, 'copilot-instructions.md'), home)).toBe(false);
+      expect(isTrashableCopilotMemoryFile(join(home, 'instructions'), home)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 });

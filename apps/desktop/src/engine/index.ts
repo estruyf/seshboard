@@ -31,6 +31,8 @@ const trash = (paths: string[], scope: TrashScope) =>
   });
 
 const appVersion = argValue('--app-version') ?? '0.0.0';
+/** Seshboard's own folder in the home folder, which main works out (`main/seshboardHome.ts`). */
+const seshboardHome = argValue('--seshboard-home');
 
 /** The browser tools: the pages live in the app's windows, so main drives them (main/browserAgent.ts). */
 let nextBrowserId = 1;
@@ -52,6 +54,23 @@ const remoteKey = (key: 'identity' | 'device') => () =>
     process.parentPort.postMessage({ type: 'remote-identity', id, key });
   });
 
+/** Device sync's data key and tokens, from main, which keeps them in the system's keychain (see main/syncSecrets.ts). */
+let nextSyncSecretId = 1;
+const pendingSyncSecret = new Map<number, (reply: { value?: unknown; ok?: unknown }) => void>();
+const askSyncSecret = (message: { op: 'get' | 'set'; name: string; value?: string | null }) =>
+  new Promise<{ value?: unknown; ok?: unknown }>((resolve) => {
+    const id = nextSyncSecretId++;
+    pendingSyncSecret.set(id, resolve);
+    process.parentPort.postMessage({ type: 'sync-secret', id, ...message });
+  });
+const syncSecrets = {
+  get: async (name: string) => {
+    const reply = await askSyncSecret({ op: 'get', name });
+    return typeof reply.value === 'string' ? reply.value : null;
+  },
+  set: async (name: string, value: string | null) => (await askSyncSecret({ op: 'set', name, value })).ok === true,
+};
+
 /** The website's screenshots give the demo logins plan numbers (SESHBOARD_DEMO_USAGE, a JSON file). */
 function demoUsage(): DemoUsage | undefined {
   const file = process.env.SESHBOARD_DEMO_USAGE;
@@ -68,6 +87,8 @@ const engine = createEngine({
   dataDir,
   trash,
   browser,
+  sync: { secrets: syncSecrets, appVersion },
+  ...(seshboardHome ? { seshboardHome } : {}),
   // The VS Code companion connects over a socket; SESHBOARD_NO_COMPANION=1 leaves it closed.
   ...(process.env.SESHBOARD_NO_COMPANION === '1' ? {} : { companion: { appVersion } }),
   // Remote, for a paired phone. SESHBOARD_REMOTE_APP_URL points it at a development build of the remote app
@@ -316,6 +337,11 @@ process.parentPort.on('message', (event) => {
     const bytes = typeof secret === 'string' ? new Uint8Array(Buffer.from(secret, 'base64')) : null;
     pendingIdentity.get(data.id)?.(bytes?.length === 32 ? bytes : null);
     pendingIdentity.delete(data.id);
+    return;
+  }
+  if (data?.type === 'sync-secret-result' && typeof data.id === 'number') {
+    pendingSyncSecret.get(data.id)?.(data as { value?: unknown; ok?: unknown });
+    pendingSyncSecret.delete(data.id);
     return;
   }
   if (data?.type === 'trash-result' && typeof data.id === 'number') {

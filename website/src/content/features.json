@@ -5830,6 +5830,71 @@
       "id": "feature:nav-rail-panels",
       "name": "Every nav rail item but Home and Computers has its list in the panel: Upcoming and Activity filter by project there, Settings shows its sections, Running what counts; Computers is a menu on hover or click",
       "page": "sessions/rail"
+    },
+    {
+      "id": "settings:sync",
+      "name": "Settings: Sync",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync",
+      "name": "Device sync through your own private Git repo: settings, instructions, skills and memory of Claude Code, Codex and Copilot, and Seshboard's settings, the same on every device, with no Seshboard server",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-join",
+      "name": "Joining a sync on a second device: the passphrase or the recovery key, the profiles matched by their Sync as name, and the first sync with Merge or Replace with synced",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-encryption",
+      "name": "Encrypted sync data with a passphrase and a recovery key, which a public repo needs",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-projects",
+      "name": "Synced projects matched by their Git remote on each device: two clones, a fork, Clone here, Locate… and Ignore",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-history",
+      "name": "Sync's devices with when each last synced, its activity, and Restore mine on an item another device's newer change replaced",
+      "page": "settings"
+    },
+    {
+      "id": "palette:settings-sync",
+      "name": "Settings: Sync",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-restart",
+      "name": "New settings from another device: a banner above the message box of each running session they reach, Restart (after the turn for a busy session, which its row says) or Later, and Restart idle sessions in Settings › Sync",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-needs-you",
+      "name": "Sync needs you: a notification once per thing to fix on this device, the card on Home, and the sync state in the sidebar footer (Synced, Syncing, Offline, N to fix, Sync paused), which opens Settings › Sync",
+      "page": "settings"
+    },
+    {
+      "id": "palette:sync-now",
+      "name": "Sync now",
+      "page": "settings"
+    },
+    {
+      "id": "palette:sync-setup",
+      "name": "Set up sync…",
+      "page": "settings"
+    },
+    {
+      "id": "feature:shared-memory-tools",
+      "name": "Use your personal memory in Codex and GitHub Copilot: offered once per tool in Settings › Memory with a preview (Turn on, Not now), a switch per tool, kept up to date, and the smallest limit on the meter",
+      "page": "settings"
+    },
+    {
+      "id": "feature:device-sync-devices",
+      "name": "Sync's device list: name, system, profiles, version and last sync of each device, the needs-an-update line, Rename this device, and Remove from the device list",
+      "page": "settings"
     }
   ]
 }

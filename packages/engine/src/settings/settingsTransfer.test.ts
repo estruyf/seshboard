@@ -54,6 +54,18 @@ function roundTrip(stores: SettingsStores, preferences: unknown = DEFAULT_PREFER
 }
 
 describe('settings export and import', () => {
+  it('Replace with keepUnlisted changes one entry and takes nothing else out (device sync)', () => {
+    const { stores } = mac();
+    const folder = tempDir();
+    const one = stores.schedules!.save({ name: 'One', draft: { cwd: folder, prompt: 'a' }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'skip', paused: false });
+    stores.schedules!.save({ name: 'Two', draft: { cwd: folder, prompt: 'b' }, rule: { kind: 'weekdays', time: '09:00' }, missed: 'skip', paused: false });
+    stores.actions.save(null, action({ id: 'keep' }));
+    const file = { kind: 'switchboard-settings' as const, format: 1, appVersion: 'x', exportedAt: '', schedules: [{ ...one, name: 'One, renamed' }], actions: { global: [action({ id: 'new' })], projects: [] } };
+    planImport(stores, file, { sections: ['schedules', 'actions'], mode: 'replace', relocate: [], preferences: DEFAULT_PREFERENCES, keepUnlisted: true }).apply();
+    expect(stores.schedules!.list().map((s) => s.name).sort()).toEqual(['One, renamed', 'Two']);
+    expect(stores.actions.all().map((a) => a.action.id).sort()).toEqual(['keep', 'new']);
+  });
+
   it('carries schedules, and imports one whose folder is missing paused', () => {
     const before = mac();
     const web = tempDir();

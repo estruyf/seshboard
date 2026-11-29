@@ -84,3 +84,4 @@ export * from './visuals.ts';
 export * from './skimMarks.ts';
 export * from './webPreview.ts';
 export * from './browserProfiles.ts';
+export * from './sync.ts';

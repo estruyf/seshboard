@@ -58,6 +58,9 @@ const PLANS: Record<string, Plan> = {
   'install-shell-command': 'hide',
   'export-settings': 'hide',
   'import-settings': 'hide',
+  // Sync now works from any window; its setup is a dialog of the main window's Settings.
+  'sync-now': 'here',
+  'sync-setup': 'hide',
   'memory-import-export': 'hide',
   'memory-paste': 'hide',
   'memory-copy-app': 'hide',
