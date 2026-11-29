@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionHostInfo, SyncIssue, SyncStatus } from '@seshboard/protocol/client';
-import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, namesText, passphraseStrength, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions } from './syncView.ts';
+import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, namesText, passphraseStrength, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections } from './syncView.ts';
 
 const NOW = 1_800_000_000_000;
 const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
@@ -108,5 +108,17 @@ describe('sync wording', () => {
     expect(githubRepoOf('github.com/acme/infra')).toBe('acme/infra');
     expect(githubRepoOf('github.com/acme/app#apps/web')).toBe('acme/app');
     expect(githubRepoOf('gitlab.com/acme/app')).toBeNull();
+  });
+});
+
+describe('whatSections', () => {
+  it('puts Seshboard first, then memory, then the AI tools, and leaves out empty sections', () => {
+    const groups = [{ group: 'claude' as const }, { group: 'memory' as const }, { group: 'copilot' as const }, { group: 'seshboard' as const }, { group: 'projectMemory' as const }];
+    expect(whatSections(groups).map((s) => [s.title, s.groups.map((g) => g.group)])).toEqual([
+      ['Seshboard', ['seshboard']],
+      ['Memory', ['memory', 'projectMemory']],
+      ['AI tools', ['claude', 'copilot']],
+    ]);
+    expect(whatSections([{ group: 'codex' as const }]).map((s) => s.title)).toEqual(['AI tools']);
   });
 });

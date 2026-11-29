@@ -1,10 +1,11 @@
 import { KeyRound, ShieldAlert } from 'lucide-react';
 import { SYNC_PASSPHRASE_MIN, type SyncGroup, type SyncUnlock, type SyncWhatInfo } from '@seshboard/protocol/client';
-import { sizeText } from '../../state/syncView.ts';
+import { sizeText, whatSections } from '../../state/syncView.ts';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { usePathText } from './syncParts.tsx';
 
@@ -16,7 +17,7 @@ export const GROUP_INFO: Record<SyncGroup, { name: string; note: string | null }
   copilot: { name: 'GitHub Copilot', note: 'Copilot Memory lives on GitHub, so it follows you already.' },
   memory: { name: 'Personal memory', note: 'Each device writes its own MEMORY.md from the files.' },
   projectMemory: { name: 'Project memory', note: 'It goes to the project’s folder on each device, matched by its Git remote.' },
-  seshboard: { name: 'Seshboard', note: 'Shell actions need your approval again on each device, and triggers come in paused.' },
+  seshboard: { name: 'Seshboard settings', note: 'Shell actions need your approval again on each device, and triggers come in paused.' },
 };
 
 export const NEVER_SYNCED = "Never synced: your logins, ~/.claude.json, transcripts, Codex's auth.json and databases, Copilot's accounts and trusted folders, and project trust, which is kept by path.";
@@ -97,7 +98,10 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
           {info.held.length === 1 ? `${info.held[0]!.label} looks like it holds a token. It stays on this device until you take the token out.` : `${info.held.length} files look like they hold a token: ${info.held.map((h) => h.label).join(', ')}. They stay on this device until you take the tokens out.`}
         </Notice>
       )}
-      {info.groups.map((g) => {
+      {whatSections(info.groups).map((section) => (
+        <section key={section.title} className="grid gap-2" data-sync-what-section={section.title}>
+          <SectionHeader as="h3">{section.title}</SectionHeader>
+          {section.groups.map((g) => {
         const on = groups[g.group] ?? g.enabled;
         const partOn = (key: string, enabled: boolean) => edits.parts[key] ?? enabled;
         const offParts = g.parts.filter((p) => !partOn(p.key, p.enabled)).length;
@@ -107,7 +111,7 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
           onChange({ ...edits, groups: { ...groups, [g.group]: next }, parts: next ? { ...edits.parts, ...Object.fromEntries(g.parts.map((p) => [p.key, true])) } : edits.parts });
         return (
           // Check boxes, not switches: these choices are saved with the step or the dialog, not at once.
-          <section key={g.group} className="grid gap-1 rounded-lg bg-text/6 p-3" data-sync-group={g.group}>
+          <div key={g.group} className="grid gap-1 rounded-lg bg-text/6 p-3" data-sync-group={g.group}>
             <Checkbox checked={groupChecked} onChange={setGroup} className="w-full" dataAttrs={{ 'data-sync-group-on': g.group }}>
               <span className="block text-ui font-semibold text-text">{GROUP_INFO[g.group].name}</span>
               <span className="block text-meta text-muted">
@@ -133,9 +137,11 @@ export function WhatEditor({ info, edits, onChange }: { info: SyncWhatInfo; edit
               </ul>
             )}
             {on && GROUP_INFO[g.group].note && <p className="ml-[22px] pt-1 text-meta text-faint">{GROUP_INFO[g.group].note}</p>}
-          </section>
+          </div>
         );
-      })}
+          })}
+        </section>
+      ))}
       <p className="text-meta text-muted">{NEVER_SYNCED}</p>
     </div>
   );

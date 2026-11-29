@@ -1,4 +1,4 @@
-import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncIssue, type SyncStatus } from '@seshboard/protocol/client';
+import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncStatus } from '@seshboard/protocol/client';
 
 /**
  * What Settings › Sync, the sidebar footer, Home and a session's banner say about device sync (docs/device-sync.md).
@@ -206,4 +206,20 @@ export function themesToApply(incoming: readonly unknown[], current: readonly un
 export function githubRepoOf(projectId: string): string | null {
   const match = /^github\.com\/([^/#]+)\/([^/#]+)$/.exec(projectId.replace(/#.*$/, ''));
   return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/** What to sync in three sections: Seshboard's own settings, then memory, then the AI tools. */
+const WHAT_SECTIONS: ReadonlyArray<{ title: string; groups: readonly SyncGroup[] }> = [
+  { title: 'Seshboard', groups: ['seshboard'] },
+  { title: 'Memory', groups: ['memory', 'projectMemory'] },
+  { title: 'AI tools', groups: ['claude', 'codex', 'copilot'] },
+];
+
+/** The groups sorted into their sections, in that order. A group no section names goes with the AI tools; empty sections are left out. */
+export function whatSections<G extends { group: SyncGroup }>(groups: readonly G[]): Array<{ title: string; groups: G[] }> {
+  const named = new Set<SyncGroup>(WHAT_SECTIONS.flatMap((s) => s.groups));
+  return WHAT_SECTIONS.map((s) => ({
+    title: s.title,
+    groups: [...s.groups.flatMap((id) => groups.filter((g) => g.group === id)), ...(s.title === 'AI tools' ? groups.filter((g) => !named.has(g.group)) : [])],
+  })).filter((s) => s.groups.length > 0);
 }
