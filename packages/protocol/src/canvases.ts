@@ -51,6 +51,8 @@ export const CanvasListed = z.object({
   icon: CanvasIcon,
   /** Why its last run ended, while `failed`. */
   error: z.string().nullable(),
+  /** It runs, and its code changed since it started: Restart runs the new version (after trust, when that changed). */
+  newer: z.boolean().default(false),
 });
 export type CanvasListed = z.infer<typeof CanvasListed>;
 
@@ -119,5 +121,7 @@ export const MyCanvas = z.object({
   partition: z.string(),
   /** Its icon, or null for its letter. */
   icon: CanvasIcon,
+  /** Projects in its settings that are not on this computer (synced from another one), by git remote or sync's id. */
+  projectsNotHere: z.array(z.string()).default([]),
 });
 export type MyCanvas = z.infer<typeof MyCanvas>;

@@ -92,9 +92,9 @@ const SKIP_DIRS = new Set(['node_modules', '.git', '__pycache__', '.venv', 'venv
 /**
  * How sync takes a file or a skill's folder off this device: to the Trash, through main (`trashGuard.ts`'s sync scope
  * checks it is a file sync owns in that folder). Never deleted outright; the sync's history keeps the version too.
- * `folder` is the tool's config folder or the memory folder the path is in, `kind` says which.
+ * `folder` is the tool's config folder, the memory folder or your canvases folder the path is in, `kind` says which.
  */
-export type SyncTrash = (paths: string[], scope: { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' }) => Promise<void>;
+export type SyncTrash = (paths: string[], scope: { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' | 'canvas' }) => Promise<void>;
 
 /** Writes a file and gives it the change's time, so the next read sees the time it was made, not when it came in. */
 export function writeSynced(path: string, text: string, at: number): void {

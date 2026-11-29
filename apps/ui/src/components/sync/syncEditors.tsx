@@ -18,6 +18,7 @@ export const GROUP_INFO: Record<SyncGroup, { name: string; note: string | null }
   memory: { name: 'Personal memory', note: 'Each device writes its own MEMORY.md from the files.' },
   projectMemory: { name: 'Project memory', note: 'It goes to the project’s folder on each device, matched by its Git remote.' },
   seshboard: { name: 'Seshboard settings', note: 'Shell actions need your approval again on each device, and triggers come in paused.' },
+  canvases: { name: 'Your canvases', note: 'Their code and settings sync. Each device asks you to trust a canvas before it runs, and keeps its own On, Stop when idle and data.' },
 };
 
 export const NEVER_SYNCED = "Never synced: your logins, ~/.claude.json, transcripts, Codex's auth.json and databases, Copilot's accounts and trusted folders, and project trust, which is kept by path.";

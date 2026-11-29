@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CANVAS_ICONS, type CanvasIconName, type CanvasSettings, type CanvasSettingsInput, type MyCanvas } from '@seshboard/protocol/client';
+import { CANVAS_ICONS, isAbsolutePath, type CanvasIconName, type CanvasSettings, type CanvasSettingsInput, type MyCanvas } from '@seshboard/protocol/client';
 import { CanvasIcon } from './CanvasIcon.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
@@ -52,9 +52,14 @@ export function CanvasSettingsEditor({ canvas, onDone }: { canvas: MyCanvas; onD
   const projects = useMemo(() => {
     const added = listed.filter((p) => p.added).map((p) => ({ root: p.root, name: p.name }));
     // A project the canvas has that is not added here (another computer's path, or removed) stays listed.
-    for (const folder of folders) if (!added.some((p) => p.root === folder)) added.push({ root: folder, name: folder });
+    for (const folder of folders) {
+      if (added.some((p) => p.root === folder)) continue;
+      // A project synced from another computer that is not on this one yet: its remote, and that it is not here.
+      const remote = Array.isArray(saved.projects) ? saved.projects.find((p) => p.folder === folder)?.remote : null;
+      added.push({ root: folder, name: isAbsolutePath(folder) ? folder : `${remote ?? folder.replace(/^seshboard-project:/, '')} (not on this computer)` });
+    }
     return added;
-  }, [listed, folders]);
+  }, [listed, folders, saved.projects]);
   const set = (patch: Partial<CanvasSettings['session']>) => setSession((s) => ({ ...s, ...patch }));
 
   const save = async () => {

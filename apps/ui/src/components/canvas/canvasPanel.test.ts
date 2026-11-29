@@ -6,6 +6,8 @@ const canvas = (over: Partial<{ trusted: boolean; state: 'stopped' | 'starting' 
 describe('canvasView', () => {
   it('asks before anything else while the canvas is not trusted', () => {
     expect(canvasView(canvas({ trusted: false, state: 'running', url: 'http://127.0.0.1:1/' }), false, null)).toBe('trust');
+    // A newer version came (synced, or the agent changed it): the trusted one that runs keeps its page until Restart.
+    expect(canvasView({ ...canvas({ trusted: false, state: 'running', url: 'http://127.0.0.1:1/' }), newer: true }, false, null)).toBe('page');
   });
   it('shows the page only while it runs and has one', () => {
     expect(canvasView(canvas({ state: 'running', url: 'http://127.0.0.1:1/' }), false, null)).toBe('page');

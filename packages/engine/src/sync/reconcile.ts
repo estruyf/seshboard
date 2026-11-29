@@ -42,7 +42,12 @@ export type SyncAction =
    * Both sides of a JSON settings file changed (or it is new on both, a first sync with Merge): the two are merged key by
    * key (`jsonMerge.ts`) against the base (null: none), written here, and sent as the new version.
    */
-  | { type: 'merge'; local: LocalItem; item: SyncItem; base: BaseEntry | null };
+  | { type: 'merge'; local: LocalItem; item: SyncItem; base: BaseEntry | null }
+  /**
+   * Code changed on both sides (one of your canvases): nothing is written and the base stays, so it is the same clash on
+   * every sync until you choose. This device keeps running its own version.
+   */
+  | { type: 'conflict'; local: LocalItem; item: SyncItem };
 
 export interface ReconcileInput {
   local: ReadonlyMap<string, LocalItem>;
@@ -55,7 +60,14 @@ export interface ReconcileInput {
   deviceId: string;
   now: number;
   /** Whether a clash on this item merges the two sides (JSON settings files) instead of the newer winning whole. */
-  mergeable?(id: string): boolean;
+  mergeable?(id: string, local: LocalItem, remote: SyncItem): boolean;
+  /** Whether a clash on this item waits for you (code: your canvases) instead of the newer winning whole. */
+  holds?(id: string, local: LocalItem, remote: SyncItem): boolean;
+  /**
+   * Whether the sync's version of an item that waits for you was made without this device's last one (two devices
+   * pushed at once, and Git kept the other): a clash, though this device changed nothing since.
+   */
+  diverged?(item: SyncItem, base: BaseEntry): boolean;
 }
 
 const hashOf = (item: LocalItem) => contentHash(item.files);
@@ -102,8 +114,12 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       }
       // A time of 0 is a local version whose history isn't known (preferences reported for the first time): the synced
       // one wins over it.
-      if (!replace && input.mergeable?.(id)) {
+      if (!replace && input.mergeable?.(id, L, R)) {
         actions.push({ type: 'merge', local: L, item: R, base: null });
+        continue;
+      }
+      if (!replace && input.holds?.(id, L, R)) {
+        actions.push({ type: 'conflict', local: L, item: R });
         continue;
       }
       const localWins = !replace && L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);
@@ -124,6 +140,10 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       continue;
     }
     if (!localChanged && remoteChanged) {
+      if (L && !R.deleted && input.holds?.(id, L, R) && input.diverged?.(R, B)) {
+        actions.push({ type: 'conflict', local: L, item: R });
+        continue;
+      }
       if (R.deleted ? L !== null : true) actions.push({ type: 'import', item: R, localLost: null });
       else actions.push({ type: 'settle', item: R });
       continue;
@@ -141,8 +161,12 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
       actions.push(exportLocal());
       continue;
     }
-    if (input.mergeable?.(id)) {
+    if (input.mergeable?.(id, L, R)) {
       actions.push({ type: 'merge', local: L, item: R, base: B });
+      continue;
+    }
+    if (input.holds?.(id, L, R)) {
+      actions.push({ type: 'conflict', local: L, item: R });
       continue;
     }
     const localWins = isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);

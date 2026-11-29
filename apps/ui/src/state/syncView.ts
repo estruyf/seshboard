@@ -210,7 +210,7 @@ export function githubRepoOf(projectId: string): string | null {
 
 /** What to sync in three sections: Seshboard's own settings, then memory, then the AI tools. */
 const WHAT_SECTIONS: ReadonlyArray<{ title: string; groups: readonly SyncGroup[] }> = [
-  { title: 'Seshboard', groups: ['seshboard'] },
+  { title: 'Seshboard', groups: ['seshboard', 'canvases'] },
   { title: 'Memory', groups: ['memory', 'projectMemory'] },
   { title: 'AI tools', groups: ['claude', 'codex', 'copilot'] },
 ];

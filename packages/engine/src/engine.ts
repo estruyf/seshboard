@@ -446,7 +446,7 @@ export type TrashScope =
   | { repoRoot: string }
   | MemoryTrashScope
   /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
-  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' }
+  | { syncFolder: string; syncKind: 'claude' | 'codex' | 'copilot' | 'memory' | 'canvas' }
   /** Seshboard's own Copilot instructions file for the personal memory, when Copilot stops using it. */
   | { copilotMemoryFile: string };
 
@@ -2085,6 +2085,9 @@ export function createEngine(options: EngineOptions): Engine {
   /** Seshboard's own folder (`~/.seshboard`, `~/.seshboard-dev` for a development build): your canvases and sync's clone. */
   const seshboardDir = options.seshboardHome ?? join(options.dataDir, 'seshboard-home');
   let canvasPrefs: CanvasPrefsMessage = { folder: '', idleMinutes: 5, prefs: {} };
+  /** Your canvases folder: the one picked in Settings › Canvases, else `canvases` in Seshboard's own folder. */
+  const pickedCanvasesFolder = () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder, seshboardDir) ? canvasPrefs.folder : null);
+  const myCanvasesFolder = () => pickedCanvasesFolder() ?? defaultMyFolder(seshboardDir);
   /** Each project's git remote, read once: one of your canvases knows its projects by it. */
   const remotes = new Map<string, string | null>();
   const remoteOf = (root: string): string | null => {
@@ -2099,7 +2102,7 @@ export function createEngine(options: EngineOptions): Engine {
       return location.worktree?.path ?? location.root;
     },
     remote: (root) => remoteOf(root),
-    myFolder: () => (canvasPrefs.folder && !myFolderProblem(canvasPrefs.folder, seshboardDir) ? canvasPrefs.folder : defaultMyFolder(seshboardDir)),
+    myFolder: () => myCanvasesFolder(),
     myPref: (id) => ({ on: canvasPrefs.prefs[id]?.on !== false, idleMs: canvasIdleMs(canvasPrefs.prefs[id], canvasPrefs.idleMinutes) }),
     idleMs: () => canvasPrefs.idleMinutes * 60_000,
     projectOff: (root) => projects.defaultsOf(root).canvasesOff ?? [],
@@ -3143,6 +3146,14 @@ export function createEngine(options: EngineOptions): Engine {
     knownFolders: () => listProjects().filter((p) => p.added && p.exists).map((p) => p.root),
     settingsStores,
     trash: (paths, scope) => trash(paths, scope),
+    // The default folder is made when a canvas comes in; a folder you picked must be there (a drive that isn't
+    // plugged in is not a folder whose canvases were all deleted).
+    canvasesFolder: () => {
+      const picked = pickedCanvasesFolder();
+      if (picked) return picked;
+      return canvases.ensureMyFolder();
+    },
+    canvasesChanged: (folder) => broadcast('canvases.changed', { folder }),
     appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
     ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
     gh: defaultGh(),

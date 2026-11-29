@@ -57,7 +57,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -814,7 +814,10 @@ async function trashAgyForEngine(id: number, requested: unknown[], agyHome: stri
 async function trashSyncForEngine(id: number, requested: unknown[], folder: string, kind: unknown): Promise<unknown> {
   const paths = requested.filter((p): p is string => typeof p === 'string');
   const syncKind = kind === 'claude' || kind === 'codex' || kind === 'copilot' || kind === 'memory' ? kind : null;
-  const refused = paths.filter((p) => !syncKind || !isTrashableSyncPath(p, folder, syncKind, homedir()));
+  // Your canvases: only in the canvases folder main knows (the one picked in Settings › Canvases, or the default).
+  const canvases = [preferences.get().canvasesFolder, join(seshboardDir(), 'canvases')].filter(Boolean);
+  const allowed = (p: string) => (kind === 'canvas' ? canvases.includes(folder) && isTrashableCanvasPath(p, folder, homedir()) : syncKind !== null && isTrashableSyncPath(p, folder, syncKind, homedir()));
+  const refused = paths.filter((p) => !allowed(p));
   if (refused.length > 0 || paths.length !== requested.length) {
     return { type: 'trash-result', id, error: `Refusing to move files sync doesn't own to the Trash: ${refused.join(', ')}` };
   }
@@ -17115,6 +17118,16 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     const restarted = await waitInPage(win, `window.__smokeCanvasViews.some((v) => v !== 'page') && document.querySelector('${anyView}')?.dataset.canvasView === 'page' && !document.querySelector('${anyView} [data-canvas-restarting]')`, 20_000);
     const views = (await js('(() => { window.__smokeCanvasSeen?.disconnect(); return (window.__smokeCanvasViews ?? []).join(" > "); })()')) as string;
     if (!restarted) return `failed: the canvas did not stop and run again after Restart (${views || 'no change'})`;
+    // Newer code while it runs (as sync or the agent brings it): the page stays, a note says so, and Restart asks for
+    // trust first, as the script beside canvas.mjs changed what is trusted.
+    mkdirSync(join(mine, 'smoke-any', 'lib'), { recursive: true });
+    writeFileSync(join(mine, 'smoke-any', 'lib', 'extra.mjs'), `export const at = ${Date.now()};\n`);
+    await js("window.dispatchEvent(new Event('focus'))");
+    if (!(await waitInPage(win, `!!document.querySelector('${anyView} [data-canvas-newer]') && document.querySelector('${anyView}')?.dataset.canvasView === 'page'`, 5_000))) return 'failed: a running canvas with newer code did not say so, or lost its page';
+    await js(`document.querySelector('${anyView} [data-canvas-newer-restart]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${anyView}')?.dataset.canvasView === 'trust'`, 10_000))) return 'failed: Restart did not ask for trust for the newer code';
+    await js(`document.querySelector('${anyView} [data-canvas-trust]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${anyView}')?.dataset.canvasView === 'page' && !document.querySelector('${anyView} [data-canvas-newer]')`, 20_000))) return 'failed: the canvas did not run its newer code after trust';
     // host.compose goes into that box, and nothing is sent.
     const logFile = join(app.getPath('userData'), 'smoke-session-tools.jsonl');
     const asked = () => {
@@ -17141,7 +17154,7 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
-    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
+    return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, said when newer code arrived and asked for trust before it ran it, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
     await closeSettings();

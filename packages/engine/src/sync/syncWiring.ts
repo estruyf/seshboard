@@ -12,6 +12,7 @@ import { CLAUDE_ENTRIES, CODEX_ENTRIES, COPILOT_ENTRIES, ToolFilesSource, type I
 import { MemoryFolderSource } from './memoryItems.ts';
 import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { SecretVault, memoryBridge, type SyncSecretBridge } from './secretVault.ts';
+import { CanvasSource } from './canvasItems.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SyncService } from './syncService.ts';
 import { SyncStateStore } from './syncState.ts';
@@ -46,6 +47,9 @@ export interface SyncDeps {
   trash: import('./itemSources.ts').SyncTrash;
   /** Seshboard can't be asked whether a session of this profile runs, so Codex says: its thread locks. */
   codexBusy?(home: string): boolean;
+  /** Your canvases folder now (Settings › Canvases), or null; and the canvas lists to read again after a change. */
+  canvasesFolder?(): string | null;
+  canvasesChanged?(folder: string): void;
 }
 
 /** The group an item prefix belongs to (What to sync). */
@@ -55,6 +59,7 @@ const groupOf = (prefix: string): SyncGroup => {
   if (prefix.startsWith('copilot/')) return 'copilot';
   if (prefix.startsWith('project-memory/')) return 'projectMemory';
   if (prefix.startsWith('memory/')) return 'memory';
+  if (prefix.startsWith('canvas/')) return 'canvases';
   return 'seshboard';
 };
 
@@ -104,6 +109,7 @@ export function partOf(id: string): { key: string; label: string } {
   }
   if (tool === 'memory') return { key: 'memory', label: 'Personal memory' };
   if (tool === 'project-memory') return { key: 'projectMemory', label: 'Project memory' };
+  if (tool === 'canvas') return { key: 'canvases', label: 'Your canvases' };
   if (tool === 'seshboard') {
     const kind = id.split('/')[1] ?? '';
     return { key: `seshboard:${kind}`, label: SESHBOARD_PARTS[kind] ?? 'Seshboard' };
@@ -148,6 +154,20 @@ export function createSync(deps: SyncDeps) {
     changed: () => deps.broadcast.settingsChanged(),
   });
 
+  // Your canvases: a project in a canvas's settings.json goes by the id the linker knows it by.
+  const canvases = new CanvasSource({
+    folder: () => deps.canvasesFolder?.() ?? null,
+    projects: {
+      idOf: (folder) => {
+        const found = linker.idOf(folder);
+        return found && found.rest === '' ? found.projectId : null;
+      },
+      folderOf: (projectId) => linker.pathOf(projectId),
+    },
+    trash,
+    changed: (folder) => deps.canvasesChanged?.(folder),
+  });
+
   const sources = (all: boolean): ItemSource[] => {
     const what = state.what();
     const on = (group: SyncGroup) => all || what.groups[group];
@@ -183,6 +203,7 @@ export function createSync(deps: SyncDeps) {
       for (const [projectId, root] of linker.linked()) out.push(new MemoryFolderSource({ prefix: projectMemoryPrefix(projectId), dir: () => deps.projectMemoryDir(root), personal: false, home: deps.home, trash }));
     }
     if (on('seshboard')) out.push(seshboard);
+    if (on('canvases') && deps.canvasesFolder) out.push(canvases);
     return out;
   };
 
@@ -267,6 +288,7 @@ export function createSync(deps: SyncDeps) {
     | 'sync.activity'
     | 'sync.history'
     | 'sync.restore'
+    | 'sync.resolveCanvas'
     | 'sync.what'
     | 'sync.setWhat'
     | 'sync.setAppSettings'
@@ -330,6 +352,7 @@ export function createSync(deps: SyncDeps) {
       await service.restore(itemId, version);
       return {};
     },
+    'sync.resolveCanvas': ({ itemId, choice }) => service.resolveCanvas(itemId, choice),
     'sync.what': () => whatInfo(),
     'sync.setWhat': async ({ groups, profiles, parts }) => {
       const what = state.what();

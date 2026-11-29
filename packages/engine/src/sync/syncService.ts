@@ -22,15 +22,16 @@ import { syncedBy } from '../memory/personal.ts';
 import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, moveClone, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
 import { ITEM_FORMAT, STORE_FORMAT, contentHash, isNewer, itemBytes, newVersion, type ItemFiles, type SyncItem } from './itemFormat.ts';
 import { isMergeableJson, mergeJsonText } from './jsonMerge.ts';
+import { CanvasSource, canvasCodeDiffers, canvasNameOf, isCanvasItem } from './canvasItems.ts';
 import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
 import { projectOfItem } from './itemIds.ts';
 import type { ProjectLinker } from './projectLinker.ts';
-import { firstSyncGroups, reconcile, type FirstSync, type LocalItem } from './reconcile.ts';
+import { firstSyncGroups, reconcile, type BaseEntry, type FirstSync, type LocalItem } from './reconcile.ts';
 import type { SecretVault } from './secretVault.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { changePassphrase, changeRecoveryKey, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
 import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, type DeviceRecord } from './syncStore.ts';
-import type { SyncBackendConfig as SyncBackendInput, SyncStateStore } from './syncState.ts';
+import type { CanvasConflict, SyncBackendConfig as SyncBackendInput, SyncStateStore } from './syncState.ts';
 
 /** How often sync looks for other devices' changes when nothing tells it sooner. */
 export const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -353,7 +354,21 @@ export class SyncService {
       const firstSync: FirstSync = this.o.state.pendingFirstSync() ?? 'merge';
       const deviceId = this.o.state.deviceId();
       const devices = new Map(store.readDevices().map((d) => [d.id, d.name]));
-      const actions = reconcile({ local, remote, base: this.o.state.base(), inScope, firstSync, deviceId, now: this.now, mergeable: isMergeableJson });
+      // Your canvases: a clash in code waits for you; one in settings.json alone merges field by field, as it is data.
+      const actions = reconcile({
+        local,
+        remote,
+        base: this.o.state.base(),
+        inScope,
+        firstSync,
+        deviceId,
+        now: this.now,
+        mergeable: (id, mine, theirs) => isMergeableJson(id) || (isCanvasItem(id) && !canvasCodeDiffers(mine.files, theirs.files ?? {})),
+        holds: (id, mine, theirs) => isCanvasItem(id) && canvasCodeDiffers(mine.files, theirs.files ?? {}),
+        diverged: (theirs, base) => this.diverged(store, theirs, base, deviceId),
+      });
+      const conflictsBefore = this.o.state.canvasConflicts();
+      const conflicts: Record<string, CanvasConflict> = {};
 
       if (firstSync === 'replace' && actions.some((a) => a.type === 'import' || a.type === 'remove')) this.backup([...local.values()]);
 
@@ -432,6 +447,13 @@ export class SyncService {
               if (!applied.devices.includes(from)) applied.devices.push(from);
             }
             this.o.state.log({ kind: 'merged', itemId: theirs.id, label: short(theirs.label), device: from, detail: null });
+          } else if (action.type === 'conflict') {
+            // Changed here and there: nothing is written, this device runs its own version, and you choose.
+            const { item } = action;
+            const before = conflictsBefore[item.id];
+            const from = devices.get(item.deviceId) ?? 'another device';
+            conflicts[item.id] = before?.version === item.version ? before : { version: item.version, device: from, updatedAt: item.updatedAt, since: this.now };
+            if (before?.version !== item.version) this.o.state.log({ kind: 'conflict', itemId: item.id, label: short(item.label), device: from, detail: 'changed on both devices: this one runs its own version until you choose' });
           } else if (action.type === 'remove') {
             const outcome = await ownerOf(action.local.id)!.remove(action.local.id);
             if (outcome.deferred) continue;
@@ -446,6 +468,7 @@ export class SyncService {
         }
       }
       this.o.state.setBase(bases, this.now);
+      this.o.state.setCanvasConflicts(conflicts);
       if (firstSync && this.o.state.pendingFirstSync()) this.o.state.setPendingFirstSync(null);
 
       // Placeholders still in this device's files: tokens to add here.
@@ -547,6 +570,9 @@ export class SyncService {
         if (row.state === 'moved') issues.push({ key: `moved:${row.projectId}`, kind: 'projectMoved', label: `${row.label} isn’t at ${row.path} any more`, detail: 'Point it at its folder on this device.', itemId: null, projectId: row.projectId });
         else if (row.state === 'choose') issues.push({ key: `choose:${row.projectId}`, kind: 'chooseClone', label: `${row.label} is cloned twice here`, detail: 'Pick the folder it syncs with.', itemId: null, projectId: row.projectId });
         else if (row.state === 'notHere' && row.how === null) issues.push({ key: `missing:${row.projectId}`, kind: 'projectNotHere', label: `${row.label} isn’t on this device`, detail: 'Clone it, link its folder, or leave it off this device.', itemId: null, projectId: row.projectId });
+      }
+      for (const [itemId, c] of Object.entries(this.o.state.canvasConflicts())) {
+        issues.push({ key: `canvas:${itemId}`, kind: 'canvasConflict', label: `${canvasNameOf(itemId) ?? itemId} changed on ${c.device} and here`, detail: 'This device runs its own version until you choose which to keep.', itemId, projectId: null });
       }
       if (this.lastBackend?.signIn) issues.push({ key: 'signIn', kind: 'signIn', label: 'Git sign-in for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
       if (this.stateNow === 'needsUpdate' || this.problems.some((p) => p.problem === 'newer')) issues.push({ key: 'tooOld', kind: 'appTooOld', label: 'Update Seshboard to read newer synced items', detail: null, itemId: null, projectId: null });
@@ -903,6 +929,70 @@ export class SyncService {
     this.o.state.log({ kind: 'restored', itemId, label: short(item.label), device: this.deviceName(), detail: null });
     if (this.backend) this.lastBackend = await this.backend.publish(`${this.deviceName()}: restored ${item.label}`, this.resolver());
     this.emit();
+  }
+
+  /**
+   * Whether the sync's version of an item was made without this device's last version of it: two devices pushed at once
+   * and Git kept the other one, so this device's change is only in history. Its parents are followed back through the
+   * history; a version with no parent (older Seshboard, a restore) counts as following on.
+   */
+  private diverged(store: SyncStore, theirs: SyncItem, base: BaseEntry, deviceId: string): boolean {
+    if (!theirs.parent) return false;
+    const history = new Map(store.history(theirs.id).map((v) => [v.version, v]));
+    const mine = history.get(base.version);
+    if (!mine || mine.deviceId !== deviceId) return false;
+    let parent: string | undefined = theirs.parent;
+    for (let step = 0; parent && step < 40; step++) {
+      if (parent === base.version) return false;
+      parent = history.get(parent)?.parent;
+    }
+    return true;
+  }
+
+  /**
+   * Settles a canvas that changed here and on another device (`sync.resolveCanvas`):
+   *
+   * - `mine`: this device's version goes on to every device; the other one stays in history.
+   * - `theirs`: the other version comes here; this one goes to history. It asks for trust before it runs.
+   * - `both`: the other version becomes a canvas of its own, `<name>-<device>`, and this one goes on as in `mine`.
+   * - `aside`: the other version is written to a folder outside your canvases folder, for the agent to merge from. The
+   *   clash stays until you choose `mine` (with the merged canvas) or another answer.
+   */
+  async resolveCanvas(itemId: string, choice: 'mine' | 'theirs' | 'both' | 'aside'): Promise<{ id?: string; folder?: string }> {
+    const store = this.requireStore();
+    await this.running?.catch(() => {});
+    const conflict = this.o.state.canvasConflicts()[itemId];
+    if (!conflict) throw new RpcError('NOT_FOUND', 'That canvas has no clash to settle any more.');
+    const theirs = store.readItems().items.get(itemId);
+    const source = this.o.sources().find((s) => s instanceof CanvasSource) as CanvasSource | undefined;
+    if (!theirs || theirs.deleted || !theirs.files || !source) throw new RpcError('UNAVAILABLE', 'The other version is not here now. Sync again, then choose.');
+    const settled = () => {
+      const rest = { ...this.o.state.canvasConflicts() };
+      delete rest[itemId];
+      this.o.state.setCanvasConflicts(rest);
+    };
+    let out: { id?: string; folder?: string } = {};
+    if (choice === 'aside') {
+      const folder = join(this.o.dataDir, 'sync', 'canvas-merge', `${canvasNameOf(itemId) ?? 'canvas'}-${theirs.version.slice(0, 8)}`);
+      source.writeAside(theirs, folder);
+      return { folder };
+    }
+    if (choice === 'theirs') {
+      const mine = (await source.read()).items.find((i) => i.id === itemId);
+      if (mine) store.saveHistory(newVersion({ id: itemId, files: mine.files, updatedAt: mine.modified, deviceId: this.o.state.deviceId(), label: mine.label }));
+      const outcome = await source.write(theirs);
+      if (outcome.deferred) throw new RpcError('UNAVAILABLE', `It can’t be written here now: ${outcome.deferred}.`);
+      this.o.state.log({ kind: 'imported', itemId, label: short(theirs.label), device: conflict.device, detail: 'you chose the other device’s version; this one is in history' });
+    } else {
+      if (choice === 'both') out = { id: await source.writeCopy(theirs, conflict.device) };
+      this.o.state.log({ kind: 'exported', itemId, label: short(theirs.label), device: this.deviceName(), detail: choice === 'both' ? `you kept both: the other device’s version is ${out.id}` : 'you kept this device’s version; the other one is in history' });
+    }
+    // The base moves to the other version: this device's own then reads as the one change since, and goes out.
+    this.o.state.setBase([{ id: itemId, version: theirs.version, hash: theirs.hash }], this.now);
+    settled();
+    this.emit();
+    void this.syncNow('canvas');
+    return out;
   }
 
   private requireStore(): SyncStore {

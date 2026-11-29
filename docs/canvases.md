@@ -168,7 +168,7 @@ Test it on a branch: the agent edits real posts.
 4. **Making canvases (built).** `canvas_guide`.
 5. **Running them well (built).** Stop and Start, stopping a canvas nobody has open, the page kept alive behind other panels, the log in the panel and `canvas_log`. The packaged app runs canvases (`npm run smoke:packaged -- --demo --only "canvas"`, on an unsigned macOS build).
 6. **Later.**
-   - User-wide canvases, apps in the Activity panel, phones and other computers.
+   - Apps in the Activity panel, phones and other computers. Your canvases sync between devices with device sync ([device-sync.md](device-sync.md#your-canvases)).
    - The log in Settings › Diagnostics.
    - `@seshboard/canvas` on npm. A canvas doesn't need it: Seshboard hands the module to the canvas when it starts it. npm would only give an editor the types, so the package stays private until someone asks for them.
 

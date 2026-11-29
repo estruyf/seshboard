@@ -18,6 +18,7 @@ import { CanvasPanel } from './CanvasPanel.tsx';
 import { pickedProject, pickerProjects, viewPageKey } from './canvasView.ts';
 import { useCanvas } from './useCanvas.ts';
 import { useMyCanvases } from './useMyCanvases.ts';
+import { openCanvasChange } from './canvasChange.ts';
 
 /**
  * One of your canvases across the main area, opened from the activity bar (docs/canvases.md, #384). With several
@@ -89,19 +90,10 @@ export function CanvasView() {
 
   /** Change this canvas: a new session in the canvas's own folder, in the pane, with the log after a failure. */
   const onChangeCanvas = useCallback(
-    (items: ContextItem[]) => {
-      if (!id || !mine) return;
-      const view = useCanvasView.getState();
-      view.setPaneHidden(id, false);
-      view.setPaneProject(id, mine.dir);
-      view.setChat(canvasSessionKey(id, mine.dir), 'new');
-      const key = newDraftKey(mine.dir);
-      // The session works in that folder, so the folder's own chip says nothing more.
-      const chips = items.filter((item) => !(item.kind === 'file' && item.path === mine.dir));
-      if (chips.length) useDrafts.getState().addContext(key, chips);
-      useDrafts.getState().requestFocus(key);
+    (items: ContextItem[], text?: string) => {
+      if (mine) openCanvasChange(mine, items, text);
     },
-    [id, mine],
+    [mine],
   );
 
   if (!id) return null;
@@ -127,9 +119,18 @@ export function CanvasView() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1" data-canvas-view-id={id}>
       {needsPick ? (
-        <div className="m-auto max-w-md p-6 text-ui text-muted" data-canvas-view-no-project>
-          This canvas works on a project. Add one in Projects first.
-        </div>
+        mine?.projectsNotHere.length ? (
+          <div className="m-auto grid max-w-md justify-items-start gap-3 p-6 text-ui text-muted" data-canvas-view-not-here>
+            <p>{`${mine.projectsNotHere.join(', ')} ${mine.projectsNotHere.length === 1 ? 'is' : 'are'} not on this computer. Clone or link ${mine.projectsNotHere.length === 1 ? 'it' : 'them'} in Settings › Sync.`}</p>
+            <Button size="md" onClick={() => useSessions.getState().openSettings('sync')} data-canvas-view-open-sync>
+              Open Settings › Sync
+            </Button>
+          </div>
+        ) : (
+          <div className="m-auto max-w-md p-6 text-ui text-muted" data-canvas-view-no-project>
+            This canvas works on a project. Add one in Projects first.
+          </div>
+        )
       ) : error ? (
         <div className="m-auto max-w-md p-6" data-canvas-view-error>
           <Notice tone="error">{error}</Notice>

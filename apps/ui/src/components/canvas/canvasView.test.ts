@@ -23,6 +23,13 @@ describe('the canvas view\'s project picker', () => {
     expect(pickerProjects(undefined, added)).toEqual(added);
   });
 
+  it('leaves out a project that is not on this computer', () => {
+    const synced = [{ folder: '/blog', remote: 'github.com/me/blog' }, { folder: 'seshboard-project:github.com/me/site', remote: 'github.com/me/site' }];
+    expect(pickerProjects(synced, added)).toEqual([]);
+    expect(pickedProject(synced, [], undefined)).toBe('/blog');
+    expect(pickedProject([{ folder: 'seshboard-project:github.com/me/site', remote: null }], [], undefined)).toBeNull();
+  });
+
   it('keeps the pick while it is offered, else the first', () => {
     expect(pickedProject(undefined, added, '/site')).toBe('/site');
     expect(pickedProject(undefined, added, '/elsewhere')).toBe('/blog');

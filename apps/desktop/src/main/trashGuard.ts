@@ -241,6 +241,32 @@ export function isTrashableSyncPath(path: string, folder: string, kind: 'claude'
   }
 }
 
+/** A canvas's folder name (`CANVAS_ID` in the engine's canvas host). */
+const CANVAS_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Folders sync never reads inside a canvas, so never takes anything out of. */
+const CANVAS_SKIP = new Set(['node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build', '.cache']);
+
+/**
+ * Device sync taking one of your canvases off this device (deleted on another one), or a file a newer version of it
+ * no longer has: a canvas's folder straight inside your canvases folder (with its `canvas.mjs`), or a file inside one,
+ * never hidden, never in `node_modules`, never through a link. `canvasesFolder` is the folder main knows as yours.
+ */
+export function isTrashableCanvasPath(path: string, canvasesFolder: string, home: string): boolean {
+  if (resolve(path) !== path || resolve(canvasesFolder) !== canvasesFolder || canvasesFolder === resolve(home) || dirname(canvasesFolder) === canvasesFolder) return false;
+  if (!path.startsWith(canvasesFolder + sep)) return false;
+  const parts = path.slice(canvasesFolder.length + 1).split(sep);
+  if (parts.some((part) => part === '' || part.startsWith('.')) || !CANVAS_NAME.test(parts[0]!)) return false;
+  if (parts.slice(1, -1).some((part) => CANVAS_SKIP.has(part))) return false;
+  try {
+    if (realpathSync(dirname(path)) !== join(realpathSync(canvasesFolder), ...parts.slice(0, -1))) return false;
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (parts.length === 1) return (stat?.isDirectory() ?? false) && (lstatSync(join(path, 'canvas.mjs'), { throwIfNoEntry: false })?.isFile() ?? false);
+    return stat?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Seshboard's own instructions file for Copilot CLI's personal memory (`<COPILOT_HOME>/instructions/seshboard-memory.instructions.md`),
  * when Copilot stops using the personal memory: that file and nothing else, a real file, not reached through a link.

@@ -1,4 +1,4 @@
-import type { CanvasSettings } from '@seshboard/protocol/client';
+import { isAbsolutePath, type CanvasSettings } from '@seshboard/protocol/client';
 
 /*
  * One of your canvases across the main area (docs/canvases.md, #384): which projects its picker offers and which one is
@@ -15,11 +15,15 @@ export interface PickerProject {
  * The projects the view's picker offers: the canvas's own list when it has several, every project you added when it
  * works on any, and none when it needs no pick (no project, or one).
  */
+/** The canvas's projects that are on this computer: one synced from another computer may not be here yet. */
+const placed = (scope: Exclude<CanvasSettings['projects'], 'none' | undefined>) => scope.filter((p) => isAbsolutePath(p.folder));
+
 export function pickerProjects(scope: CanvasSettings['projects'], added: readonly PickerProject[]): PickerProject[] {
   if (scope === 'none') return [];
   if (Array.isArray(scope)) {
-    if (scope.length < 2) return [];
-    return scope.map((p) => added.find((a) => a.root === p.folder) ?? { root: p.folder, name: p.folder.split(/[\\/]/).filter(Boolean).pop() ?? p.folder });
+    const here = placed(scope);
+    if (here.length < 2) return [];
+    return here.map((p) => added.find((a) => a.root === p.folder) ?? { root: p.folder, name: p.folder.split(/[\\/]/).filter(Boolean).pop() ?? p.folder });
   }
   return [...added];
 }
@@ -27,7 +31,7 @@ export function pickerProjects(scope: CanvasSettings['projects'], added: readonl
 /** The folder the view uses: the canvas's one project, the one picked (when still offered), else the first offered. */
 export function pickedProject(scope: CanvasSettings['projects'], offered: readonly PickerProject[], picked: string | undefined): string | null {
   if (scope === 'none') return null;
-  if (Array.isArray(scope) && scope.length === 1) return scope[0]!.folder;
+  if (Array.isArray(scope) && placed(scope).length <= 1) return placed(scope)[0]?.folder ?? null;
   if (picked && offered.some((p) => p.root === picked)) return picked;
   return offered[0]?.root ?? null;
 }

@@ -1570,6 +1570,12 @@ export const contract = {
     'sync.restoreMine': { params: z.object({ itemId: z.string().min(1).max(2000) }), result: z.object({}) },
     /** Makes an older version the current one again, on every device. */
     'sync.restore': { params: z.object({ itemId: z.string().min(1).max(2000), version: z.string().min(1).max(100) }), result: z.object({}) },
+    /**
+     * Settles one of your canvases that changed here and on another device: `mine` keeps this one, `theirs` takes the
+     * other, `both` keeps the other as a canvas of its own (`id`), `aside` writes the other to a folder (`folder`) for
+     * the agent to merge from and leaves the clash until you choose.
+     */
+    'sync.resolveCanvas': { params: z.object({ itemId: z.string().min(1).max(200), choice: z.enum(['mine', 'theirs', 'both', 'aside']) }), result: z.object({ id: z.string().optional(), folder: z.string().optional() }) },
     /** What to sync: each group with its items, size and held items here, and each profile's "Sync as" name. */
     'sync.what': { params: z.object({}), result: SyncWhatInfo },
     /** Turns groups on or off, and sets profiles' "Sync as" names (null leaves a profile out). */

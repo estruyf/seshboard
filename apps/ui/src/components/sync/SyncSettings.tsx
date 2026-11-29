@@ -9,6 +9,7 @@ import { useMinute } from '../focus/useMinute.ts';
 import { restartIdleForSync, useSync } from '../../state/syncStore.ts';
 import { deviceDetail, statusLine, syncedAgo } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
+import { useSessions } from '../../state/sessionsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { SyncDialogs } from './SyncDialogs.tsx';
 import { ChooseClone, message, ProjectFixActions, SyncBlock, SyncRow, useSyncClient, usePathText, type SyncClient } from './syncParts.tsx';
@@ -381,7 +382,18 @@ function IssueList({ issues, projects, client, onChanged }: { issues: SyncIssue[
               attr={{ 'data-sync-issue': issue.kind }}
               title={issue.label}
               detail={issue.detail}
-              actions={project && (issue.kind === 'projectNotHere' || issue.kind === 'projectMoved') ? <ProjectFixActions project={project} client={client} onChanged={onChanged} /> : project && issue.kind === 'chooseClone' ? <ChooseClone project={project} client={client} onChanged={onChanged} /> : undefined}
+              actions={
+                project && (issue.kind === 'projectNotHere' || issue.kind === 'projectMoved') ? (
+                  <ProjectFixActions project={project} client={client} onChanged={onChanged} />
+                ) : project && issue.kind === 'chooseClone' ? (
+                  <ChooseClone project={project} client={client} onChanged={onChanged} />
+                ) : issue.kind === 'canvasConflict' ? (
+                  // Which version to keep is chosen beside the canvas: Settings › Canvases lists it with the choices.
+                  <Button size="sm" onClick={() => useSessions.getState().openSettings('canvases')} data-sync-issue-canvases>
+                    Choose…
+                  </Button>
+                ) : undefined
+              }
             />
           );
         })}

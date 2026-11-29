@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { canvasIdleMs, type CanvasPref } from '@seshboard/protocol';
 import { CanvasHost, findCanvasesIn, MY_TRUST, myFolderProblem, syncFolder, type CanvasRunner } from './canvasHost.ts';
+import { createHash } from 'node:crypto';
 import { normalizeRemote, originRemote } from './originRemote.ts';
 
 const sdk = resolve(import.meta.dirname, '../../../canvas/src');
@@ -331,5 +332,38 @@ describe('a canvas\'s icon', () => {
     trustMine('~bad');
     await host.open(null, '~bad');
     expect(host.log(null, '~bad').some((l) => l.from === 'seshboard' && l.level === 'warn' && l.text.includes('<script>') && l.text.includes('letter'))).toBe(true);
+  });
+});
+
+describe('the trust hash of one of your canvases', () => {
+  it('covers its Node scripts beside canvas.mjs, not its page, data or dependencies', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'canvas-hash-')));
+    try {
+      const dir = join(root, 'posts');
+      const put = (rel: string, text: string) => {
+        mkdirSync(join(dir, rel, '..'), { recursive: true });
+        writeFileSync(join(dir, rel), text);
+      };
+      put('canvas.mjs', 'export {}');
+      const hashOf = () => findCanvasesIn(root, true)[0]!.hash;
+      // canvas.mjs alone: the same hash as a project's canvas, so trust given before still holds.
+      expect(hashOf()).toBe(createHash('sha256').update('export {}').digest('hex'));
+      expect(findCanvasesIn(root)[0]!.hash).toBe(hashOf());
+      const before = hashOf();
+      put('web/app.js', 'page');
+      put('settings.json', '{}');
+      put('icon.svg', '<svg/>');
+      put('node_modules/x/index.js', 'dep');
+      expect(hashOf()).toBe(before);
+      put('lib/load.mjs', 'one');
+      const withLib = hashOf();
+      expect(withLib).not.toBe(before);
+      put('lib/load.mjs', 'two');
+      expect(hashOf()).not.toBe(withLib);
+      // A project's canvas keeps canvas.mjs alone.
+      expect(findCanvasesIn(root)[0]!.hash).toBe(before);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

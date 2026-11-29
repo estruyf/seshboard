@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableCanvasPath } from './trashGuard.ts';
 
 // In this platform's form (C:Usersme.claude on Windows): the guard only takes normalised absolute paths.
 const config = resolve('/Users/me/.claude');
@@ -280,6 +280,48 @@ describe('isTrashableRepoFile', () => {
       expect(isConfigDir(join(repo, 'file.ts'))).toBe(false);
     } finally {
       rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isTrashableCanvasPath', () => {
+  it('allows a canvas of yours and the files in it, nothing else', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'trash-canvas-')));
+    try {
+      const home = join(root, 'home');
+      const mine = join(home, '.seshboard', 'canvases');
+      const file = (...parts: string[]) => {
+        const at = join(mine, ...parts);
+        mkdirSync(join(at, '..'), { recursive: true });
+        writeFileSync(at, 'x');
+        return at;
+      };
+      file('notes', 'canvas.mjs');
+      expect(isTrashableCanvasPath(join(mine, 'notes'), mine, home)).toBe(true);
+      expect(isTrashableCanvasPath(file('notes', 'web', 'index.html'), mine, home)).toBe(true);
+      // Never the folder itself, a folder without canvas.mjs, hidden files, node_modules, or a name that isn't a canvas's.
+      mkdirSync(join(mine, 'empty'), { recursive: true });
+      expect(isTrashableCanvasPath(mine, mine, home)).toBe(false);
+      expect(isTrashableCanvasPath(join(mine, 'empty'), mine, home)).toBe(false);
+      expect(isTrashableCanvasPath(file('notes', '.env'), mine, home)).toBe(false);
+      expect(isTrashableCanvasPath(file('notes', 'node_modules', 'x', 'index.js'), mine, home)).toBe(false);
+      file('Notes', 'canvas.mjs');
+      expect(isTrashableCanvasPath(join(mine, 'Notes', 'canvas.mjs'), mine, home)).toBe(false);
+      // Not the home folder as the canvases folder, nor a path out through `..`.
+      expect(isTrashableCanvasPath(join(home, 'notes'), home, home)).toBe(false);
+      expect(isTrashableCanvasPath(`${mine}${sep}notes${sep}..${sep}notes`, mine, home)).toBe(false);
+      // Nothing through a link.
+      const outside = join(root, 'outside');
+      mkdirSync(outside, { recursive: true });
+      writeFileSync(join(outside, 'secret.txt'), 'x');
+      try {
+        symlinkSync(outside, join(mine, 'notes', 'linked'), 'dir');
+        expect(isTrashableCanvasPath(join(mine, 'notes', 'linked', 'secret.txt'), mine, home)).toBe(false);
+      } catch {
+        // Windows without the right to make links: the rest still holds.
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

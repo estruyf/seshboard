@@ -9,6 +9,8 @@ import { fileManagerName } from '../../lib/platform.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { useDark } from '../transcript/VisualBlock.tsx';
 import { Menu, type MenuEntry } from '../Menu.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { CanvasConflict } from './CanvasConflict.tsx';
 import { Button } from '../ui/Button.tsx';
 import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from './canvasPages.ts';
 import { atLogEnd, canvasStartsItself, canvasView, changeContext, composeHere, logTime, logTone } from './canvasPanel.ts';
@@ -47,7 +49,7 @@ interface CanvasPanelProps {
    * Change this canvas: where its chips go (the canvas's folder, and after a failure its log), in place of the
    * session's message box.
    */
-  onChangeCanvas?(items: ContextItem[]): void;
+  onChangeCanvas?(items: ContextItem[], text?: string): void;
   width?: number;
   onWidth?(width: number): void;
   /** Full: the panel takes the whole session area (`useRightPanel().full`). */
@@ -207,13 +209,13 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
 
   // Change this canvas: the folder, and after a failure the reason and the log, in a message box. Nothing is sent.
   const failure = view === 'failed' ? (error ?? canvas.error ?? 'it stopped.') : null;
-  const changeCanvas = () => {
-    const items = changeContext(canvas, failure, failure === null ? [] : log);
-    if (onChangeCanvas) return onChangeCanvas(items);
+  const changeWith = (items: ContextItem[], text: string) => {
+    if (onChangeCanvas) return onChangeCanvas(items, text);
     if (!sessionId) return;
     useDrafts.getState().addContext(sessionId, items);
-    useDrafts.getState().requestQuote(sessionId, `Change the canvas "${canvas.name}". Call canvas_guide before you change it.`, { plain: true });
+    useDrafts.getState().requestQuote(sessionId, text, { plain: true });
   };
+  const changeCanvas = () => changeWith(changeContext(canvas, failure, failure === null ? [] : log), onChangeCanvas ? '' : `Change the canvas "${canvas.name}". Call canvas_guide before you change it.`);
   const canChange = canvas.trusted && (onChangeCanvas !== undefined || sessionId !== null);
 
   // The header's ⋯ menu: what you do with the canvas less often than look at it.
@@ -286,6 +288,21 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         {onFull && <PanelSize full={full} onChange={onFull} />}
         {onClose && <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label={`Close ${title}`} onClick={onClose} data-canvas-close />}
       </header>
+      {canvas.source === 'user' && <CanvasConflict canvasId={canvas.id} name={canvas.name} onMerge={changeWith} className="mx-3 mt-2 shrink-0" />}
+      {canvas.newer && view === 'page' && (
+        <Notice
+          tone="info"
+          className="mx-3 mt-2 shrink-0"
+          actions={
+            <Button size="sm" onClick={() => void restartNow()} disabled={!client || restarting} aria-busy={restarting} data-canvas-newer-restart>
+              {restarting ? 'Restarting…' : 'Restart'}
+            </Button>
+          }
+          data-canvas-newer
+        >
+          {`A newer version of ${canvas.name} is here. Restart to use it${canvas.trusted ? '' : ' (it asks for trust first)'}.`}
+        </Notice>
+      )}
       {more && moreEntries.length > 0 && <Menu x={more.x} y={more.y} entries={moreEntries} width={MORE_WIDTH} label={`More for ${canvas.name}`} anchor={moreButton} onClose={() => setMore(null)} />}
       {view === 'page' ? (
         <div ref={slot} className="min-h-0 flex-1 bg-white" data-canvas-slot />

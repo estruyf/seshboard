@@ -25,7 +25,7 @@ export type SyncUnlock = z.infer<typeof SyncUnlock>;
 /** Something on this device that sync needs the person for (the "Sync needs you" list). */
 export const SyncIssue = z.object({
   key: z.string(),
-  kind: z.enum(['heldItem', 'missingToken', 'projectNotHere', 'projectMoved', 'chooseClone', 'signIn', 'appTooOld', 'unreadable']),
+  kind: z.enum(['heldItem', 'missingToken', 'projectNotHere', 'projectMoved', 'chooseClone', 'signIn', 'appTooOld', 'unreadable', 'canvasConflict']),
   label: z.string(),
   detail: z.string().nullable(),
   /** The item or project it is about, for the link to fix it. */

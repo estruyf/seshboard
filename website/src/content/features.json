@@ -5882,6 +5882,11 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-sync",
+      "name": "Your canvases in device sync: code, settings and icon on every device, projects by Git remote, trust asked on each device and again when the code changes, a newer version noted on a running canvas, and a clash settled with Keep this one, Use the other one, Keep both or Ask the agent to merge",
+      "page": "settings"
+    },
+    {
       "id": "settings:sync",
       "name": "Settings: Sync",
       "page": "settings"

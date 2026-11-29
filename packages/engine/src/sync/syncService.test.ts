@@ -22,6 +22,7 @@ import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { partOf, toolShown } from './syncWiring.ts';
 import { SecretVault, memoryBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
+import { CanvasSource } from './canvasItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { SyncService } from './syncService.ts';
 import { moveClone } from './backends.ts';
@@ -76,6 +77,8 @@ interface DeviceOptions {
   seshboard?: boolean;
   /** What to sync's lines turned off here (part keys). */
   partsOff?: string[];
+  /** Your canvases, in `canvases` in the device's home folder. */
+  canvases?: boolean;
 }
 
 /** One device: its own config folders, data folder, SQLite file and keychain, against a shared sync location. */
@@ -111,6 +114,19 @@ function device(name: string, options: DeviceOptions = {}) {
     pipelines: new PipelineStore(cache.db),
   };
   const claudeProfiles: Record<string, string> = { personal: claude, ...(options.claudeProfiles ?? {}) };
+  const canvases = join(home, 'canvases');
+  const canvasSource = new CanvasSource({
+    folder: () => (mkdirSync(canvases, { recursive: true }), canvases),
+    projects: {
+      idOf: (folder) => {
+        const found = linker.idOf(folder);
+        return found && found.rest === '' ? found.projectId : null;
+      },
+      folderOf: (id) => linker.pathOf(id),
+    },
+    trash,
+    changed: () => {},
+  });
   const sources = (): ItemSource[] => [
     ...Object.entries(claudeProfiles).map(
       ([syncAs, dir]) => new ToolFilesSource({ prefix: toolPrefix('claude', syncAs), provider: 'claude', profileId: syncAs, home: dir, entries: CLAUDE_ENTRIES, vault, trash, marketplaces: true }),
@@ -120,6 +136,7 @@ function device(name: string, options: DeviceOptions = {}) {
       : []),
     new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => personal, personal: true, home, trash }),
     ...[...linker.linked()].map(([id, path]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(id), dir: () => memoryDirFor(claude, path), personal: false, home, trash })),
+    ...(options.canvases ? [canvasSource] : []),
     ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: (change, at) => state.applySyncedAppSettings(change, at), appVersion: '1.6.0', changed: () => {} })] : []),
   ];
   const applied: SyncApplied[] = [];
@@ -141,7 +158,7 @@ function device(name: string, options: DeviceOptions = {}) {
     partOn: (id) => !(options.partsOff ?? []).includes(partOf(id).key),
   });
   services.push(service);
-  return { name, data, home, claude, personal, state, folders, linker, service, stores, bridge, applied, removedDir };
+  return { name, data, home, claude, personal, state, folders, linker, service, stores, bridge, applied, removedDir, canvases };
 }
 
 const memory = (name: string, description: string, body: string) => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: user\n---\n\n${body}\n`;
@@ -550,6 +567,117 @@ describe('JSON settings merge key by key', () => {
     await b.service.syncNow();
     await a.service.syncNow();
     for (const dir of [a.claude, b.claude]) expect(settings(dir)).toEqual({ model: 'sonnet', theme: 'dark' });
+  });
+});
+
+describe('your canvases', () => {
+  const canvas = (root: string, name: string, files: Record<string, string>, at = Date.now()) => {
+    for (const [rel, text] of Object.entries(files)) write(join(root, name, ...rel.split('/')), text, at);
+  };
+
+  it('brings a canvas to the other device with its project by remote, and takes it off when deleted', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { canvases: true });
+    const b = device('B', { canvases: true });
+    const appA = repo({ origin: 'git@github.com:acme/blog.git' }, tempDir('a-code'));
+    const appB = repo({ origin: 'https://github.com/acme/blog' }, tempDir('b-code'));
+    a.folders.push(appA);
+    b.folders.push(appB);
+    canvas(a.canvases, 'posts', { 'canvas.mjs': 'export {}', 'web/index.html': '<p/>', 'settings.json': JSON.stringify({ version: 1, projects: [{ folder: appA, remote: 'github.com/acme/blog' }] }, null, 2) }, 1_000);
+    write(join(a.canvases, 'posts', 'node_modules', 'x', 'index.js'), 'local only');
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(read(join(b.canvases, 'posts', 'canvas.mjs'))).toBe('export {}');
+    expect(existsSync(join(b.canvases, 'posts', 'node_modules'))).toBe(false);
+    expect(JSON.parse(read(join(b.canvases, 'posts', 'settings.json'))).projects).toEqual([{ folder: appB, remote: 'github.com/acme/blog' }]);
+    // Nothing goes back and forth.
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(b.service.activity(50).filter((e) => e.kind === 'exported' && e.itemId === 'canvas/posts')).toEqual([]);
+
+    rmSync(join(a.canvases, 'posts'), { recursive: true });
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(existsSync(join(b.canvases, 'posts'))).toBe(false);
+    expect(allText(b.removedDir)).toContain('export {}');
+  });
+
+  it('holds a clash in code for you, merges one in settings.json, and settles it as you choose', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { canvases: true });
+    const b = device('B', { canvases: true });
+    canvas(a.canvases, 'posts', { 'canvas.mjs': 'v1', 'settings.json': JSON.stringify({ version: 1, values: { tag: 'a' } }, null, 2) }, 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+
+    // settings.json alone: merged field by field.
+    canvas(a.canvases, 'posts', { 'settings.json': JSON.stringify({ version: 1, values: { tag: 'a', size: 2 } }, null, 2) }, 2_000);
+    canvas(b.canvases, 'posts', { 'settings.json': JSON.stringify({ version: 1, values: { tag: 'b' } }, null, 2) }, 3_000);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    await a.service.syncNow();
+    for (const dir of [a.canvases, b.canvases]) expect(JSON.parse(read(join(dir, 'posts', 'settings.json'))).values).toEqual({ tag: 'b', size: 2 });
+
+    // Code on both: B keeps its own and is asked; nothing is overwritten, however often it syncs.
+    canvas(a.canvases, 'posts', { 'canvas.mjs': 'from A' }, Date.now());
+    canvas(b.canvases, 'posts', { 'canvas.mjs': 'from B' }, Date.now() + 5);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    await b.service.syncNow();
+    expect(read(join(b.canvases, 'posts', 'canvas.mjs'))).toBe('from B');
+    expect(b.service.status().issues.filter((i) => i.kind === 'canvasConflict')).toEqual([expect.objectContaining({ itemId: 'canvas/posts', label: 'posts changed on A and here' })]);
+    await a.service.syncNow();
+    expect(read(join(a.canvases, 'posts', 'canvas.mjs'))).toBe('from A');
+
+    // Aside: the other version in a folder of its own, and the clash stays.
+    const { folder } = await b.service.resolveCanvas('canvas/posts', 'aside');
+    expect(read(join(folder!, 'canvas.mjs'))).toBe('from A');
+    expect(b.service.status().issues.some((i) => i.kind === 'canvasConflict')).toBe(true);
+
+    // Keep both: A's version becomes a canvas of its own on B; B's goes on to A.
+    const { id } = await b.service.resolveCanvas('canvas/posts', 'both');
+    expect(id).toBe('canvas/posts-a');
+    expect(read(join(b.canvases, 'posts-a', 'canvas.mjs'))).toBe('from A');
+    await b.service.syncNow();
+    await a.service.syncNow();
+    expect(read(join(a.canvases, 'posts', 'canvas.mjs'))).toBe('from B');
+    expect(read(join(a.canvases, 'posts-a', 'canvas.mjs'))).toBe('from A');
+    expect(b.service.status().issues.some((i) => i.kind === 'canvasConflict')).toBe(false);
+
+    // Use the other one: B takes A's, and B's own goes to history.
+    canvas(a.canvases, 'posts', { 'canvas.mjs': 'A again' }, Date.now() + 10);
+    canvas(b.canvases, 'posts', { 'canvas.mjs': 'B again' }, Date.now() + 20);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    await b.service.resolveCanvas('canvas/posts', 'theirs');
+    expect(read(join(b.canvases, 'posts', 'canvas.mjs'))).toBe('A again');
+    await b.service.syncNow();
+    expect(b.service.history('canvas/posts').some((h) => !h.current && h.device === 'B')).toBe(true);
+    await a.service.syncNow();
+    expect(read(join(a.canvases, 'posts', 'canvas.mjs'))).toBe('A again');
+  });
+
+  it('asks about a Git clash of two pushes too, though Git kept the other one', async () => {
+    const url = join(tempDir('remote'), 'sync.git');
+    execFileSync('git', ['init', '--quiet', '--bare', url]);
+    const a = device('A', { canvases: true });
+    const b = device('B', { canvases: true });
+    canvas(a.canvases, 'posts', { 'canvas.mjs': 'v1' }, 1_000);
+    await a.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'git', url }, mode: 'merge' });
+    const bClone = join(b.data, 'sync', 'repo');
+    gitIn(bClone, 'remote', 'set-url', 'origin', 'https://127.0.0.1:9/nowhere.git');
+    canvas(b.canvases, 'posts', { 'canvas.mjs': 'from B' }, Date.now());
+    await b.service.syncNow();
+    canvas(a.canvases, 'posts', { 'canvas.mjs': 'from A' }, Date.now() + 1_000);
+    await a.service.syncNow();
+    gitIn(bClone, 'remote', 'set-url', 'origin', url);
+    await b.service.syncNow();
+    await b.service.syncNow();
+    expect(read(join(b.canvases, 'posts', 'canvas.mjs'))).toBe('from B');
+    expect(b.service.status().issues.some((i) => i.kind === 'canvasConflict' && i.itemId === 'canvas/posts')).toBe(true);
   });
 });
 

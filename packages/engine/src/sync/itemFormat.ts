@@ -12,7 +12,7 @@ export const ITEM_FORMAT = 1;
 export const STORE_FORMAT = 1;
 
 /** What an item belongs to; the first part of its id. */
-export const SYNC_KINDS = ['claude', 'codex', 'copilot', 'memory', 'project-memory', 'seshboard'] as const;
+export const SYNC_KINDS = ['claude', 'codex', 'copilot', 'memory', 'project-memory', 'seshboard', 'canvas'] as const;
 export type SyncKind = (typeof SYNC_KINDS)[number];
 
 /** An item's files: path inside the item (with `/`) → text. A one-file item has one entry, named after the file. */
@@ -98,6 +98,8 @@ export function parseItem(raw: unknown): { item: SyncItem } | { problem: ParsePr
   if (typeof r.format !== 'number') return { problem: 'damaged' };
   if (r.format > ITEM_FORMAT) return { problem: 'newer' };
   const kind = typeof r.id === 'string' ? kindOf(r.id) : null;
+  // A kind this build doesn't know is a newer Seshboard's: left as it is, never read as damaged.
+  if (typeof r.id === 'string' && !kind && /^[a-z][a-z-]*\//.test(r.id)) return { problem: 'newer' };
   if (!kind || typeof r.version !== 'string' || typeof r.updatedAt !== 'number' || typeof r.deviceId !== 'string' || typeof r.deleted !== 'boolean') return { problem: 'damaged' };
   let files: ItemFiles | null = null;
   if (!r.deleted) {

@@ -16,7 +16,15 @@ export interface SyncWhat {
 }
 
 
-export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true }, profiles: {}, parts: {} };
+export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true, canvases: true }, profiles: {}, parts: {} };
+
+/** A canvas that changed on two devices: the other device's version, by whom and when, and when this device saw it. */
+export interface CanvasConflict {
+  version: string;
+  device: string;
+  updatedAt: number;
+  since: number;
+}
 
 /** Seshboard's preferences and imported themes as the renderer reports them, each with when it last changed here. */
 export interface AppSettings {
@@ -118,6 +126,18 @@ export class SyncStateStore {
 
   setWhat(what: SyncWhat): void {
     this.setJson('what', what);
+  }
+
+  /**
+   * Your canvases changed here and on another device since their last sync, by item id: the other device's version
+   * (and who made it, when) waits until you choose. Never synced: each device has its own.
+   */
+  canvasConflicts(): Record<string, CanvasConflict> {
+    return this.getJson<Record<string, CanvasConflict>>('canvasConflicts') ?? {};
+  }
+
+  setCanvasConflicts(conflicts: Record<string, CanvasConflict>): void {
+    this.setJson('canvasConflicts', conflicts);
   }
 
   /** How the first sync with the current location settles what both sides have; cleared once it is done. */

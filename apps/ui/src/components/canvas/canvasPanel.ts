@@ -8,8 +8,12 @@ import type { CanvasIdle, CanvasIdleMinutes, CanvasListed, CanvasLogLine, Contex
 /** What the panel shows: the question before a first run, the wait, the page, why it failed, or that it is stopped. */
 export type CanvasView = 'trust' | 'starting' | 'page' | 'failed' | 'stopped';
 
-/** `opening`: this panel asked for the page and waits. `error`: its last ask failed. */
-export function canvasView(canvas: Pick<CanvasListed, 'trusted' | 'state' | 'url'>, opening: boolean, error: string | null): CanvasView {
+/**
+ * `opening`: this panel asked for the page and waits. `error`: its last ask failed. A canvas that runs an older version
+ * than its files keeps its page (that version was trusted); the new one asks once you restart it.
+ */
+export function canvasView(canvas: Pick<CanvasListed, 'trusted' | 'state' | 'url'> & { newer?: boolean }, opening: boolean, error: string | null): CanvasView {
+  if (canvas.state === 'running' && canvas.url && canvas.newer) return 'page';
   if (!canvas.trusted) return 'trust';
   if (canvas.state === 'running' && canvas.url) return 'page';
   if (opening || canvas.state === 'starting') return 'starting';

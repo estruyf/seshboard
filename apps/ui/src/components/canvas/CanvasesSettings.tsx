@@ -12,6 +12,8 @@ import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMyCanvases } from './useMyCanvases.ts';
 import { CanvasSettingsEditor } from './CanvasSettingsEditor.tsx';
+import { CanvasConflict } from './CanvasConflict.tsx';
+import { openCanvasChange } from './canvasChange.ts';
 import { CanvasIcon } from './CanvasIcon.tsx';
 import { useProjects } from '../../state/projectsStore.ts';
 import { idleLabel } from './canvasPanel.ts';
@@ -63,6 +65,7 @@ function CanvasRow({ canvas }: { canvas: MyCanvas }) {
           {canvas.settingsError}
         </Notice>
       )}
+      <CanvasConflict canvasId={canvas.id} name={canvas.name} onMerge={(items, text) => openCanvasChange(canvas, items, text)} />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-ui">
         {canvas.trusted ? (
           <span className="text-meta text-muted" data-my-canvas-trusted>

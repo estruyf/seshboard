@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Dirent } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
@@ -126,8 +126,51 @@ export function myFolderProblem(folder: string, seshboardHome: string, home = ho
   return null;
 }
 
-/** The canvases straight inside `root`, by name, with each one's file hash. Nothing is run. */
-export function findCanvasesIn(root: string): FoundCanvas[] {
+/** Files Node may run: what the trust hash of one of your canvases covers besides `canvas.mjs`. */
+const SCRIPT = /\.(?:m?js|cjs|m?ts|cts)$/;
+/** Folders the hash of one of your canvases leaves out: the page's (it runs in the browser's sandbox), dependencies. */
+const NOT_HASHED = new Set(['node_modules', 'web']);
+
+/**
+ * The trust hash of one of your canvases: `canvas.mjs` and every script beside it outside `web/` and `node_modules`,
+ * so a change from another computer to its Node code asks again (#384). With `canvas.mjs` alone it is that file's
+ * hash, as for a project's canvas.
+ */
+export function canvasCodeHash(dir: string, entry: Buffer): string {
+  const scripts: string[] = [];
+  const walk = (folder: string, rel: string, level: number) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(folder, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of entries) {
+      if (item.name.startsWith('.')) continue;
+      const inside = rel ? `${rel}/${item.name}` : item.name;
+      if (item.isDirectory()) {
+        if (level < 6 && item.name !== 'node_modules' && !(level === 0 && NOT_HASHED.has(item.name))) walk(join(folder, item.name), inside, level + 1);
+      } else if (item.isFile() && SCRIPT.test(item.name) && inside !== ENTRY) scripts.push(inside);
+    }
+  };
+  walk(dir, '', 0);
+  if (scripts.length === 0) return sha(entry);
+  const hash = createHash('sha256').update(ENTRY).update('\0').update(entry);
+  for (const rel of scripts.sort()) {
+    try {
+      hash.update('\0').update(rel).update('\0').update(readFileSync(join(dir, ...rel.split('/'))));
+    } catch {
+      // A file that went while it was read: the next look hashes it again.
+    }
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * The canvases straight inside `root`, by name, with each one's file hash. Nothing is run. `deep`: your canvases, whose
+ * hash covers their other scripts too (`canvasCodeHash`).
+ */
+export function findCanvasesIn(root: string, deep = false): FoundCanvas[] {
   let names: string[];
   try {
     names = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && CANVAS_ID.test(e.name)).map((e) => e.name);
@@ -138,7 +181,8 @@ export function findCanvasesIn(root: string): FoundCanvas[] {
   for (const id of names.sort().slice(0, 20)) {
     const entry = join(root, id, ENTRY);
     try {
-      found.push({ id, dir: join(root, id), entry, hash: sha(readFileSync(entry)) });
+      const bytes = readFileSync(entry);
+      found.push({ id, dir: join(root, id), entry, hash: deep ? canvasCodeHash(join(root, id), bytes) : sha(bytes) });
     } catch {
       // A folder without a canvas.mjs is not a canvas.
     }
@@ -336,19 +380,20 @@ export class CanvasHost {
       return { id, source: 'project', canvas, trustRoot: projectRoot, folder, projects: [], settings: CanvasSettings.parse({}) };
     }
     const root = this.myRoot();
-    const canvas = root ? findCanvasesIn(root).find((c) => c.id === canvasFolderName(id)) : undefined;
+    const canvas = root ? findCanvasesIn(root, true).find((c) => c.id === canvasFolderName(id)) : undefined;
     if (!canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in your canvases folder.');
     if (this.deps.myPref?.(id).on === false) throw new CanvasError('NOT_FOUND', 'This canvas is off in Settings › Canvases.');
     const { settings } = this.readSettings(canvas.dir);
     const scope = settings.projects;
-    const projects = Array.isArray(scope) ? scope.map((p) => p.folder) : [];
+    // A project that is not on this computer (synced as `seshboard-project:<id>`) is left out until it is linked here.
+    const projects = Array.isArray(scope) ? scope.map((p) => p.folder).filter((f) => isAbsolute(f)) : [];
     let folder: string | null;
     if (scope === 'none') folder = canvas.dir;
     else if (Array.isArray(scope)) {
       if (cwd) {
         if (!this.inProjects(cwd, scope)) throw new CanvasError('NOT_FOUND', 'This canvas does not work on this project.');
         folder = this.checkout(cwd);
-      } else folder = scope.length === 1 ? scope[0]!.folder : null;
+      } else folder = scope.length === 1 && isAbsolute(scope[0]!.folder) ? scope[0]!.folder : null;
     } else folder = cwd ? this.checkout(cwd) : null;
     return { id, source: 'user', canvas, trustRoot: MY_TRUST, folder, projects, settings };
   }
@@ -409,6 +454,8 @@ export class CanvasHost {
       partition: this.partition(target.trustRoot, target.id),
       icon: canvasIcon(target.canvas.dir, [target.settings.icon, info?.icon]).icon,
       error: failure?.error ?? null,
+      // It runs an older version than its files now (changed by the agent, or synced from another computer).
+      newer: run !== undefined && run.hash !== target.canvas.hash,
     };
   }
 
@@ -425,7 +472,7 @@ export class CanvasHost {
     }
     const root = this.myRoot();
     const mine: CanvasListed[] = [];
-    for (const canvas of root ? findCanvasesIn(root) : []) {
+    for (const canvas of root ? findCanvasesIn(root, true) : []) {
       if (own.some((c) => c.id === canvas.id)) continue;
       try {
         mine.push(this.listed(this.target(cwd, `${MY_CANVAS}${canvas.id}`)));
@@ -445,7 +492,7 @@ export class CanvasHost {
   listMine(): { folder: string | null; canvases: MyCanvas[] } {
     const root = this.myRoot();
     if (!root) return { folder: null, canvases: [] };
-    const canvases = findCanvasesIn(root).map((canvas): MyCanvas => {
+    const canvases = findCanvasesIn(root, true).map((canvas): MyCanvas => {
       const id = `${MY_CANVAS}${canvas.id}`;
       const { settings, error } = this.readSettings(canvas.dir);
       const info = [...this.running.values()].find((run) => run.id === id)?.info ?? this.lastInfo(MY_TRUST, id);
@@ -461,7 +508,8 @@ export class CanvasHost {
         settings,
         settingsError: error,
         schema: info?.settings ?? null,
-        folder: scope === 'none' ? canvas.dir : Array.isArray(scope) && scope.length === 1 ? scope[0]!.folder : null,
+        folder: scope === 'none' ? canvas.dir : Array.isArray(scope) && scope.length === 1 && isAbsolute(scope[0]!.folder) ? scope[0]!.folder : null,
+        projectsNotHere: Array.isArray(scope) ? scope.filter((p) => !isAbsolute(p.folder)).map((p) => p.remote ?? p.folder.replace(/^seshboard-project:/, '')) : [],
         partition: this.partition(MY_TRUST, id),
         icon: canvasIcon(canvas.dir, [settings.icon, info?.icon]).icon,
       };
@@ -477,13 +525,13 @@ export class CanvasHost {
   async saveSettings(id: string, input: CanvasSettingsInput): Promise<CanvasSettings> {
     if (!isMyCanvas(id)) throw new CanvasError('INVALID', "Only your canvases have settings: a project's canvas follows its repository.");
     const root = this.myRoot();
-    const canvas = root ? findCanvasesIn(root).find((c) => c.id === canvasFolderName(id)) : undefined;
+    const canvas = root ? findCanvasesIn(root, true).find((c) => c.id === canvasFolderName(id)) : undefined;
     if (!canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in your canvases folder.');
     const parsed = CanvasSettings.safeParse(input);
     if (!parsed.success) throw new CanvasError('INVALID', `Those settings are not valid: ${parsed.error.issues[0]?.message ?? 'unknown'}`);
     const settings = parsed.data;
     if (Array.isArray(settings.projects)) {
-      settings.projects = settings.projects.map((p) => ({ folder: p.folder, remote: p.remote ?? this.deps.remote?.(this.deps.projectRoot(p.folder)) ?? null }));
+      settings.projects = settings.projects.map((p) => ({ folder: p.folder, remote: p.remote ?? (isAbsolute(p.folder) ? this.deps.remote?.(this.deps.projectRoot(p.folder)) : null) ?? null }));
     }
     const before = this.readSettings(canvas.dir).settings;
     writeFileSync(join(canvas.dir, SETTINGS_FILE), `${JSON.stringify(settings, null, 2)}\n`);
