@@ -3,6 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+
+/** Tests that push and pull through real Git repositories: 1-2s here, past the 5s default on a busy CI runner. */
+const GIT = { timeout: 30_000 };
 import { ProjectAction, type SyncApplied } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';
@@ -346,7 +349,7 @@ describe('device sync through a folder', () => {
   });
 });
 
-describe('device sync through Git', () => {
+describe('device sync through Git', GIT, () => {
   function bareRepo(): string {
     const dir = join(tempDir('remote'), 'sync.git');
     execFileSync('git', ['init', '--quiet', '--bare', dir]);
@@ -543,7 +546,7 @@ describe('shared memory and sync', () => {
   });
 });
 
-describe('JSON settings merge key by key', () => {
+describe('JSON settings merge key by key', GIT, () => {
   const settings = (dir: string) => JSON.parse(read(join(dir, 'settings.json'))) as Record<string, unknown>;
   it('a device joining with its own settings.json keeps both sides, and later edits of different keys both stay', async () => {
     const shared = join(tempDir('cloud'), 'sync');
@@ -608,7 +611,7 @@ describe('JSON settings merge key by key', () => {
   });
 });
 
-describe('your canvases', () => {
+describe('your canvases', GIT, () => {
   const canvas = (root: string, name: string, files: Record<string, string>, at = Date.now()) => {
     for (const [rel, text] of Object.entries(files)) write(join(root, name, ...rel.split('/')), text, at);
   };
@@ -745,7 +748,7 @@ describe("Seshboard's preferences", () => {
   });
 });
 
-describe("the clone in Seshboard's folder", () => {
+describe("the clone in Seshboard's folder", GIT, () => {
   it('moves a clone from the app data folder to its new place once, and syncs from there', async () => {
     const url = join(tempDir('remote'), 'sync.git');
     execFileSync('git', ['init', '--quiet', '--bare', url]);
