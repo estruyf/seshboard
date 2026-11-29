@@ -450,6 +450,15 @@ describe('projects in sync', () => {
     expect(made).toMatch(/^local:/);
   });
 
+  it('counts project memory in What to sync before sync is set up', async () => {
+    const a = device('A');
+    const app = repo({ origin: 'git@github.com:acme/app.git' });
+    a.folders.push(app);
+    write(join(memoryDirFor(a.claude, app), 'arch.md'), memory('arch', 'How it is built', 'Engine and UI.'));
+    const counts = await a.service.counts();
+    expect(counts.get(projectMemoryPrefix('github.com/acme/app'))?.items.map((i) => i.id)).toEqual([`${projectMemoryPrefix('github.com/acme/app')}arch.md`]);
+  });
+
   it('syncs Seshboard’s project settings, actions and schedules by project id, and keeps local folders here', async () => {
     const shared = join(tempDir('cloud'), 'sync');
     const a = device('A', { seshboard: true });

@@ -1006,6 +1006,12 @@ export class SyncService {
    */
   async counts(): Promise<Map<string, { items: Array<{ id: string; bytes: number }>; held: LocalRead['held']; tokens: NonNullable<LocalRead['tokens']> }>> {
     const out = new Map<string, { items: Array<{ id: string; bytes: number }>; held: LocalRead['held']; tokens: NonNullable<LocalRead['tokens']> }>();
+    // Project memory comes from the linked projects. Before the first scan (sync not set up yet, or not run since the
+    // launch) nothing is linked, and every project's memory would count as nothing.
+    if (!this.lastScan) {
+      this.lastScan = this.now;
+      await this.o.linker.scan(this.syncedProjects());
+    }
     for (const source of this.o.allSources?.() ?? this.o.sources()) {
       const read = await source.read().catch(() => ({ items: [], held: [], skipped: [] }) as LocalRead);
       const entry = out.get(source.prefix) ?? { items: [], held: [], tokens: [] };
