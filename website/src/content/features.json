@@ -107,6 +107,11 @@
       "page": "sessions/split-view"
     },
     {
+      "id": "palette:create-canvas",
+      "name": "Create a canvas…",
+      "page": "sessions/rail"
+    },
+    {
       "id": "palette:new-saved-prompt",
       "name": "New saved prompt…",
       "page": "sessions/saved-prompts"
@@ -5889,6 +5894,16 @@
     {
       "id": "feature:canvas-panel-project",
       "name": "A project picker in a session's canvas panel for one of your canvases that works on several projects; the agent opens it on another project with open_canvas's project",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:create-canvas",
+      "name": "/create-canvas in the message box (and Create a canvas… in the palette): a prompt to fill in, for this project or all your projects, that has the agent build the canvas with canvas_guide and open it",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-theme-colours",
+      "name": "Canvas pages get Seshboard's theme colours and fonts as --sb-* CSS variables, for light and dark, updated when you change the theme; the agent uses them unless you ask for other colours",
       "page": "sessions/rail"
     },
     {

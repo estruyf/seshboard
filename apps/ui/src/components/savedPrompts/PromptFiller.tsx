@@ -8,6 +8,7 @@ import { Kbd } from '../ui/Kbd.tsx';
 import { BlankPopover } from './BlankPopover.tsx';
 import { blankAria, chipLabel, fromSegments, toSegments, withoutBlank, type FillState } from './fillModel.ts';
 import { BLANK_ICONS, PromptIcon, ScopeTag } from './ScopeTag.tsx';
+import { isBuiltInPrompt } from './builtInPrompts.ts';
 
 export interface PromptFillerHandle {
   /** Focuses the first blank with this name, or the first empty one (required first). */
@@ -353,7 +354,8 @@ export function PromptFiller(props: PromptFillerProps) {
       <div className="mb-1.5 flex min-w-0 items-center gap-2 text-meta" data-saved-prompt-header>
         <PromptIcon size={12} aria-hidden className="shrink-0 text-muted" />
         <span className="min-w-0 truncate text-ui font-semibold text-text">{state.prompt.name}</span>
-        <ScopeTag scope={state.prompt.scope} projectName={props.projectName} />
+        {/* A prompt Seshboard ships is in no list of yours, so it has no scope to show. */}
+        {!isBuiltInPrompt(state.prompt) && <ScopeTag scope={state.prompt.scope} projectName={props.projectName} />}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-muted @max-[420px]:hidden">
           <Kbd shortcut="composer.next-blank" />
           next blank

@@ -17,6 +17,7 @@ import {
   Bot,
   Bookmark,
   BookmarkPlus,
+  LayoutDashboard,
   Brain,
   CircleDot,
   CircleHelp,
@@ -288,6 +289,8 @@ export interface PaletteApi {
   runAction(id: string): void;
   /** Puts a saved prompt in the message box on screen, to fill in. */
   usePrompt(scope: PromptScope, id: string): void;
+  /** Fills the message box on screen with /create-canvas, to say what the canvas does. */
+  createCanvas(): void;
   /** The saved prompt editor, for a new one. */
   newPrompt(): void;
   hideTerminal(): void;
@@ -951,6 +954,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'prompt-next', title: 'Next prompt', group: 'session', shortcut: keysFor('transcript.prompt-next'), icon: ArrowDown, keywords: 'outline rail jump forward later message scroll', when: hasSession, run: (api) => api.sessionRequest('prompt-next') },
   { id: 'remember-this', title: 'Remember this…', group: 'session', icon: Brain, keywords: 'memory save note selection reply', when: (ctx) => !!session(ctx)?.hasReply && ctx.connected, run: (api) => api.rememberThis() },
   { id: 'use-saved-prompt', title: 'Use saved prompt…', group: 'general', icon: Bookmark, keywords: 'template snippet blanks fill prompts', when: (ctx) => ctx.composer !== null && ctx.prompts.length > 0, next: () => ({ kind: 'pick', list: 'prompt', chip: 'Saved prompt' }) },
+  { id: 'create-canvas', title: 'Create a canvas…', group: 'general', icon: LayoutDashboard, keywords: 'canvas new build make app dashboard board editor panel agent', when: (ctx) => ctx.composer !== null && ctx.connected, run: (api) => api.createCanvas() },
   { id: 'new-saved-prompt', title: 'New saved prompt…', group: 'general', icon: BookmarkPlus, keywords: 'template snippet blanks create prompts', when: (ctx) => ctx.connected, run: (api) => api.newPrompt() },
   { id: 'quote-in-reply', title: 'Quote in reply', group: 'session', icon: TextQuote, keywords: 'quote answer question selection reply message box', when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.quoteInReply() },
   { id: 'read-last-reply', title: 'Read the last reply', group: 'session', icon: BookOpen, keywords: 'reading mode focus outline full window', shortcut: keysFor('read.toggle'), when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.readLastReply() },

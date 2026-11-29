@@ -3,6 +3,10 @@
  * Keep it in step with the SDK in `packages/canvas/src/index.ts`: the example here is what agents copy.
  */
 import { CANVAS_ICONS } from './canvasIcon.ts';
+import { CANVAS_THEME_VARS } from './canvasTheme.ts';
+
+/** The theme's variables as the guide lists them, one line each. */
+const themeVars = CANVAS_THEME_VARS.map(({ name, use }) => `  - \`--sb-${name}\`: ${use}`).join('\n');
 
 export const CANVAS_GUIDE = `# Writing a canvas for Seshboard
 
@@ -91,6 +95,20 @@ Every canvas shows an icon on the session's rail, the activity bar, the Canvases
 - The panel can be narrow (about 400px) or the whole session area: lay the page out for both.
 - The page stays as it is while its panel is behind another one. It loads again after the canvas stops (the user stops it, or nobody has had it open for five minutes) and when Seshboard restarts. So keep what matters in the server or in files, not only in the page.
 
+## Colours and fonts
+
+Seshboard gives every canvas page the colours of the theme the user picked, as CSS variables on \`:root\`. They hold the light colours, switch to the dark ones with \`prefers-color-scheme\`, and change when the user picks another theme. With them, the canvas looks like the rest of Seshboard.
+
+- Use them by default. If the user asks for other colours (their brand, a look of their own), use those instead: the variables are there to use, not a rule.
+- Always give a fallback, for the page outside Seshboard (run on its own, in a browser): \`background: var(--sb-bg, Canvas); color: var(--sb-text, CanvasText);\`.
+- Keep \`color-scheme: light dark\` on \`:root\`, so form controls and scroll bars follow light and dark too.
+- The variables:
+${themeVars}
+  - \`--sb-font-sans\`, \`--sb-font-mono\`: Seshboard's fonts
+- Use \`--sb-accent\` as a fill with \`--sb-on-accent\` text, for the one main button. For accent text, icons and borders use \`--sb-accent-ink\`: plain \`--sb-accent\` is hard to read on a light page.
+- Green, orange and red (\`ok\`, \`caution\`, \`error\`) mean a state. Use the series colours for a chart's lines and bars.
+- For a tint, mix a colour with the page: \`color-mix(in srgb, var(--sb-link) 14%, var(--sb-bg))\`.
+
 ## Working with the agent
 
 - The agent changes files with its own tools. Watch the files you show (\`fs.watch\`) and update the page. If the user has unsaved edits in the page, ask which version wins instead of dropping them.
@@ -112,8 +130,11 @@ Every canvas shows an icon on the session's rail, the activity bar, the Canvases
     const page = \`<!doctype html><meta charset="utf-8"><title>Notes</title>
     <style>
       :root { color-scheme: light dark; }
-      body { font: 14px system-ui; margin: 16px; background: Canvas; color: CanvasText; }
-      li { cursor: pointer; padding: 2px 0; }
+      body { font: 14px var(--sb-font-sans, system-ui); margin: 16px; background: var(--sb-bg, Canvas); color: var(--sb-text, CanvasText); }
+      li { cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+      li:hover { background: var(--sb-selected, #8882); }
+      pre { font-family: var(--sb-font-mono, monospace); background: var(--sb-code-bg, #8881); padding: 8px; border-radius: 6px; }
+      button { background: var(--sb-accent, ButtonFace); color: var(--sb-on-accent, ButtonText); border: 0; border-radius: 6px; padding: 4px 10px; font: inherit; font-weight: 600; }
     </style>
     <h1>Notes</h1><ul id="list"></ul><pre id="note"></pre><button id="ask" hidden>Ask about this note</button>
     <script>

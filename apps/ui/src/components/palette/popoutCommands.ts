@@ -114,6 +114,7 @@ const PLANS: Record<string, Plan> = {
   'catch-up-folded-off': 'here',
   'use-saved-prompt': 'here',
   'new-saved-prompt': 'here',
+  'create-canvas': 'here',
 
   // This session.
   'show-catch-up': 'here',

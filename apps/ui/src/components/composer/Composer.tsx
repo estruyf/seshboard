@@ -38,6 +38,7 @@ import { blanksLeft, fillMessage, scopeKey, slashScore, startFill, type FillStat
 import { PromptFiller, type PromptFillerHandle } from '../savedPrompts/PromptFiller.tsx';
 import { engineClient, useSavedPrompts, useSavedPromptsStore } from '../savedPrompts/savedPromptsStore.ts';
 import { PromptIcon, ScopeTag } from '../savedPrompts/ScopeTag.tsx';
+import { BUILT_IN_PROMPTS, isBuiltInPrompt, startValues } from '../savedPrompts/builtInPrompts.ts';
 import { GithubHint, GithubList } from '../github/GithubList.tsx';
 import { pastedGithubLink, rowsOf, SEARCH_DEBOUNCE_MS, withoutLink } from '../github/githubList.ts';
 import { chipItem, reasonLine } from '../github/githubText.ts';
@@ -57,10 +58,11 @@ import { startFromGithub } from '../../state/githubStartStore.ts';
 const LARGE_BOX = 'max-h-80 min-h-24 @min-[860px]/new-session:max-h-none @min-[860px]/new-session:min-h-[140px] @min-[1200px]/new-session:min-h-[210px] [@media(max-height:680px)]:@min-[860px]/new-session:min-h-24';
 
 /**
- * A row of the /, @ or # list; `prompt` makes it a saved prompt rather than a command, `session` a session to link,
- * `github` an issue or pull request to attach.
+ * A row of the /, @ or # list; `prompt` makes it a saved prompt rather than a command, `builtIn` a command that fills
+ * the box with a prompt Seshboard ships (`/create-canvas`), `session` a session to link, `github` an issue or pull
+ * request to attach.
  */
-type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; session?: SessionSummary; github?: GithubListItem };
+type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem };
 interface Palette {
   kind: 'slash' | 'file' | 'issue';
   /** Where the token being completed starts (the `/`, `@` or `#`). */
@@ -592,7 +594,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         .slice(0, 60)
         .map(({ c }) => ({ value: `/${c.name}`, label: `/${c.name}`, detail: c.argumentHint ? `${c.argumentHint} · ${c.description}` : c.description }));
       // /btw only makes a token at the start of the box; Claude Code's own /btw is never listed.
-      const commands = !side ? listed : token.start === 0 ? withSideCommand(listed, q, { value: SIDE_TOKEN, label: SIDE_TOKEN, detail: SIDE_DESCRIPTION }) : listed.filter((item) => item.value !== SIDE_TOKEN);
+      const withSide = !side ? listed : token.start === 0 ? withSideCommand(listed, q, { value: SIDE_TOKEN, label: SIDE_TOKEN, detail: SIDE_DESCRIPTION }) : listed.filter((item) => item.value !== SIDE_TOKEN);
+      // Seshboard's own prompts (/create-canvas) fill the box, so only at its start, and only where saved prompts work.
+      const builtIns: PaletteItem[] =
+        promptsFor && token.start === 0
+          ? BUILT_IN_PROMPTS.filter((b) => slashScore(q, b.command, b.description) !== null).map((b) => ({ value: `/${b.command}`, label: `/${b.command}`, detail: b.description, builtIn: b.prompt }))
+          : [];
+      const commands = [...builtIns, ...withSide.filter((item) => !builtIns.some((b) => b.value === item.value))];
       // Saved prompts come first, most recently used first while nothing is typed.
       const prompts: PaletteItem[] = !promptsFor
         ? []
@@ -692,7 +700,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
   /** Starts filling a saved prompt in the box: focus on its first empty blank (or the text under it, without blanks). */
   const startPrompt = (prompt: SavedPrompt) => {
-    setFill(startFill(prompt));
+    // A built-in prompt's choices start on their usual option (/create-canvas: this project).
+    setFill({ ...startFill(prompt), values: startValues(prompt) });
     history.current!.reset();
     requestAnimationFrame(() => {
       if (blanksOf(prompt.text).length) fillerRef.current?.focusBlank();
@@ -741,10 +750,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       return;
     }
     // A saved prompt goes over the text, to be filled in; the / and what was typed after it go, the rest stays as what is sent after it.
-    if (item.prompt) {
+    const prompt = item.prompt ?? item.builtIn;
+    if (prompt) {
       setText(`${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`.trim());
       closePalette();
-      startPrompt(item.prompt);
+      startPrompt(prompt);
       return;
     }
     // An issue or pull request from the # list becomes a chip; the # and what was typed after it go.
@@ -846,8 +856,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       if ((await send(value, sentAttachments, { typed, context: sentChips.map(({ id: _id, ...item }) => item as ContextItem) })) === false) return;
       if (sendWord.consume) useUltrathink.getState().set(armedKey!, false);
       if (sentFill) {
-        // Counted for the order of the lists; a prompt deleted meanwhile just isn't.
-        void engineClient()?.call('savedPrompts.used', { id: sentFill.prompt.id, scope: sentFill.prompt.scope }).catch(() => {});
+        // Counted for the order of the lists; a prompt deleted meanwhile just isn't, and a built-in one is in none.
+        if (!isBuiltInPrompt(sentFill.prompt)) void engineClient()?.call('savedPrompts.used', { id: sentFill.prompt.id, scope: sentFill.prompt.scope }).catch(() => {});
         setFill((current) => (current === sentFill ? null : current));
       }
       if (sentChips.length) {
@@ -1252,6 +1262,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   }}
                   className={`flex w-full cursor-default items-baseline gap-3 px-3 py-1.5 text-left hover:bg-accent/10 ${i === palette.active ? 'bg-accent/15' : ''}`}
                   data-saved-prompt-option={item.prompt ? item.prompt.id : undefined}
+                  data-built-in-prompt={item.builtIn ? item.builtIn.id : undefined}
                   data-link-option={item.session ? item.session.id : undefined}
                 >
                   {item.session ? (

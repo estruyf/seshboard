@@ -1,21 +1,31 @@
 import { useEffect } from 'react';
 import { canvasTab } from '../components/ask/askWidth.ts';
-import { canvasPageKey, keepCanvasPages } from '../components/canvas/canvasPages.ts';
+import { canvasThemeCss } from '@seshboard/protocol/client';
+import { canvasPageKey, keepCanvasPages, setCanvasPagesTheme } from '../components/canvas/canvasPages.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useCanvasPanels, viewedCanvases } from './canvasPanelStore.ts';
 import { useCanvasView } from './canvasViewStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { useRightPanel } from './rightPanelStore.ts';
+import { useThemes } from './themeStore.ts';
 
 /**
  * Canvases, window side (docs/canvases.md):
  * - when a session's agent opens a canvas (`open_canvas`), the session's side panel shows it, in front;
  * - the engine hears which canvases this window has open, so one that no window has open stops after a while;
- * - a canvas closed in a session loses its page there (an open one keeps it behind other panels).
+ * - a canvas closed in a session loses its page there (an open one keeps it behind other panels);
+ * - every canvas page gets the theme's colours as `--sb-*` variables, again when the theme changes.
  */
 export function useCanvasSync(): void {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
+  const theme = useThemes((s) => s.active.resolved);
+  useEffect(() => {
+    // The fonts as the app's own stylesheet has them; the colours from the theme, for both light and dark.
+    const style = getComputedStyle(document.documentElement);
+    const fonts = { sans: style.getPropertyValue('--font-sans').trim(), mono: style.getPropertyValue('--font-mono').trim() };
+    setCanvasPagesTheme(canvasThemeCss(theme.light.tokens, theme.dark.tokens, fonts));
+  }, [theme]);
   useEffect(
     () =>
       client?.on('canvases.show', ({ sessionId, id, cwd, project }) => {

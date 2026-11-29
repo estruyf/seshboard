@@ -9,6 +9,8 @@
 /** The slice of Electron's `<webview>` the pages use. */
 export interface CanvasWebview extends HTMLElement {
   reload(): void;
+  insertCSS(css: string): Promise<string>;
+  removeInsertedCSS(key: string): Promise<void>;
 }
 
 interface CanvasPage {
@@ -19,6 +21,8 @@ interface CanvasPage {
   frame: number | null;
   /** When it was last on show: the pages kept are the ones shown most recently. */
   shownAt: number;
+  /** The theme's colours in the page now (`insertCSS`'s key), to take out when the theme changes. */
+  themeKey: string | null;
 }
 
 /** Where a page goes while its slot isn't on show: still running, out of sight. */
@@ -27,6 +31,37 @@ const PARKED = { left: '-100000px', top: '0px', width: '800px', height: '600px' 
 export const CANVAS_PAGES_KEPT = 6;
 
 const pages = new Map<string, CanvasPage>();
+
+/** Seshboard's theme colours as CSS variables (`canvasThemeCss`), added to every canvas page. */
+let themeCss = '';
+
+/**
+ * Puts the theme's colours in the page, in place of the ones it had. A page that isn't ready yet gets them on
+ * `dom-ready`, which also comes after every reload and navigation, when the page lost them.
+ */
+function applyTheme(page: CanvasPage): void {
+  const old = page.themeKey;
+  page.themeKey = null;
+  const element = page.element;
+  if (old) void element.removeInsertedCSS(old).catch(() => {});
+  if (!themeCss) return;
+  const css = themeCss;
+  element
+    .insertCSS(css)
+    .then((key) => {
+      if (css === themeCss && pages.get(element.dataset.canvasKey ?? '') === page) page.themeKey = key;
+      else void element.removeInsertedCSS(key).catch(() => {});
+    })
+    // Not ready yet (no page loaded): dom-ready adds them.
+    .catch(() => {});
+}
+
+/** The theme changed: every canvas page gets the new colours. */
+export function setCanvasPagesTheme(css: string): void {
+  if (css === themeCss) return;
+  themeCss = css;
+  for (const page of pages.values()) applyTheme(page);
+}
 
 /** A page's key: the session that shows it and the canvas. */
 export const canvasPageKey = (sessionId: string, canvasId: string): string => `${sessionId}\n${canvasId}`;
@@ -76,10 +111,17 @@ export function showCanvasPage(key: string, canvasId: string, url: string, parti
     element.setAttribute('partition', partition);
     element.setAttribute('src', url);
     element.dataset.canvasPage = canvasId;
+    element.dataset.canvasKey = key;
     // White under the page whatever the theme, as a browser draws it: a page without a background of its own expects that.
     Object.assign(element.style, { position: 'fixed', background: 'white', ...PARKED });
+    const made: CanvasPage = { element, url, partition, slot: null, frame: null, shownAt: 0, themeKey: null };
+    // A new document has none of the inserted CSS: each load gets the colours again.
+    element.addEventListener('dom-ready', () => {
+      made.themeKey = null;
+      applyTheme(made);
+    });
     document.body.append(element);
-    page = { element, url, partition, slot: null, frame: null, shownAt: 0 };
+    page = made;
     pages.set(key, page);
   }
   const shown = page;

@@ -16793,6 +16793,15 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
       if (heading !== 'Smoke canvas page') await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (heading !== 'Smoke canvas page') return 'failed: the page is not the canvas\'s';
+    // The theme's colours reach the page as --sb-* variables, the same as the app's own for this light or dark.
+    const appBg = String(await js("getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()")).toLowerCase();
+    let pageBg = '';
+    for (const end = Date.now() + 5_000; Date.now() < end && pageBg !== appBg; ) {
+      pageBg = String(await page.executeJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()").catch(() => '')).toLowerCase();
+      if (pageBg !== appBg) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!appBg || pageBg !== appBg) return `failed: the page's --sb-bg is "${pageBg}", the app's "${appBg}"`;
+    if (!(await page.executeJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--sb-font-mono').trim() !== ''").catch(() => false))) return 'failed: the page has no --sb-font-mono';
     if (page.session === win.webContents.session) return 'failed: the canvas\'s page shares a partition with the app';
     if (!(await js(`document.querySelector('${button}').dataset.railState === 'front' && document.querySelector('${panel} h2').innerText === 'Smoke canvas'`))) return 'failed: the rail button is not in front, or the panel has no title';
     await shot(win, 'canvas.png');
@@ -16864,6 +16873,21 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     await shot(win, 'canvas-compose.png');
     // Leave the message box as it was.
     await js(`(() => { document.querySelectorAll('[data-current-session] [data-context-chip-remove]').forEach((b) => b.click()); const t = ${box}; if (t) { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+    // /create-canvas fills the box with its prompt, on this project, with what it does left to fill in. Nothing is sent.
+    await settle(win);
+    await js(`${box}.focus()`);
+    await win.webContents.insertText('/create-can');
+    const builtIn = `document.querySelector('[data-current-session] [data-palette] [data-built-in-prompt="seshboard-create-canvas"]')`;
+    if (!(await waitInPage(win, `${builtIn}?.getAttribute('aria-selected') === 'true'`, 3_000))) return 'failed: the / list did not offer /create-canvas first';
+    await settle(win);
+    pressKey(win, 'Return');
+    const blank = (name: string) => `document.querySelector('[data-current-session] [data-blank="${name}"]')`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session] [data-saved-prompt-header]') && ${blank('for')}?.getAttribute('aria-label') === 'For: this project' && ${blank('what it does')}?.hasAttribute('data-blank-empty')`, 3_000))) {
+      return `failed: /create-canvas did not fill the box on this project (${String(await js(`JSON.stringify({ header: !!document.querySelector('[data-current-session] [data-saved-prompt-header]'), for: ${blank('for')}?.getAttribute('aria-label'), what: ${blank('what it does')}?.getAttribute('aria-label') })`))})`;
+    }
+    await shot(win, 'canvas-create-prompt.png');
+    await js("document.querySelector('[data-current-session] [data-saved-prompt-clear]')?.click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-current-session] [data-saved-prompt-header]')", 3_000))) return 'failed: Clear did not take /create-canvas out of the box';
     // host.openUrl opens a page in the session's browser (its own page, so nothing leaves this computer).
     updatePreferences({ browserEnabled: true });
     try {
@@ -16896,7 +16920,7 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
     if (!guide?.text.includes("import { canvas, serve } from '@seshboard/canvas';")) return 'failed: canvas_guide has no guide';
-    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending, opened a page in the session browser, listed the sessions, put a count on its button and asked before it started a session';
+    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; its page had the theme colours; /create-canvas filled the box; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending, opened a page in the session browser, listed the sessions, put a count on its button and asked before it started a session';
   } finally {
     rmSync(join(cwd, '.seshboard', 'canvases', 'smoke-canvas'), { recursive: true, force: true });
     await js("window.dispatchEvent(new Event('focus'))").catch(() => {});

@@ -51,7 +51,7 @@ import { useComposerTargets } from '../../state/composerTargets.ts';
 import { submitReview as submitReviewComments } from '../changes/submitReview.ts';
 import { useSavedPromptsStore } from '../savedPrompts/savedPromptsStore.ts';
 import { sameScope } from '../savedPrompts/fillModel.ts';
-
+import { CREATE_CANVAS } from '../savedPrompts/builtInPrompts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { startLinkedSession } from '../newSession/linkedSession.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
@@ -310,6 +310,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
         .find((p) => p.id === id && sameScope(p.scope, scope));
       // After the palette's own close, so the focus lands in the message box.
       if (prompt && ctx.composer) setTimeout(() => useDrafts.getState().requestPrompt(ctx.composer!.key, prompt));
+    },
+    // After the palette's own close, so the focus lands in the message box.
+    createCanvas: () => {
+      if (ctx.composer) setTimeout(() => useDrafts.getState().requestPrompt(ctx.composer!.key, CREATE_CANVAS.prompt));
     },
     newPrompt: () => usePaletteBus.getState().showDialog({ kind: 'prompt-editor', editing: null, root: ctx.currentProject?.root ?? null }),
     addContext: () => {
