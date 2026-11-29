@@ -2,6 +2,7 @@ import { joinPath, SETTINGS_FILE_FORMAT, type BackupSection, type ExportedProjec
 import { exportSettings, planImport, type SettingsStores } from '../settings/settingsTransfer.ts';
 import type { SyncItem } from './itemFormat.ts';
 import { projectOfItem } from './itemIds.ts';
+import type { AppSettings } from './syncState.ts';
 import type { ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
 
 /**
@@ -31,9 +32,9 @@ export interface SeshboardItemsOptions {
   stores: SettingsStores;
   projects: ProjectPaths;
   /** The preferences and themes the renderer last reported (main keeps them), with when. */
-  appSettings(): { preferences: unknown; themes: unknown[]; at: number } | null;
+  appSettings(): AppSettings | null;
   /** Hands synced preferences or themes to the renderer, which gives them to main. */
-  applyAppSettings(change: { preferences?: unknown; themes?: unknown[] }): void;
+  applyAppSettings(change: { preferences?: unknown; themes?: unknown[] }, at: number): void;
   appVersion: string;
   /** Something changed that views show (projects, actions, schedules): they read again. */
   changed(): void;
@@ -83,8 +84,8 @@ export class SeshboardSource implements ItemSource {
     const out: LocalRead = { items: [], held: [], skipped: [] };
     const app = this.o.appSettings();
     if (app) {
-      out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(app.preferences) }, modified: app.at });
-      out.items.push({ id: 'seshboard/themes', label: 'Themes', files: { 'themes.json': json(app.themes) }, modified: app.at });
+      out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(app.preferences) }, modified: app.preferencesAt });
+      out.items.push({ id: 'seshboard/themes', label: 'Themes', files: { 'themes.json': json(app.themes) }, modified: app.themesAt });
     }
     const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'choices'], preferences: {}, appVersion: this.o.appVersion });
     const choices = Object.fromEntries(SYNCED_CHOICES.flatMap((key) => (file.choices && key in file.choices ? [[key, file.choices[key]]] : [])));
@@ -170,10 +171,10 @@ export class SeshboardSource implements ItemSource {
     const [, kind = '', a = ''] = item.id.split('/');
     switch (kind) {
       case 'preferences':
-        this.o.applyAppSettings({ preferences: value });
+        this.o.applyAppSettings({ preferences: value }, item.updatedAt);
         return {};
       case 'themes':
-        this.o.applyAppSettings({ themes: Array.isArray(value) ? value : [] });
+        this.o.applyAppSettings({ themes: Array.isArray(value) ? value : [] }, item.updatedAt);
         return {};
       case 'choices': {
         const choices = Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([key]) => (SYNCED_CHOICES as readonly string[]).includes(key)));

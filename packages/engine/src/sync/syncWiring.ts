@@ -139,10 +139,9 @@ export function createSync(deps: SyncDeps) {
     stores: deps.settingsStores,
     projects: linker,
     appSettings: () => state.appSettings(),
-    applyAppSettings: (change) => {
-      const current = state.appSettings() ?? { preferences: {}, themes: [], at: 0 };
-      // Kept as this device's own at once, so the next read doesn't send the old ones back.
-      state.setAppSettings({ preferences: change.preferences ?? current.preferences, themes: change.themes ?? current.themes, at: Date.now() });
+    applyAppSettings: (change, at) => {
+      // Kept as this device's own at once (with the time of that change), so the next read doesn't send the old ones back.
+      state.applySyncedAppSettings(change, at);
       deps.broadcast.appSettings({ preferences: (change.preferences as Record<string, unknown> | undefined) ?? null, themes: change.themes ?? null });
     },
     appVersion: deps.appVersion,
@@ -350,11 +349,7 @@ export function createSync(deps: SyncDeps) {
       return whatInfo();
     },
     'sync.setAppSettings': ({ preferences, themes }) => {
-      const current = state.appSettings();
-      if (!current || JSON.stringify(current.preferences) !== JSON.stringify(preferences) || JSON.stringify(current.themes) !== JSON.stringify(themes)) {
-        state.setAppSettings({ preferences, themes, at: Date.now() });
-        service.queue('preferences');
-      }
+      if (state.reportAppSettings(preferences, themes)) service.queue('preferences');
       return {};
     },
   };

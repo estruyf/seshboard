@@ -93,7 +93,9 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
         actions.push(replace ? { type: 'remove', local: L, item: R } : exportLocal());
         continue;
       }
-      const localWins = !replace && isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);
+      // A time of 0 is a local version whose history isn't known (preferences reported for the first time): the synced
+      // one wins over it.
+      const localWins = !replace && L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId: input.deviceId, version: '' }, R);
       actions.push(localWins ? exportLocal() : { type: 'import', item: R, localLost: L });
       continue;
     }
@@ -151,7 +153,7 @@ export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: R
     const live = R && !R.deleted ? R : null;
     if (L && live) {
       if (hashOf(L) === live.hash) groups.same.push({ id, label: L.label });
-      else groups.different.push({ id, label: L.label, newer: isNewer({ updatedAt: L.modified, deviceId, version: '' }, live) ? 'here' : 'synced' });
+      else groups.different.push({ id, label: L.label, newer: L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId, version: '' }, live) ? 'here' : 'synced' });
     } else if (L) groups.onlyHere.push({ id, label: L.label });
     else if (live) groups.incoming.push({ id, label: live.label });
   }

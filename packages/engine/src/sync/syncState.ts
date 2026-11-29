@@ -18,6 +18,14 @@ export interface SyncWhat {
 
 export const DEFAULT_WHAT: SyncWhat = { groups: { claude: true, codex: true, copilot: true, memory: true, projectMemory: true, seshboard: true }, profiles: {}, parts: {} };
 
+/** Seshboard's preferences and imported themes as the renderer reports them, each with when it last changed here. */
+export interface AppSettings {
+  preferences: unknown;
+  themes: unknown[];
+  preferencesAt: number;
+  themesAt: number;
+}
+
 /** How a project id came to point at a folder here. */
 export type LinkHow = 'auto' | 'manual' | 'local-only';
 
@@ -138,13 +146,48 @@ export class SyncStateStore {
     this.setJson('lastSync', value);
   }
 
-  /** The Seshboard preferences and themes the renderer last reported, for the `seshboard` items. */
-  appSettings(): { preferences: unknown; themes: unknown[]; at: number } | null {
-    return this.getJson('appSettings');
+  /**
+   * The Seshboard preferences and themes the renderer last reported, for the `seshboard` items, each with when it last
+   * really changed on this device (0: not known, the first report: a first sync then takes the synced ones).
+   */
+  appSettings(): AppSettings | null {
+    const stored = this.getJson<Partial<AppSettings> & { at?: number }>('appSettings');
+    if (!stored) return null;
+    // Stored before each had its own time: one time for both.
+    return { preferences: stored.preferences ?? {}, themes: stored.themes ?? [], preferencesAt: stored.preferencesAt ?? stored.at ?? 0, themesAt: stored.themesAt ?? stored.at ?? 0 };
   }
 
-  setAppSettings(value: { preferences: unknown; themes: unknown[]; at: number }): void {
+  setAppSettings(value: AppSettings): void {
     this.setJson('appSettings', value);
+  }
+
+  /**
+   * The renderer reported the preferences and themes as they are now. Each gets the time it changed: now, when it
+   * differs from the last report; its old time when it doesn't; 0 on the first report, whose history isn't known (so a
+   * device joining with its defaults never counts as newer than the sync). Answers whether anything changed.
+   */
+  reportAppSettings(preferences: unknown, themes: unknown[], now = Date.now()): boolean {
+    const current = this.appSettings();
+    if (!current) {
+      this.setAppSettings({ preferences, themes, preferencesAt: 0, themesAt: 0 });
+      return true;
+    }
+    const preferencesChanged = JSON.stringify(current.preferences) !== JSON.stringify(preferences);
+    const themesChanged = JSON.stringify(current.themes) !== JSON.stringify(themes);
+    if (!preferencesChanged && !themesChanged) return false;
+    this.setAppSettings({ preferences, themes, preferencesAt: preferencesChanged ? now : current.preferencesAt, themesAt: themesChanged ? now : current.themesAt });
+    return true;
+  }
+
+  /** Preferences or themes another device synced, kept as this device's own with the time of that change. */
+  applySyncedAppSettings(change: { preferences?: unknown; themes?: unknown[] }, at: number): void {
+    const current = this.appSettings() ?? { preferences: {}, themes: [], preferencesAt: 0, themesAt: 0 };
+    this.setAppSettings({
+      preferences: change.preferences ?? current.preferences,
+      themes: change.themes ?? current.themes,
+      preferencesAt: change.preferences !== undefined ? at : current.preferencesAt,
+      themesAt: change.themes !== undefined ? at : current.themesAt,
+    });
   }
 
   links(): ProjectLink[] {

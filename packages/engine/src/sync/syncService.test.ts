@@ -120,7 +120,7 @@ function device(name: string, options: DeviceOptions = {}) {
       : []),
     new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => personal, personal: true, home, trash }),
     ...[...linker.linked()].map(([id, path]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(id), dir: () => memoryDirFor(claude, path), personal: false, home, trash })),
-    ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: () => {}, appVersion: '1.6.0', changed: () => {} })] : []),
+    ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: (change, at) => state.applySyncedAppSettings(change, at), appVersion: '1.6.0', changed: () => {} })] : []),
   ];
   const applied: SyncApplied[] = [];
   const service = new SyncService({
@@ -485,6 +485,32 @@ describe('shared memory and sync', () => {
     expect(text).toContain('# Rules');
     expect(text).toContain('C:\\Users\\b\\memory\\a.md');
     expect(text).not.toContain('/Users/a/');
+  });
+});
+
+describe("Seshboard's preferences", () => {
+  it('a device joining with its defaults takes the synced preferences, and a later change there wins everywhere', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { seshboard: true });
+    const b = device('B', { seshboard: true });
+    // A: its first report (history unknown), then a real change.
+    a.state.reportAppSettings({ theme: 'system', sidebarStyle: 'compact' }, [], 1_000);
+    a.state.reportAppSettings({ theme: 'dark', sidebarStyle: 'compact' }, [], 5_000);
+    expect(a.state.appSettings()).toMatchObject({ preferencesAt: 5_000, themesAt: 0 });
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // B joins fresh: its defaults are its first report, now, and Merge keeps A's.
+    b.state.reportAppSettings({ theme: 'system', sidebarStyle: 'large' }, [], Date.now());
+    expect(b.state.appSettings()?.preferencesAt).toBe(0);
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(b.state.appSettings()?.preferences).toEqual({ theme: 'dark', sidebarStyle: 'compact' });
+    await a.service.syncNow();
+    expect(a.state.appSettings()?.preferences).toEqual({ theme: 'dark', sidebarStyle: 'compact' });
+    // The same report again changes nothing; a real change on B is newer and reaches A.
+    expect(b.state.reportAppSettings({ theme: 'dark', sidebarStyle: 'compact' }, [])).toBe(false);
+    expect(b.state.reportAppSettings({ theme: 'light', sidebarStyle: 'compact' }, [], Date.now())).toBe(true);
+    await b.service.syncNow();
+    await a.service.syncNow();
+    expect(a.state.appSettings()?.preferences).toEqual({ theme: 'light', sidebarStyle: 'compact' });
   });
 });
 

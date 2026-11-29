@@ -61,6 +61,12 @@ describe('reconcile', () => {
     expect(run({ L: local('theirs', 1), R: theirs })).toMatchObject([{ type: 'settle' }]);
   });
 
+  it('first sync: a local version whose history is unknown (time 0) never wins over the synced one', () => {
+    const theirs = remote('theirs', 0, 'aaa');
+    // Even when this device's id sorts after the other's.
+    expect(run({ L: local('mine', 0), R: theirs })).toMatchObject([{ type: 'import' }]);
+  });
+
   it('leaves items out of scope alone (a project not linked here)', () => {
     const synced = remote('one', 1);
     expect(reconcile({ local: new Map(), remote: new Map([[ID, synced]]), base: new Map([[ID, baseOf(synced)]]), inScope: () => false, firstSync: 'merge', deviceId: 'me', now: 1 })).toEqual([]);
