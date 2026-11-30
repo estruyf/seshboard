@@ -111,6 +111,9 @@ export function BrowserExtensionSettings() {
         <a href={BROWSER_EXTENSION_URLS.chromeWebStore} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ui text-link hover:underline" data-browser-extension-link="chrome-web-store">
           Chrome Web Store <ExternalLink size={11} aria-hidden />
         </a>
+        <a href={BROWSER_EXTENSION_URLS.firefoxAddons} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ui text-link hover:underline" data-browser-extension-link="firefox-addons">
+          Firefox Add-ons <ExternalLink size={11} aria-hidden />
+        </a>
       </p>
     </div>
   );

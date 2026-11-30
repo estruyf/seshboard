@@ -629,6 +629,7 @@ export function settingsIndex(): SettingEntry[] {
     },
     { id: 'browser-extension-connect', page: 'browserExtension', label: 'Connect browsers', detail: 'Lets the extension in each browser on this computer reach Seshboard.', keywords: 'install native messaging host chrome firefox edge brave', target: '[data-browser-extension-action]', fallback: '[data-browser-extension-settings]' },
     { id: 'browser-extension-install', page: 'browserExtension', label: 'Chrome Web Store', detail: 'Install the Seshboard extension.', keywords: 'install download extension chrome edge brave vivaldi arc chromium store', target: '[data-browser-extension-link="chrome-web-store"]' },
+    { id: 'browser-extension-install-firefox', page: 'browserExtension', label: 'Firefox Add-ons', detail: 'Install the Seshboard extension in Firefox.', keywords: 'install download extension firefox mozilla addons amo store', target: '[data-browser-extension-link="firefox-addons"]' },
 
     // Remote
     {
