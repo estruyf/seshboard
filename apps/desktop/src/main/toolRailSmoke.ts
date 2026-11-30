@@ -208,10 +208,14 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
   const sheet = await waitInPage(win, `!!${q('[data-narrow-panel]')} && !!${panel} && Math.abs(${panel}.getBoundingClientRect().width - ${q('[data-narrow-panel]')}.getBoundingClientRect().width) <= 1`, 3_000);
   const narrow = sheet ? await centred('in the narrow sheet') : null;
   if (sheet) await shot('side-panel-launcher-narrow');
+  // In the sheet, Side, Half and Full mean nothing: ‹ Conversation takes their place, so the way back is in the panel.
+  const sheetBack = sheet ? await waitInPage(win, `!!${panel}.querySelector('[data-panel-conversation="sheet"]') && !${panel}.querySelector('[data-panel-size]')`, 3_000) : true;
   win.setBounds(bounds);
   if (!(await waitInPage(win, `!${q('[data-narrow-panel]')} && !!${panel}`, 3_000))) return 'widening the window again did not bring the empty side panel back beside the conversation';
   if (!sheet) return 'in a narrow window the empty side panel is not a sheet over the conversation';
   if (narrow) return narrow;
+  if (!sheetBack) return 'the narrow sheet shows Side, Half and Full instead of ‹ Conversation';
+  if (!(await waitInPage(win, `!!${panel}.querySelector('[data-panel-size]') && !${panel}.querySelector('[data-panel-conversation="sheet"]')`, 3_000))) return 'beside the conversation again, the empty side panel has no Side, Half and Full';
   await js(`${launcher}.querySelector('[data-panel-launcher-item]').focus()`);
   // Esc closes the empty panel; then open it again for the pick.
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

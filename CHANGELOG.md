@@ -43,6 +43,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A clear way back from the side panel in a narrow window.** When the session is too narrow to show the side panel next to the conversation, the panel covers it. Its header now shows **‹ Conversation** instead of Side, Half and Full, so you no longer reach for the session's × to get back.
 - **Reviews from a trigger start after a rebase.** When your copy of a pull request's branch was behind a rebased or force-pushed pull request, a review the trigger started never opened. It now works on a branch of its own, as when the branch is checked out elsewhere. A triggered session that can't start is now skipped with the reason, so **Start anyway** can try again.
 - **A restarted session no longer shows as working.** After **Restart session** for a sync, the session shows as idle once it is ready, not as working until you send it something.
 - **Ignore in Join sync takes the project off the list.** In the Projects step of joining a sync, Ignore now removes the project from Not on this device, as it does in Settings › Sync.

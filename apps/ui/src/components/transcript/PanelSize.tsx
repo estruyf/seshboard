@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronLeft } from 'lucide-react';
-import { useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { createContext, useContext, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { ASK_MAX_SHARE, ASK_MIN_WIDTH, askWidthForKey } from '../ask/askWidth.ts';
 import { useRightPanel } from '../../state/rightPanelStore.ts';
 import { Menu } from '../Menu.tsx';
@@ -14,6 +14,13 @@ function choosePanelSize(value: PanelSizing, onChange: (full: boolean) => void):
   onChange(value === 'full');
 }
 
+/**
+ * Set while the session view is too narrow for a panel beside the conversation (`NARROW_PANEL` in TranscriptView): the
+ * panel is a sheet over the conversation, so Side, Half and Full mean nothing there. Each panel's size control then
+ * shows ‹ Conversation, which closes the side, so the session's own × is not the only way out. Holds that close.
+ */
+export const NarrowSheet = createContext<(() => void) | null>(null);
+
 const SIZE_LABEL: Record<PanelSizing, string> = { side: 'Side', half: 'Half', full: 'Full' };
 
 /**
@@ -26,6 +33,8 @@ const SIZE_LABEL: Record<PanelSizing, string> = { side: 'Side', half: 'Half', fu
 export function PanelSize({ full, onChange, room = 'sm' }: { full: boolean; onChange(full: boolean): void; room?: 'sm' | 'lg' }) {
   const sizing = useRightPanel((s) => s.sizing);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeSheet = useContext(NarrowSheet);
+  if (closeSheet) return <BackToConversation onClick={closeSheet} sheet />;
   const value: PanelSizing = full ? 'full' : sizing;
   const pick = (next: PanelSizing) => choosePanelSize(next, onChange);
   return (
@@ -74,10 +83,15 @@ export function PanelSize({ full, onChange, room = 'sm' }: { full: boolean; onCh
   );
 }
 
-/** ‹ Conversation, on the left of the toolbar in Full. */
-export function BackToConversation({ onClick }: { onClick(): void }) {
+/**
+ * ‹ Conversation, on the left of the toolbar in Full. In a narrow sheet `PanelSize` shows the one that closes the side
+ * (`sheet`), so a panel's own one stays away there.
+ */
+export function BackToConversation({ onClick, sheet = false }: { onClick(): void; sheet?: boolean }) {
+  const inSheet = useContext(NarrowSheet) !== null;
+  if (inSheet && !sheet) return null;
   return (
-    <Button variant="quiet" size="sm" icon={<ChevronLeft size={13} aria-hidden />} onClick={onClick} className="mr-1" data-web-preview-conversation="" data-panel-conversation="">
+    <Button variant="quiet" size="sm" icon={<ChevronLeft size={13} aria-hidden />} onClick={onClick} className={sheet ? 'ml-1 shrink-0' : 'mr-1'} data-tooltip={sheet ? 'Close the panel' : undefined} data-web-preview-conversation="" data-panel-conversation={sheet ? 'sheet' : ''}>
       Conversation
     </Button>
   );
