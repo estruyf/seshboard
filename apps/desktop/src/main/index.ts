@@ -11534,7 +11534,7 @@ async function runSavedPromptsStep(win: BrowserWindow): Promise<string> {
 
     // Backspace in an empty blank takes it out; Clear takes the prompt out and keeps what was typed under it. Then picked again.
     pressKey(win, 'Tab');
-    if (!(await waitInPage(win, `document.activeElement?.matches('[data-blank="reason"] input')`, 2_000))) return 'Tab did not go to the reason blank';
+    if (!(await waitInPage(win, `document.activeElement?.matches('[data-blank="reason"] textarea')`, 2_000))) return 'Tab did not go to the reason blank';
     pressKey(win, 'Backspace');
     if (!(await waitInPage(win, `!${one('[data-blank="reason"]')} && ${one('[data-blank="pr"]')} && ${one('[data-blanks-left]')}?.innerText === '1 blank left' && document.activeElement?.matches('[data-prompt-run]')`, 2_000))) return 'Backspace in the empty reason blank did not take it out, with the caret in the text';
     await js(`${one(box)}.focus()`);
@@ -11561,7 +11561,7 @@ async function runSavedPromptsStep(win: BrowserWindow): Promise<string> {
     await win.webContents.insertText('42');
     if (!(await waitInPage(win, one('[data-blank-popover] [data-blank-option="#142"]'), 3_000))) return 'a typed number was not offered';
     pressKey(win, 'Return');
-    if (!(await waitInPage(win, `${one('[data-blank="pr"]')}?.getAttribute('aria-label') === 'Pull request: #142' && document.activeElement?.matches('[data-blank="reason"] input')`, 2_000))) return 'picking #142 did not fill the blank and move on to the next';
+    if (!(await waitInPage(win, `${one('[data-blank="pr"]')}?.getAttribute('aria-label') === 'Pull request: #142' && document.activeElement?.matches('[data-blank="reason"] textarea')`, 2_000))) return 'picking #142 did not fill the blank and move on to the next';
     await win.webContents.insertText('the tests fail on main');
     if (!(await waitInPage(win, `!${one('[data-blanks-left]')} && !document.querySelector('[data-blank-empty]')`, 2_000))) return 'the blanks still counted as empty';
     pressKey(win, 'Tab');
@@ -16885,6 +16885,14 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session] [data-saved-prompt-header]') && ${blank('for')}?.getAttribute('aria-label') === 'For: this project' && ${blank('what it does')}?.hasAttribute('data-blank-empty')`, 3_000))) {
       return `failed: /create-canvas did not fill the box on this project (${String(await js(`JSON.stringify({ header: !!document.querySelector('[data-current-session] [data-saved-prompt-header]'), for: ${blank('for')}?.getAttribute('aria-label'), what: ${blank('what it does')}?.getAttribute('aria-label') })`))})`;
     }
+    // The steps for the agent stay out of the box, named under it; a long answer wraps instead of scrolling out of sight.
+    if (!(await js(`!!document.querySelector('[data-current-session] [data-built-in-steps]') && !document.querySelector('[data-current-session] [data-saved-prompt-text]').textContent.includes('canvas_guide')`))) return 'failed: /create-canvas showed its steps for the agent in the box, or did not say it adds them';
+    const what = `${blank('what it does')}?.querySelector('textarea')`;
+    await js(`${what}.focus()`);
+    await win.webContents.insertText('show every open pull request across my projects, grouped by repository, with its checks, reviewers and age, and a button to open it in the browser');
+    if (!(await waitInPage(win, `(() => { const t = ${what}; const box = document.querySelector('[data-current-session] [data-saved-prompt-text]'); return !!t && t.value.length > 100 && t.clientHeight > 1.5 * parseFloat(getComputedStyle(t).lineHeight) && t.getBoundingClientRect().right <= box.getBoundingClientRect().right + 1; })()`, 3_000))) {
+      return `failed: a long answer in /create-canvas did not wrap in the box (${String(await js(`JSON.stringify((() => { const t = ${what}; return t && { h: t.clientHeight, w: t.clientWidth, sw: t.scrollWidth }; })())`))})`;
+    }
     await shot(win, 'canvas-create-prompt.png');
     await js("document.querySelector('[data-current-session] [data-saved-prompt-clear]')?.click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-current-session] [data-saved-prompt-header]')", 3_000))) return 'failed: Clear did not take /create-canvas out of the box';
@@ -16920,7 +16928,7 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
     if (!guide?.text.includes("import { canvas, serve } from '@seshboard/canvas';")) return 'failed: canvas_guide has no guide';
-    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; its page had the theme colours; /create-canvas filled the box; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending, opened a page in the session browser, listed the sessions, put a count on its button and asked before it started a session';
+    return 'ok: the canvas showed on the rail, asked before its first run, showed its page in a partition of its own, kept it on this computer and behind another panel, showed its log, stopped, started and closed; its page had the theme colours; /create-canvas filled the box, kept its steps out of it and wrapped a long answer; the agent listed it, opened it in the panel and ran its actions; it heard its session, filled the message box without sending, opened a page in the session browser, listed the sessions, put a count on its button and asked before it started a session';
   } finally {
     rmSync(join(cwd, '.seshboard', 'canvases', 'smoke-canvas'), { recursive: true, force: true });
     await js("window.dispatchEvent(new Event('focus'))").catch(() => {});

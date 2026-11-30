@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { blanksOf, fill, missing, PROMPT_NAME_MAX } from '@seshboard/protocol/client';
-import { BUILT_IN_PROMPTS, CANVAS_SCOPES, CREATE_CANVAS, isBuiltInPrompt, startValues } from './builtInPrompts.ts';
+import { BUILT_IN_PROMPTS, builtInInstructions, CANVAS_SCOPES, CREATE_CANVAS, isBuiltInPrompt, startValues } from './builtInPrompts.ts';
+import { fillMessage } from './fillModel.ts';
 
 describe('/create-canvas', () => {
   const { prompt } = CREATE_CANVAS;
@@ -17,11 +18,26 @@ describe('/create-canvas', () => {
     expect(missing(prompt.text, startValues(prompt))).toEqual(['what it does']);
   });
 
-  it('tells the agent to read canvas_guide and use the theme colours', () => {
-    const text = fill(prompt.text, { for: 'all my projects', 'what it does': 'list my open pull requests' });
-    expect(text.startsWith('Create a canvas for all my projects. It should: list my open pull requests')).toBe(true);
-    for (const words of ['canvas_guide', 'save_canvas', 'open_canvas', '--sb-*', '.seshboard/canvases']) expect(text).toContain(words);
+  it('shows only the request in the box, and adds the steps for the agent when it sends', () => {
+    expect(prompt.text).not.toContain('canvas_guide');
+    const values = { for: 'all my projects', 'what it does': 'list my open pull requests' };
+    const text = fillMessage({ prompt, text: prompt.text, values }, 'Make it compact.');
+    expect(text.startsWith('Create a canvas for all my projects. It should: list my open pull requests\n\nMake it compact.\n\nCall canvas_guide first')).toBe(true);
+    for (const words of ['canvas_guide', 'save_canvas', 'open_canvas', '--sb-*', 'my canvases folder']) expect(text).toContain(words);
+    expect(text).not.toContain('.seshboard/canvases');
     expect(text).not.toMatch(/—/);
+  });
+
+  it('tells the agent only the chosen scope', () => {
+    const here = builtInInstructions(prompt, { for: 'this project' });
+    expect(here).toContain('.seshboard/canvases');
+    expect(here).not.toContain('save_canvas');
+  });
+
+  it('adds nothing to your own prompts, or twice to a draft that still has the steps', () => {
+    expect(fillMessage({ prompt: { id: 'mine', name: 'Mine', scope: { kind: 'global' } }, text: 'Hi', values: {} }, '')).toBe('Hi');
+    const old = `${prompt.text}\n\nCall canvas_guide first and follow it.`;
+    expect(fillMessage({ prompt, text: old, values: { for: 'this project', 'what it does': 'x' } }, '')).toBe(fill(old, { for: 'this project', 'what it does': 'x' }));
   });
 
   it('is told apart from your own saved prompts', () => {

@@ -13,6 +13,7 @@ import {
   type SavedPrompt,
 } from '@seshboard/protocol/client';
 import { fuzzyScore } from '../../lib/fuzzy.ts';
+import { builtInInstructions } from './builtInPrompts.ts';
 
 /**
  * A prompt as the box edits it: runs of text with a blank between each two, so there is always text to type in
@@ -93,11 +94,14 @@ export function withoutBlank(state: FillState, index: number): FillState {
   return { ...state, text: fromSegments(segments), values, displays };
 }
 
-/** The message a filled prompt sends: the prompt, then what was added after it with a blank line between. */
-export function fillMessage(state: Pick<FillState, 'text' | 'values'>, extra: string): string {
+/**
+ * The message a filled prompt sends: the prompt, what was added after it, then a built-in prompt's steps for the
+ * agent (`/create-canvas`), each with a blank line between.
+ */
+export function fillMessage(state: Pick<FillState, 'text' | 'values'> & Partial<Pick<FillState, 'prompt'>>, extra: string): string {
   const prompt = fill(state.text, state.values);
-  const more = extra.trim();
-  return more ? (prompt ? `${prompt}\n\n${more}` : more) : prompt;
+  const steps = state.prompt ? builtInInstructions(state.prompt, state.values, prompt) : '';
+  return [prompt, extra.trim(), steps].filter(Boolean).join('\n\n');
 }
 
 /** The required blanks that are still empty. */

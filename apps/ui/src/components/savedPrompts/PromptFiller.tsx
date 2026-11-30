@@ -8,7 +8,7 @@ import { Kbd } from '../ui/Kbd.tsx';
 import { BlankPopover } from './BlankPopover.tsx';
 import { blankAria, chipLabel, fromSegments, toSegments, withoutBlank, type FillState } from './fillModel.ts';
 import { BLANK_ICONS, PromptIcon, ScopeTag } from './ScopeTag.tsx';
-import { isBuiltInPrompt } from './builtInPrompts.ts';
+import { builtInInstructions, isBuiltInPrompt } from './builtInPrompts.ts';
 
 export interface PromptFillerHandle {
   /** Focuses the first blank with this name, or the first empty one (required first). */
@@ -81,6 +81,7 @@ export function PromptFiller(props: PromptFillerProps) {
   const [focused, setFocused] = useState<number | null>(null);
   const stateNow = useRef(state);
   stateNow.current = state;
+  const steps = builtInInstructions(state.prompt, state.values, state.text);
 
   const valueOf = (blank: PromptBlank, values = state.values) => values[blank.name] ?? '';
 
@@ -89,7 +90,7 @@ export function PromptFiller(props: PromptFillerProps) {
     if (!el) return;
     el.focus();
     // A text blank: the caret goes to the end of what it holds.
-    if (el instanceof HTMLInputElement) el.setSelectionRange(el.value.length, el.value.length);
+    if (el instanceof HTMLTextAreaElement) el.setSelectionRange(el.value.length, el.value.length);
   };
 
   /** The first empty blank (required before optional), searching from `after`, then from the start. */
@@ -215,18 +216,21 @@ export function PromptFiller(props: PromptFillerProps) {
     const display = state.displays[blank.name];
     const Icon = BLANK_ICONS[blank.type];
     const label = chipLabel(blank);
-    const frame = `mx-0.5 inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 align-baseline text-ui leading-snug outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${empty ? 'border-dashed border-accent-ink bg-accent/10 text-accent-ink' : 'border-edge bg-bg text-text'}`;
+    const frame = `mx-0.5 inline-flex items-center gap-1 rounded-md border px-1.5 align-baseline text-ui leading-snug outline-none focus-visible:ring-2 focus-visible:ring-focus-ring ${empty ? 'border-dashed border-accent-ink bg-accent/10 text-accent-ink' : 'border-edge bg-bg text-text'}`;
     const hooks = { 'data-blank': blank.name, 'data-blank-type': blank.type, 'data-blank-empty': empty || undefined };
     const ref = (el: HTMLElement | null) => {
       chips.current[index] = el;
     };
-    // A text blank (and a choice written without options) is typed into, in the chip itself.
+    // A text blank (and a choice written without options) is typed into, in the chip itself. It grows with what it
+    // holds and wraps at the box's width, so a long answer stays readable.
     if (blank.type === 'text' || (blank.type === 'choice' && blank.options.length === 0)) {
       return (
-        <span className={frame} {...hooks}>
-          <Icon size={11} aria-hidden className={`shrink-0 ${empty ? 'text-accent-ink' : 'text-muted'}`} />
-          <input
+        // Short of the full width, so the text run after it stays on its line instead of adding an empty one.
+        <span className={`${frame} max-w-[calc(100%-0.75rem)] items-start`} {...hooks}>
+          <Icon size={11} aria-hidden className={`mt-[0.3em] shrink-0 ${empty ? 'text-accent-ink' : 'text-muted'}`} />
+          <textarea
             ref={ref}
+            rows={1}
             value={value}
             disabled={props.disabled}
             placeholder={`${label}${blank.optional ? ' (optional)' : ''}`}
@@ -239,6 +243,12 @@ export function PromptFiller(props: PromptFillerProps) {
               if (submitKey(e.nativeEvent)) {
                 e.preventDefault();
                 props.onSend();
+              } else if (matches(e.nativeEvent, 'composer.newline')) {
+                e.preventDefault();
+                document.execCommand('insertText', false, '\n');
+              } else if (e.key === 'Enter') {
+                // One line unless you ask for a new one, as in an input.
+                e.preventDefault();
               } else if (e.key === 'ArrowLeft' && el.selectionStart === 0 && el.selectionEnd === 0) {
                 e.preventDefault();
                 const run = runs.current[index];
@@ -249,7 +259,7 @@ export function PromptFiller(props: PromptFillerProps) {
                 if (run) caretTo(run, 'start');
               }
             }}
-            className="field-sizing-content min-w-[4ch] max-w-[40ch] bg-transparent py-px text-text outline-none placeholder:text-accent-ink"
+            className="field-sizing-content min-w-[4ch] max-w-full resize-none bg-transparent py-px text-text outline-none placeholder:text-accent-ink"
           />
         </span>
       );
@@ -265,7 +275,7 @@ export function PromptFiller(props: PromptFillerProps) {
         aria-haspopup="listbox"
         aria-label={blankAria(blank, value, display)}
         aria-disabled={props.disabled || undefined}
-        className={`${frame} cursor-default py-px`}
+        className={`${frame} max-w-full cursor-default py-px`}
         {...hooks}
         onFocus={() => setFocused(index)}
         onBlur={() => setFocused((f) => (f === index ? null : f))}
@@ -381,6 +391,12 @@ export function PromptFiller(props: PromptFillerProps) {
           </Fragment>
         ))}
       </div>
+      {/* A built-in prompt's steps for the agent are added when it sends: named here, in full in the tooltip. */}
+      {steps && (
+        <p className="mt-1.5 w-fit text-meta text-faint" data-tooltip={steps} data-built-in-steps>
+          Seshboard adds its steps for the agent when you send.
+        </p>
+      )}
     </div>
   );
 }
