@@ -1667,6 +1667,7 @@ describe('HostManager', () => {
     expect(t.queries[0]!.options.cwd).toBe('/w/.claude/worktrees/calm-fox');
     expect(t.infos.at(-1)).toMatchObject({ cwd: '/w/.claude/worktrees/calm-fox' });
     expect(t.infos.at(-1)!.preparing).toBeUndefined();
+    expect(t.manager.failedBeforeStart(id)).toBeNull();
     t.manager.closeAll();
   });
 
@@ -1692,6 +1693,8 @@ describe('HostManager', () => {
     expect(t.infos.at(-1)!.unsent).toBeUndefined();
     expect(t.infos.at(-1)!.preparing).toBeUndefined();
     expect(t.queries).toHaveLength(0);
+    // A trigger reads this to skip its event: Claude Code never started.
+    expect(t.manager.failedBeforeStart(id)).toBe('Could not make the worktree: There is no branch dev on origin.');
     t.manager.closeAll();
   });
 

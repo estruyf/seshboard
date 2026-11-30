@@ -2529,6 +2529,7 @@ export function createEngine(options: EngineOptions): Engine {
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
+    startFailure: (id) => hosts.failedBeforeStart(id),
     lastActivity: (id) => sessions.get(id)?.updatedAt ?? null,
     // As Done in the sidebar (`sessions.setFlags`, `runs.archive`): the state label comes off, its checks stop being followed.
     markDone: (target) => {

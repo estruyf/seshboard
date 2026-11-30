@@ -50,6 +50,11 @@ export interface TriggerWatcherDeps {
   folderExists(root: string): boolean;
   /** A session a trigger started, if it is busy: working, or waiting for you. */
   sessionState(sessionId: string): 'working' | 'waiting' | null;
+  /**
+   * Why a session a trigger started failed before Claude Code ever started (its worktree couldn't be made), or null.
+   * Such a session leaves no transcript behind, so its event is skipped with the reason and Start anyway can retry it.
+   */
+  startFailure?(sessionId: string): string | null;
   /** When the session's transcript last changed (ms); null when it isn't known. */
   lastActivity?(sessionId: string): number | null;
   /**
@@ -249,6 +254,7 @@ export class TriggerWatcher {
     const before = this.snapshot();
     // First, so a check in this pass already knows which state labels Seshboard took off.
     await this.releaseLabels();
+    await this.failedStarts();
     for (const trigger of this.deps.store.list()) {
       const forced = this.forced.delete(trigger.id);
       if (trigger.paused || this.pipelineGone(trigger)) continue;
@@ -560,6 +566,25 @@ export class TriggerWatcher {
       if (skipped) await this.moveLabel(trigger, skipped, 'gone');
     } finally {
       this.starting.delete(event.id);
+    }
+  }
+
+  /**
+   * Skips the started events whose session failed before Claude Code started, as a start that throws is skipped: the
+   * reason shows on the event, its state label comes off, and Start anyway tries again.
+   */
+  private async failedStarts(): Promise<void> {
+    const { store, startFailure } = this.deps;
+    if (!startFailure) return;
+    for (const trigger of store.list()) {
+      for (const { event } of store.eventsOf(trigger.id)) {
+        if (event.status !== 'started' || !event.sessionId || event.runId) continue;
+        const reason = startFailure(event.sessionId);
+        if (!reason) continue;
+        this.deps.log('warn', `Triggers: the session for ${eventRef(event)} of “${trigger.name}” didn't start: ${reason}`);
+        const skipped = store.setStatus(event.id, 'skipped', { reason: `couldn't start: ${reason}` });
+        if (skipped) await this.moveLabel(trigger, skipped, 'gone');
+      }
     }
   }
 

@@ -86,6 +86,8 @@ function world(initial: FakeState = {}) {
   const store = new TriggerStore(db, () => now);
   const gh: GhRun = (args, cwd, timeout) => runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
   const sessions = new Map<string, 'working' | 'waiting' | null>();
+  /** Sessions that failed before Claude Code started, with why. */
+  const failures = new Map<string, string>();
   const prs = new Map<string, { number: number; url: string }>();
   const started: Array<{ draft: LaterDraft; title: string; id: string }> = [];
   const queued: LaterDraft[] = [];
@@ -105,6 +107,7 @@ function world(initial: FakeState = {}) {
     gh,
     folderExists: () => true,
     sessionState: (id) => sessions.get(id) ?? null,
+    startFailure: (id) => failures.get(id) ?? null,
     lastActivity: (id) => activity.get(id) ?? START,
     markDone: (target) => {
       doneTargets.push(target);
@@ -153,6 +156,7 @@ function world(initial: FakeState = {}) {
     store,
     watcher,
     sessions,
+    failures,
     prs,
     started,
     queued,
@@ -823,6 +827,44 @@ describe('reviews for you', () => {
     await w.tick();
     expect(w.started).toHaveLength(2);
     expect(labels()).toEqual(['seshboard', 'seshboard: working']);
+  });
+
+  it('skips a review whose session failed before Claude Code started, takes its label off, and starts it with Start anyway', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews', label: 'seshboard' }, stateLabels: { on: true } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88, { labels: ['seshboard'] })));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    const labels = () => w.fake.read().prs!.find((p) => p.number === 88)!.labels;
+    expect(labels()).toEqual(['seshboard', 'seshboard: working']);
+
+    // Its worktree couldn't be made: the session never reached Claude Code, and leaves no transcript.
+    w.sessions.set('session-1', null);
+    w.failures.set('session-1', 'Could not make the worktree: ! [rejected] (non-fast-forward)');
+    w.watcher.turnEnded('session-1', { ok: false });
+    await w.tick(MINUTE);
+    const event = w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event).toMatchObject({ status: 'skipped', reason: "couldn't start: Could not make the worktree: ! [rejected] (non-fast-forward)" });
+    expect(labels()).toEqual(['seshboard', 'seshboard: failed']);
+    // Nothing starts by itself; Start anyway does.
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    await w.watcher.startEvent(event.id);
+    expect(w.started).toHaveLength(2);
+    expect(w.store.event(event.id)!.event).toMatchObject({ status: 'started', sessionId: 'session-2' });
+  });
+
+  it('leaves a review whose session started and then failed as started', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    await w.tick();
+    w.sessions.set('session-1', null);
+    w.watcher.turnEnded('session-1', { ok: false });
+    await w.tick(MINUTE);
+    expect(w.store.events().find((e) => e.fields.number === '88')).toMatchObject({ status: 'started', sessionId: 'session-1' });
   });
 
   it('skips a pull request another session reviews, and takes the working label off when its session is archived', async () => {
