@@ -19,7 +19,7 @@ import { Composer } from '../composer/Composer.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { AutoWand, ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { globalChoices, INITIAL_CHOICES, LAST_MODE_KEY, layeredDefaults, newSessionChoices, readLastMode, type Choices } from '../newSession/choices.ts';
-import { startNewSession } from '../newSession/startSession.ts';
+import { shouldPrewarm, startNewSession } from '../newSession/startSession.ts';
 import { TranscriptView } from '../transcript/TranscriptView.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
@@ -86,10 +86,33 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
   const [error, setError] = useState<string | null>(null);
   // A session in the canvas's own folder changes the canvas (Change this canvas), not the project.
   const changing = project === canvas.dir;
+  // Warm Claude Code up for the folder while the prompt is written, as New session does.
+  const claude = !profile || profile.provider === 'claude';
+  useEffect(() => {
+    if (client && claude && shouldPrewarm({ workspace, branch: '' })) void client.call('session.prewarm', { cwd: project, profileId, effort: d.effort || null });
+  }, [client, claude, workspace, project, profileId, d.effort]);
+  /**
+   * The message on its way: starting Claude Code takes a few seconds, so the box shows it at once. It stays after the
+   * start, until the pane shows the new session (which unmounts this box), and goes when the start fails.
+   */
+  const [starting, setStarting] = useState<{ text: string; images: number; started?: boolean } | null>(null);
+  useEffect(() => {
+    if (!starting?.started) return;
+    // Started, but the session never listed (archived at once, say): the box comes back rather than waiting for good.
+    const timer = setTimeout(() => setStarting(null), 30_000);
+    return () => clearTimeout(timer);
+  }, [starting]);
 
-  const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = []): Promise<void | false> => {
+  const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = [], typed?: string): Promise<void | false> => {
     if (!client) return false;
     setError(null);
+    setStarting({ text: typed?.trim() ? typed : text, images: attachments.length });
+    const outcome = await startWith(text, attachments);
+    setStarting((current) => (outcome === false ? null : current && { ...current, started: true }));
+    return outcome;
+  };
+  const startWith = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments']): Promise<void | false> => {
+    if (!client) return false;
     const prompt = changing ? canvasFirstMessage(canvasChangeLine(canvas.name, canvas.id), '', text) : canvasFirstMessage(canvasLine(canvas.name, canvas.id, project), session.instructions, text);
     let github: Parameters<typeof startNewSession>[0]['github'];
     if (pr?.kind === 'github' && worktree) {
@@ -130,47 +153,64 @@ function CanvasStartBox({ canvas, project, onStarted }: { canvas: MyCanvas; proj
 
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-end gap-2 p-3" data-canvas-start-box>
-      <p className="text-meta text-muted" data-canvas-start-note={changing ? 'change' : 'use'}>{changing ? `A new session in the folder of ${canvas.name}, to change it. Nothing starts until you send.` : `A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
+      <p className={`text-meta text-muted ${starting ? 'hidden' : ''}`} data-canvas-start-note={changing ? 'change' : 'use'}>{changing ? `A new session in the folder of ${canvas.name}, to change it. Nothing starts until you send.` : `A new session in ${info?.name ?? project}, with ${canvas.name} open. Nothing starts until you send.`}</p>
       {error && (
         <p role="alert" className="text-meta text-error">
           {error}
         </p>
       )}
-      <Composer
-        draftKey={newDraftKey(project)}
-        cwd={project}
-        commands={[]}
-        placeholder={changing ? `What should change in ${canvas.name}?` : `What should the session do with ${canvas.name}?`}
-        submitLabel="Start"
-        disabledReason={!client ? 'Connecting to the engine…' : null}
-        onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
-        controls={
-          <ComposerChipRow
-            names={{ profile: 'canvas-profile', model: 'canvas-model', effort: 'canvas-effort', mode: 'canvas-mode' }}
-            profile={{ value: profileId, onChange: (id) => setProfileOverride(id) }}
-            model={{ value: effectiveModel(d.model, prefs.autoModel.enabled), label: modelLabel(models, effectiveModel(d.model, prefs.autoModel.enabled)), onChange: (model) => update({ model }), choices: modelChoices(models, prefs.autoModel, <AutoWand />) }}
-            effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
-            mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
-          />
-        }
-        above={
-          git ? (
-            <Select<'current' | 'worktree'>
-              label="Where it works"
-              value={workspace}
-              onChange={(workspace) => update({ workspace })}
-              options={[
-                { value: 'current', label: 'This folder' },
-                { value: 'worktree', label: 'New worktree' },
-              ]}
-              menuWidth={160}
-              className="h-6 px-1.5 text-meta text-muted outline-none"
-              dataAttrs={{ 'data-canvas-start-workspace': true }}
+      {starting && (
+        <div className="flex min-h-0 flex-col gap-2" data-canvas-start-pending>
+          <div className="flex justify-end">
+            <div className="max-h-60 max-w-[80%] min-w-0 overflow-y-auto rounded-xl border border-border bg-card px-3.5 py-2.5 text-ui whitespace-pre-wrap break-words">
+              {starting.text}
+              {starting.images > 0 && <p className="mt-1 text-meta text-muted">{starting.images === 1 ? '1 image' : `${starting.images} images`}</p>}
+            </div>
+          </div>
+          <p className="flex items-center gap-2 text-meta text-muted" role="status">
+            <span className="size-3 shrink-0 rounded-full border-[1.5px] border-accent-ink/25 border-t-accent-ink motion-safe:animate-spin" aria-hidden />
+            Starting the session…
+          </p>
+        </div>
+      )}
+      {/* Kept mounted while it starts, so the box still empties (or keeps the text after a failure) as it would. */}
+      <div className={starting ? 'hidden' : 'contents'}>
+        <Composer
+          draftKey={newDraftKey(project)}
+          cwd={project}
+          commands={[]}
+          placeholder={changing ? `What should change in ${canvas.name}?` : `What should the session do with ${canvas.name}?`}
+          submitLabel="Start"
+          disabledReason={!client ? 'Connecting to the engine…' : null}
+          onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
+          controls={
+            <ComposerChipRow
+              names={{ profile: 'canvas-profile', model: 'canvas-model', effort: 'canvas-effort', mode: 'canvas-mode' }}
+              profile={{ value: profileId, onChange: (id) => setProfileOverride(id) }}
+              model={{ value: effectiveModel(d.model, prefs.autoModel.enabled), label: modelLabel(models, effectiveModel(d.model, prefs.autoModel.enabled)), onChange: (model) => update({ model }), choices: modelChoices(models, prefs.autoModel, <AutoWand />) }}
+              effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
+              mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
             />
-          ) : null
-        }
-        onSubmit={(text, attachments) => start(text, attachments)}
-      />
+          }
+          above={
+            git ? (
+              <Select<'current' | 'worktree'>
+                label="Where it works"
+                value={workspace}
+                onChange={(workspace) => update({ workspace })}
+                options={[
+                  { value: 'current', label: 'This folder' },
+                  { value: 'worktree', label: 'New worktree' },
+                ]}
+                menuWidth={160}
+                className="h-6 px-1.5 text-meta text-muted outline-none"
+                dataAttrs={{ 'data-canvas-start-workspace': true }}
+              />
+            ) : null
+          }
+          onSubmit={(text, attachments, _requested, parts) => start(text, attachments, parts?.typed)}
+        />
+      </div>
     </div>
   );
 }
