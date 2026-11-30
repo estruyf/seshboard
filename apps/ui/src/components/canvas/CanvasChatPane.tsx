@@ -1,5 +1,5 @@
 import { PanelRightClose } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { canvasSessionKey, type MyCanvas, type PermissionMode } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { AUTO_MODEL } from '@seshboard/protocol/client';
@@ -23,11 +23,9 @@ import { shouldPrewarm, startNewSession } from '../newSession/startSession.ts';
 import { TranscriptView } from '../transcript/TranscriptView.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, CHAT_PANE_MIN_WIDTH, CHAT_PANE_MAX_SHARE, chatWidthForKey, withCanvasSession } from './canvasView.ts';
 import { prBranch } from '../github/githubStart.ts';
 
-/** The pane's width beside the canvas. */
-export const CHAT_PANE_WIDTH = 440;
 const NEW = 'new';
 
 /** The session the pane shows: the one picked while it is still listed, else the newest, else a new one. */
@@ -235,8 +233,46 @@ export function CanvasChatPane({ canvas, project, choices, onProject, onHide }: 
     update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key], sessionId) } });
     setPicked(sessionId);
   };
+  const width = useCanvasView((s) => s.chatWidth);
+  /** Drags the pane's left edge: wider to the left. Kept once you let go. */
+  const startResize = (event: PointerEvent<HTMLDivElement>) => {
+    const startX = event.clientX;
+    // From the width on screen: the stored one can be wider than the window lets the pane be.
+    const startWidth = Math.min(width, event.currentTarget.parentElement?.getBoundingClientRect().width ?? width);
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const widthAt = (e: globalThis.PointerEvent) => startWidth + (startX - e.clientX);
+    const move = (e: globalThis.PointerEvent) => useCanvasView.getState().setChatWidth(widthAt(e));
+    const up = (e: globalThis.PointerEvent) => {
+      useCanvasView.getState().setChatWidth(widthAt(e), true);
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', up);
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', up);
+  };
+  const resizeByKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const next = chatWidthForKey(event.key, width, window.innerWidth);
+    if (next === null) return;
+    event.preventDefault();
+    useCanvasView.getState().setChatWidth(next, true);
+  };
   return (
-    <aside aria-label={`Sessions with ${canvas.name}`} className="flex min-h-0 shrink-0 flex-col border-l border-border bg-sidebar forced-colors:border-l" style={{ width: CHAT_PANE_WIDTH }} data-canvas-chat-pane={canvas.id}>
+    <aside aria-label={`Sessions with ${canvas.name}`} className="relative flex min-h-0 shrink-0 flex-col border-l border-border bg-sidebar forced-colors:border-l" style={{ width }} data-canvas-chat-pane={canvas.id}>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Message box width"
+        aria-valuenow={width}
+        aria-valuemin={CHAT_PANE_MIN_WIDTH}
+        aria-valuemax={Math.round(window.innerWidth * CHAT_PANE_MAX_SHARE)}
+        tabIndex={0}
+        onPointerDown={startResize}
+        onKeyDown={resizeByKey}
+        className="absolute inset-y-0 -left-0.5 z-10 w-1 cursor-col-resize hover:bg-link/40 focus-visible:bg-link/40"
+        data-tooltip="Drag (or use ← →) to resize"
+        data-canvas-chat-resize
+      />
       <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         {choices && onProject && (
           <Select<string>

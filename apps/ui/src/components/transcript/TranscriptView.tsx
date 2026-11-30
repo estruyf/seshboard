@@ -4,7 +4,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -162,7 +162,7 @@ import { closePanelLauncher, openPanelLauncher, usePanelLauncher } from '../../s
 import { AppIcon } from '../AppIcon.tsx';
 import { GitHubIcon } from '../GitHubIcon.tsx';
 import { useGithubPage, useOpenIn } from '../OpenInButton.tsx';
-import { RAIL_GITHUB, railEntries, railLabel, railToolState, type RailAppId, type RailAvailable, type RailToolId } from './toolRail.ts';
+import { RAIL_GITHUB, railCanvases, railEntries, railLabel, railToolState, type RailAppId, type RailAvailable, type RailToolId } from './toolRail.ts';
 import { openLinkInBrowser } from './openLinkInBrowser.ts';
 import { RAIL_ICONS } from './railIcons.tsx';
 import { itemCount } from '../../state/ask.ts';
@@ -1663,6 +1663,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // The rail at the view's right edge: every tool of the session, each with its toggle, shortcut and what is in it. A
   // tool that doesn't apply is left out (`railEntries`). Docked below, the terminal shows in front while it is open.
   const railHidden = usePreferences((s) => s.prefs.railHidden);
+  const railHiddenCanvases = usePreferences((s) => s.prefs.railHiddenCanvases);
+  const railProject = projectRoot ?? cwd ?? null;
+  // The project's canvases for the rail's menu, to show or hide each one on the rail of this project's sessions.
+  const railCanvasChoices = useMemo(() => canvases.filter((c) => c.source === 'project').map((c) => ({ key: canvasSessionKey(c.id, railProject), name: c.name })), [canvases, railProject]);
   const railApps = usePreferences((s) => s.prefs.railApps);
   const railOrder = usePreferences((s) => s.prefs.railOrder);
   const editors = useHosts((s) => s.editors);
@@ -1791,7 +1795,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     commands: backgroundCommands.length > 0 || commandsState.open,
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),
-    canvases: canvases.map((c) => c.id),
+    canvases: railCanvases(canvases, openCanvases, railHiddenCanvases, railProject),
     apps: cwd ? railApps.filter((id) => (id === RAIL_GITHUB ? githubPage !== null : editors.some((e) => e.id === id))) : [],
   };
   const railItemsNow: RailItem[] = railEntries(railAvailable, railHidden, railOrder).map((entry) => (entry.kind === 'divider' ? 'divider' : entry.kind === 'app' ? railApp(entry.id) : railTool(entry.id)));
@@ -2727,7 +2731,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
       </div>
     </div>
-    <ToolRail items={railItems} />
+    <ToolRail items={railItems} canvases={railCanvasChoices} />
     </div>
   );
 }

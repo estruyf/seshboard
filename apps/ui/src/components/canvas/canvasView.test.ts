@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, viewPageKey, withCanvasSession } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -97,5 +97,19 @@ describe('the project picker in a session panel', () => {
     expect(panelProjects(list('/code/blog'), added, '/code/blog')).toEqual([]);
     expect(panelProjects(undefined, added, '/code/blog')).toEqual([]);
     expect(panelProjects('none', added, '/code/blog')).toEqual([]);
+  });
+});
+
+describe('the message box width', () => {
+  it('stays between its limits, and the default for anything else', () => {
+    expect(clampChatWidth(500, 1600)).toBe(500);
+    expect(clampChatWidth(100, 1600)).toBe(320);
+    expect(clampChatWidth(5000, 1000)).toBe(700);
+    expect(clampChatWidth(NaN, 1600)).toBe(440);
+  });
+  it('widens with ← and narrows with →', () => {
+    expect(chatWidthForKey('ArrowLeft', 440, 1600)).toBe(464);
+    expect(chatWidthForKey('ArrowRight', 440, 1600)).toBe(416);
+    expect(chatWidthForKey('Enter', 440, 1600)).toBeNull();
   });
 });

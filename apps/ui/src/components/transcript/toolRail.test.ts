@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveRailButton, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
+import { moveRailButton, railCanvases, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
 
 const ALL: RailAvailable = { changes: true, terminal: true, web: true, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: [] };
 const short = (entries: RailEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.id)).join(' ');
@@ -122,5 +122,23 @@ describe('toggleRailApp', () => {
     expect(toggleRailApp([], 'finder')).toEqual(['finder']);
     expect(toggleRailApp(['finder'], 'vscode')).toEqual(['finder', 'vscode']);
     expect(toggleRailApp(['finder', 'vscode'], 'finder')).toEqual(['vscode']);
+  });
+});
+
+describe('railCanvases', () => {
+  const canvases = [
+    { id: 'board', source: 'project' as const },
+    { id: 'notes', source: 'project' as const },
+    { id: '~showcase', source: 'user' as const },
+  ];
+  it('shows the project\'s canvases, not your own', () => {
+    expect(railCanvases(canvases, [], [], '/repo')).toEqual(['board', 'notes']);
+  });
+  it('leaves out a project canvas hidden for this project only', () => {
+    expect(railCanvases(canvases, [], ['notes\n/repo'], '/repo')).toEqual(['board']);
+    expect(railCanvases(canvases, [], ['notes\n/other'], '/repo')).toEqual(['board', 'notes']);
+  });
+  it('keeps a button for a canvas open in the session', () => {
+    expect(railCanvases(canvases, ['~showcase', 'notes'], ['notes\n/repo'], '/repo')).toEqual(['board', 'notes', '~showcase']);
   });
 });

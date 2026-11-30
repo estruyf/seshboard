@@ -16989,11 +16989,16 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     const button = '[data-current-session] [data-rail-tool="canvas:~smoke-mine"]';
     const panel = '[data-current-session] [data-canvas-panel="~smoke-mine"]';
     await js("window.dispatchEvent(new Event('focus'))");
-    if (!(await waitInPage(win, `!!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas has no button on the session\'s rail';
-    await js(`document.querySelector('${button}').click()`);
+    // Yours are on the activity bar: no button on the session's rail until it is open there.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    if (await js(`!!document.querySelector('${button}')`)) return "failed: your canvas has a button on the session's rail while it is closed";
+    // The agent opens it: then it has a button, which closes it.
+    engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'open_canvas', args: { canvas: '~smoke-mine' } });
     // Trusted in Settings, so it starts at once: no question in the panel.
     if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: your canvas did not show its page (the panel shows ${await js(`document.querySelector('${panel}')?.dataset.canvasView`)})`;
+    if (!(await waitInPage(win, `!!document.querySelector('${button}')`, 5_000))) return "failed: your canvas open in the session has no button on the rail";
     await js(`document.querySelector('${button}').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas kept its button on the rail after it closed';
     // Turned off, it leaves the rail.
     if (!(await openSettings())) return 'failed: Settings › Canvases did not open again';
     await js(`document.querySelector('${row} [data-my-canvas-on]').click()`);
@@ -17012,7 +17017,18 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Copy to my canvases in its menu";
     await js("document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]').click()");
     if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Copy to my canvases did not copy it to your canvases folder';
-    return 'ok: your canvas showed in Settings › Canvases, was trusted there, saved its settings from the form, showed on the session\'s rail and opened, left the rail when turned off; a project\'s canvas was copied to yours';
+    // The rail's menu hides the project's canvas from the rail, and shows it again.
+    const railMenuCanvas = async () => {
+      await js(`(() => { const b = document.querySelector('${copyButton}') ?? document.querySelector('[data-current-session] [data-rail-tool]'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
+      if (!(await waitInPage(win, "!!document.querySelector('[data-rail-menu-canvas=\"smoke-copy\"]')", 3_000))) return false;
+      await js("document.querySelector('[data-rail-menu-canvas=\"smoke-copy\"]').click()");
+      return true;
+    };
+    if (!(await railMenuCanvas())) return "failed: the rail's menu does not list the project's canvas";
+    if (!(await waitInPage(win, `!document.querySelector('${copyButton}')`, 3_000))) return "failed: unchecked in the rail's menu, the project's canvas kept its button";
+    if (!(await railMenuCanvas())) return "failed: the rail's menu does not list the hidden canvas";
+    if (!(await waitInPage(win, `!!document.querySelector('${copyButton}')`, 3_000))) return "failed: checked again, the project's canvas did not come back on the rail";
+    return 'ok: your canvas showed in Settings › Canvases, was trusted there, saved its settings from the form, had no button on the session\'s rail until the agent opened it, left the rail when turned off; a project\'s canvas was copied to yours, and the rail\'s menu hid it and showed it again';
   } finally {
     await closeSettings();
     rmSync(dir, { recursive: true, force: true });
@@ -17163,10 +17179,15 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     const root = (await js("document.querySelector('[data-current-session]')?.dataset.projectRoot ?? ''")) as string;
     await js("window.dispatchEvent(new Event('focus'))");
     const railButton = '[data-current-session] [data-rail-tool="canvas:~smoke-any"]';
-    if (!(await waitInPage(win, `!!document.querySelector('${railButton}')`, 5_000))) return "failed: the canvas has no button on the session's rail";
+    // Yours have a button on the session's rail only while open there: the agent opens it.
+    engine.send({ type: 'smokeSessionTool', sessionId: smokeSessionId, tool: 'open_canvas', args: { canvas: '~smoke-any' } });
+    if (!(await waitInPage(win, `!!document.querySelector('${railButton}')`, 8_000))) return "failed: the canvas open in the session has no button on its rail";
     await js(`(() => { const b = document.querySelector('${railButton}'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-pin=\"~smoke-any\"]')", 2_000))) return "failed: your canvas has no Pin to the activity bar on the session's rail";
     await js("document.querySelector('[data-canvas-pin=\"~smoke-any\"]').click()");
+    // Closed in the session again, as the agent's open_canvas left it open there.
+    await js(`document.querySelector('${railButton}')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${railButton}')`, 3_000))) return "failed: closed in the session, your canvas kept its button on the rail";
     const anyButton = '[data-nav-rail] [data-nav-canvas="~smoke-any"]';
     if (!(await waitInPage(win, `!!document.querySelector('${anyButton}')`, 3_000))) return 'failed: Pin to the activity bar did not put it there';
     await js(`document.querySelector('${anyButton}').click()`);
@@ -17197,6 +17218,14 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!document.querySelector('${pane}') && !!document.querySelector('${anyView} [data-canvas-chat-show]')`, 3_000))) return 'failed: Hide did not hide the message box';
     await js(`document.querySelector('${anyView} [data-canvas-chat-show]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-start-box]')`, 3_000))) return 'failed: Show did not bring the message box back';
+    // Its left edge resizes it: ← widens it.
+    {
+      const paneWidth = () => js(`Math.round(document.querySelector('${pane}').getBoundingClientRect().width)`) as Promise<number>;
+      const before = await paneWidth();
+      await js(`(() => { const h = document.querySelector('${pane} [data-canvas-chat-resize]'); h.focus(); h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); })()`);
+      if (!(await waitInPage(win, `Math.round(document.querySelector('${pane}').getBoundingClientRect().width) > ${before}`, 2_000))) return `failed: ← on the message box's edge did not widen it (${before}px)`;
+      await js(`(() => { const h = document.querySelector('${pane} [data-canvas-chat-resize]'); h.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); })()`);
+    }
     // Change this canvas: the box starts a session in the canvas's own folder, and the project picker takes it back.
     // Show in Finder is in the ⋯ menu (not picked: it would open the file manager).
     await js(`document.querySelector('${anyView} [data-canvas-more]').click()`);

@@ -11,7 +11,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Badged } from '../ui/Badged.tsx';
 import { sameRailItems } from './railItems.ts';
-import { moveRailButton, RAIL_GITHUB, RAIL_MENU, railGroup, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAppId, type RailToolId, type RailToolState } from './toolRail.ts';
+import { moveRailButton, RAIL_GITHUB, RAIL_MENU, railGroup, sameRailGroup, stepRailButton, toggleRailApp, toggleRailCanvas, toggleRailTool, type RailAppId, type RailToolId, type RailToolState } from './toolRail.ts';
 
 /** One of the rail's buttons, as the session view resolves it. */
 export interface RailButton {
@@ -81,8 +81,9 @@ export function useRailItems(items: readonly RailItem[]): readonly RailItem[] {
  * inside its group. Memoised: it renders again only when its items change (`useRailItems` keeps them the same while
  * unchanged).
  */
-export const ToolRail = memo(function ToolRail({ items }: { items: readonly RailItem[] }) {
+export const ToolRail = memo(function ToolRail({ items, canvases = [] }: { items: readonly RailItem[]; /** The project's canvases, for the menu to show or hide each on the rail (`railHiddenCanvases`). */ canvases?: ReadonlyArray<{ key: string; name: string }> }) {
   const hidden = usePreferences((s) => s.prefs.railHidden);
+  const hiddenCanvases = usePreferences((s) => s.prefs.railHiddenCanvases);
   // Minimal mode: grey icons, dots for counts, and no accent mark on the one in front.
   const minimal = useMinimal();
   const monochrome = useThemes((s) => s.active.entry.file.monochrome === true);
@@ -150,6 +151,16 @@ export const ToolRail = memo(function ToolRail({ items }: { items: readonly Rail
       ({ tool, label }): MenuEntry => ({ label, checkbox: true, checked: !hidden.includes(tool), data: { 'data-rail-menu-tool': tool }, onSelect: () => update({ railHidden: toggleRailTool(hidden, tool) }) }),
     ),
     'separator',
+    // The project's canvases, on by default; your own canvases are on the activity bar instead.
+    ...(canvases.length
+      ? [
+          { heading: 'Canvases' } as MenuEntry,
+          ...canvases.map(
+            ({ key, name }): MenuEntry => ({ label: name, checkbox: true, checked: !hiddenCanvases.includes(key), data: { 'data-rail-menu-canvas': key.split('\n')[0]! }, onSelect: () => update({ railHiddenCanvases: toggleRailCanvas(hiddenCanvases, key) }) }),
+          ),
+          'separator' as MenuEntry,
+        ]
+      : []),
     { heading: 'Open in' },
     ...editors.map(
       (editor): MenuEntry => ({

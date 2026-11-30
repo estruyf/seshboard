@@ -69,6 +69,20 @@ export function withCanvasPref(prefs: Readonly<Record<string, CanvasPref>>, id: 
   return next;
 }
 
+/** A project's canvas left off the rail of its sessions, by canvas and project (`canvasSessionKey`). */
+export const sanitizeRailHiddenCanvases = (raw: unknown): string[] =>
+  Array.isArray(raw)
+    ? [
+        ...new Set(
+          raw.filter((key): key is string => {
+            if (typeof key !== 'string' || key.length > 4200) return false;
+            const [id, project, ...rest] = key.split('\n');
+            return rest.length === 0 && !!project && CANVAS_ID.test(id!) && !isMyCanvas(id!);
+          }),
+        ),
+      ].slice(-500)
+    : [];
+
 /** The sessions each canvas started, per canvas and project (`canvasSessionKey`), newest last. */
 export const canvasSessionKey = (id: string, project: string | null): string => `${id}\n${project ?? ''}`;
 

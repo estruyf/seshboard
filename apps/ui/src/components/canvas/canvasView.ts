@@ -100,3 +100,24 @@ export function composeRoute(target: { folder: string | null; repo: string | nul
   if (target.folder) return target.folder === here ? { kind: 'here' } : { kind: 'project', folder: target.folder };
   return target.repo ? { kind: 'clone', repo: target.repo } : { kind: 'here' };
 }
+
+/** The message box beside a canvas: its width at first, and the narrowest it goes (room for its chips). */
+export const CHAT_PANE_WIDTH = 440;
+export const CHAT_PANE_MIN_WIDTH = 320;
+/** The most of the window it takes, so the canvas keeps room. */
+export const CHAT_PANE_MAX_SHARE = 0.7;
+/** How far one ← or → press moves its edge. */
+export const CHAT_PANE_KEY_STEP = 24;
+
+/** A dragged or stored width for the pane, rounded and kept between its limits; anything else is the default. */
+export function clampChatWidth(width: number, windowWidth: number): number {
+  const max = Math.max(CHAT_PANE_MIN_WIDTH, Math.floor(windowWidth * CHAT_PANE_MAX_SHARE));
+  const value = Number.isFinite(width) && width > 0 ? width : CHAT_PANE_WIDTH;
+  return Math.round(Math.min(Math.max(value, CHAT_PANE_MIN_WIDTH), max));
+}
+
+/** The width after a resize key: ← widens the pane (its edge is on the left), → narrows it. Null for other keys. */
+export function chatWidthForKey(key: string, width: number, windowWidth: number): number | null {
+  const step = key === 'ArrowLeft' ? CHAT_PANE_KEY_STEP : key === 'ArrowRight' ? -CHAT_PANE_KEY_STEP : null;
+  return step === null ? null : clampChatWidth(width + step, windowWidth);
+}

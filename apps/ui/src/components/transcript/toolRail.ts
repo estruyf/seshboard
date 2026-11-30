@@ -1,4 +1,5 @@
 import { RAIL_ORDER, RAIL_TOOLS, type RailTool } from '@seshboard/protocol/bridge';
+import { canvasSessionKey } from '@seshboard/protocol/client';
 import { agentsToggleStep } from '../../state/agentsPanel.ts';
 import { canvasTab, modPaneTab, type CanvasTab, type ModPaneTab, type RightTab } from '../ask/askWidth.ts';
 
@@ -53,6 +54,18 @@ export function railEntries(available: RailAvailable, hidden: readonly RailTool[
   ];
   return groups.filter((group) => group.length > 0).flatMap((group, i) => [...(i > 0 ? [{ kind: 'divider' as const }] : []), ...group]);
 }
+
+/**
+ * The canvases with a button on the rail: the project's, unless its menu hid them for this project, and any canvas open
+ * in the session (one of yours the agent opened, say), so its panel keeps a button. Your own canvases are on the activity
+ * bar, so a closed one has no button here.
+ */
+export function railCanvases(canvases: ReadonlyArray<{ id: string; source: 'project' | 'user' }>, open: readonly string[], hidden: readonly string[], project: string | null): string[] {
+  return canvases.filter((c) => open.includes(c.id) || (c.source === 'project' && !hidden.includes(canvasSessionKey(c.id, project)))).map((c) => c.id);
+}
+
+/** A project's canvas shown on the rail again, or left off it. */
+export const toggleRailCanvas = (hidden: readonly string[], key: string): string[] => (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]);
 
 /** Where a tool stands: in front on the right side (or the terminal shown below), open behind another, or closed. */
 export type RailToolState = 'front' | 'behind' | 'closed';

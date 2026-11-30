@@ -16,7 +16,7 @@ import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstim
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
-import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
+import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, sanitizeRailHiddenCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
 export * from "./autoModel.ts";
@@ -742,6 +742,8 @@ export interface Preferences {
   sidebarShowDone: boolean;
   /** Tools left off the rail (its right-click menu). They keep their shortcuts and palette commands. */
   railHidden: RailTool[];
+  /** A project's canvases left off the rail of its sessions (the rail's right-click menu), by `canvasSessionKey`. Your own canvases are on the activity bar instead. */
+  railHiddenCanvases: string[];
   /** The rail's tools in the order you dragged them to: every tool once, each group's in its own order. */
   railOrder: Exclude<RailTool, "mods">[];
   /** The nav rail's items in the order you dragged them to: every item once, and the places of the canvases you dragged (`navCanvases` says which show). */
@@ -856,6 +858,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarGroup: "state",
   sidebarShowDone: true,
   railHidden: [],
+  railHiddenCanvases: [],
   railOrder: [...RAIL_ORDER],
   navRailOrder: [...NAV_RAIL_ITEMS],
   navRailHidden: [],
@@ -1127,6 +1130,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if ((CANVAS_IDLE_MINUTES as readonly unknown[]).includes(raw.canvasIdleMinutes)) out.canvasIdleMinutes = raw.canvasIdleMinutes as CanvasIdleMinutes;
   if (raw.canvasPrefs !== undefined) out.canvasPrefs = sanitizeCanvasPrefs(raw.canvasPrefs);
   if (raw.navCanvases !== undefined) out.navCanvases = sanitizeNavCanvases(raw.navCanvases);
+  if (raw.railHiddenCanvases !== undefined) out.railHiddenCanvases = sanitizeRailHiddenCanvases(raw.railHiddenCanvases);
   if (raw.canvasSessions !== undefined) out.canvasSessions = sanitizeCanvasSessions(raw.canvasSessions);
   if (Array.isArray(raw.siteActions)) out.siteActions = sanitizeSiteActions(raw.siteActions);
   if (typeof raw.quickActions === "boolean") out.quickActions = raw.quickActions;

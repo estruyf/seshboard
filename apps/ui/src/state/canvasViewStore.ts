@@ -1,5 +1,16 @@
 import { create } from 'zustand';
 import { useSessions } from './sessionsStore.ts';
+import { clampChatWidth } from '../components/canvas/canvasView.ts';
+
+const CHAT_WIDTH_KEY = 'ui.canvasChatWidth';
+/** The pane's width as this window last had it: a convenience, so storage that throws just gives the default. */
+const readChatWidth = (): number => {
+  try {
+    return clampChatWidth(Number(localStorage.getItem(CHAT_WIDTH_KEY)), window.innerWidth);
+  } catch {
+    return clampChatWidth(NaN, window.innerWidth);
+  }
+};
 
 /**
  * One of your canvases across the main area (docs/canvases.md, #384), opened from the activity bar: which canvas, the
@@ -19,6 +30,10 @@ interface CanvasView {
   chat: ReadonlyMap<string, string>;
   /** The project the pane starts sessions in, where it is not the canvas's (one with no project, or a compose for another). */
   paneProjects: ReadonlyMap<string, string>;
+  /** The message box's width beside every canvas, dragged by its edge. */
+  chatWidth: number;
+  /** A width while dragging; `keep` stores it, at the end of a drag or after a key. */
+  setChatWidth(width: number, keep?: boolean): void;
   setPaneProject(id: string, project: string): void;
   setPaneHidden(id: string, hidden: boolean): void;
   setChat(key: string, session: string): void;
@@ -37,6 +52,18 @@ export const useCanvasView = create<CanvasView>()((set) => ({
   paneHidden: new Set(),
   chat: new Map(),
   paneProjects: new Map(),
+  chatWidth: readChatWidth(),
+  setChatWidth: (width, keep = false) => {
+    const next = clampChatWidth(width, window.innerWidth);
+    if (keep) {
+      try {
+        localStorage.setItem(CHAT_WIDTH_KEY, String(next));
+      } catch {
+        // Not kept: the next window starts at the default.
+      }
+    }
+    set({ chatWidth: next });
+  },
   setPaneProject: (id, project) => set((s) => ({ paneProjects: new Map(s.paneProjects).set(id, project) })),
   setPaneHidden: (id, hidden) =>
     set((s) => {
