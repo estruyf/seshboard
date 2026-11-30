@@ -49,7 +49,7 @@ function Row({ label, detail, off, className = '', children, ...data }: { label:
 }
 
 /** Asks main whether the system lets Seshboard notify: when the page opens, and each time the window is focused again. */
-function useNotificationPermission(): NotificationPermission {
+export function useNotificationPermission(): NotificationPermission {
   const [permission, setPermission] = useState<NotificationPermission>('unknown');
   useEffect(() => {
     let live = true;

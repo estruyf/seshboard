@@ -27,6 +27,7 @@ export function settingsIndex(): SettingEntry[] {
     // General
     { id: 'open-at-login', page: 'general', label: 'Open at login', detail: openAtLoginDetail(), keywords: 'launch start startup boot restart login item sign in automatically virtual machine vm', target: '[data-open-at-login]' },
     { id: 'startup', page: 'general', label: 'On startup', detail: 'What Seshboard shows when it opens: Home, the last session or New session.', keywords: 'launch open start', target: '[data-startup-view]' },
+    { id: 'setup-again', page: 'general', label: 'Run setup again', detail: 'The first launch setup: your agents, your sessions, the look and notifications.', keywords: 'first launch setup wizard onboarding welcome start over tour', target: '[data-setup-again]' },
     { id: 'keep-awake', page: 'general', label: keepAwakeLabel(), detail: keepAwakeDetail(), keywords: 'caffeinate sleep awake power insomnia prevent idle lid battery vm virtual machine schedules triggers remote', target: '[data-keep-awake]' },
     { id: 'menu-bar', page: 'general', label: menuBarLabel(), detail: menuBarDetail(), keywords: MENU_BAR_KEYWORDS, target: '[data-menu-bar-setting]' },
     { id: 'keep-running', page: 'general', label: KEEP_RUNNING_LABEL, detail: keepRunningDetail(), keywords: `${MENU_BAR_KEYWORDS} close window quit exit background`, target: '[data-keep-running]' },

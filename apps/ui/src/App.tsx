@@ -88,6 +88,8 @@ import { useTerminalsSync } from './state/terminalsStore.ts';
 import { AppTerminalFrame } from './components/terminal/AppTerminalFrame.tsx';
 import { currentTerminalOwner, openGoTo, terminalView } from './components/titlebar/windowActions.ts';
 import { TitleBar } from './components/titlebar/TitleBar.tsx';
+import { SetupWizard } from './components/setup/SetupWizard.tsx';
+import { useSetup, useSetupSync } from './state/setupStore.ts';
 import { NavRail } from './components/sidebar/NavRail.tsx';
 import { useUpdatesSync } from './state/updatesStore.ts';
 import { useClaudeUpdateSync } from './state/claudeUpdateStore.ts';
@@ -283,6 +285,9 @@ export function App() {
   useShortcuts();
   useSelectAllInText();
   useWindowFocus();
+  useSetupSync();
+  // The first launch setup takes the whole window: no title bar, rail or panel. The app keeps working underneath.
+  const setupOpen = useSetup((s) => s.open);
   const view = useSessions((s) => s.view);
   const settingsFrom = useSessions((s) => s.settingsFrom);
   const behind = view === 'settings' ? settingsFrom : view;
@@ -298,6 +303,10 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
+      {setupOpen ? (
+        <SetupWizard />
+      ) : (
+      <>
       {/* The title bar spans the window; under it, the nav rail, the panel and the view. */}
       <TitleBar inert={reading} />
       <div className="flex min-h-0 flex-1">
@@ -336,6 +345,8 @@ export function App() {
         </AppTerminalFrame>
       </div>
       </div>
+      </>
+      )}
       <QuitPrompt />
       <WebPreviewHost />
       <LinkError />

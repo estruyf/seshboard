@@ -39,13 +39,13 @@ export const loginCommand = (profile: Pick<ClaudeProfile, 'configDir' | 'builtin
  * Starts Claude Code with a profile's folder in the window's own terminal, which docks next to Settings, so you sign
  * in there. The engine sets the folder, so nothing is typed or quoted for the shell.
  */
-const signInHere = (client: EngineClient, profileId: string) => openTerminal(client, APP_TERMINAL, null, 'claude', false, profileId);
+export const signInHere = (client: EngineClient, profileId: string) => openTerminal(client, APP_TERMINAL, null, 'claude', false, profileId);
 
 /**
  * Signs a provider profile in with its own CLI (`copilot login`), in the window's own terminal, with the profile's
  * folder: Seshboard never sees the credential.
  */
-async function signInProvider(client: EngineClient, profileId: string): Promise<void> {
+export async function signInProvider(client: EngineClient, profileId: string): Promise<void> {
   const info = await client.call('providers.signIn', { profileId });
   const terminals = useTerminals.getState();
   terminals.togglePanel(APP_TERMINAL, true);
@@ -165,7 +165,7 @@ export function ColorPicker({ value, onChange }: { value: ProfileColor; onChange
  * A command to run in Terminal, with a copy button. Long config paths wrap anywhere rather than
  * widening the page; `block` puts it on its own line.
  */
-function CopyCommand({ command, block = false }: { command: string; block?: boolean }) {
+export function CopyCommand({ command, block = false }: { command: string; block?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className={`${block ? 'flex w-full' : 'inline-flex max-w-full align-middle'} items-start gap-1.5 rounded-md bg-sidebar px-1.5 py-0.5`}>

@@ -129,8 +129,7 @@ import {
   ZoomOut,
   Search,
   Leaf,
-  Code2,
-} from 'lucide-react';
+  Code2, Sparkles } from 'lucide-react';
 import type { BrowserAction } from '../../state/browserActions.ts';
 import type { ColorScheme, ConversationView, PreferencesPatch, SidebarStyle } from '@seshboard/protocol/bridge';
 import type { PromptScope } from '@seshboard/protocol/client';
@@ -203,6 +202,8 @@ export interface PaletteApi {
   syncNow(): void;
   /** Settings › Sync with its setup open. */
   setUpSync(): void;
+  /** The first launch setup again, on step 1 with what is set now. */
+  runSetup(): void;
   selectTheme(id: string): void;
   importTheme(): void;
   exportTheme(): void;
@@ -656,6 +657,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'export-settings', title: 'Export settings…', group: 'general', icon: Upload, keywords: 'backup save move mac projects actions preferences', when: always, run: (api) => api.backup('export') },
   { id: 'sync-now', title: 'Sync now', group: 'general', icon: RefreshCw, keywords: 'device sync devices git push pull other computer', when: (ctx) => ctx.sync === 'on', run: (api) => api.syncNow() },
   { id: 'sync-setup', title: 'Set up sync…', group: 'general', icon: RefreshCw, keywords: 'device sync devices git repo other computer settings skills memory', when: (ctx) => ctx.sync === 'off', run: (api) => api.setUpSync() },
+  { id: 'setup-again', title: 'Run setup again', group: 'general', icon: Sparkles, keywords: 'first launch setup wizard onboarding welcome start agents notifications minimal', when: always, run: (api) => api.runSetup() },
   { id: 'import-settings', title: 'Import settings…', group: 'general', icon: Download, keywords: 'backup restore move mac projects actions preferences', when: always, run: (api) => api.backup('import') },
   { id: 'connect-computer', title: 'Connect to another computer…', group: 'general', icon: Monitor, keywords: 'pair remote machine mac pc other computers sessions link', when: always, run: (api) => api.openSettings('remote') },
   { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('vscode') },
