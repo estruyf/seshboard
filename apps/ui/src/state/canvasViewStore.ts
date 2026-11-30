@@ -5,10 +5,12 @@ import { clampChatWidth } from '../components/canvas/canvasView.ts';
 const CHAT_WIDTH_KEY = 'ui.canvasChatWidth';
 /** The pane's width as this window last had it: a convenience, so storage that throws just gives the default. */
 const readChatWidth = (): number => {
+  // The store is created on import, and unit tests that import it (navHistoryStore's) run with no window.
+  const windowWidth = typeof window === 'undefined' ? Infinity : window.innerWidth;
   try {
-    return clampChatWidth(Number(localStorage.getItem(CHAT_WIDTH_KEY)), window.innerWidth);
+    return clampChatWidth(Number(localStorage.getItem(CHAT_WIDTH_KEY)), windowWidth);
   } catch {
-    return clampChatWidth(NaN, window.innerWidth);
+    return clampChatWidth(NaN, windowWidth);
   }
 };
 
