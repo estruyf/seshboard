@@ -35,6 +35,8 @@ const bridge: SeshboardBridge = {
   saveTextFile: (request: { fileName: string; content: string }) => ipcRenderer.invoke(IpcChannel.saveTextFile, request) as Promise<string | null>,
   showSavedImage: (path: string) => ipcRenderer.send(IpcChannel.showSavedImage, path),
   showRemoteLog: () => ipcRenderer.send(IpcChannel.showRemoteLog),
+  showLogs: () => ipcRenderer.send(IpcChannel.showLogs),
+  reportEngineStalled: (stalled: boolean) => ipcRenderer.send(IpcChannel.engineStalled, stalled),
   // File.path is gone from Electron; webUtils is how a sandboxed page learns where a dropped file lives.
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   reportFocus: (sessionId: string | null) => ipcRenderer.send(IpcChannel.focusSession, sessionId),
