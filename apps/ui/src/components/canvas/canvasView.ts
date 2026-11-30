@@ -12,11 +12,24 @@ export interface PickerProject {
 }
 
 /**
+ * A canvas's projects as the pickers read them: its list as the folders the engine found on this computer
+ * (`projectFolders`: Sync's `seshboard-project:<id>` and remotes resolved), so a project linked here is offered.
+ */
+export function resolvedScope(canvas: { settings: { projects?: CanvasSettings['projects'] }; projectFolders?: readonly string[] } | null | undefined): CanvasSettings['projects'] | undefined {
+  const scope = canvas?.settings.projects;
+  if (!Array.isArray(scope) || !canvas?.projectFolders) return scope;
+  const folders = canvas.projectFolders.map((folder) => ({ folder, remote: null }));
+  // None here: the list as it is, so the view still says it needs a project (nothing absolute to offer).
+  return folders.length ? (folders as Exclude<CanvasSettings['projects'], 'none' | undefined>) : scope;
+}
+
+/** The canvas's projects that are on this computer: one synced from another computer may not be here yet. */
+const placed = (scope: Exclude<CanvasSettings['projects'], 'none' | undefined>) => scope.filter((p) => isAbsolutePath(p.folder));
+
+/**
  * The projects the view's picker offers: the canvas's own list when it has several, every project you added when it
  * works on any, and none when it needs no pick (no project, or one).
  */
-/** The canvas's projects that are on this computer: one synced from another computer may not be here yet. */
-const placed = (scope: Exclude<CanvasSettings['projects'], 'none' | undefined>) => scope.filter((p) => isAbsolutePath(p.folder));
 
 export function pickerProjects(scope: CanvasSettings['projects'], added: readonly PickerProject[]): PickerProject[] {
   if (scope === 'none') return [];

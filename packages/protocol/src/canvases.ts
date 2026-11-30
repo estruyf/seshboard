@@ -125,6 +125,8 @@ export const MyCanvas = z.object({
   partition: z.string(),
   /** Its icon, or null for its letter. */
   icon: CanvasIcon,
+  /** The folders on this computer of the projects in its settings, in their order: Sync's ids and remotes resolved. */
+  projectFolders: z.array(z.string()).default([]),
   /** Projects in its settings that are not on this computer (synced from another one), by git remote or sync's id. */
   projectsNotHere: z.array(z.string()).default([]),
 });

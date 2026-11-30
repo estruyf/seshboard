@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from
 import { CanvasCallError, type CanvasCalls } from './canvasCalls.ts';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
 import { CANVAS_ICON_FILE, checkCanvasIcon, isCanvasIconName, type CanvasIconInfo, canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, type ContextItem, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
+import { PROJECT_REF } from '../sync/canvasItems.ts';
 
 /*
  * Canvases (docs/canvases.md): web apps that Seshboard shows in a session's rail panel or across the main area. A
@@ -52,6 +53,10 @@ export interface CanvasHostDeps {
   checkout?(cwd: string): string;
   /** A project's git remote (`github.com/owner/name`), or null: how one of your canvases knows its projects. */
   remote?(root: string): string | null;
+  /** The folder Sync linked a project id to on this computer, while it is still there (`ProjectLinker.pathOf`). */
+  linkedFolder?(projectId: string): string | null;
+  /** One of your projects here whose git remote is this one (`github.com/owner/name`), or null. */
+  projectByRemote?(remote: string): string | null;
   /** Your canvases folder now. Without it, there are only projects' canvases. */
   myFolder?(): string;
   /** One of your canvases' choices: off, or how long it runs with nobody using it (null: it never stops for that). */
@@ -384,8 +389,29 @@ export class CanvasHost {
     if (!Array.isArray(projects)) return null;
     const root = this.deps.projectRoot(cwd);
     const remote = this.deps.remote?.(root) ?? null;
-    const hit = projects.find((p) => p.folder === root || (remote !== null && p.remote === remote));
+    const hit = projects.find((p) => p.folder === root || (remote !== null && p.remote === remote) || this.projectFolder(p) === root);
     return hit ? root : null;
+  }
+
+  /**
+   * Where a project in one of your canvases' lists is on this computer: a folder stays as it is, Sync's
+   * `seshboard-project:<id>` is the folder linked to that id, else one of your projects with the same git remote. Null
+   * when it is not on this computer. The file keeps what it says: this only reads it.
+   */
+  projectFolder(project: { folder: string; remote?: string | null }): string | null {
+    if (isAbsolute(project.folder)) return project.folder;
+    if (project.folder.startsWith(PROJECT_REF)) {
+      const id = project.folder.slice(PROJECT_REF.length);
+      const linked = id ? (this.deps.linkedFolder?.(id) ?? null) : null;
+      if (linked) return linked;
+    }
+    return project.remote ? (this.deps.projectByRemote?.(project.remote) ?? null) : null;
+  }
+
+  /** The folders here of a canvas's list, in its order, each once. */
+  private projectFolders(projects: CanvasSettings['projects']): string[] {
+    if (!Array.isArray(projects)) return [];
+    return [...new Set(projects.flatMap((p) => this.projectFolder(p) ?? []))];
   }
 
   /**
@@ -409,14 +435,14 @@ export class CanvasHost {
     const { settings } = this.readSettings(canvas.dir);
     const scope = settings.projects;
     // A project that is not on this computer (synced as `seshboard-project:<id>`) is left out until it is linked here.
-    const projects = Array.isArray(scope) ? scope.map((p) => p.folder).filter((f) => isAbsolute(f)) : [];
+    const projects = this.projectFolders(scope);
     let folder: string | null;
     if (scope === 'none') folder = canvas.dir;
     else if (Array.isArray(scope)) {
       if (cwd) {
         if (!this.inProjects(cwd, scope)) throw new CanvasError('NOT_FOUND', 'This canvas does not work on this project.');
         folder = this.checkout(cwd);
-      } else folder = scope.length === 1 && isAbsolute(scope[0]!.folder) ? scope[0]!.folder : null;
+      } else folder = scope.length === 1 ? this.projectFolder(scope[0]!) : null;
     } else folder = cwd ? this.checkout(cwd) : null;
     return { id, source: 'user', canvas, trustRoot: MY_TRUST, folder, projects, settings };
   }
@@ -533,8 +559,9 @@ export class CanvasHost {
         settings,
         settingsError: error,
         schema: info?.settings ?? null,
-        folder: scope === 'none' ? canvas.dir : Array.isArray(scope) && scope.length === 1 && isAbsolute(scope[0]!.folder) ? scope[0]!.folder : null,
-        projectsNotHere: Array.isArray(scope) ? scope.filter((p) => !isAbsolute(p.folder)).map((p) => p.remote ?? p.folder.replace(/^seshboard-project:/, '')) : [],
+        folder: scope === 'none' ? canvas.dir : Array.isArray(scope) && scope.length === 1 ? this.projectFolder(scope[0]!) : null,
+        projectFolders: this.projectFolders(scope),
+        projectsNotHere: Array.isArray(scope) ? scope.filter((p) => this.projectFolder(p) === null).map((p) => p.remote ?? p.folder.slice(p.folder.startsWith(PROJECT_REF) ? PROJECT_REF.length : 0)) : [],
         partition: this.partition(MY_TRUST, id),
         icon: canvasIcon(canvas.dir, [settings.icon, info?.icon]).icon,
       };

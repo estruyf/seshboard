@@ -90,7 +90,7 @@ export interface SessionToolsDeps {
     /** How Seshboard starts a canvas (its runner and SDK), for canvas_guide's command to try one on its own. */
     runner?(): { command: string; args: string[]; env: Record<string, string> } | null;
     /** The user's own canvases, with their settings. */
-    mine(): Array<{ id: string; name: string; settings: CanvasSettings; icon: CanvasIconInfo | null }>;
+    mine(): Array<{ id: string; name: string; settings: CanvasSettings; icon: CanvasIconInfo | null; /** Its projects' folders on this computer (`MyCanvas.projectFolders`). */ projectFolders?: string[]; /** Its projects not on this computer, by remote or id. */ projectsNotHere?: string[] }>;
     saveSettings(id: string, settings: CanvasSettingsInput): Promise<unknown>;
     /** The profiles a canvas's sessions can start with. */
     profiles(): Array<{ id: string; name: string }>;
@@ -309,14 +309,16 @@ export class SessionTools {
     let cwd = own;
     let project: string | null = null;
     const mine = id.startsWith('~') ? this.deps.canvases.mine().find((c) => c.id === id) : undefined;
-    const scope = mine && Array.isArray(mine.settings.projects) ? mine.settings.projects : null;
+    // Its projects' folders here (Sync's ids and remotes resolved), and the ones not on this computer by name.
+    const scope = mine && Array.isArray(mine.settings.projects) ? (mine.projectFolders ?? mine.settings.projects.map((p) => p.folder)) : null;
     const named = (folder: string) => this.deps.projects().find((p) => p.root === folder)?.name ?? folder;
+    const worksOn = () => [...(scope ?? []).map(named), ...(mine?.projectsNotHere ?? []).map((p) => `${p} (not on this computer)`)].join(', ');
     if (typeof args.project === 'string' && args.project.trim()) {
       const word = args.project.trim();
       const projects = this.deps.projects();
       const found = projects.find((p) => p.root === word) ?? projects.find((p) => p.name.toLowerCase() === word.toLowerCase());
       if (!found) return fail(`No project called "${word}". Pick from: ${projects.map((p) => p.name).join(', ')}.`);
-      if (scope && !scope.some((p) => p.folder === found.root)) return fail(`The canvas ${id} does not work on ${found.name}. It works on ${scope.map((p) => named(p.folder)).join(', ')}.`);
+      if (scope && !scope.includes(found.root)) return fail(`The canvas ${id} does not work on ${found.name}. It works on ${worksOn()}.`);
       const sessionProject = this.deps.session(sessionId)?.projectRoot ?? null;
       if (found.root !== sessionProject) {
         cwd = found.root;
@@ -332,7 +334,7 @@ export class SessionTools {
       if ((error as { code?: string }).code === 'UNTRUSTED') return fail(`The user has not trusted the canvas ${id} yet (or its canvas.mjs changed since). Its panel is open and asks them: tell them to choose Trust and run there, then call open_canvas again.`);
       // Not this session's project: say which ones it works on, so the next call names one.
       const sessionProject = this.deps.session(sessionId)?.projectRoot ?? null;
-      if (scope && project === null && !scope.some((p) => p.folder === sessionProject)) return fail(`The canvas ${id} does not work on this session's project. It works on ${scope.map((p) => named(p.folder)).join(', ')}: call open_canvas again with project set to one of them.`);
+      if (scope && project === null && !scope.some((folder) => folder === sessionProject)) return fail(`The canvas ${id} does not work on this session's project. It works on ${worksOn()}: call open_canvas again with project set to one of them.`);
       return fail(`The canvas ${id} did not open: ${(error as Error).message}`);
     }
   }

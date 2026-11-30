@@ -2107,6 +2107,8 @@ export function createEngine(options: EngineOptions): Engine {
     if (!remotes.has(root)) remotes.set(root, originRemote(resolver.resolve(root).gitDir));
     return remotes.get(root) ?? null;
   };
+  /** Sync's project links on this computer, once sync is set up below: how a canvas's `seshboard-project:<id>` finds its folder. */
+  let linkedFolderOf: ((projectId: string) => string | null) | null = null;
   const canvases = new CanvasHost({
     runner: () => canvasRunner,
     projectRoot: (folder) => resolver.resolve(folder).root,
@@ -2115,6 +2117,11 @@ export function createEngine(options: EngineOptions): Engine {
       return location.worktree?.path ?? location.root;
     },
     remote: (root) => remoteOf(root),
+    linkedFolder: (projectId) => linkedFolderOf?.(projectId) ?? null,
+    projectByRemote: (remote) => {
+      const wanted = remote.toLowerCase();
+      return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
     myFolder: () => myCanvasesFolder(),
     myPref: (id) => ({ on: canvasPrefs.prefs[id]?.on !== false, idleMs: canvasIdleMs(canvasPrefs.prefs[id], canvasPrefs.idleMinutes) }),
     idleMs: () => canvasPrefs.idleMinutes * 60_000,
@@ -3233,6 +3240,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
     },
   });
+  linkedFolderOf = (projectId) => sync.linker.pathOf(projectId);
   syncHook = () => sync.service.queue('saved');
   // Once the app has settled: a sync on launch, then on its timer.
   const syncStart = setTimeout(() => void sync.service.start().catch((error: Error) => log('warn', `Sync didn't start: ${error.message}`)), options.watchSessions === false ? 0 : 3_000);

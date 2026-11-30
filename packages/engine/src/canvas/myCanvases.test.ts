@@ -42,6 +42,8 @@ let host: CanvasHost;
 let trusted: Set<string>;
 let prefs: Record<string, CanvasPref>;
 let off: Record<string, string[]>;
+/** Sync's project links on this computer, by project id. */
+let links: Record<string, string>;
 
 /** One of your canvases, with its settings.json when given. */
 const writeMine = (name: string, source = WHERE, settings?: unknown) => {
@@ -62,6 +64,8 @@ const make = (idle = 5_000) =>
     projectRoot: projectOf,
     checkout: (cwd) => projectOf(cwd),
     remote: (root) => (root === blog ? 'github.com/me/blog' : null),
+    linkedFolder: (id) => links[id] ?? null,
+    projectByRemote: (remote) => (remote === 'github.com/me/blog' ? blog : null),
     isTrusted: (root, hash) => trusted.has(`${root}:${hash}`),
     trust: (root, hash) => void trusted.add(`${root}:${hash}`),
     changed: () => {},
@@ -82,6 +86,7 @@ beforeEach(() => {
   trusted = new Set();
   prefs = {};
   off = {};
+  links = {};
   host = make();
 });
 
@@ -171,6 +176,37 @@ describe('which projects one of yours works on', () => {
     await expect(host.open(null, '~multi')).rejects.toMatchObject({ code: 'NEEDS_PROJECT' });
     await host.open(site, '~multi');
     expect(await host.action(site, '~multi', 'seen', null)).toMatchObject({ folder: site, projects: [blog, site], settings: { tag: 'ai' } });
+  });
+
+  it('finds a project synced as seshboard-project:<id> by its link here, or by its remote', async () => {
+    links['github.com/me/site'] = site;
+    writeMine('ids', WHERE, {
+      projects: [
+        { folder: 'seshboard-project:github.com/me/site', remote: 'github.com/me/site' },
+        { folder: 'seshboard-project:github.com/me/blog', remote: 'github.com/me/blog' },
+        { folder: 'seshboard-project:github.com/me/gone', remote: 'github.com/me/gone' },
+      ],
+    });
+    trustMine('~ids');
+    const listed = host.listMine().canvases.find((c) => c.id === '~ids')!;
+    expect(listed).toMatchObject({ folder: null, projectFolders: [site, blog], projectsNotHere: ['github.com/me/gone'] });
+    // No session: two projects here, so one must be picked, and both are its projects.
+    await expect(host.open(null, '~ids')).rejects.toMatchObject({ code: 'NEEDS_PROJECT' });
+    expect(host.list(site).canvases.map((c) => c.id)).toEqual(['~ids']);
+    await host.open(site, '~ids');
+    expect(await host.action(site, '~ids', 'seen', null)).toMatchObject({ folder: site, projects: [site, blog] });
+    // The file keeps the id form: it is only read.
+    expect(readFileSync(join(mine, 'ids', 'settings.json'), 'utf8')).toContain('seshboard-project:github.com/me/site');
+  });
+
+  it('runs on its one project synced by id once it is linked here, and says it is not here before', async () => {
+    writeMine('one', WHERE, { projects: [{ folder: 'seshboard-project:github.com/me/site', remote: null }] });
+    trustMine('~one');
+    expect(host.listMine().canvases.find((c) => c.id === '~one')).toMatchObject({ folder: null, projectFolders: [], projectsNotHere: ['github.com/me/site'] });
+    links['github.com/me/site'] = site;
+    expect(host.listMine().canvases.find((c) => c.id === '~one')).toMatchObject({ folder: site, projectFolders: [site], projectsNotHere: [] });
+    await host.open(null, '~one');
+    expect(await host.action(null, '~one', 'seen', null)).toMatchObject({ folder: site, projects: [site] });
   });
 
   it('reads a broken settings.json as the defaults, and says why', () => {

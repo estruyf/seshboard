@@ -380,7 +380,7 @@ export function createSync(deps: SyncDeps) {
     },
   };
 
-  return { service, handlers, state };
+  return { service, handlers, state, linker };
 }
 
 /** Broadcast events after which a sync runs a moment later: Seshboard saved something that syncs. */

@@ -16,7 +16,7 @@ import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { CanvasPanel } from './CanvasPanel.tsx';
-import { pickedProject, pickerProjects, viewPageKey } from './canvasView.ts';
+import { pickedProject, pickerProjects, resolvedScope, viewPageKey } from './canvasView.ts';
 import { useCanvas } from './useCanvas.ts';
 import { useMyCanvases } from './useMyCanvases.ts';
 import { openCanvasChange } from './canvasChange.ts';
@@ -38,7 +38,7 @@ export function CanvasView() {
     const yours = existing.filter((p) => p.added);
     return (yours.length ? yours : existing).map((p) => ({ root: p.root, name: p.name }));
   }, [listed]);
-  const scope = mine?.settings.projects;
+  const scope = useMemo(() => resolvedScope(mine), [mine]);
   const offered = useMemo(() => pickerProjects(scope, added), [scope, added]);
   const project = pickedProject(scope, offered, id ? picks.get(id) : undefined);
   const needsPick = scope !== 'none' && project === null;

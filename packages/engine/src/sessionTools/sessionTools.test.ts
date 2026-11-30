@@ -372,6 +372,34 @@ describe('canvases', () => {
     expect(acted).toEqual([OTHER]);
   });
 
+  it('opens one of yours on a project its list names by Sync\'s id or by remote', async () => {
+    const opened: string[] = [];
+    const { tools } = setup({
+      canvases: {
+        list: () => [],
+        myFolder: () => null,
+        mine: () => [
+          {
+            id: '~site',
+            name: 'Site',
+            settings: CanvasSettings.parse({ projects: [{ folder: 'seshboard-project:github.com/me/site', remote: 'github.com/me/site' }, { folder: 'seshboard-project:github.com/me/gone', remote: 'github.com/me/gone' }] }),
+            icon: null,
+            projectFolders: [OTHER],
+            projectsNotHere: ['github.com/me/gone'],
+          },
+        ],
+        saveSettings: async () => {},
+        profiles: () => [],
+        open: async (_session, cwd) => (opened.push(cwd), { title: null }),
+        log: () => [],
+        action: async () => ({}),
+      },
+    });
+    expect((await tools.run('s1', 'open_canvas', { canvas: '~site', project: 'site' })).error).toBeUndefined();
+    expect(opened).toEqual([OTHER]);
+    expect((await tools.run('s1', 'open_canvas', { canvas: '~site', project: 'app' })).text).toBe('The canvas ~site does not work on app. It works on site, github.com/me/gone (not on this computer).');
+  });
+
   it('runs an action and marks what comes back as data', async () => {
     const { tools } = setup();
     const result = await tools.run('s1', 'canvas_action', { canvas: 'notes', action: 'current', input: { a: 1 } });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
+import { canvasChangeLine, canvasFirstMessage, canvasLine, canvasSessions, composeRoute, panelProjects, pickedProject, pickerProjects, resolvedScope, viewPageKey, withCanvasSession, chatWidthForKey, clampChatWidth } from './canvasView.ts';
 
 const added = [
   { root: '/blog', name: 'Blog' },
@@ -111,5 +111,27 @@ describe('the message box width', () => {
     expect(chatWidthForKey('ArrowLeft', 440, 1600)).toBe(464);
     expect(chatWidthForKey('ArrowRight', 440, 1600)).toBe(416);
     expect(chatWidthForKey('Enter', 440, 1600)).toBeNull();
+  });
+});
+
+describe('projects synced by id', () => {
+  const added = [
+    { root: '/code/blog', name: 'Blog' },
+    { root: '/code/intranet', name: 'Intranet' },
+  ];
+  const canvas = {
+    settings: { projects: [{ folder: 'seshboard-project:github.com/me/blog', remote: 'github.com/me/blog' }, { folder: '/code/intranet', remote: null }] },
+    projectFolders: ['/code/blog', '/code/intranet'],
+  };
+  it('offers the project the engine found for an id, beside a folder', () => {
+    expect(pickerProjects(resolvedScope(canvas), added).map((p) => p.name)).toEqual(['Blog', 'Intranet']);
+    expect(panelProjects(resolvedScope(canvas), added, '/code/blog').map((p) => p.name)).toEqual(['Blog', 'Intranet']);
+  });
+  it('keeps the list as it is when none of it is here, and any or none as they are', () => {
+    const away = { settings: { projects: [{ folder: 'seshboard-project:github.com/me/blog', remote: null }] }, projectFolders: [] };
+    expect(resolvedScope(away)).toEqual(away.settings.projects);
+    expect(pickedProject(resolvedScope(away), [], undefined)).toBeNull();
+    expect(resolvedScope({ settings: { projects: 'none' }, projectFolders: [] })).toBe('none');
+    expect(resolvedScope({ settings: {}, projectFolders: [] })).toBeUndefined();
   });
 });

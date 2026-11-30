@@ -4,7 +4,7 @@ import { useCanvasPanels } from '../../state/canvasPanelStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Select } from '../ui/Select.tsx';
-import { panelProjects } from './canvasView.ts';
+import { panelProjects, resolvedScope } from './canvasView.ts';
 import { useMyCanvases } from './useMyCanvases.ts';
 
 /**
@@ -17,7 +17,8 @@ export function CanvasProjectPicker({ sessionId, canvasId, sessionProject, shown
   const { canvases } = useMyCanvases();
   const listed = useProjects((s) => s.listed);
   const projects = useProjects((s) => s.projects);
-  const scope = canvases.find((c) => c.id === canvasId)?.settings.projects;
+  const mine = canvases.find((c) => c.id === canvasId);
+  const scope = useMemo(() => resolvedScope(mine), [mine]);
   const added = useMemo(() => listed.filter((p) => p.exists).map((p) => ({ root: p.root, name: p.name })), [listed]);
   const offered = useMemo(() => panelProjects(scope, added, sessionProject), [scope, added, sessionProject]);
   if (offered.length === 0) return null;
