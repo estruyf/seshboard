@@ -13,8 +13,8 @@ describe('navGroups', () => {
       ['app', ['general', 'browser', 'theme', 'sidebar', 'notifications', 'focus']],
       ['claude', ['conversation', 'profiles', 'usage', 'memory']],
       ['work', ['projects', 'sessions', 'prompts', 'pipelines']],
-      ['connect', ['vscode', 'remote', 'mods']],
-      ['bottom', ['backup', 'diagnostics', 'about']],
+      ['connect', ['vscode', 'browserExtension', 'remote', 'mods', 'canvases']],
+      ['bottom', ['backup', 'sync', 'diagnostics', 'about']],
     ]);
   });
 

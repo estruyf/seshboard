@@ -37,6 +37,7 @@ import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { popOut } from '../../state/popoutsStore.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useSync } from '../../state/syncStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { openActivity } from '../../state/activityStore.ts';
@@ -50,13 +51,15 @@ import { useComposerTargets } from '../../state/composerTargets.ts';
 import { submitReview as submitReviewComments } from '../changes/submitReview.ts';
 import { useSavedPromptsStore } from '../savedPrompts/savedPromptsStore.ts';
 import { sameScope } from '../savedPrompts/fillModel.ts';
-
+import { CREATE_CANVAS } from '../savedPrompts/builtInPrompts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { startLinkedSession } from '../newSession/linkedSession.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
 import { lastLimit } from '../focus/focusLimit.ts';
 import { syncStep } from '../git/gitPlan.ts';
 import { manage } from '../sidebar/ProjectMenu.tsx';
+import { goInHistory } from '../../state/navHistoryStore.ts';
+import { useNavRailMenu } from '../../state/navRailStore.ts';
 import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { openNoteEditor } from '../../state/noteEditorStore.ts';
 import { openRemindEditor } from '../../state/remindEditorStore.ts';
@@ -119,6 +122,8 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     setPreferences: (patch) => usePreferences.getState().update(patch),
     setSidebar: (state) => useSidebar.getState().setState(state),
     toggleSidebar: () => useSidebar.getState().toggle(),
+    goInHistory: (direction) => goInHistory(direction),
+    customizeNavRail: () => useNavRailMenu.getState().open(),
     goToSession: (direction) => goToAdjacentSession(direction),
     openSession: (sessionId) => useSessions.getState().select(sessionId),
     goToNextNeedsYou: () => goToNextNeedsYou(),
@@ -156,6 +161,23 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
         }
       }),
     backup: (kind) => useBackup.getState().show(kind),
+    syncNow: () =>
+      call('sync', async (c) => {
+        const pending = toast('Syncing…', { durationMs: 60_000 });
+        try {
+          await c.call('sync.now', {});
+          const status = await c.call('sync.status', {});
+          useSync.getState().setStatus(status);
+          if (status.state === 'paused') toast(`Sync paused: ${status.lastError ?? 'it failed'}`);
+          else toast(status.state === 'offline' ? `Offline: ${status.waiting} waiting` : 'Synced', status.state === 'offline' ? {} : { tone: 'ok' });
+        } finally {
+          useToasts.getState().dismiss(pending);
+        }
+      }),
+    setUpSync: () => {
+      useSessions.getState().openSettings('sync');
+      useSync.getState().open('setup');
+    },
     selectTheme: (id) => useThemes.getState().select(id, { announce: true }),
     importTheme: () => void useThemes.getState().chooseImport(),
     exportTheme: () => {
@@ -288,6 +310,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
         .find((p) => p.id === id && sameScope(p.scope, scope));
       // After the palette's own close, so the focus lands in the message box.
       if (prompt && ctx.composer) setTimeout(() => useDrafts.getState().requestPrompt(ctx.composer!.key, prompt));
+    },
+    // After the palette's own close, so the focus lands in the message box.
+    createCanvas: () => {
+      if (ctx.composer) setTimeout(() => useDrafts.getState().requestPrompt(ctx.composer!.key, CREATE_CANVAS.prompt));
     },
     newPrompt: () => usePaletteBus.getState().showDialog({ kind: 'prompt-editor', editing: null, root: ctx.currentProject?.root ?? null }),
     addContext: () => {

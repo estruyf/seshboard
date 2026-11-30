@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quotedText, quotePillPlace } from './quote.ts';
+import { quoteDockPlace, quotedText, quotePillPlace } from './quote.ts';
 
 const phone = { width: 390, height: 800 };
 const pill = { width: 100, height: 36 };
@@ -18,6 +18,19 @@ describe('quotePillPlace', () => {
   it('goes above the first line when there is no room under the last', () => {
     expect(quotePillPlace(line(20, 600), line(20, 760), pill, phone).top).toBe(554);
     expect(quotePillPlace(line(20, 10), line(20, 760), pill, phone).top).toBe(8);
+  });
+});
+
+describe('quoteDockPlace', () => {
+  const area = { left: 0, top: 60, width: 390, height: 600 };
+
+  it('docks at the bottom of the conversation, centred, away from the selection', () => {
+    expect(quoteDockPlace(line(20, 100), pill, area)).toEqual({ left: 145, top: 616 });
+  });
+
+  it('docks at the top when the last line of the selection is in the way', () => {
+    expect(quoteDockPlace(line(20, 600), pill, area).top).toBe(68);
+    expect(quoteDockPlace(line(20, 640), pill, area).top).toBe(68);
   });
 });
 

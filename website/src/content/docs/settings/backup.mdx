@@ -82,9 +82,20 @@ Before it imports anything, Seshboard saves your current settings to the `backup
 A settings file holds your project folders' paths and your actions' commands and prompts. Look at what you share before you send it to someone.
 </Aside>
 
+## Automatic backups with sync
+
+An export is a backup of one moment. For a backup that keeps itself up to date, set up sync. You don't need a second device for it.
+
+- Sync sends your setup to a private Git repo of your own after every change: Seshboard's settings, your canvases, and the settings, instructions, skills and memory of Claude Code, Codex and Copilot.
+- The repo keeps earlier versions: each change is a commit in its Git history, and sync keeps the newest 20 versions of each item as well.
+- After a reset or on a new computer, set up sync with the same repo and choose **Replace with synced**.
+- Logins, transcripts and tokens never sync.
+
+Click **Set up sync…** under **Automatic backups** in Settings → Backup. Once sync is on, the button is **Open Sync**.
+
 ## Settings
 
-Export and import are in [Settings → Backup](/settings/#backup).
+Export, import and automatic backups are in [Settings → Backup](/settings/#backup).
 
 ## Related
 

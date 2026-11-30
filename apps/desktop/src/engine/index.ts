@@ -4,9 +4,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
-import { appIconKey, ARCHIVE_AFTER_DAYS, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel } from '@seshboard/protocol/bridge';
+import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
+import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
 
 function argValue(name: string): string | undefined {
@@ -20,6 +22,10 @@ if (!dataDir) {
   process.exit(1);
 }
 
+// The engine's console (its log lines, uncaught errors, warnings) also goes to `<data folder>/logs/engine.log`, which
+// stays after a force quit. Opened from the Dock, the app's console goes nowhere.
+teeConsole(new LogFile(join(dataDir, LOGS_FOLDER, 'engine.log')));
+
 /** Moving files to the Trash needs Electron's shell, which lives in the main process. */
 let nextTrashId = 1;
 const pendingTrash = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
@@ -31,6 +37,8 @@ const trash = (paths: string[], scope: TrashScope) =>
   });
 
 const appVersion = argValue('--app-version') ?? '0.0.0';
+/** Seshboard's own folder in the home folder, which main works out (`main/seshboardHome.ts`). */
+const seshboardHome = argValue('--seshboard-home');
 
 /** The browser tools: the pages live in the app's windows, so main drives them (main/browserAgent.ts). */
 let nextBrowserId = 1;
@@ -52,6 +60,23 @@ const remoteKey = (key: 'identity' | 'device') => () =>
     process.parentPort.postMessage({ type: 'remote-identity', id, key });
   });
 
+/** Device sync's data key and tokens, from main, which keeps them in the system's keychain (see main/syncSecrets.ts). */
+let nextSyncSecretId = 1;
+const pendingSyncSecret = new Map<number, (reply: { value?: unknown; ok?: unknown }) => void>();
+const askSyncSecret = (message: { op: 'get' | 'set'; name: string; value?: string | null }) =>
+  new Promise<{ value?: unknown; ok?: unknown }>((resolve) => {
+    const id = nextSyncSecretId++;
+    pendingSyncSecret.set(id, resolve);
+    process.parentPort.postMessage({ type: 'sync-secret', id, ...message });
+  });
+const syncSecrets = {
+  get: async (name: string) => {
+    const reply = await askSyncSecret({ op: 'get', name });
+    return typeof reply.value === 'string' ? reply.value : null;
+  },
+  set: async (name: string, value: string | null) => (await askSyncSecret({ op: 'set', name, value })).ok === true,
+};
+
 /** The website's screenshots give the demo logins plan numbers (SESHBOARD_DEMO_USAGE, a JSON file). */
 function demoUsage(): DemoUsage | undefined {
   const file = process.env.SESHBOARD_DEMO_USAGE;
@@ -68,6 +93,8 @@ const engine = createEngine({
   dataDir,
   trash,
   browser,
+  sync: { secrets: syncSecrets, appVersion },
+  ...(seshboardHome ? { seshboardHome } : {}),
   // The VS Code companion connects over a socket; SESHBOARD_NO_COMPANION=1 leaves it closed.
   ...(process.env.SESHBOARD_NO_COMPANION === '1' ? {} : { companion: { appVersion } }),
   // Remote, for a paired phone. SESHBOARD_REMOTE_APP_URL points it at a development build of the remote app
@@ -162,9 +189,9 @@ process.parentPort.on('message', (event) => {
   }
   // The smoke run's queue step: a stand-in session for queued items to start after.
   if (data?.type === 'smokeQueueHost') {
-    const { sessionId, cwd, state, outcome, compacting, apiRetry, fast } = data as { sessionId?: unknown; cwd?: unknown; state?: unknown; outcome?: unknown; compacting?: unknown; apiRetry?: unknown; fast?: { blocked: string | null; on?: boolean } };
+    const { sessionId, cwd, state, outcome, compacting, apiRetry, fast, suggestion } = data as { sessionId?: unknown; cwd?: unknown; state?: unknown; outcome?: unknown; compacting?: unknown; apiRetry?: unknown; fast?: { blocked: string | null; on?: boolean }; suggestion?: unknown };
     if (typeof sessionId === 'string' && typeof cwd === 'string' && (state === 'running' || state === 'needs-you' || state === 'idle' || state === 'closed')) {
-      engine.smokeQueueHost({ sessionId, cwd, state, ...(outcome === 'clean' || outcome === 'error' || outcome === 'stopped' ? { outcome } : {}), ...(typeof compacting === 'boolean' ? { compacting } : {}), ...(apiRetry === null ? { apiRetry: null } : ApiRetry.safeParse(apiRetry).success ? { apiRetry: apiRetry as ApiRetry } : {}), ...(fast ? { fast } : {}) });
+      engine.smokeQueueHost({ sessionId, cwd, state, ...(outcome === 'clean' || outcome === 'error' || outcome === 'stopped' ? { outcome } : {}), ...(typeof compacting === 'boolean' ? { compacting } : {}), ...(apiRetry === null ? { apiRetry: null } : ApiRetry.safeParse(apiRetry).success ? { apiRetry: apiRetry as ApiRetry } : {}), ...(fast ? { fast } : {}), ...(typeof suggestion === 'string' || suggestion === null ? { suggestion } : {}) });
     }
     return;
   }
@@ -174,6 +201,12 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && typeof projectRoot === 'string') {
       void engine.smokeOrchestrator({ sessionId, projectRoot, ...(typeof tool === 'string' ? { tool } : {}), ...(args && typeof args === 'object' ? { args: args as Record<string, unknown> } : {}) });
     }
+    return;
+  }
+  // The smoke run's seshboard tools step: a stand-in session calls one of its tools; the answer goes to a file.
+  if (data?.type === 'smokeSessionTool') {
+    const { sessionId, tool, args } = data as { sessionId?: unknown; tool?: unknown; args?: unknown };
+    if (typeof sessionId === 'string' && typeof tool === 'string') void engine.smokeSessionTool({ sessionId, tool, args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {} });
     return;
   }
   // The smoke run's pipeline step: a step's turn ends, with the reply its verdict is read from.
@@ -201,6 +234,11 @@ process.parentPort.on('message', (event) => {
   // Whether a window has focus: running pull request checks are read less often without one.
   if (data?.type === 'foreground') {
     engine.setForeground((data as { foreground?: unknown }).foreground !== false);
+    return;
+  }
+  // Whether someone uses this computer (keyboard or mouse in the last 5 minutes, not locked): pushes wait for away.
+  if (data?.type === 'presence') {
+    engine.setPresent((data as { present?: unknown }).present === true);
     return;
   }
   // Settings › Mods › Show mods.
@@ -248,6 +286,23 @@ process.parentPort.on('message', (event) => {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;
     const valid = server && typeof server.command === 'string' && Array.isArray(server.args) && server.args.every((a) => typeof a === 'string') && server.env && typeof server.env === 'object';
     engine.setOrchestratorServer(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null);
+    return;
+  }
+  // How a canvas's process starts: this app's binary as Node, with the runner and the SDK (docs/canvases.md).
+  if (data?.type === 'canvasRunner') {
+    const runner = (data as { runner?: { command?: unknown; args?: unknown; env?: unknown } | null }).runner;
+    const valid = runner && typeof runner.command === 'string' && Array.isArray(runner.args) && runner.args.every((a) => typeof a === 'string') && runner.env && typeof runner.env === 'object';
+    engine.setCanvasRunner(valid ? { command: runner.command as string, args: runner.args as string[], env: runner.env as Record<string, string> } : null);
+    return;
+  }
+  // Settings › Canvases (docs/canvases.md): checked again here, as everything from main is.
+  if (data?.type === 'canvasPrefs') {
+    const message = data as { folder?: unknown; idleMinutes?: unknown; prefs?: unknown };
+    engine.setCanvasPrefs({
+      folder: typeof message.folder === 'string' ? message.folder : '',
+      idleMinutes: (CANVAS_IDLE_MINUTES as readonly unknown[]).includes(message.idleMinutes) ? (message.idleMinutes as CanvasIdleMinutes) : 5,
+      prefs: sanitizeCanvasPrefs(message.prefs),
+    });
     return;
   }
   if (data?.type === 'browser-tool-result' && typeof data.id === 'number') {
@@ -307,6 +362,11 @@ process.parentPort.on('message', (event) => {
     pendingIdentity.delete(data.id);
     return;
   }
+  if (data?.type === 'sync-secret-result' && typeof data.id === 'number') {
+    pendingSyncSecret.get(data.id)?.(data as { value?: unknown; ok?: unknown });
+    pendingSyncSecret.delete(data.id);
+    return;
+  }
   if (data?.type === 'trash-result' && typeof data.id === 'number') {
     const pending = pendingTrash.get(data.id);
     pendingTrash.delete(data.id);
@@ -320,4 +380,4 @@ process.parentPort.on('message', (event) => {
   port.on('close', detach);
 });
 
-engine.log('info', `Engine started (pid ${process.pid})`);
+engine.log('info', `Engine started (pid ${process.pid}, version ${appVersion})`);

@@ -23,6 +23,7 @@ import { Meter } from '../ui/Meter.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { DiffRows } from './DiffRows.tsx';
+import { SharedMemoryTools } from './SharedMemoryTools.tsx';
 import { copyForClaudeApp, importFromClaudeExport, pasteFromClaudeApp } from './memoryDialogs.ts';
 import { indexLevel } from './loadOrderView.ts';
 import { useMemoryLinks, usePersonalMemory } from './useMemoryList.ts';
@@ -259,6 +260,7 @@ export function MemorySettings({ actions }: { actions?: ReactNode }) {
             : 'Not loaded yet: Claude Code reads it once a line in each profile’s CLAUDE.md imports it.'}
         </p>
         <IndexMeter lines={personal.indexLines} size="md" />
+        <SharedMemoryTools indexBytes={personal.indexBytes} revision={personal} onClaude={(on) => setDialog(on ? 'preview' : 'remove')} />
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" icon={<FolderInput size={12} aria-hidden />} onClick={() => void changeFolder()} data-memory-change-folder>
             Change folder…

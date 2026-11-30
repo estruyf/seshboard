@@ -27,6 +27,7 @@ const PAGES: Record<string, string> = {
   '/long': `<title>Smoke browser long ${'title '.repeat(40)}</title><h1>Long</h1>`,
   // A click that reaches the button marks the body: a pick must keep it from the page.
   '/profile': '<title>Smoke profile</title><h1>Profile</h1>',
+  '/from-link': '<title>Smoke from a link</title><h1>From a link</h1>',
   '/download': `<title>Smoke download</title><a id=file href=/file/${DOWNLOAD_NAME}>File</a>`,
   '/pick': '<title>Smoke pick</title><main><h1 id=heading>Pick me</h1><p id=words>Some words to quote here.</p><button class="cta" data-testid=buy onclick="document.body.dataset.clicked=1">Buy now</button></main>',
 };
@@ -55,6 +56,8 @@ export interface BrowserSmokeDeps {
   reload(): void;
   /** Where pages' downloads go in a smoke run (a folder in the throwaway profile). */
   downloadsDir: string;
+  /** Opens a `seshboard://` link as macOS hands one over (main's `openDeepLink`). */
+  openLink?(url: string): void;
 }
 
 let server: Server | null = null;
@@ -107,7 +110,7 @@ const q = (selector: string) => `document.querySelector(${JSON.stringify(selecto
  * "browser view": Browser in the sidebar's views shows the Browser view with its tabs listed, without the search row and
  * without an address bar until a tab is open; Open tab gives one; the local page loads there, and its title and favicon
  * show in the list. Dragging a tab moves it, and so does ⌥↓. A middle click closes the tab and ⌘⇧T brings it back. Under
- * the tabs, Projects, Browser profiles and Settings; Browser profiles opens Settings › Browser at the profiles.
+ * the tabs, Browser profiles, which opens Settings › Browser at the profiles.
  */
 export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -115,14 +118,19 @@ export async function runBrowserViewStep(win: BrowserWindow, deps: BrowserSmokeD
   deps.setBrowser(true);
   if (!(await waitInPage(win, q('[data-nav="browser"]'), 3_000))) return 'no Browser icon in the sidebar with the browser on';
   for (const nav of ['home', 'upcoming', 'activity']) if (!(await js(`!!${q(`[data-nav="${nav}"]`)}`))) return `no ${nav} icon in the sidebar's views`;
-  // "browser intro" may have opened it already; Browser again would go back to the sessions.
+  // "browser intro" may have opened it already.
   if (!(await js(`!!${q('[data-browser-tab-list]')}`))) await js(`${q('[data-nav="browser"]')}.click()`);
   if (!(await waitInPage(win, `${q('[data-browser-view]')} && ${q('[data-browser-tab-list]')}`, 3_000))) return 'Browser did not show the Browser view and its tab list';
+  // A second click on the nav rail's Browser closes the panel and keeps the Browser view; a third opens it on the tabs.
+  await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, `${q('[data-sidebar]')}?.dataset.sidebarState === 'closed' && ${q('[data-browser-view]')}`, 3_000))) return 'a second click on Browser did not close the panel and keep the Browser view';
+  await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, `${q('[data-sidebar]')}?.dataset.sidebarState === 'open' && ${q('[data-browser-tab-list]')}`, 3_000))) return 'a third click on Browser did not open the panel on its tabs';
   if (!(await js(`!!${q('[data-browser-view] [data-browser-empty]')} || !!${q('[data-browser-view] [data-web-preview-slot]')}`))) return 'the Browser view shows neither a page nor its empty state';
   if (await js(`!!${q('[data-browser-view] [data-browser-empty]')} && !!${q('[data-browser-view] [data-browser-address]')}`)) return 'the empty Browser view shows an address bar';
-  if (await js(`!!${q('[data-new-session]')}?.checkVisibility()`)) return 'the Browser tab list still shows New session and the search';
-  // Under the tabs only Projects, Browser profiles and Settings: no Done, no session count.
-  for (const hook of ['data-open-projects', 'data-open-browser-profiles', 'data-open-settings']) if (!(await js(`!!${q(`[${hook}]`)}?.checkVisibility()`))) return `the Browser tab list has no ${hook} button`;
+  if (await js(`!!${q('[data-sidebar-open] [data-filter-toggle]')}?.checkVisibility()`)) return 'the Browser tab list still shows the session filter';
+  // Under the tabs only Browser profiles (Projects and Settings are on the nav rail): no Done, no session count.
+  for (const hook of ['data-open-browser-profiles']) if (!(await js(`!!${q(`[${hook}]`)}?.checkVisibility()`))) return `the Browser tab list has no ${hook} button`;
   for (const hook of ['data-footer-sessions', 'data-archived-dock']) if (await js(`!!${q(`[${hook}]`)}?.checkVisibility()`)) return `the Browser tab list still shows ${hook}`;
   await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
   if (!(await waitInPage(win, `${q('[data-browser-view] [data-browser-address]')} && !${q('[data-browser-view] [data-browser-address]')}.disabled`, 3_000))) return 'Open tab gave no address bar';
@@ -972,6 +980,46 @@ export async function runBrowserOutsideLinkStep(win: BrowserWindow, deps: Browse
   if (await js(`!!${q(`${S} [data-web-preview-tabs]`)} || !!${q(`${S} [data-web-preview-pin]`)}`)) return 'the web preview shows tabs or a pin with the browser off';
   await js(`${q(`${S} [data-web-preview-close]`)}.click()`);
   return 'ok: with the browser off, the outside link went to the browser and the page stayed';
+}
+
+/**
+ * "browser link": `seshboard://open?url=…` (what LinkLane sends) opens the page in a tab of the Browser view, and the
+ * same link again brings that tab forward instead of a second one. A file: address is refused, and with the browser off
+ * the link says where to turn it on. Leaves the browser on, with the tab closed.
+ */
+export async function runBrowserLinkStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!deps.openLink) return 'no way to open a link';
+  const page = `${await site()}from-link`;
+  const link = `seshboard://open?url=${encodeURIComponent(page)}`;
+  const rows = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].filter((t) => t.textContent.includes('Smoke from a link'))`;
+  const error = q('[data-link-error]');
+  const dismiss = async () => {
+    await js(`${error}?.querySelector('button')?.click()`);
+    await waitInPage(win, `!${error}`, 2_000);
+  };
+  deps.setBrowser(true);
+  await dismiss();
+  deps.openLink(link);
+  if (!(await until(() => pageWithTitle('Smoke from a link') !== undefined, 10_000))) return 'the link did not load its page';
+  // The panel may show another list beside the Browser view (Sessions picked there): Browser on the nav rail shows its tabs.
+  if (!(await waitInPage(win, q('[data-browser-tab-list]'), 1_000))) await js(`${q('[data-nav="browser"]')}?.click()`);
+  if (!(await waitInPage(win, `${q('[data-browser-view]')} && ${rows}.length === 1`, 3_000))) return `the page is not a tab of the Browser view (${String(await js(`${rows}.length`))} tabs)`;
+  deps.openLink(link);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if ((await js(`${rows}.length`)) !== 1) return 'the same link again opened a second tab';
+  deps.openLink(`seshboard://open?url=${encodeURIComponent('file:///etc/hosts')}`);
+  if (!(await waitInPage(win, `${error}?.innerText.includes('http and https')`, 3_000))) return 'a file: address showed no error';
+  await dismiss();
+  deps.setBrowser(false);
+  deps.openLink(link);
+  const off = await waitInPage(win, `${error}?.innerText.includes('Turn on Allow browser')`, 3_000);
+  await dismiss();
+  deps.setBrowser(true);
+  if (!off) return 'with the browser off the link showed no error';
+  await js(`${rows}[0]?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${rows}.length === 0`, 3_000))) return 'could not close the tab the link opened';
+  return 'ok: a link opened its page in the Browser view, again brought the same tab forward, refused file: and said to turn the browser on';
 }
 
 /**

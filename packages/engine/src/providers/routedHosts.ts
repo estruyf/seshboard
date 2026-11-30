@@ -1,4 +1,4 @@
-import { RpcError, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
+import { RpcError, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
 import { HostManager } from '../host/hostManager.ts';
 import type { AskResult, AskText } from '../host/sideQuestions.ts';
 import type { ProviderHosts } from './providerHosts.ts';
@@ -49,6 +49,11 @@ export class RoutedHostManager extends HostManager {
     return other ? other.askBrowser(sessionId, ask) : super.askBrowser(sessionId, ask);
   }
 
+  override askApproval(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer> {
+    const other = this.providerRunning(sessionId);
+    return other ? other.askApproval(sessionId, ask) : super.askApproval(sessionId, ask);
+  }
+
   override askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
     const other = this.providerRunning(sessionId);
     return other ? other.askStart(sessionId, ask) : super.askStart(sessionId, ask);
@@ -87,6 +92,13 @@ export class RoutedHostManager extends HostManager {
   override stopTask(sessionId: string, taskId: string): Promise<void> {
     const other = this.providerRunning(sessionId);
     return other ? other.stopTask(sessionId, taskId) : super.stopTask(sessionId, taskId);
+  }
+
+  /** Another provider's session is stopped: the next message starts it again, with its new settings. */
+  override async restart(sessionId: string): Promise<void> {
+    const other = this.providerRunning(sessionId);
+    if (other) return other.close(sessionId);
+    return super.restart(sessionId);
   }
 
   override async release(sessionId: string): Promise<void> {

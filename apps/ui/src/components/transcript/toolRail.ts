@@ -1,9 +1,10 @@
 import { RAIL_ORDER, RAIL_TOOLS, type RailTool } from '@seshboard/protocol/bridge';
+import { canvasSessionKey } from '@seshboard/protocol/client';
 import { agentsToggleStep } from '../../state/agentsPanel.ts';
-import { modPaneTab, type ModPaneTab, type RightTab } from '../ask/askWidth.ts';
+import { canvasTab, modPaneTab, type CanvasTab, type ModPaneTab, type RightTab } from '../ask/askWidth.ts';
 
-/** A button on the rail: one of the session's tools, or a mod's pane. */
-export type RailToolId = Exclude<RailTool, 'mods'> | ModPaneTab;
+/** A button on the rail: one of the session's tools, a mod's pane, or one of the project's canvases. */
+export type RailToolId = Exclude<RailTool, 'mods'> | ModPaneTab | CanvasTab;
 /** GitHub's id among the pinned apps: it opens the folder's page on GitHub, where the folder has a GitHub remote. */
 export const RAIL_GITHUB = 'github';
 
@@ -25,11 +26,13 @@ export interface RailAvailable {
   note: boolean;
   /** The ids of the mods' panes open in the session. */
   mods: readonly string[];
+  /** The ids of the canvases the session's folder has (docs/canvases.md). */
+  canvases?: readonly string[];
   /** The apps pinned to the rail that are installed, by editor id, while the session has a folder to open. */
   apps: readonly string[];
 }
 
-/** The rail's groups, top to bottom: what the session made, then questions about it, then the mods' panes, then the apps. */
+/** The rail's groups, top to bottom: what the session made, then questions about it, then the mods' panes, the project's canvases, then the apps. */
 const GROUPS: readonly (readonly Exclude<RailTool, 'mods'>[])[] = [
   ['files', 'changes', 'terminal', 'web'],
   ['ask', 'agents', 'commands', 'note'],
@@ -46,10 +49,23 @@ export function railEntries(available: RailAvailable, hidden: readonly RailTool[
   const groups: RailEntry[][] = [
     ...GROUPS.map((group) => [...group].sort((a, b) => place(a) - place(b)).filter((id) => available[id] && shown(id)).map(tool)),
     shown('mods') ? available.mods.map(modPaneTab).map(tool) : [],
+    (available.canvases ?? []).map(canvasTab).map(tool),
     available.apps.map((id): RailEntry => ({ kind: 'app', id: `app:${id}` })),
   ];
   return groups.filter((group) => group.length > 0).flatMap((group, i) => [...(i > 0 ? [{ kind: 'divider' as const }] : []), ...group]);
 }
+
+/**
+ * The canvases with a button on the rail: the project's, unless its menu hid them for this project, and any canvas open
+ * in the session (one of yours the agent opened, say), so its panel keeps a button. Your own canvases are on the activity
+ * bar, so a closed one has no button here.
+ */
+export function railCanvases(canvases: ReadonlyArray<{ id: string; source: 'project' | 'user' }>, open: readonly string[], hidden: readonly string[], project: string | null): string[] {
+  return canvases.filter((c) => open.includes(c.id) || (c.source === 'project' && !hidden.includes(canvasSessionKey(c.id, project)))).map((c) => c.id);
+}
+
+/** A project's canvas shown on the rail again, or left off it. */
+export const toggleRailCanvas = (hidden: readonly string[], key: string): string[] => (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]);
 
 /** Where a tool stands: in front on the right side (or the terminal shown below), open behind another, or closed. */
 export type RailToolState = 'front' | 'behind' | 'closed';
@@ -88,7 +104,7 @@ export function railCountText(id: RailToolId, counts: RailCounts): string | null
  * ("Changes, 3 files"). `name` overrides the tool's own (a mod's pane, Web while the browser is off).
  */
 export function railLabel(id: RailToolId, counts: RailCounts, options: { name?: string; separator?: string } = {}): string {
-  const name = options.name ?? (id.startsWith('mod:') ? id.slice(4) : NAMES[id as Exclude<RailTool, 'mods'>]);
+  const name = options.name ?? (id.startsWith('mod:') ? id.slice(4) : id.startsWith('canvas:') ? id.slice(7) : NAMES[id as Exclude<RailTool, 'mods'>]);
   const text = railCountText(id, counts);
   return text ? `${name}${options.separator ?? ' · '}${text}` : name;
 }
@@ -96,10 +112,10 @@ export function railLabel(id: RailToolId, counts: RailCounts, options: { name?: 
 /** The tools the rail's menu lists, each to show or hide. */
 export const RAIL_MENU: readonly { tool: RailTool; label: string }[] = RAIL_TOOLS.map((tool) => ({ tool, label: tool === 'mods' ? 'Mods' : NAMES[tool] }));
 
-/** Which group a button is in: it moves only among its own group. A mod's pane doesn't move (null). */
+/** Which group a button is in: it moves only among its own group. A mod's pane and a canvas don't move (null). */
 export function railGroup(id: RailToolId | RailAppId): string | null {
   if (id.startsWith('app:')) return 'apps';
-  if (id.startsWith('mod:')) return null;
+  if (id.startsWith('mod:') || id.startsWith('canvas:')) return null;
   return String(GROUPS.findIndex((group) => group.includes(id as Exclude<RailTool, 'mods'>)));
 }
 

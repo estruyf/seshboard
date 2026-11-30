@@ -1,6 +1,6 @@
 import { randomUUID, type UUID } from 'node:crypto';
 import type { CanUseTool, HookCallback, ModelInfo, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESSION_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
+import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
   HostState,
@@ -92,6 +92,12 @@ export interface HostConfig {
   /** For forks: the session being forked. */
   forkFrom?: string;
   cwd: string;
+  /**
+   * The worktree Seshboard is still making for a new session (`git fetch` and `git worktree add`), and the folder it
+   * gives: Claude Code starts there once it settles. Meanwhile the session shows (in `cwd`) and takes messages, so
+   * starting one never waits on git. If it fails, the session fails with git's reason.
+   */
+  prepare?: Promise<{ cwd: string }>;
   /** The Claude profile (login); `env` already points at its config folder. */
   profileId: string;
   mode: 'new' | 'resume' | 'fork';
@@ -182,6 +188,9 @@ export function resultOutcome(message: Extract<SDKMessage, { type: 'result' }>):
 }
 const STREAM_FLUSH_MS = 30;
 
+/** The longest suggested reply kept: a predicted next message is short, and a long one is no quick reply. */
+const SUGGESTION_MAX = 500;
+
 /** The tools of Seshboard's `visualize` server, as Claude Code names them: allowed without asking. */
 const VISUALIZE_TOOLS = ['mcp__visualize__read_me', 'mcp__visualize__show_widget'];
 
@@ -195,6 +204,9 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     settingSources: ['user', 'project', 'local'],
     includePartialMessages: true,
     enableFileCheckpointing: true,
+    // Claude Code predicts your next message after each turn ("go", "yes, run it"): the message box offers it to send.
+    // It reuses the turn's prompt cache, so it costs next to nothing. A read-only step has nobody to answer it.
+    ...(config.readOnly ? {} : { promptSuggestions: true }),
     permissionMode: config.permissionMode,
     canUseTool: config.canUseTool,
     stderr: (data) => log('debug', `[claude] ${data.trimEnd()}`),
@@ -252,7 +264,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
   // Allowed up front too: the engine asks you on its own card before a session starts, in every mode.
   if (config.sessions && !config.orchestrator && !config.readOnly) {
     options.mcpServers = { ...options.mcpServers, [SESSIONS_SERVER]: { type: 'stdio', ...config.sessions } };
-    options.allowedTools = [...(options.allowedTools ?? []), ...SESSION_TOOL_NAMES];
+    options.allowedTools = [...(options.allowedTools ?? []), ...SESHBOARD_TOOL_NAMES];
   }
   return options;
 }
@@ -336,6 +348,8 @@ export class SessionHost {
   private early: { uuid: UUID; text: string; attachments: readonly ImageAttachment[] }[] | null = [];
   private query: Promise<Query | undefined> = Promise.resolve(undefined);
   private closing = false;
+  /** Claude Code sent its first init message: false while its worktree is made, and for good when it failed before that. */
+  private claudeStarted = false;
   private initResolve!: (sessionId: string) => void;
   private initReject!: (error: Error) => void;
   /** Resolves with the real session id once Claude Code has started (matters for forks). */
@@ -373,6 +387,7 @@ export class SessionHost {
       sessionId: config.sessionId,
       cwd: config.cwd,
       state: 'starting',
+      ...(config.prepare ? { preparing: true } : {}),
       model: config.model,
       permissionMode: config.permissionMode,
       effort: config.effort,
@@ -401,13 +416,38 @@ export class SessionHost {
     return this.info.sessionId;
   }
 
+  /** Whether Claude Code ever started for this session (sent its init message). */
+  get started(): boolean {
+    return this.claudeStarted;
+  }
+
   get active(): boolean {
     return this.info.state !== 'closed' && this.info.state !== 'error';
   }
 
   start(): void {
-    this.query = (async () => this.startQuery({ prompt: this.input, options: buildOptions(this.config, this.events.log) }))().then(
+    this.query = (async () => {
+      let config = this.config;
+      if (config.prepare) {
+        let cwd: string;
+        try {
+          ({ cwd } = await config.prepare);
+        } catch (error) {
+          this.failPreparing(error);
+          return undefined;
+        }
+        config = { ...config, cwd };
+        if (!this.closing) this.update({ cwd, preparing: undefined });
+      }
+      // Closed while its worktree was being made: Claude Code never starts.
+      if (this.closing) return undefined;
+      return this.startQuery({ prompt: this.input, options: buildOptions(config, this.events.log) });
+    })().then(
       (query) => {
+        if (!query) {
+          this.input.end();
+          return undefined;
+        }
         // The loop catches its own failures; this is the last line, so nothing becomes an unhandled rejection.
         this.loop(query).catch((error: unknown) => this.events.log('error', `Session ${this.sessionId} broke: ${(error as Error).message}`));
         this.mods.setBridge(modsBridge(query));
@@ -492,7 +532,8 @@ export class SessionHost {
     const commands = this.commands.length ? this.commands : (this.events.knownCommands?.() ?? []);
     const echo = attachments.length === 0 && text ? { role: 'user' as const, content: [{ type: 'text' as const, text: commandEcho(text, commands.map((c) => c.name)) }] } : message.message;
     this.events.messages(this.sessionId, [{ type: 'user', uuid, message: echo, parent_tool_use_id: null, timestamp: new Date().toISOString() }], after !== undefined);
-    this.update({ promptedAt: this.lastActivity });
+    // You answered: the guess at your answer goes.
+    this.update({ promptedAt: this.lastActivity, suggestion: undefined });
     return uuid;
   }
 
@@ -734,6 +775,26 @@ export class SessionHost {
     }
   }
 
+  /**
+   * Claude Code sends its init message only with the first turn, so a process resumed with nothing to send (a restart
+   * after a sync) would stay starting, shown as working. Once it has initialised with no message waiting, it is idle.
+   * Only for a resume that sends nothing: a send right after start would race the initialize answer.
+   */
+  async idleWhenReady(): Promise<void> {
+    const query = await this.query;
+    if (!query) return;
+    try {
+      await query.initializationResult();
+    } catch {
+      // It failed to start: `fail` reports that.
+      return;
+    }
+    if (!this.active || this.info.state !== 'starting' || this.early === null || this.early.length > 0) return;
+    this.update({ state: 'idle' });
+    void this.loadCatalogs();
+    void this.refreshContext();
+  }
+
   private retract(uuids: string[]): void {
     if (uuids.length > 0) this.events.retract?.(this.sessionId, uuids);
   }
@@ -763,13 +824,32 @@ export class SessionHost {
     // Background tasks die with the process.
     // A retry belongs to the turn it happened in: the next turn starts without it.
     const turnStarts = patch.state === 'running' && this.info.state !== 'running' && this.info.state !== 'needs-you';
-    this.info = { ...this.info, ...patch, ...(ended ? { backgroundTasks: [], compacting: false } : {}), ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}) };
+    this.info = {
+      ...this.info,
+      ...patch,
+      ...(ended ? { backgroundTasks: [], compacting: false } : {}),
+      ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}),
+      // A suggestion answers the turn before: a new turn, or the end of the process, leaves nothing to answer.
+      ...(ended || turnStarts ? { suggestion: undefined } : {}),
+    };
     try {
       this.events.info(this.info);
     } catch (error) {
       // Whoever listens failing must not stop this host from tracking its own state.
       this.events.log('warn', `Could not report session ${this.sessionId}: ${(error as Error).message}`);
     }
+  }
+
+  /**
+   * Its worktree couldn't be made: the session fails with git's reason. Nothing is offered to send again (Claude Code
+   * never had a folder to start in); New session's first prompt comes back in the box instead.
+   */
+  private failPreparing(error: unknown): void {
+    const message = `Could not make the worktree: ${error instanceof Error ? error.message : String(error)}`;
+    this.events.log('warn', `Session ${this.sessionId}: ${message}`);
+    this.initReject(new Error(message));
+    this.early = null;
+    if (!this.closing) this.update({ state: 'error', error: message, preparing: undefined, ...(this.pending.length > 0 ? { queueHold: 'error' as const } : {}) });
   }
 
   private fail(error: unknown): void {
@@ -873,6 +953,11 @@ export class SessionHost {
         this.events.turnEnded?.(this.sessionId, { ...outcome, stopped, superseded: this.nowPhase !== null });
         return;
       }
+      case 'prompt_suggestion':
+        // It comes after the turn's result. If your next message has started a turn already, it answers nothing.
+        if (this.info.state === 'running' || this.info.state === 'needs-you' || !message.suggestion.trim()) return;
+        this.update({ suggestion: message.suggestion.trim().slice(0, SUGGESTION_MAX) });
+        return;
       case 'rate_limit_event':
         {
           const info = message.rate_limit_info;
@@ -911,6 +996,7 @@ export class SessionHost {
         this.events.log('warn', `Session ${this.sessionId}: ignored a startup message from Claude Code without a session id`);
         return;
       }
+      // A restarted process that went idle before its first turn (`idleWhenReady`) already loaded its catalogs.
       const first = this.info.state === 'starting';
       // Every turn's init comes before any API call and names the main model (Claude Code tries it again each turn), so it is always taken as the main one: a /model change or a swap that stuck is not shown as the fallback.
       if (typeof init.model === 'string' && init.model) this.mainModel = init.model;
@@ -930,6 +1016,7 @@ export class SessionHost {
       if (Array.isArray(capabilities)) this.mods.setCapabilities(capabilities.filter((c): c is string => typeof c === 'string'));
       this.initResolve(init.session_id);
       this.early = null;
+      this.claudeStarted = true;
       if (first) {
         void this.loadCatalogs();
         void this.refreshContext();

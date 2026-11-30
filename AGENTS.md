@@ -4,12 +4,13 @@ Guidance for AI coding agents (Claude Code, Codex, Copilot and others) working o
 
 ## Architecture
 
-Seshboard is an Electron app in four npm workspaces, plus its VS Code companion extension, its website and the remote app for phones:
+Seshboard is an Electron app in five npm workspaces, plus its VS Code companion extension, its website and the remote app for phones:
 
 | Path | What it is | Rules |
 |---|---|---|
 | `packages/protocol` | zod contract and typed RPC over MessagePorts | The single source of truth for every request and event. Entry points: `.` (with zod, for the engine), `./client` (types and RPC client only, no zod, for the renderer), `./bridge` (IPC channels and preferences, plain TypeScript, for main and preload), `./companion-client` (the VS Code extension's client and socket transport, no zod). |
 | `packages/engine` | Plain Node; runs in an Electron `utilityProcess` | **No Electron imports.** Owns the SQLite cache, the session index and search, Claude Code processes (through the Agent SDK), git, terminals, project actions and usage. |
+| `packages/canvas` | The canvas SDK (`@seshboard/canvas`) and what the engine and a canvas's process say to each other | A project's canvas (`.seshboard/canvases/<name>/canvas.mjs`) imports it; the engine starts the canvas with the runner, which resolves the import. Plain TypeScript, no dependencies, no zod. Entry points: `.` (the SDK), `./wire` (the messages, for the engine). See [docs/canvases.md](docs/canvases.md). |
 | `apps/desktop` | Electron main process, preload, and the engine entry | Main does what needs Electron: windows, menus, dialogs, notifications, the Trash, preferences. The preload is sandboxed and exposes `window.seshboard`. |
 | `apps/ui` | React 19 renderer, Tailwind 4, zustand | Talks to the engine only through the RPC client, and to main only through `window.seshboard`. |
 | `website` | The website and docs (Astro + Starlight), published to GitHub Pages by `website.yml` | Pages are MDX in `website/src/content/docs/`. Colours come from the app's `--sb-*` tokens (`website/src/styles/switchboard.css`); keys use `<Kbd shortcut="…">` from the shortcuts registry, which renders them for macOS and Windows (the reader picks in the header), and `<Os>`/`<OnlyOn>` hold words and passages that differ by platform. Every feature is listed in `website/src/content/features.json`, which a test checks against the palette commands, shortcuts, Settings sections and project tabs. |
@@ -25,7 +26,7 @@ The path of a feature is usually: add the request or event to `packages/protocol
 - Short-lived helper processes (command lists, Tools) never get a prompt. Two exceptions: the usage helper sends the local `/usage` command, which uses no tokens, and Ask about this session (`HostManager.askAbout`) sends the question to a fork of the session, behind a read-only PreToolUse hook, and records its tokens itself. All of them use `persistSession: false` and register their ids as ephemeral so they don't show up as sessions.
 - The SDK can throw asynchronously after interrupts: every session is wrapped so one failing session can't take the engine down.
 - **Browser control**: every agent Seshboard runs (Claude Code, Copilot, Codex) gets its `browser` MCP server (`apps/desktop/src/browserMcp/`), which sends each call to the engine's bridge (`packages/engine/src/browser/browserBridge.ts`) over a local socket, with the session's token. The bridge lets pages on this computer and the project's `browserSites` through, asks in the session's permission card for any other site, and main runs the call on the session's page (`main/browserAgent.ts`). See [docs/browser.md](docs/browser.md#agents-in-the-browser).
-- **The orchestrator** (`packages/engine/src/orchestrator/`, [docs/orchestrator.md](docs/orchestrator.md)): a session started with Run as › Orchestrator hands tasks to sessions it starts. Whatever agent runs it gets Seshboard's `orchestrator` MCP server (`apps/desktop/src/orchestratorMcp/`), built like the `browser` one: each call goes to the engine's `OrchestratorBridge` over a local socket, with the session's token, and runs only for a session that is an orchestrator. A start goes through `createSession` behind the focus and usage limits, never around them. Only an orchestrator gets the server's four tools; keep it that way. Every other session gets only `start_session`, as its `seshboard` server (the same script, the `session` role), and that start always asks you on a card first ([docs/orchestrator.md](docs/orchestrator.md#any-session-can-ask-to-start-one)).
+- **The orchestrator** (`packages/engine/src/orchestrator/`, [docs/orchestrator.md](docs/orchestrator.md)): a session started with Run as › Orchestrator hands tasks to sessions it starts. Whatever agent runs it gets Seshboard's `orchestrator` MCP server (`apps/desktop/src/orchestratorMcp/`), built like the `browser` one: each call goes to the engine's `OrchestratorBridge` over a local socket, with the session's token, and runs only for a session that is an orchestrator. A start goes through `createSession` behind the focus and usage limits, never around them. Only an orchestrator gets the server's four tools (and `run_pipeline`, `get_run`, `list_computers`); keep it that way. Every other session gets the `seshboard` server (the same script, the `session` role): `start_session` and the tools that read and set up pipelines, triggers, schedules and actions ([docs/seshboard-tools.md](docs/seshboard-tools.md)). Whatever saves or starts asks you on an approval card first (`askApproval`), in every mode; keep that the gate.
 - **Providers** (`packages/engine/src/providers/`): other agents (GitHub Copilot CLI), through profiles: a profile is Claude Code's or another provider's (`ClaudeProfile.provider`, Settings › Profiles), with its own folder and login. Each provider profile gets one `ProviderAdapter` (`registry.ts`, `ProviderProfiles`): its sessions are read from its own files, and a provider with a `driver` runs them through its own CLI and login (never a credential of Seshboard's). `profiles.runtimes()` is Claude Code's profiles only; `profiles.providerProfiles()` the others. `RoutedHostManager` sends a provider's sessions to `ProviderHosts`; Claude Code's own actions refuse them (`READ_ONLY_SESSION`) unless the provider lists them in `supports` (Copilot: all of them, through its own APIs and the same git steps at start; a pipeline step picks its tool, a run stays Claude Code's). How to add one: [docs/providers.md](docs/providers.md).
 - **Claude profiles** (`packages/engine/src/profiles/`): each is a config folder with its own login. Anything that starts Claude Code gets the profile's environment (`envFor` in `engine.ts`); never set `CLAUDE_CONFIG_DIR` for the built-in profile. The SDK's transcript readers only read `process.env.CLAUDE_CONFIG_DIR`, so they go through `ConfigDirLane`; don't call them around it.
 
@@ -87,13 +88,16 @@ Most of the time in a feature goes into rerunning slow checks and re-reading the
   Linux takes the POSIX side of each (paths, `$SHELL`, the Ctrl keys of Windows); where macOS calls an app by its bundle (`open -a`), Linux uses a command on `PATH` or `xdg-open`.
 
   Pure helpers take the platform as a parameter, so the macOS tests run on Windows and the other way round.
-- **Schema changes** go through a new migration appended to `packages/engine/src/db/migrations.ts`. The cache is derived from `~/.claude` and may be dropped and rebuilt; `owned_sessions`, `session_flags`, `project_settings`, `project_actions`, `provider_notes`, `browser_tabs`, `browser_favorites`, `browser_bookmarks`, `browser_profiles`, `orchestrators` and `orchestrator_workers` hold user choices or what nothing else has, and must survive.
+- **`~/.seshboard`** is Seshboard's folder in the home folder, for files people read and edit (the sync's clone, later canvases), through the one helper, `seshboardHome()` (`apps/desktop/src/main/seshboardHome.ts`), which main hands the engine as `--seshboard-home`; `~/.seshboard-dev` for development builds, a folder in the throwaway profile for scripted runs, `SESHBOARD_HOME` to override. The app's own data stays in its support folder.
+- **Schema changes** go through a new migration appended to `packages/engine/src/db/migrations.ts`. The cache is derived from `~/.claude` and may be dropped and rebuilt; `owned_sessions`, `session_flags`, `project_settings`, `project_actions`, `action_order`, `provider_notes`, `browser_tabs`, `browser_favorites`, `browser_bookmarks`, `browser_profiles`, `orchestrators`, `orchestrator_workers` and device sync's `sync_settings`, `sync_projects`, `sync_base` and `sync_activity` hold user choices or what nothing else has, and must survive.
 
 ### UI
 
 The UI rules (theme tokens, light and dark, narrow panes, form controls, dialogs, the command palette and shortcut registries, the type scale, status colours, buttons, components, layout) are in [.claude/rules/ui.md](.claude/rules/ui.md). Claude Code loads it when you work in `apps/ui`; other agents, read it before you change the UI. The detail for each area (split view, catch-up, mods, charts and more) is in [docs/ui-patterns.md](docs/ui-patterns.md); open only the section you need.
 
 **Copy.** Plain, short sentences. Say what something does ("Allow", "Start session"), not how. No em dashes.
+
+**Shortcuts on buttons.** A button never shows its shortcut on its face, only in its tooltip. Pass `shortcut` (or `kbd`) to `Button`: it puts the keys in the tooltip and in `aria-keyshortcuts`. Never put a `Kbd` inside a button or a clickable row. Details in [.claude/rules/ui.md](.claude/rules/ui.md) (Keyboard first).
 
 ### Smoke test
 
@@ -106,6 +110,8 @@ Opt-in and only in a throwaway git repository:
 ```bash
 SESHBOARD_LIVE_CWD=/path/to/throwaway-repo npx vitest run claude.live
 SESHBOARD_SMOKE_LIVE_CWD=/path/to/throwaway-repo npm run smoke
+# Canvases: an agent builds one of your canvases, then the message box beside it starts a Haiku session
+SESHBOARD_SMOKE_LIVE_CANVAS_CWD=/path/to/throwaway-repo SESHBOARD_SMOKE_LIVE_CANVASES=/path/to/throwaway-canvases npm run smoke -- --only "live canvas"
 ```
 
 **Never point these at a real project.** The live smoke step refuses to submit unless the folder field shows the sandbox; keep that guard.
@@ -135,4 +141,4 @@ The steps to prepare and publish a release, a hotfix or a beta, the release work
 
 - Commit, push, tag or publish only when the user asks.
 - Never handle passwords, certificates or app-specific passwords, and never change keychain or system settings. The user runs `notarytool store-credentials` and adds CI secrets themselves.
-- Deleting is always to the Trash (`shell.trashItem` in main), guarded by `apps/desktop/src/main/trashGuard.ts`: session files only, or new files inside a git repository for a revert.
+- Deleting is always to the Trash (`shell.trashItem` in main), guarded by `apps/desktop/src/main/trashGuard.ts`: session files only, new files inside a git repository for a revert, memory files, and (device sync's scope, `isTrashableSyncPath`) only the files sync owns in a tool's config folder or a memory folder, when an item deleted on another device comes off this one.

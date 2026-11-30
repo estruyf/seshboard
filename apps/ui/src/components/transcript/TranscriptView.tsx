@@ -1,8 +1,10 @@
 import { releaseUnread } from '../../state/keptUnread.ts';
+import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
+import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AppWindow, ArrowDown, Bot, ChevronDown, CircleAlert, Coffee, FileDiff, Folder, GitBranch, Globe, ListTodo, LoaderCircle, MessageCircleQuestion, NotebookPen, ScrollText, SquareArrowDownLeft, SquareTerminal, X } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl, webPageUrl } from '@seshboard/protocol/client';
+import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
+import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -20,7 +22,7 @@ import { passFocusGate } from '../../state/focusGate.ts';
 import { trustRepository } from '../../state/repoTrust.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
 import { usePaletteBus, useSessionRequests, type SessionDigest } from '../../state/paletteBus.ts';
-import { usePreferences } from '../../state/preferencesStore.ts';
+import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { realBranch, useSessions } from '../../state/sessionsStore.ts';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
@@ -30,11 +32,13 @@ import { sessionDraftBanner, draftMessage } from '../../state/drafts.ts';
 import { useDrafts, type ComposerDraft } from '../../state/draftsStore.ts';
 import { startFromSelection } from '../../state/startUnderStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import type { MenuEntry } from '../Menu.tsx';
 import { keepAwakeUntilDoneDetail } from '../general/keepAwake.ts';
 import { useUpNext } from '../../state/upNextStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { UsageLimitNotice } from '../session/UsageLimitNotice.tsx';
 import { SignInNotice } from '../session/SignInNotice.tsx';
+import { SyncRestartNotice } from '../sync/SyncNotices.tsx';
 import { RunFailedNotice } from '../session/RunFailedNotice.tsx';
 import { DraftBanner } from '../drafts/DraftBanner.tsx';
 // xterm.js is large; it loads the first time a terminal panel opens, not at startup.
@@ -47,6 +51,13 @@ import { UpNext, type UpNextActions } from '../composer/UpNext.tsx';
 import { ModBands } from '../mods/ModBands.tsx';
 import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
+import { CanvasPanel } from '../canvas/CanvasPanel.tsx';
+import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
+import { removeFromBar, showOnBar } from '../canvas/canvasNav.ts';
+import { useCanvases } from '../canvas/useCanvases.ts';
+import { canvasProjectKey, useCanvasPanels, useOpenCanvases } from '../../state/canvasPanelStore.ts';
+import { CanvasProjectPicker } from '../canvas/CanvasProjectPicker.tsx';
+import { useCanvasesAt } from '../canvas/useCanvasesAt.ts';
 import { ModFooterChips } from '../mods/ModFooterChips.tsx';
 import { ModsChip } from '../mods/ModsChip.tsx';
 import { shownMods } from '../mods/modVisibility.ts';
@@ -78,7 +89,6 @@ import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { GitButton } from '../git/GitButton.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { isQuestionsFolder, QUESTION_LABEL, sessionOptions } from '../../lib/questions.ts';
-import { SidebarToggle } from '../sidebar/SidebarToggle.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Pill } from '../ui/Pill.tsx';
@@ -143,7 +153,8 @@ import { archiveSessions } from '../drafts/ArchiveDraftDialog.tsx';
 import { ProviderSessionControls } from '../providers/ProviderSessionControls.tsx';
 import { ReadOnlyNotice } from '../providers/ReadOnlyNotice.tsx';
 import { useProvider, useProviderQuota, useProviderReadiness } from '../../state/providersStore.ts';
-import { modPaneTab, paneOfTab, rightPanel, type RightTab, panelWidthFor } from '../ask/askWidth.ts';
+import { canvasOfTab, canvasTab, modPaneTab, paneOfTab, rightPanel, type RightTab, panelWidthFor } from '../ask/askWidth.ts';
+import { useLayout } from '../../state/layoutStore.ts';
 import { ToolRail, useRailItems, type RailButton, type RailItem } from './ToolRail.tsx';
 import { PanelLauncher } from './PanelLauncher.tsx';
 import { launcherEntries, launcherPick, launcherShown } from './panelLauncher.ts';
@@ -151,14 +162,16 @@ import { closePanelLauncher, openPanelLauncher, usePanelLauncher } from '../../s
 import { AppIcon } from '../AppIcon.tsx';
 import { GitHubIcon } from '../GitHubIcon.tsx';
 import { useGithubPage, useOpenIn } from '../OpenInButton.tsx';
-import { RAIL_GITHUB, railEntries, railLabel, railToolState, type RailAppId, type RailAvailable, type RailToolId } from './toolRail.ts';
+import { RAIL_GITHUB, railCanvases, railEntries, railLabel, railToolState, type RailAppId, type RailAvailable, type RailToolId } from './toolRail.ts';
+import { openLinkInBrowser } from './openLinkInBrowser.ts';
+import { RAIL_ICONS } from './railIcons.tsx';
 import { itemCount } from '../../state/ask.ts';
 import { askAbout, closeAsk, loadAskThreads, newAskThread, openAsk, pickAskThread, retryAsk, toggleAskPanel, useSessionAsk } from '../../state/askStore.ts';
 import { closeAgents, openAgents, pickAgent, toggleAgentsPanel, useSessionAgents } from '../../state/agentsPanelStore.ts';
 import { closeCommands, openCommands, pickCommand, toggleCommandsPanel, useSessionCommands } from '../../state/commandsPanelStore.ts';
 import { closeNote, toggleNotePanel, useNotePanel } from '../../state/notePanelStore.ts';
 import { closeChanges, toggleChangesPanel, useSessionChanges } from '../../state/changesPanelStore.ts';
-import { toggleTerminalPanel, useRightPanel, useRightTab } from '../../state/rightPanelStore.ts';
+import { toggleTerminalPanel, useRightPanel, useRightTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
 import { useTaskStrip } from '../../state/taskStripStore.ts';
 import { MessageActionsContext, messageUuid, type MessageActions, type ReadableReply } from './messageActions.tsx';
 import { parseTodos, TodoList } from './TodoList.tsx';
@@ -169,7 +182,7 @@ import { currentPrompt, isPrompt, LAND_OFFSET, MIN_PROMPTS, MIN_WIDTH, nextPromp
 import { startNewSession } from '../newSession/startSession.ts';
 import { sameChanges } from './gitChangesRefresh.ts';
 import { restartAsNew } from './restartAsNew.ts';
-import { formatKeys, keysFor, matches as isShortcut, modKey } from '../../lib/shortcuts.ts';
+import { formatKeys, keysFor, matches as isShortcut } from '../../lib/shortcuts.ts';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { BackToRunButton, ParentRunRows, ParentStepTree, StepCrumb, StepStopNotice, StepTopLines, StepVerdictCard, useRunPlaceholder } from '../pipelines/RunParts.tsx';
 import { OrchestratorCrumb, OrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
@@ -189,18 +202,6 @@ const ORIGIN_LABEL = { cli: 'Terminal', desktop: 'Claude desktop', ide: 'IDE', s
  * pink when it needs you, green only while background tasks run. Idle is quiet, like the rest of the line.
  */
 const STATUS_TONE = { running: 'text-accent-ink', 'needs-you': 'text-warn', idle: 'text-muted' } as const;
-
-/** The rail's icons for Seshboard's own tools. */
-const RAIL_ICONS = {
-  files: <Folder size={17} aria-hidden />,
-  changes: <FileDiff size={17} aria-hidden />,
-  terminal: <SquareTerminal size={17} aria-hidden />,
-  web: <Globe size={17} aria-hidden />,
-  ask: <MessageCircleQuestion size={17} aria-hidden />,
-  agents: <Bot size={17} aria-hidden />,
-  commands: <ScrollText size={17} aria-hidden />,
-  note: <NotebookPen size={17} aria-hidden />,
-};
 
 /** A session view narrower than this (without its rail) gives a panel on the right the whole view, as a sheet. */
 const NARROW_PANEL = 760;
@@ -257,11 +258,26 @@ const StreamingBlock = memo(function StreamingBlock({ sessionId, since, showIndi
   });
   // A new session on Auto: your message waits until Auto has picked its model.
   const choosing = useHosts((s) => s.hosts.get(sessionId)?.autoChoosing === true);
+  // A new session's worktree is still being made: Claude Code starts in it once it is there.
+  const preparing = useHosts((s) => s.hosts.get(sessionId)?.preparing === true);
   // Claude Code is compacting: the host says so, so it shows after switching sessions and in pop-outs too.
   const compacting = useHosts((s) => s.hosts.get(sessionId)?.compacting === true);
   // Claude Code is retrying a failed API call: say so, with the wait counting down, instead of looking stuck.
   const apiRetry = useHosts((s) => s.hosts.get(sessionId)?.apiRetry);
-  const now = useTicker((choosing || !!apiRetry) && showIndicator);
+  const now = useTicker((choosing || preparing || !!apiRetry) && showIndicator);
+  if (preparing) {
+    return (
+      <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-preparing-worktree>
+        <p className="flex min-w-0 items-center gap-2 text-ui text-muted" role="status">
+          <span className="flex w-4 shrink-0 justify-center">
+            <WorkingPanel />
+          </span>
+          {since !== null && <span className="shrink-0 text-faint tabular-nums">{formatDuration(now - since)} ·</span>}
+          <span className="shrink-0">Making the worktree…</span>
+        </p>
+      </div>
+    );
+  }
   if (choosing) {
     return (
       <div className="mx-auto max-w-3xl px-6 pt-3 pb-2" data-streaming data-auto-choosing>
@@ -419,24 +435,12 @@ function useGitChanges(cwd: string | null, base: ChangesBase, activity: string, 
  * panes, so its header has the handle to drag it by and a close for the pane, and an inactive one dims.
  * `leading`: it is the pane at the window's top left, which carries the sidebar toggle.
  */
-/**
- * A web link in a reply, with the browser on: it opens in the session's browser (a tab already on that address
- * comes to the front). ⌘-click (Ctrl-click) leaves it to the system browser. File links keep their own setting.
- */
-function openLinkInBrowser(event: ReactMouseEvent<HTMLElement>, sessionId: string): void {
-  if (event.defaultPrevented || event.button !== 0 || modKey(event) || event.shiftKey || event.altKey) return;
-  const link = (event.target as HTMLElement).closest('a[href]');
-  const url = link ? webPageUrl(link.getAttribute('href') ?? '') : null;
-  if (!url) return;
-  event.preventDefault();
-  useWebPreview.getState().open(sessionId, url);
-}
 
 /** One empty list, so a session without a provider keeps the same one between renders. */
 const NO_FEATURES: readonly ProviderFeature[] = [];
 const NO_MESSAGES: ReadonlySet<string> = new Set();
 
-export function TranscriptView({ sessionId, tiled = false, active = true, leading = true }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean }) {
+export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
@@ -645,13 +649,41 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     () => (sessionMods.state.attached ? shownMods(modPrefs, profileId, sessionMods.panes.panes) : []),
     [sessionMods.state.attached, sessionMods.panes.panes, modPrefs, profileId],
   );
-  const right = rightPanel({ changes: showChanges, ask: ask.open, agents: showAgents, commands: showCommands, note: showNote, files: showFiles, web: showWeb, terminal: terminalOnRight }, rightTab, modPanes.map((p) => p.id));
+  // The project's canvases (docs/canvases.md): each has a button on the rail, and the open ones are tabs too.
+  const { canvases: hereCanvases } = useCanvases(cwd);
+  const openCanvasIds = useOpenCanvases(sessionId);
+  // One of yours shown on another project (open_canvas with a project, or the panel's picker) runs there: its button
+  // and panel show it as it runs on that project, also when it does not work on this one.
+  const canvasProjects = useCanvasPanels((s) => s.projects);
+  const elsewhereEntries = useMemo(
+    () =>
+      openCanvasIds.flatMap((id) => {
+        const project = canvasProjects.get(canvasProjectKey(sessionId, id));
+        return project ? [{ cwd: project, id }] : [];
+      }),
+    [openCanvasIds, canvasProjects, sessionId],
+  );
+  const elsewhere = useCanvasesAt(elsewhereEntries);
+  const canvases = useMemo(() => {
+    if (elsewhere.length === 0) return hereCanvases;
+    const shown = new Map(elsewhere.map((c) => [c.id, c]));
+    return [...hereCanvases.map((c) => shown.get(c.id) ?? c), ...elsewhere.filter((c) => !hereCanvases.some((h) => h.id === c.id))];
+  }, [hereCanvases, elsewhere]);
+  const openCanvases = useMemo(() => openCanvasIds.filter((id) => canvases.some((c) => c.id === id)), [openCanvasIds, canvases]);
+  const right = rightPanel({ changes: showChanges, ask: ask.open, agents: showAgents, commands: showCommands, note: showNote, files: showFiles, web: showWeb, terminal: terminalOnRight }, rightTab, modPanes.map((p) => p.id), openCanvases);
   const modPaneFront = paneOfTab(right.tab);
   const frontPane = modPaneFront === null ? null : (modPanes.find((p) => p.id === modPaneFront) ?? null);
-  const panesOpen = modPanes.length > 0;
+  const canvasFront = canvasOfTab(right.tab);
+  const frontCanvas = canvasFront === null ? null : (canvases.find((c) => c.id === canvasFront) ?? null);
+  const panesOpen = modPanes.length > 0 || openCanvases.length > 0;
   // The side panel with nothing in it (the rail's Show panel): it lists the tools to open there, and gives way to one.
   const launcherRequested = usePanelLauncher((s) => s.open.has(sessionId));
   const showLauncher = launcherShown(launcherRequested, right.open.length, whyRequest !== null) && !terminalMaximized;
+  const launcherQuiet = usePanelLauncher((s) => s.quiet.has(sessionId));
+  // Full for the panels without a Full of their own: the empty panel, Ask, Agents, Commands, Note, mods' panes and canvases.
+  const sharedFull = useSidePanelFull(sessionId);
+  const setSharedFull = useCallback((full: boolean) => useRightPanel.getState().setFull(sessionId, full), [sessionId]);
+  const sharedFullShows = sharedFull && !whyRequest && !terminalMaximized && (showLauncher || frontPane !== null || frontCanvas !== null || right.tab === 'ask' || right.tab === 'agents' || right.tab === 'commands' || right.tab === 'note');
   // Once a tool opens on the side, the empty panel is done: closing that tool closes the side, as before.
   useEffect(() => {
     if (launcherRequested && (right.open.length > 0 || whyRequest !== null)) closePanelLauncher(sessionId);
@@ -690,6 +722,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     useRightPanel.getState().setTab(sessionId, modPaneTab(focusRequested));
     setPaneFocus((f) => ({ id: focusRequested, nonce: f.nonce + 1 }));
   }, [focusRequested, modPanes]);
+  // Behind another panel the terminal stays mounted (hidden): back in front, it takes the keys, as it did when it mounted.
+  const terminalFront = terminalOnRight && right.tab === 'terminal';
+  const terminalWasFront = useRef(terminalFront);
+  useEffect(() => {
+    if (terminalFront && !terminalWasFront.current && active) {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-current-session="${CSS.escape(sessionId)}"] [data-terminal-panel] .xterm-helper-textarea`)?.focus());
+    }
+    terminalWasFront.current = terminalFront;
+  }, [terminalFront]);
   // The terminal coming to the right (opened, or docked there) comes to the front, as a panel opened there does.
   const terminalWasOnRight = useRef(terminalOnRight);
   useEffect(() => {
@@ -1477,7 +1518,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       // The engine can't resume a session it has no transcript or folder for: start it again, and show the new one.
       const outcome = await startNewSession(
         { ...restart, prompt: text, attachments, skipGate: ungated },
-        { createSession: (params) => client.call('session.create', params), gate: passFocusGate, trust: (needed) => trustRepository(client, needed), addProject: async () => {}, keep: useDrafts.getState().keepFirstPrompt, open: select },
+        { createSession: (params) => client.call('session.create', params), gate: passFocusGate, trust: (needed) => trustRepository(client, needed), addProject: async () => {}, keep: useDrafts.getState().keepFirstPrompt, sidePanel: openSidePanelOnStart, open: select },
       );
       return outcome.kind === 'started' ? undefined : false;
     }
@@ -1622,6 +1663,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // The rail at the view's right edge: every tool of the session, each with its toggle, shortcut and what is in it. A
   // tool that doesn't apply is left out (`railEntries`). Docked below, the terminal shows in front while it is open.
   const railHidden = usePreferences((s) => s.prefs.railHidden);
+  const railHiddenCanvases = usePreferences((s) => s.prefs.railHiddenCanvases);
+  const railProject = projectRoot ?? cwd ?? null;
+  // The project's canvases for the rail's menu, to show or hide each one on the rail of this project's sessions.
+  const railCanvasChoices = useMemo(() => canvases.filter((c) => c.source === 'project').map((c) => ({ key: canvasSessionKey(c.id, railProject), name: c.name })), [canvases, railProject]);
   const railApps = usePreferences((s) => s.prefs.railApps);
   const railOrder = usePreferences((s) => s.prefs.railOrder);
   const editors = useHosts((s) => s.editors);
@@ -1633,32 +1678,72 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const railState = (id: RailToolId) => (id === 'terminal' && !terminalOnRight ? (panelOpen ? 'front' : 'closed') : railToolState(id, right.open, right.tab));
   const modTitles = new Map(modPanes.map((p) => [modPaneTab(p.id), p.title]));
   /** The tool's name where it isn't its own: Web while the browser is off, a mod's pane by its title. */
-  const railName = (id: RailToolId) => (id === 'web' && !browserPreview ? 'Web' : id === 'web' && browserAway ? 'Browser (own window)' : modTitles.get(id as `mod:${string}`));
+  const canvasNames = new Map(canvases.map((c) => [canvasTab(c.id), c.name]));
+  const railName = (id: RailToolId) => (id === 'web' && !browserPreview ? 'Web' : id === 'web' && browserAway ? 'Browser (own window)' : (modTitles.get(id as `mod:${string}`) ?? canvasNames.get(id as `canvas:${string}`)));
+  /** A canvas button's own right-click entries: a project's canvas can be copied to yours. */
+  const canvasMenu = (canvasId: string): MenuEntry[] => {
+    const canvas = canvases.find((c) => c.id === canvasId);
+    if (!canvas || !cwd || !client) return [];
+    if (canvas.source === 'project') {
+      return [
+        {
+          label: 'Copy to my canvases',
+          data: { 'data-canvas-copy-mine': canvasId },
+          onSelect: () =>
+            void client.call('canvases.copyToMine', { cwd, id: canvasId }).then(
+              ({ id }) => toast(`Copied to your canvases as ${id.slice(1)}. It asks for trust before it runs.`),
+              (e: Error) => toast(`Couldn't copy ${canvas.name}: ${e.message}`),
+            ),
+        },
+      ];
+    }
+    // Pin is Show on activity bar from here: a button of its own, below the Canvases item.
+    const { navCanvases } = usePreferences.getState().prefs;
+    return [
+      navCanvases.includes(canvasId)
+        ? { label: 'Remove from activity bar', data: { 'data-canvas-unpin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: removeFromBar(navCanvases, canvasId) }) }
+        : { label: 'Pin to the activity bar', data: { 'data-canvas-pin': canvasId }, onSelect: () => usePreferences.getState().update({ navCanvases: showOnBar(navCanvases, canvasId) }) },
+    ];
+  };
+  /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
+  const toggleCanvasHere = (canvasId: string, state: 'front' | 'behind' | 'closed') => {
+    if (state === 'front') return useCanvasPanels.getState().setOpen(sessionId, canvasId, false);
+    useCanvasPanels.getState().setOpen(sessionId, canvasId, true, cwd ?? undefined);
+    useRightPanel.getState().setTab(sessionId, canvasTab(canvasId));
+  };
   const railTool = (id: RailToolId): RailButton => {
     const name = railName(id);
     const shortcut = id === 'files' ? 'files.toggle' : id === 'changes' ? 'changes.toggle' : id === 'terminal' ? 'terminal.toggle' : id === 'web' ? 'web.toggle' : id === 'agents' ? 'agents.toggle' : id === 'commands' ? 'commands.toggle' : null;
     const state = railState(id);
     const ready = id === 'ask' && ask.ready && !ask.open;
     const pane = paneOfTab(id);
+    const canvasId = canvasOfTab(id);
+    // What the canvas put on its icon (`host.badge`), in its tooltip and accessible name too.
+    const badge = canvasId !== null ? (canvases.find((c) => c.id === canvasId)?.badge ?? null) : null;
     return {
       id,
       icon:
-        pane !== null ? (
+        canvasId !== null ? (
+          <CanvasIcon name={name ?? canvasId} icon={canvases.find((c) => c.id === canvasId)?.icon} size={17} />
+        ) : pane !== null ? (
           <span className="flex size-[17px] items-center justify-center rounded-[5px] border-[1.5px] border-current text-[10px] leading-none font-bold" aria-hidden>
             {(modTitles.get(id as `mod:${string}`) ?? pane).slice(0, 1).toUpperCase()}
           </span>
         ) : (
           RAIL_ICONS[id as keyof typeof RAIL_ICONS]
         ),
-      label: `${railLabel(id, railCounts, { name })}${ready ? ' · An answer is ready' : ''}`,
-      ariaLabel: `${railLabel(id, railCounts, { name, separator: ', ' })}${ready ? ', an answer is ready' : ''}`,
+      label: `${railLabel(id, railCounts, { name })}${ready ? ' · An answer is ready' : ''}${badge ? ` · ${badge}` : ''}`,
+      ariaLabel: `${railLabel(id, railCounts, { name, separator: ', ' })}${ready ? ', an answer is ready' : ''}${badge ? `, ${badge}` : ''}`,
       kbd: shortcut ? formatKeys(keysFor(shortcut)) : undefined,
       count: railCounts[id as keyof typeof railCounts],
+      badge,
       // An answer in Ask, or a server running in the session for the browser to show.
       dot: ready || (id === 'web' && !showWeb && serverOffers.length > 0),
       state,
-      data: { [`data-toggle-${pane !== null ? 'mod-pane' : id}`]: true, ...(id === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
+      data: { [`data-toggle-${canvasId !== null ? 'canvas' : pane !== null ? 'mod-pane' : id}`]: true, ...(id === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
+      ...(canvasId !== null ? { menu: () => canvasMenu(canvasId) } : {}),
       onClick: () => {
+        if (canvasId !== null) return toggleCanvasHere(canvasId, state);
         if (pane !== null) return state === 'front' ? closeModPane(pane) : pickRightTab(id);
         if (id === 'changes') toggleChangesHere();
         else if (id === 'ask') toggleAskHere();
@@ -1710,6 +1795,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     commands: backgroundCommands.length > 0 || commandsState.open,
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),
+    canvases: railCanvases(canvases, openCanvases, railHiddenCanvases, railProject),
     apps: cwd ? railApps.filter((id) => (id === RAIL_GITHUB ? githubPage !== null : editors.some((e) => e.id === id))) : [],
   };
   const railItemsNow: RailItem[] = railEntries(railAvailable, railHidden, railOrder).map((entry) => (entry.kind === 'divider' ? 'divider' : entry.kind === 'app' ? railApp(entry.id) : railTool(entry.id)));
@@ -1718,6 +1804,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** Hide panel: closes whatever the right side shows. */
   const hidePanels = useStableCallback(() => {
     closePanelLauncher(sessionId);
+    useRightPanel.getState().setFull(sessionId, false);
     if (whyRequest) useWhy.getState().close();
     if (showChanges) closeChanges(sessionId);
     if (ask.open) closeAskHere();
@@ -1728,10 +1815,23 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (showWeb) useWebPreview.getState().hide(sessionId);
     if (terminalOnRight) useTerminals.getState().togglePanel(sessionId, false);
     for (const pane of modPanes) closeModPane(pane.id);
+    useCanvasPanels.getState().closeAll(sessionId);
   });
   // The rail's panel button: Hide panel while the side shows something (the empty panel too), Show panel opens it empty.
   const sideShows = right.open.length > 0 || whyRequest !== null || showLauncher;
   const onPanelButton = useStableCallback(() => (sideShows ? hidePanels() : openPanelLauncher(sessionId)));
+  // The title bar's Tools panel button works on the active pane's side panel (not a pop-out's: it has no title bar).
+  const panelOwner = active && !inPopout;
+  useEffect(() => {
+    if (panelOwner) useLayout.setState({ toolsPanel: { shows: sideShows, toggle: onPanelButton } });
+  }, [panelOwner, sideShows, onPanelButton]);
+  useEffect(() => {
+    if (!panelOwner) return;
+    // Another pane may have taken it over in the same render: only clear what is still this pane's.
+    return () => {
+      if (useLayout.getState().toolsPanel?.toggle === onPanelButton) useLayout.setState({ toolsPanel: null });
+    };
+  }, [panelOwner, onPanelButton]);
   /** What the empty side panel lists: the tools that apply, hidden ones too, with the rail's icons and shortcuts. */
   const launcherRows = showLauncher
     ? launcherEntries(railAvailable, railOrder).map((entry) => {
@@ -1757,7 +1857,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         rightBlocked={terminalBlocked}
         viewWidth={bodyWidth}
         viewHeight={bodyHeight}
-        shared={terminalOnRight && (right.tabs || halfPanel) ? { width: panelWidth, setWidth: setRightWidth } : undefined}
+        // On the right it is the side panel's width, as every panel there, whether it is alone or not.
+        shared={terminalOnRight ? { width: panelWidth, setWidth: setRightWidth } : undefined}
       />
     </Suspense>
   );
@@ -1868,6 +1969,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     () => (usageLines.length ? { text: usageLines.map((line) => `${line.label} ${Math.round(line.percent)}%`).join(' · '), onOpen: openUsageHere } : null),
     [usageLines, openUsageHere],
   );
+  // Minimal mode: the header keeps the title, project and branch, and one action; usage and context show above the box
+  // only once one passes 80%.
+  const minimal = useMinimal();
+  const boxAlert = useMemo(() => minimalAlert(contextLive?.percent, usageLines), [contextLive, usageLines]);
   const boxMeter = useMemo(
     () =>
       foldFooter ? (
@@ -1883,23 +1988,22 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const changesSharedWidth = useMemo(() => (changesShared ? { width: panelWidth, setWidth: setRightWidth } : undefined), [changesShared, panelWidth, setRightWidth]);
   return (
     // The session's column, then its rail of tools at the right edge, full height.
-    <div className="flex h-full min-h-0" data-current-session={sessionId} data-project-root={projectRoot ?? undefined} data-cwd={cwd ?? undefined} data-drop-zone>
+    <div className="relative flex h-full min-h-0" data-current-session={sessionId} data-project-root={projectRoot ?? undefined} data-cwd={cwd ?? undefined} data-drop-zone>
+    {/* With two panes, the active one has an accent line along the top, over the rail too: the rail is part of the pane. */}
+    {tiled && active && <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 bg-accent" data-pane-active-line />}
     {/* `@container`: the header compacts itself when the pane is narrow (two sessions side by side). */}
     <div className="@container flex min-w-0 flex-1 flex-col">
-      {/* With two panes, the active one has an accent line along the top. */}
       <header
-        className={`${PANE_HEADER} ${tiled && active ? 'shadow-[inset_0_2px_0_var(--sb-accent)]' : ''}`}
+        className={PANE_HEADER}
         data-scrolled={!transcriptEdge.atTop || undefined}
         data-session-header
         data-pane={tiled ? sessionId : undefined}
         data-pane-active={tiled ? active : undefined}
       >
-        {/* The sidebar toggle belongs to the window's top left corner: of the panes, only the one there has it. */}
-        {leading && !inPopout && <SidebarToggle />}
         {/* A pop-out's traffic lights sit over its header's left end (macOS); elsewhere the window has its own title bar. */}
         {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
-        {projectRoot && (
+        {projectRoot && !minimal && (
           <span className="flex shrink-0 @max-[400px]:hidden">
             <ProjectIcon project={project} root={projectRoot} size={22} />
           </span>
@@ -1915,21 +2019,28 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             <StepCrumb sessionId={sessionId} />
             {/* A session an orchestrator started: the way back to it. */}
             <OrchestratorCrumb sessionId={sessionId} />
-            {/* Whose session it is first, as on its sidebar row. */}
-            <span className="flex shrink-0 items-center gap-1 text-muted" data-session-provider={otherProvider ?? 'claude'}>
-              <ProviderMark session={{ provider: otherProvider ?? 'claude' }} size={12} />
-              <span className="@max-[860px]:sr-only">{PROVIDER_NAMES[otherProvider ?? 'claude']}</span>
-            </span>
-            <Sep />
-            <span className={`flex shrink-0 items-center gap-1.5 ${statusTone}`} data-session-status>
-              {live ? <StatusDot live={live} agent={agentName} /> : <span className={`inline-block size-2 shrink-0 rounded-full ${failed ? 'bg-error' : 'bg-faint'}`} aria-hidden />}
-              <span className="@max-[860px]:sr-only" data-tooltip={failed ? (host?.error ?? undefined) : undefined}>
-                {statusLabel}
+            {/* Whose session it is first, as on its sidebar row. Minimal mode shows only the project and branch here; a
+                failure still says so. */}
+            {!minimal && (
+              <>
+                <span className="flex shrink-0 items-center gap-1 text-muted" data-session-provider={otherProvider ?? 'claude'}>
+                  <ProviderMark session={{ provider: otherProvider ?? 'claude' }} size={12} />
+                  <span className="@max-[860px]:sr-only">{PROVIDER_NAMES[otherProvider ?? 'claude']}</span>
+                </span>
+                <Sep />
+              </>
+            )}
+            {(!minimal || failed) && (
+              <span className={`flex shrink-0 items-center gap-1.5 ${statusTone}`} data-session-status>
+                {live ? <StatusDot live={live} agent={agentName} /> : <span className={`inline-block size-2 shrink-0 rounded-full ${failed ? 'bg-error' : 'bg-faint'}`} aria-hidden />}
+                <span className="@max-[860px]:sr-only" data-tooltip={failed ? (host?.error ?? undefined) : undefined}>
+                  {statusLabel}
+                </span>
               </span>
-            </span>
+            )}
             {projectName && (
               <>
-                <Sep />
+                {(!minimal || failed) && <Sep />}
                 <span className="min-w-0 shrink truncate @max-[860px]:hidden" data-session-project={question ? 'question' : undefined}>
                   {projectName}
                 </span>
@@ -2000,6 +2111,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         <ModsChip sessionId={sessionId} profileId={profileId} />
         <MoreMenu
           sessionId={sessionId}
+          extra={minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : undefined}
           actions={actionsMenu}
           cwd={cwd}
           agents={{ total: agents.length, running: agentsRunning }}
@@ -2023,7 +2135,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               : null
           }
         />
-        {!inPopout ? (
+        {minimal && !inPopout ? null : !inPopout ? (
           <Button
             variant="quiet"
             iconOnly
@@ -2058,7 +2170,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             className="no-drag shrink-0"
           />
         )}
-        {!tiled && !inPopout && (
+        {!tiled && !inPopout && !embedded && (
           <Button
             variant="quiet"
             iconOnly
@@ -2090,7 +2202,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       <div ref={bodyRef} className="flex min-h-0 flex-1" data-narrow-panel={narrowPanel || undefined}>
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
-        <div className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') ? 'hidden' : 'flex'}`}>
+        <div className={`relative min-w-0 flex-1 flex-col ${narrowPanel || (right.tab === 'changes' && !whyRequest && changesExpanded && !terminalMaximized) || (right.tab === 'web' && !whyRequest && browserPreview && web?.full && !terminalMaximized) || (right.tab === 'files' && !whyRequest && showFiles && filesState.full && !terminalMaximized) || (terminalMaximized && terminalDock === 'right') || sharedFullShows ? 'hidden' : 'flex'}`}>
           {findQuery !== null && !terminalMaximized && (
             <FindBar
               query={findQuery}
@@ -2430,6 +2542,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               {host?.state === 'error' && (
                 <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
               )}
+              <SyncRestartNotice sessionId={sessionId} />
               {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
               {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
               {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
@@ -2481,6 +2594,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   onRecallQueued={recallQueued}
                   submitControl={canSendNow ? queueControl : undefined}
                   onInterrupt={interrupt}
+                  agent={agentName}
+                  reply={activeHost && !otherProvider ? activeHost.suggestion : null}
                   ask={boxAsk}
                   onEscape={escapeBox}
                   onCycleMode={canCycleMode ? cycleMode : undefined}
@@ -2489,6 +2604,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   info={boxInfo}
                   usage={boxUsage}
                   meter={boxMeter}
+                  alert={boxAlert}
                 />
               </div>
               )}
@@ -2496,10 +2612,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           </div>
           {terminalShown && terminalDock === 'bottom' && terminalPanel}
         </div>
-        {/* Behind another tab on the right, the terminal steps out; its shells keep running and it comes back as it was. */}
-        {terminalShown && terminalDock === 'right' && (!terminalOnRight || right.tab === 'terminal') && terminalPanel}
+        {/* Behind another tab on the right, the terminal stays mounted but hidden, so it comes back as it was, without loading again. */}
+        {terminalShown && terminalDock === 'right' && (
+          <div className={!terminalOnRight || right.tab === 'terminal' ? 'contents' : 'hidden'} data-terminal-behind={terminalOnRight && right.tab !== 'terminal' ? '' : undefined}>
+            {terminalPanel}
+          </div>
+        )}
         {whyRequest && !terminalMaximized && <WhyPanel request={whyRequest} cwd={cwd} />}
-        {showLauncher && <PanelLauncher rows={launcherRows} width={panelWidth} onPick={pickFromLauncher} onClose={() => closePanelLauncher(sessionId)} />}
+        {showLauncher && <PanelLauncher rows={launcherRows} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} quiet={launcherQuiet} onPick={pickFromLauncher} onClose={() => closePanelLauncher(sessionId)} />}
         {!whyRequest && right.tab === 'changes' && cwd && !terminalMaximized && (
           <ChangesPanel
             sessionId={sessionId}
@@ -2520,6 +2640,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             working={working}
             width={panelWidth}
             onWidth={setRightWidth}
+            full={sharedFull}
+            onFull={setSharedFull}
             onAsk={askHere}
             onRetry={(threadId, item) => client && void retryAsk(client, sessionId, threadId, item.id, item.question).catch((e: Error) => setActionError(`Could not ask: ${e.message}`))}
             onQuote={(answer) => useDrafts.getState().requestQuote(sessionId, answer)}
@@ -2536,8 +2658,27 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             pane={frontPane}
             width={panelWidth}
             onWidth={setRightWidth}
+            full={sharedFull}
+            onFull={setSharedFull}
             onClose={() => closeModPane(frontPane.id)}
             focusNonce={paneFocus.id === frontPane.id ? paneFocus.nonce : 0}
+          />
+        )}
+        {!whyRequest && frontCanvas && cwd && !terminalMaximized && (
+          <CanvasPanel
+            key={frontCanvas.id}
+            sessionId={sessionId}
+            sessionTitle={title}
+            active={active}
+            cwd={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? cwd}
+            projectRoot={projectRoot}
+            canvas={frontCanvas}
+            headerExtra={frontCanvas.source === 'user' ? <CanvasProjectPicker sessionId={sessionId} canvasId={frontCanvas.id} sessionProject={projectRoot ?? null} shown={canvasProjects.get(canvasProjectKey(sessionId, frontCanvas.id)) ?? null} /> : undefined}
+            width={panelWidth}
+            onWidth={setRightWidth}
+            full={sharedFull}
+            onFull={setSharedFull}
+            onClose={() => useCanvasPanels.getState().setOpen(sessionId, frontCanvas.id, false)}
           />
         )}
         {!whyRequest && right.tab === 'agents' && !terminalMaximized && (
@@ -2552,6 +2693,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             onStop={stopTask}
             width={panelWidth}
             onWidth={setRightWidth}
+            full={sharedFull}
+            onFull={setSharedFull}
             onClose={() => closeAgents(sessionId)}
           />
         )}
@@ -2565,10 +2708,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             onStop={stopTask}
             width={panelWidth}
             onWidth={setRightWidth}
+            full={sharedFull}
+            onFull={setSharedFull}
             onClose={() => closeCommands(sessionId)}
           />
         )}
-        {!whyRequest && right.tab === 'note' && !terminalMaximized && <NotePanel sessionId={sessionId} note={note} width={panelWidth} onWidth={setRightWidth} onClose={() => closeNote(sessionId)} />}
+        {!whyRequest && right.tab === 'note' && !terminalMaximized && <NotePanel sessionId={sessionId} note={note} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => closeNote(sessionId)} />}
         {!whyRequest && right.tab === 'files' && cwd && !terminalMaximized && (
           <PreviewOpenerContext.Provider value={openPreviewHere}>
             <FilesPanel sessionId={sessionId} cwd={cwd} width={panelWidth} onWidth={setRightWidth} changes={isRepo ? changes : null} changesBase={changesBase} writes={fileWrites} />
@@ -2586,7 +2731,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
       </div>
     </div>
-    <ToolRail items={railItems} sideShows={sideShows} onPanel={onPanelButton} />
+    <ToolRail items={railItems} canvases={railCanvasChoices} />
     </div>
   );
 }

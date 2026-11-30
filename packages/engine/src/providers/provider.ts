@@ -144,6 +144,11 @@ export interface DriverSessionConfig {
    * instructions for the sessions its orchestrator starts (docs/orchestrator.md).
    */
   instructions?: string;
+  /**
+   * The personal memory (docs/device-sync.md, Shared memory for every tool): what the session reads about it (its
+   * index, with full paths, and how to add to it), and its folder, which the session may read and write.
+   */
+  personalMemory?: { text: string; dir: string };
 }
 
 /** One running session of a provider. */

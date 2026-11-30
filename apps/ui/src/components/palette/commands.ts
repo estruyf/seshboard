@@ -17,6 +17,7 @@ import {
   Bot,
   Bookmark,
   BookmarkPlus,
+  LayoutDashboard,
   Brain,
   CircleDot,
   CircleHelp,
@@ -127,6 +128,8 @@ import {
   ZoomIn,
   ZoomOut,
   Search,
+  Leaf,
+  Code2,
 } from 'lucide-react';
 import type { BrowserAction } from '../../state/browserActions.ts';
 import type { ColorScheme, ConversationView, PreferencesPatch, SidebarStyle } from '@seshboard/protocol/bridge';
@@ -170,8 +173,12 @@ export interface PaletteApi {
   manageSessions(options?: { focus?: 'archive' | 'delete' }): void;
   setPreferences(patch: PreferencesPatch): void;
   setSidebar(state: SidebarState): void;
-  /** ⌘B: open, or collapsed as Settings says. */
+  /** ⌘B: open closes the panel, closed opens it. */
   toggleSidebar(): void;
+  /** Back (-1) or forward (1) through the places shown, as the title bar's buttons do. */
+  goInHistory(direction: 1 | -1): void;
+  /** The nav rail's menu: which items show, and Reset. */
+  customizeNavRail(): void;
   /** The next (1) or previous (-1) session in the sidebar's order. */
   goToSession(direction: 1 | -1): void;
   goToNextNeedsYou(): void;
@@ -192,6 +199,10 @@ export interface PaletteApi {
   /** Running sessions read their plugins and MCP servers again. */
   reloadMcp(): void;
   backup(kind: 'export' | 'import'): void;
+  /** Device sync: sync now, and say when it is done or failed. */
+  syncNow(): void;
+  /** Settings › Sync with its setup open. */
+  setUpSync(): void;
   selectTheme(id: string): void;
   importTheme(): void;
   exportTheme(): void;
@@ -278,6 +289,8 @@ export interface PaletteApi {
   runAction(id: string): void;
   /** Puts a saved prompt in the message box on screen, to fill in. */
   usePrompt(scope: PromptScope, id: string): void;
+  /** Fills the message box on screen with /create-canvas, to say what the canvas does. */
+  createCanvas(): void;
   /** The saved prompt editor, for a new one. */
   newPrompt(): void;
   hideTerminal(): void;
@@ -466,10 +479,12 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'next-session', title: 'Next session', group: 'general', shortcut: keysFor('session.next'), icon: ChevronsDown, keywords: 'switch cycle down sidebar order', when: always, run: (api) => api.goToSession(1) },
   { id: 'previous-session', title: 'Previous session', group: 'general', shortcut: keysFor('session.previous'), icon: ChevronsUp, keywords: 'switch cycle up sidebar order back', when: always, run: (api) => api.goToSession(-1) },
   { id: 'next-needs-you', title: 'Go to next session that needs you', group: 'general', shortcut: keysFor('session.next-needs-you'), icon: BellRing, keywords: 'waiting permission question attention', when: always, run: (api) => api.goToNextNeedsYou() },
-  { id: 'toggle-sidebar', title: 'Toggle sidebar', group: 'general', shortcut: keysFor('sidebar.toggle'), icon: PanelLeft, keywords: 'hide show collapse rail', when: always, run: (api) => api.toggleSidebar() },
-  { id: 'sidebar-open', title: 'Open sidebar', group: 'general', icon: PanelLeftOpen, keywords: 'show expand', when: (ctx) => ctx.sidebar !== 'open', run: (api) => api.setSidebar('open') },
-  { id: 'sidebar-minimize', title: 'Minimize sidebar', group: 'general', icon: PanelLeftDashed, keywords: 'rail icons collapse narrow', when: (ctx) => ctx.sidebar !== 'minimal', run: (api) => api.setSidebar('minimal') },
-  { id: 'sidebar-close', title: 'Close sidebar', group: 'general', icon: PanelLeftClose, keywords: 'hide collapse full width', when: (ctx) => ctx.sidebar !== 'closed', run: (api) => api.setSidebar('closed') },
+  { id: 'toggle-sidebar', title: 'Open or close the panel', group: 'general', shortcut: keysFor('sidebar.toggle'), icon: PanelLeft, keywords: 'sidebar toggle hide show collapse list', when: always, run: (api) => api.toggleSidebar() },
+  { id: 'sidebar-open', title: 'Open the panel', group: 'general', icon: PanelLeftOpen, keywords: 'sidebar show expand list', when: (ctx) => ctx.sidebar !== 'open', run: (api) => api.setSidebar('open') },
+  { id: 'sidebar-close', title: 'Close the panel', group: 'general', icon: PanelLeftClose, keywords: 'sidebar hide collapse full width', when: (ctx) => ctx.sidebar !== 'closed', run: (api) => api.setSidebar('closed') },
+  { id: 'nav-back', title: 'Go back', group: 'general', icon: ArrowLeft, keywords: 'history previous place return', when: (ctx) => ctx.canGoBack, run: (api) => api.goInHistory(-1) },
+  { id: 'nav-forward', title: 'Go forward', group: 'general', icon: ArrowRight, keywords: 'history next place', when: (ctx) => ctx.canGoForward, run: (api) => api.goInHistory(1) },
+  { id: 'customize-nav-rail', title: 'Customize the rail…', group: 'general', icon: PanelLeftDashed, keywords: 'nav rail left views hide show order reorder icons', when: always, run: (api) => api.customizeNavRail() },
   { id: 'home', title: 'Home', group: 'general', shortcut: keysFor('home'), icon: LayoutList, keywords: 'start overview dashboard', when: (ctx) => ctx.view !== 'home', run: (api) => api.goHome() },
   { id: 'upcoming', title: 'Go to Upcoming', group: 'general', shortcut: keysFor('upcoming'), icon: CalendarClock, keywords: 'queue queued schedules scheduled runs planned later timeline week', when: (ctx) => ctx.view !== 'upcoming', run: (api) => api.openUpcoming('all') },
   { id: 'activity', title: 'Go to Activity', group: 'general', shortcut: keysFor('activity'), icon: Clock, keywords: 'what did i do today yesterday week history standup timesheet export summary day', when: (ctx) => ctx.view !== 'activity', run: (api) => api.openActivity() },
@@ -499,6 +514,25 @@ export const COMMANDS: PaletteCommand[] = [
     keywords: 'sidebar view one line dense',
     when: always,
     run: (api, ctx) => api.setPreferences({ sidebarStyle: ctx.sidebarStyle === 'compact' ? 'standard' : 'compact' }),
+  },
+  {
+    id: 'minimal-mode',
+    title: (ctx) => (ctx.minimalMode ? 'Turn Minimal mode off' : 'Turn Minimal mode on'),
+    group: 'general',
+    icon: Leaf,
+    keywords: 'quiet calm minimalist less clutter one line chips badges counts borders',
+    shortcut: keysFor('view.minimal'),
+    when: always,
+    run: (api, ctx) => api.setPreferences({ minimalMode: !ctx.minimalMode }),
+  },
+  {
+    id: 'code-highlighting',
+    title: (ctx) => (ctx.codeHighlighting ? 'Turn code highlighting off' : 'Turn code highlighting on'),
+    group: 'general',
+    icon: Code2,
+    keywords: 'syntax colours colors code blocks diffs one colour monochrome',
+    when: always,
+    run: (api, ctx) => api.setPreferences({ codeHighlighting: !ctx.codeHighlighting }),
   },
   ...CONVERSATION_VIEWS.map(
     ({ value, label }): PaletteCommand => ({
@@ -620,9 +654,12 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'reload-skills', title: 'Reload skills', group: 'general', icon: RefreshCw, keywords: 'refresh slash commands plugins', when: (ctx) => ctx.connected, run: (api) => api.reloadSkills() },
   { id: 'reload-mcp', title: 'Reload MCP servers', group: 'general', icon: RefreshCw, keywords: 'refresh mcp servers plugins tools connectors', when: (ctx) => ctx.connected, run: (api) => api.reloadMcp() },
   { id: 'export-settings', title: 'Export settings…', group: 'general', icon: Upload, keywords: 'backup save move mac projects actions preferences', when: always, run: (api) => api.backup('export') },
+  { id: 'sync-now', title: 'Sync now', group: 'general', icon: RefreshCw, keywords: 'device sync devices git push pull other computer', when: (ctx) => ctx.sync === 'on', run: (api) => api.syncNow() },
+  { id: 'sync-setup', title: 'Set up sync…', group: 'general', icon: RefreshCw, keywords: 'device sync devices git repo other computer settings skills memory', when: (ctx) => ctx.sync === 'off', run: (api) => api.setUpSync() },
   { id: 'import-settings', title: 'Import settings…', group: 'general', icon: Download, keywords: 'backup restore move mac projects actions preferences', when: always, run: (api) => api.backup('import') },
   { id: 'connect-computer', title: 'Connect to another computer…', group: 'general', icon: Monitor, keywords: 'pair remote machine mac pc other computers sessions link', when: always, run: (api) => api.openSettings('remote') },
   { id: 'vscode-extension', title: 'VS Code extension', group: 'general', icon: SquareCode, keywords: 'companion cursor windsurf install marketplace settings', when: always, run: (api) => api.openSettings('vscode') },
+  { id: 'browser-extension', title: 'Browser extension', group: 'general', icon: AppWindow, keywords: 'chrome firefox edge brave web page selection connect install settings', when: always, run: (api) => api.openSettings('browserExtension') },
   { id: 'manage-sessions', title: 'Manage sessions', group: 'general', icon: Archive, keywords: 'archived archive done delete trash clean up old all sessions overview size disk', when: always, run: (api) => api.manageSessions() },
   {
     id: 'delete-archived-sessions',
@@ -917,6 +954,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'prompt-next', title: 'Next prompt', group: 'session', shortcut: keysFor('transcript.prompt-next'), icon: ArrowDown, keywords: 'outline rail jump forward later message scroll', when: hasSession, run: (api) => api.sessionRequest('prompt-next') },
   { id: 'remember-this', title: 'Remember this…', group: 'session', icon: Brain, keywords: 'memory save note selection reply', when: (ctx) => !!session(ctx)?.hasReply && ctx.connected, run: (api) => api.rememberThis() },
   { id: 'use-saved-prompt', title: 'Use saved prompt…', group: 'general', icon: Bookmark, keywords: 'template snippet blanks fill prompts', when: (ctx) => ctx.composer !== null && ctx.prompts.length > 0, next: () => ({ kind: 'pick', list: 'prompt', chip: 'Saved prompt' }) },
+  { id: 'create-canvas', title: 'Create a canvas…', group: 'general', icon: LayoutDashboard, keywords: 'canvas new build make app dashboard board editor panel agent', when: (ctx) => ctx.composer !== null && ctx.connected, run: (api) => api.createCanvas() },
   { id: 'new-saved-prompt', title: 'New saved prompt…', group: 'general', icon: BookmarkPlus, keywords: 'template snippet blanks create prompts', when: (ctx) => ctx.connected, run: (api) => api.newPrompt() },
   { id: 'quote-in-reply', title: 'Quote in reply', group: 'session', icon: TextQuote, keywords: 'quote answer question selection reply message box', when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.quoteInReply() },
   { id: 'read-last-reply', title: 'Read the last reply', group: 'session', icon: BookOpen, keywords: 'reading mode focus outline full window', shortcut: keysFor('read.toggle'), when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.readLastReply() },
@@ -932,7 +970,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'reload-web-preview', title: 'Reload web preview', group: 'session', icon: RotateCw, keywords: 'refresh browser localhost dev server page', when: (ctx) => hasSession(ctx) && ctx.session!.web && !ctx.browser && ctx.webPreview !== false, run: (api) => api.reloadWeb() },
   { id: 'open-session-browser', title: 'Open browser', group: 'session', shortcut: keysFor('web.toggle'), icon: Globe, keywords: 'web preview page tab github pull request localhost dev server site', when: (ctx) => hasSession(ctx) && !!ctx.browser, run: (api) => api.openWeb() },
   { id: 'open-browser-in-new-window', title: 'Open browser in new window', group: 'session', icon: AppWindow, keywords: 'pop out popout detach separate window monitor screen display web page tabs', when: (ctx) => hasSession(ctx) && !!ctx.browser, run: (api) => api.openBrowserInNewWindow() },
-  { id: 'reload-browser-page', title: 'Reload page', group: 'session', icon: RotateCw, keywords: 'refresh browser web preview tab', when: (ctx) => hasSession(ctx) && ctx.session!.web && !!ctx.browser, run: (api) => api.reloadWeb() },
+  { id: 'reload-browser-page', title: 'Reload page', group: 'general', shortcut: keysFor('browser.reload'), icon: RotateCw, keywords: 'refresh browser web preview tab', when: onLoadedPage, run: (api) => api.browserAction('reload') },
+  { id: 'browser-hard-reload', title: 'Hard reload page', group: 'general', shortcut: keysFor('browser.hard-reload'), icon: RotateCw, keywords: 'refresh browser web preview tab cache force empty clear', when: onLoadedPage, run: (api) => api.browserAction('hard-reload') },
   { id: 'browser-new-tab', title: 'New tab', group: 'general', shortcut: keysFor('browser.new-tab'), icon: Plus, keywords: 'browser web page open', when: (ctx) => !!ctx.browser && (ctx.view === 'browser' || hasSession(ctx)), run: (api) => api.newBrowserTab() },
   { id: 'browser-bookmark', title: 'Bookmark this page', group: 'general', shortcut: keysFor('browser.bookmark'), icon: Bookmark, keywords: 'bookmark save link star folder browser web', when: (ctx) => !!ctx.browser && ctx.browserPage?.url === true && !ctx.browserPage.bookmarked, run: (api) => api.bookmarkPage() },
   { id: 'browser-bookmark-edit', title: 'Edit bookmark', group: 'general', shortcut: keysFor('browser.bookmark'), icon: Bookmark, keywords: 'bookmark rename folder remove browser web', when: (ctx) => !!ctx.browser && ctx.browserPage?.bookmarked === true, run: (api) => api.bookmarkPage() },

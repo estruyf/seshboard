@@ -2,6 +2,7 @@ import { Check, FolderOpen, GitBranch, Image, Plus, RotateCcw, Settings2 } from 
 import { useEffect, useMemo, useState } from 'react';
 import { anyFactsPending, MAX_ORCHESTRATOR_INSTRUCTIONS, MAX_PLAN_MODE_INSTRUCTIONS, type ListedAction, type ProjectDefaults, type ProjectInfo } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { Switch } from '../ui/Toggle.tsx';
 import { formatShortcut } from '../../lib/shortcuts.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useKeptSessions } from '../../state/keptSessions.ts';
@@ -38,6 +39,7 @@ import { Button } from '../ui/Button.tsx';
 import { Kbd } from '../ui/Kbd.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useFlash } from '../ui/useFlash.ts';
 import { describeDefaults, hasDefaults, ProjectDefaultsEditor, useProviderChoices } from './ProjectDefaultsEditor.tsx';
@@ -290,7 +292,7 @@ const SCOPE_LABEL: Record<ListedAction['scope'], string> = { project: 'This proj
 
 /** Actions: the project's actions (yours, shared and global), each opening the editor; New action starts one. */
 export function ProjectActionsTab({ root }: { root: string }) {
-  const { actions, sharedFile, errors, reload } = useProjectActionList(root);
+  const { actions, sharedFile, errors, reload, reorder } = useProjectActionList(root);
   const [editing, setEditing] = useState<{ action: ListedAction | null } | null>(null);
   const [status, flash] = useFlash();
   return (
@@ -345,6 +347,7 @@ export function ProjectActionsTab({ root }: { root: string }) {
           initialAction={editing.action}
           initial={editing.action ? null : {}}
           onChanged={reload}
+          onReorder={reorder}
           onSaved={(_saved, _previous, another) => {
             if (!another) setEditing(null);
             flash('Action saved');
@@ -413,7 +416,7 @@ function NameField({ project }: { project: ProjectInfo }) {
         placeholder={folder}
         aria-label="Name"
         aria-busy={saving || undefined}
-        className="h-8 w-72 max-w-full min-w-0 rounded-md border border-border bg-bg px-2.5 text-ui text-text outline-none focus:border-accent-ink/60"
+        className="field h-8 w-72 max-w-full min-w-0 px-2.5 text-ui outline-none"
         data-project-name-input
       />
       {error && (
@@ -496,7 +499,7 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
         <SettingRow label="Claude profile">
           <Select
             label="Claude profile"
-            className="h-8 min-w-0 rounded-md border border-border bg-bg px-2 text-ui text-text outline-none focus:border-accent-ink/60"
+            className="field h-8 min-w-0 px-2 text-ui outline-none"
             value={project.profileId ?? ''}
             onChange={(value) => void projectActions.setProfile(project.root, value || null)}
             options={[{ value: '', label: `Default${fallback ? ` (${fallback.name})` : ''}` }, ...startable.map((p) => ({ value: p.id, label: startLabel(p, catalog), hint: p.account?.email ?? undefined }))]}
@@ -566,6 +569,32 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
         />
       </SettingRow>
       <SettingRow
+        label="Seshboard tools in sessions"
+        hint="What the seshboard tools let this project's sessions do. Start sessions: start one here or on another computer, start later, read other sessions and notify you. With automation: also set up pipelines, triggers, schedules and project actions, and run them. Each save or start asks you first. Fewer tools leave more context for agents without tool search. Applies to sessions started from now on."
+        data-project-session-tools
+      >
+        <SegmentedControl
+          mode="radio"
+          label="Seshboard tools in sessions"
+          value={project.defaults.sessionTools ?? 'all'}
+          segments={[
+            { value: 'sessions', label: 'Start sessions' },
+            { value: 'all', label: 'With automation' },
+          ]}
+          onChange={async (sessionTools) => {
+            if (!client) return;
+            await client.call('projects.setDefaults', { root: project.root, defaults: { ...project.defaults, sessionTools } });
+            reload();
+          }}
+          data-project-session-tools-choice
+        />
+      </SettingRow>
+      <ProjectCanvases root={project.root} off={project.defaults.canvasesOff ?? []} onChange={async (canvasesOff) => {
+        if (!client) return;
+        await client.call('projects.setDefaults', { root: project.root, defaults: { ...project.defaults, canvasesOff } });
+        reload();
+      }} />
+      <SettingRow
         label="Plan mode instructions"
         hint="Replaces the steps Claude Code follows in plan mode: what to look at, what the plan lists, when to ask. Its read-only rules stay. Claude Code sessions only, read when a session starts, so it applies to sessions started from now on."
         data-project-plan-mode-instructions
@@ -595,5 +624,36 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
       </SettingRow>
       {removing && <RemoveProjectDialog root={project.root} name={project.name} onClose={() => setRemoving(false)} />}
     </div>
+  );
+}
+
+/**
+ * The project's own canvases (`.seshboard/canvases`, docs/canvases.md), each with an On switch: off, it runs nowhere and
+ * shows on no session's rail. Shown only when the project has canvases.
+ */
+function ProjectCanvases({ root, off, onChange }: { root: string; off: readonly string[]; onChange(off: string[]): Promise<void> }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [canvases, setCanvases] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    if (!client) return;
+    let cancelled = false;
+    client.call('canvases.ofProject', { root }).then((r) => !cancelled && setCanvases(r.canvases), () => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [client, root]);
+  if (canvases.length === 0) return null;
+  return (
+    <SettingRow label="Canvases" hint="The project's own canvases, from its .seshboard/canvases folder. Off, a canvas runs nowhere and shows on no session's rail." data-project-canvases>
+      <ul className="grid gap-1.5">
+        {canvases.map((canvas) => (
+          <li key={canvas.id} className="flex items-center justify-between gap-3 text-ui" data-project-canvas={canvas.id}>
+            <span className="min-w-0 truncate">{canvas.name}</span>
+            <Switch checked={!off.includes(canvas.id)} label={`${canvas.name} on`} onChange={(on) => void onChange(on ? off.filter((id) => id !== canvas.id) : [...off, canvas.id])} dataAttrs={{ 'data-project-canvas-on': true }} />
+          </li>
+        ))}
+      </ul>
+    </SettingRow>
   );
 }

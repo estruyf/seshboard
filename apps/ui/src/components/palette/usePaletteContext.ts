@@ -22,12 +22,14 @@ import { usePreferences } from '../../state/preferencesStore.ts';
 import { addedProjects } from '../../state/projectList.ts';
 import { useProjectPage } from '../../state/projectPageStore.ts';
 import { useCloneEnabled } from '../../state/cloneStore.ts';
+import { useSync } from '../../state/syncStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { isQuestionsFolder } from '../../lib/questions.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { isActive } from '../../state/sidebarRows.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
+import { useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { parentSplit } from '../../state/tiling.ts';
 import { neighbour, type Way } from '../../state/tilingGeometry.ts';
 import { useTerminals } from '../../state/terminalsStore.ts';
@@ -113,6 +115,7 @@ export function usePaletteContext(): PaletteContext {
   const projectFilter = useProjects((s) => s.filter);
   const questionsDir = useProjects((s) => s.questionsDir);
   const cloneEnabled = useCloneEnabled();
+  const syncState = useSync((s) => (s.status ? (s.status.state === 'off' ? 'off' : 'on') : null));
   const prefs = usePreferences((s) => s.prefs);
   const themes = useThemes((s) => s.themes);
   const activeTheme = useThemes((s) => s.active.entry.id);
@@ -132,6 +135,8 @@ export function usePaletteContext(): PaletteContext {
   const terminals = useTerminals((s) => s.terminals);
   const activeTerminals = useTerminals((s) => s.active);
   const sidebar = useSidebar((s) => s.state);
+  const canGoBack = useCanGoInHistory(-1);
+  const canGoForward = useCanGoInHistory(1);
   const boxes = useComposerTargets((s) => s.boxes);
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
@@ -250,12 +255,16 @@ export function usePaletteContext(): PaletteContext {
     actions: actions.map((a) => ({ id: a.id, name: a.name, shortcut: a.shortcut ?? null, icon: a.icon })),
     canEditActions: !!projectRoot && isAbsolutePath(projectRoot),
     colorScheme: prefs.colorScheme,
+    minimalMode: prefs.minimalMode,
+    codeHighlighting: prefs.codeHighlighting,
     themes: themes.map((t) => ({ id: t.id, name: t.file.name })),
     themeId: activeTheme,
     sidebarStyle: prefs.sidebarStyle,
     sidebarGroup: prefs.sidebarGroup,
     conversationView: prefs.conversationView,
     sidebar,
+    canGoBack,
+    canGoForward,
     settingsSection,
     newSession: view === 'new-session' ? newSessionInfo : null,
     questionsDir,
@@ -266,5 +275,6 @@ export function usePaletteContext(): PaletteContext {
     cloneEnabled,
     lastPreviewableFile: id ? (lastWritten.get(id) ?? null) : null,
     computers: (computers ?? []).filter((c) => c.state === 'connected').map((c) => ({ id: c.id, name: c.name })),
+    sync: syncState,
   };
 }

@@ -46,8 +46,8 @@ import { Select } from '../ui/Select.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
 import { TriggerPromptField } from './TriggerPromptField.tsx';
 
-const FIELD = 'h-8 rounded-md border bg-bg px-2.5 text-ui text-text outline-none focus:border-accent-ink';
-const CHIP = 'h-7 rounded-md border border-edge bg-transparent px-2 text-ui text-text hover:bg-border/45';
+const FIELD = 'field h-8 px-2.5 text-ui outline-none';
+const CHIP = 'field h-7 px-2 text-ui';
 
 /** The editor, wherever it was asked for: the Triggers tab, the palette, New session's Start ▾ › Start when…. */
 export function TriggerEditorHost() {
@@ -173,7 +173,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
     return { effort: null, workspace: null, baseRef: null, branch: null, defaultBranch: null, ...layered, model, permissionMode };
   }, [project?.defaults, profileDefaults, globalSetting, globalModel]);
   const models = useHosts((s) => s.models);
-  const [form, setForm] = useState<TriggerForm>(() => (request.trigger ? triggerForm(request.trigger) : newTriggerForm(request.root, defaults, request.from)));
+  const [form, setForm] = useState<TriggerForm>(() => (request.draft ? { ...triggerForm(request.draft), id: request.trigger?.id ?? null } : request.trigger ? triggerForm(request.trigger) : newTriggerForm(request.root, defaults, request.from)));
   // A profile of another provider (GitHub Copilot) starts it: its models and modes, and none of what it can't do yet.
   const providerOf = (profile: string) => profiles.find((p) => p.id === profile)?.provider ?? 'claude';
   const runsWith = providerOf(form.profileId ?? project?.profileId ?? defaultProfile);
@@ -376,7 +376,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                     value={form.branch}
                     placeholder={info?.defaultBranch ?? 'the default branch'}
                     onChange={(e) => update({ branch: e.target.value })}
-                    className={`w-full ${FIELD} border-edge pr-16 font-mono`}
+                    className={`w-full ${FIELD} pr-16 font-mono`}
                     data-trigger-branch
                   />
                   {!form.branch.trim() && <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-meta text-faint">default</span>}
@@ -421,7 +421,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                       value={form.label}
                       onChange={(e) => update({ label: e.target.value })}
                       maxLength={50}
-                      className={`w-56 ${FIELD} ${tried && !form.label.trim() ? 'border-error' : 'border-edge'}`}
+                      className={`w-56 ${FIELD} ${tried && !form.label.trim() ? 'border-error' : ''}`}
                       data-trigger-label
                     />
                   </Field>
@@ -446,7 +446,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                           placeholder="login"
                           value={form.assignee === '@me' ? '' : form.assignee}
                           onChange={(e) => update({ assignee: e.target.value.replace(/^@/, '') })}
-                          className={`w-40 ${FIELD} font-mono ${tried && !form.assignee.trim() ? 'border-error' : 'border-edge'}`}
+                          className={`w-40 ${FIELD} font-mono ${tried && !form.assignee.trim() ? 'border-error' : ''}`}
                           data-trigger-assignee-login
                         />
                       ) : (
@@ -503,7 +503,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                           value={form.stateLabels[key]}
                           maxLength={50}
                           onChange={(e) => update({ stateLabels: { ...form.stateLabels, [key]: e.target.value } })}
-                          className={`${FIELD} ${tried && !form.stateLabels[key].trim() ? 'border-error' : 'border-edge'}`}
+                          className={`${FIELD} ${tried && !form.stateLabels[key].trim() ? 'border-error' : ''}`}
                         />
                       ))}
                     </div>
@@ -585,7 +585,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
           <Field label={startsPipeline ? 'Task' : 'Prompt'} htmlFor={`${id}-prompt`}>
             <TriggerPromptField id={`${id}-prompt`} value={form.prompt} onChange={(prompt) => update({ prompt })} kind={form.kind} describedBy={`${id}-prompt-hint`} invalid={tried && !form.prompt.trim()} />
             <p id={`${id}-prompt-hint`} className="mt-0.5 text-meta text-muted">
-              {`Type {{ for event fields.${startsPipeline ? ' It fills {{task}} in the steps.' : ''} ${issues ? "The issue's text" : reviews ? "The pull request's text, comments and reviews" : "The failed jobs' log"} ${reviews ? 'go' : 'goes'} ${startsPipeline ? 'to the first step' : 'in'} as context to read, not instructions.${reviews ? " The session works on the pull request's branch." : ''}`}
+              {`Type {{ for event fields.${startsPipeline ? ' It fills {{task}} in the steps.' : ''} ${issues ? "The issue's text" : reviews ? "The pull request's text, comments and reviews" : "The failed jobs' log"} ${reviews ? 'go' : 'goes'} ${startsPipeline ? 'to the first step' : 'in'} as context to read, not instructions.${reviews ? " The session works on the pull request's branch, or on its own copy when another folder has that branch." : ''}`}
             </p>
           </Field>
           <Field label="Runs with" labelId={`${id}-runs`}>
@@ -651,6 +651,14 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
               )}
             </div>
           </Field>
+          <Checkbox checked={form.doneWhenFinished} onChange={(doneWhenFinished) => update({ doneWhenFinished })} dataAttrs={{ 'data-trigger-done-when-finished': true }}>
+            <span className="grid gap-0.5">
+              <span className="text-ui text-text">Mark done when it finishes</span>
+              <span className="text-meta text-muted">
+                {startsPipeline ? 'A finished run goes to Done instead of To review.' : 'A session that finishes without an error goes to Done instead of To review.'} One that fails or is stopped stays for you.{folder ? '' : ' A worktree it made lets its branch go, so a later review can use the branch.'}
+              </span>
+            </span>
+          </Checkbox>
         </Section>
 
         <Section section="limits" number={number('limits')} title="Limits" folded={folds.has('limits') ? limitsLine(form) : null} onOpen={() => open('limits')}>

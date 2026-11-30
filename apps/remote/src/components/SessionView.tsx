@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, Copy, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
 import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
@@ -27,6 +27,7 @@ import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
 import { EffortChip, ModeChip, ModelChip, ModelModeChip } from './OptionChips.tsx';
 import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
+import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
 import { startState } from '../lib/newOptions.ts';
 import { DockedPrompt } from './PermissionCard.tsx';
 import { WorkingPanel } from './WorkingPanel.tsx';
@@ -496,6 +497,7 @@ export function SessionView({
               disabled={!client}
               working={working}
               answering={Boolean(open)}
+              reply={session?.provider ? null : (session?.suggestion ?? null)}
               idle={idlePlaceholder}
               onStop={stop}
               onSend={async (text, images, files, mode) => {
@@ -852,6 +854,7 @@ function Composer({
   disabled,
   working,
   answering,
+  reply,
   idle,
   onStop,
   onSend,
@@ -872,6 +875,8 @@ function Composer({
   disabled: boolean;
   working: boolean;
   answering: boolean;
+  /** Claude Code's guess at your next message after its turn ("go"): a chip over the empty box sends it, and with a keyboard Tab puts it in the box. */
+  reply?: string | null;
   /** What the box says while Claude waits for you: a run's parent and a step the run waits on say what writing does. */
   idle?: string | undefined;
   onStop: () => void;
@@ -930,7 +935,38 @@ function Composer({
       setBusy(false);
     }
   };
-  const placeholder = disabled ? 'Sending waits for the connection' : answering ? 'Or tell Claude what to do instead' : working ? 'Add to Up next' : (idle ?? 'Message Claude');
+  // Only over an empty box after a turn, so it never covers or joins what you wrote.
+  const offered = offeredReply({ reply, text, attachments: attachments.items.length, working, answering, disabled });
+  const sendReply = async (message: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onSend(message, [], [], 'queue');
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "The message wasn't sent.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const replyChip = (className: string) =>
+    offered ? (
+      <div className={className}>
+        <button
+          type="button"
+          onClick={() => void sendReply(offered)}
+          disabled={busy}
+          aria-label={`Send suggested reply: ${offered}`}
+          title={fine ? `Send "${offered}". Tab puts it in the box.` : undefined}
+          className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-text/6 px-3 py-1.5 text-ui text-text enabled:active:bg-selected disabled:opacity-50 pointer-fine:hover:bg-selected"
+          data-remote-quick-reply
+        >
+          <CornerDownLeft className="size-3.5 shrink-0 text-muted" aria-hidden />
+          <span className="truncate">{replyLabel(offered)}</span>
+        </button>
+      </div>
+    ) : null;
+  // With a keyboard the box also shows the reply in grey, for Tab to take; a phone's box keeps its own words.
+  const placeholder = disabled ? 'Sending waits for the connection' : answering ? 'Or tell Claude what to do instead' : working ? 'Add to Up next' : ((fine ? offered : null) ?? idle ?? 'Message Claude');
   const sendLabel = answering ? 'Send instead' : working ? 'Add to Up next' : 'Send';
   const field = (className: string) => (
     <textarea
@@ -943,6 +979,14 @@ function Composer({
       onKeyDown={(event) => {
         // A new line on a list item starts the next one: Shift+Enter with a keyboard, Return on a phone's.
         if (continueListKey(event, fine, setText)) return;
+        // Tab takes the suggested reply into the empty box, to change it before it goes.
+        if (fine && offered && takesReply({ key: event.key, shiftKey: event.shiftKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, isComposing: event.nativeEvent.isComposing })) {
+          event.preventDefault();
+          const value = offered;
+          setText(value);
+          requestAnimationFrame(() => box.current?.setSelectionRange(value.length, value.length));
+          return;
+        }
         // With a keyboard, Enter sends and Shift+Enter starts a new line, as on the computer; ⌥↵ steers, ⌘⇧↵ sends now.
         const mode = fine ? sendKey({ key: event.key, metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing }, MAC) : null;
         if (mode) {
@@ -972,6 +1016,7 @@ function Composer({
         onDrop={attachments.dropProps.onDrop}
         data-remote-composer
       >
+        {replyChip('flex min-w-0 pb-2')}
         <AttachmentTray state={attachments} className="pb-2" />
         <div className={`flex flex-col rounded-[24px] border bg-card px-2.5 pt-1 pb-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
           {field('max-h-48 min-h-11 w-full resize-none bg-transparent px-1.5 py-2.5 text-body text-text outline-none [field-sizing:content] placeholder:text-faint')}
@@ -1029,6 +1074,7 @@ function Composer({
       onDragLeave={attachments.dropProps.onDragLeave}
       onDrop={attachments.dropProps.onDrop}
     >
+      {replyChip('mx-auto flex w-full max-w-3xl min-w-0 pb-2')}
       <AttachmentTray state={attachments} className="mx-auto w-full max-w-3xl pb-2" />
       <div className={`mx-auto flex w-full max-w-3xl items-end gap-2 rounded-xl border bg-card p-1.5 pl-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
         <AttachButton state={attachments} disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />

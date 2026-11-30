@@ -90,6 +90,11 @@ export const RemoteSession = z.object({
   /** Claude Code is retrying a failed API call; the line under the conversation says so. Left out when it isn't, and by a Seshboard from before phones knew it. */
   apiRetry: ApiRetry.optional(),
   /**
+   * Claude Code's guess at your next message after its turn ("go"): the box offers it as a chip that sends it. Left
+   * out when there is none, and by a Seshboard from before phones knew it.
+   */
+  suggestion: z.string().optional(),
+  /**
    * The session or run row it sits under: a pipeline step's sub-session under the session the run started from, or
    * under its run (a run row's id, `RemoteRun.id`). Null on its own; left out by a Seshboard from before phones knew runs.
    */
@@ -140,6 +145,8 @@ export const RemotePrompt = z.object({
   description: z.string().nullable(),
   /** What "Always allow" would do; null when not offered. */
   alwaysLabel: z.string().nullable(),
+  /** What the call does, in words (a browser card's "Click “Sign in”"), when Seshboard knows better than the input. */
+  detail: z.string().optional(),
   createdAt: z.number(),
 });
 export type RemotePrompt = z.infer<typeof RemotePrompt>;
@@ -200,7 +207,12 @@ export const RemoteArchivedSession = z.object({
 });
 export type RemoteArchivedSession = z.infer<typeof RemoteArchivedSession>;
 
-export const RemoteProject = z.object({ id: ProjectId, name: z.string() });
+/**
+ * A project you added. `repo` is the GitHub repository its folder's remote points at (`owner/name`, lowercased), so
+ * another computer can find the same project when its folder there has another path; null without one, and left out
+ * by an older Seshboard.
+ */
+export const RemoteProject = z.object({ id: ProjectId, name: z.string(), repo: z.string().max(200).nullable().optional() });
 export type RemoteProject = z.infer<typeof RemoteProject>;
 
 /** A transcript block for the phone: images are only a placeholder, tool output is plain text. */
@@ -537,6 +549,11 @@ export const remoteContract = {
            * With `REMOTE_FEATURE_ORCHESTRATOR`.
            */
           orchestrator: z.boolean().optional(),
+          /**
+           * Its title in the sidebar, as a session another one started there gets (start_session with `computer`,
+           * docs/orchestrator.md). An older Seshboard leaves it out and names it from the prompt.
+           */
+          title: z.string().trim().min(1).max(80).optional(),
         })
         .extend(RemoteSessionOptions.shape),
       result: z.object({ sessionId: z.string() }),
@@ -723,6 +740,11 @@ export const remoteContract = {
         finished: z.boolean(),
         /** Reminders that come due (Remind me later); left out by a phone from before: it follows `finished`. */
         reminders: z.boolean().optional(),
+        /**
+         * With `REMOTE_FEATURE_PUSH_AWAY`: the moments that push only while nobody uses this computer. Left out by a
+         * phone from before, which gets every moment it asked for; a reminder left out follows `finished`.
+         */
+        onlyWhenAway: z.object({ needsYou: z.boolean().optional(), finished: z.boolean().optional(), reminders: z.boolean().optional() }).optional(),
         vapid: RemoteVapidKeys.optional(),
         label: z.string().trim().min(1).max(60).optional(),
       }),

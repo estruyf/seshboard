@@ -1,4 +1,5 @@
 import { ViewHeader } from '../ViewHeader.tsx';
+import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_MODEL, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
@@ -83,6 +84,7 @@ import { UsageBand, useUsageLines } from '../UsageBand.tsx';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { linkNoticeText } from './linkNotice.ts';
 import { startFromGithub, useGithubStart, type GithubStartRequest } from '../../state/githubStartStore.ts';
+import { usePrefetchBase } from './usePrefetchBase.ts';
 import { useStartUnder } from '../../state/startUnderStore.ts';
 import { currentCheckoutBlocked, forkCaution, linkBanner, NO_AUTOSTART, otherRepository, prBranch, readOnlyFork, startNote, startPrompt, takenWorktreeNames, uniqueWorktreeName, worktreeNameFor } from '../github/githubStart.ts';
 import { chipItem, reasonLine } from '../github/githubText.ts';
@@ -224,6 +226,8 @@ function LocalNewSession() {
   const presets = useRef(0);
   /** The prompt came from a link and hasn't been sent or cleared: its length, to say so under the message box. */
   const [linkPrompt, setLinkPrompt] = useState<number | null>(null);
+  /** The link's prompt came from a site action in the browser, not a `seshboard://` link. */
+  const [linkPromptFrom, setLinkPromptFrom] = useState<'browser' | undefined>(undefined);
   /** A link's `repo`: being looked up, or not found among your checkouts. */
   const [linkRepo, setLinkRepo] = useState<{ repo: string; state: 'looking' | 'missing' } | null>(null);
   /** The link named no folder: rather than guess, the folder is left empty and the picker opens. */
@@ -275,7 +279,7 @@ function LocalNewSession() {
   const githubRequest = useGithubStart((s) => s.request);
   const startUnderRequest = useStartUnder((s) => s.request);
   /** A link's issue or pull request, waiting for the link's folder (a `repo` is looked up first). */
-  const [linkGithub, setLinkGithub] = useState<{ type: 'issue' | 'pr'; ref: string; prompt: string | null; autostart: boolean } | null>(null);
+  const [linkGithub, setLinkGithub] = useState<{ type: 'issue' | 'pr'; ref: string; prompt: string | null; autostart: boolean; from?: 'browser' } | null>(null);
   // Clone from GitHub: the form (kept in the store, so Run on can move it to another computer) and its clone here.
   const cloneEnabled = useCloneEnabled();
   const cloneForm = useClone((s) => s.form);
@@ -484,7 +488,7 @@ function LocalNewSession() {
     if (!link.cwd && !link.repo) setPickerRequest((n) => n + 1);
     // An issue or pull request: filled in once its folder is known (below), and never started on its own.
     const githubType = link.issue ? 'issue' : link.pr ? 'pr' : null;
-    setLinkGithub(githubType ? { type: githubType, ref: (link.issue ?? link.pr)!, prompt: link.prompt, autostart: link.autostart } : null);
+    setLinkGithub(githubType ? { type: githubType, ref: (link.issue ?? link.pr)!, prompt: link.prompt, autostart: link.autostart, from: link.from } : null);
     setFromGithub(null);
     if (githubType) {
       setPendingStart(null);
@@ -497,6 +501,7 @@ function LocalNewSession() {
       setPreset({ text: link.prompt, seq: ++presets.current });
       setDraftPrompt(link.prompt);
       setLinkPrompt(link.prompt.length);
+      setLinkPromptFrom(link.from);
     }
   }, [linkRequest]);
   // Start after this one…: the session's project (through `startIn`, above), Wait for that session, Start by itself on.
@@ -715,7 +720,7 @@ function LocalNewSession() {
   useEffect(() => {
     if (!linkGithub || !cwd || linkRepo) return;
     setLinkGithub(null);
-    startFromGithub({ root: cwd, type: linkGithub.type, ref: linkGithub.ref, item: null, link: { prompt: linkGithub.prompt, autostart: linkGithub.autostart } });
+    startFromGithub({ root: cwd, type: linkGithub.type, ref: linkGithub.ref, item: null, link: { prompt: linkGithub.prompt, autostart: linkGithub.autostart, from: linkGithub.from } });
   }, [linkGithub, cwd, linkRepo]);
   // Find a checkout of the link's repository among your projects and folders with sessions.
   const lookingFor = linkRepo?.state === 'looking' ? linkRepo.repo : null;
@@ -918,6 +923,7 @@ function LocalNewSession() {
 
   const canWorktree = options.git && (inspection?.isGitRepo ?? false) && !freshClone;
   const useWorktree = d.workspace === 'worktree' && canWorktree;
+  usePrefetchBase(client, cwd, useWorktree && !noWorktree, d.baseRef);
   const effectiveName = nameTouched ? worktreeName : suggestedName;
   const branch = inspection?.branch ?? (cwd ? (lastBranches.get(cwd) ?? null) : null);
   const folderBranches = useMemo(() => (cwd && inspection?.branch ? new Map(lastBranches).set(cwd, inspection.branch) : lastBranches), [lastBranches, cwd, inspection]);
@@ -1184,6 +1190,7 @@ function LocalNewSession() {
         trust: (needed) => trustRepository(client, needed),
         addProject: (path) => client.call('projects.add', { path }).then(reloadProjects),
         keep: useDrafts.getState().keepFirstPrompt,
+        sidePanel: openSidePanelOnStart,
         open: (sessionId) => {
           // The next session is one session again, as after a pipeline's run.
           setOrchestrate(false);
@@ -1354,7 +1361,7 @@ function LocalNewSession() {
       </span>
     ) : linkPrompt !== null ? (
       <Notice inline icon={<Link2 size={13} className="text-accent-ink" aria-hidden />} actions={clearButton('data-clear-link-prompt')} data-link-notice>
-        {pendingStart !== null ? 'Starting a session with the prompt from an external link…' : linkNoticeText(linkPrompt)}
+        {pendingStart !== null ? 'Starting a session with the prompt from an external link…' : linkNoticeText(linkPrompt, linkPromptFrom)}
       </Notice>
     ) : parent ? (
       <Notice
@@ -1537,7 +1544,7 @@ function LocalNewSession() {
       {/* The view is a container, so the sidebar and side panels count. Stacked, it scrolls; in columns, each column does. */}
       <div ref={viewRef} className="@container/new-session flex min-h-0 flex-1 flex-col overflow-y-auto @min-[860px]/new-session:overflow-hidden">
         <div className={NEW_SESSION_GRID} data-new-session-view data-new-session-layout={layoutMode}>
-          <aside aria-label="Projects" className="flex min-w-0 flex-col gap-2.5 @min-[860px]/new-session:row-span-2 @min-[860px]/new-session:min-h-0 @min-[1200px]/new-session:row-span-1" data-new-session-projects>
+          <aside aria-label="Projects" className="flex min-w-0 flex-col gap-2.5 @min-[860px]/new-session:row-span-2 @min-[860px]/new-session:min-h-0 @min-[1200px]/new-session:row-span-1 @min-[1200px]/new-session:justify-center-safe" data-new-session-projects>
             {/* With a paired computer: where Claude runs. */}
             <RunOnSwitch fill />
             {cloneForm ? (
@@ -1574,7 +1581,7 @@ function LocalNewSession() {
 
           {addingProject && <AddProjectDialog onClose={() => setAddingProject(false)} onDone={(root) => root && changeFolder(root)} />}
 
-          <main className="flex min-w-0 flex-col gap-3.5 @min-[860px]/new-session:min-h-0 [@media(max-height:680px)]:@min-[860px]/new-session:overflow-y-auto">
+          <main className="flex min-w-0 flex-col gap-3.5 @min-[860px]/new-session:min-h-0 @min-[1200px]/new-session:justify-center-safe [@media(max-height:680px)]:@min-[860px]/new-session:overflow-y-auto">
             {/* When stacked the projects come first and say what this is: the heading is for screen readers there. */}
             <div className="sr-only shrink-0 @min-[860px]/new-session:not-sr-only" data-new-session-heading>
               {/* The header names the view: here, where it runs. */}
@@ -1598,7 +1605,7 @@ function LocalNewSession() {
             <div className="grid shrink-0 gap-2" data-from-link-banner={fromGithub.request.link ? true : undefined}>
               {fromGithub.request.link && (
                 <Notice tone="info" icon={<GitBranch size={14} aria-hidden />}>
-                  {linkBanner(fromGithub.request.type, githubNumber)}
+                  {linkBanner(fromGithub.request.type, githubNumber, fromGithub.request.link.from)}
                 </Notice>
               )}
               {fromGithub.request.link?.autostart && (

@@ -61,6 +61,39 @@ describe('worktrees from a branch and from a pull request', () => {
     expect(existsSync(worktreePath(repo, 'pr-151'))).toBe(false);
   });
 
+  it('gives a pull request whose branch is checked out somewhere else a branch of its own, when asked', async () => {
+    await git(repo, ['switch', '-q', '-c', 'feat/issue-start']);
+    const made = await makeWorktreeFrom(repo, 'review-a', { branch: 'feat/issue-start', pullRequest: 151, ifTaken: 'ownBranch' });
+    expect(made).toEqual({ path: worktreePath(repo, 'review-a'), branch: 'review-151-review-a' });
+    expect((await git(made.path, ['rev-parse', 'HEAD'])).trim()).toBe(prHead);
+    expect(await git(made.path, ['rev-parse', '--abbrev-ref', '@{upstream}'], { allowExitCodes: [128] }).catch(() => '')).toBe('');
+    // The other folder keeps its branch; a second review gets its own too.
+    expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('feat/issue-start');
+    const again = await makeWorktreeFrom(repo, 'review-b', { branch: 'feat/issue-start', pullRequest: 151, ifTaken: 'ownBranch' });
+    expect(again.branch).toBe('review-151-review-b');
+    // A free branch is still the pull request's own.
+    await git(repo, ['switch', '-q', 'main']);
+    const free = await makeWorktreeFrom(repo, 'review-c', { branch: 'feat/issue-start', pullRequest: 151, ifTaken: 'ownBranch' });
+    expect(free.branch).toBe('feat/issue-start');
+  });
+
+  it('gives a review a branch of its own when the local branch is behind a rebased pull request', async () => {
+    // An earlier review left the branch here, then the pull request was rebased: the fetch can't move it.
+    await git(repo, ['fetch', '-q', 'origin', 'pull/151/head:feat/issue-start']);
+    const old = (await git(repo, ['rev-parse', 'feat/issue-start'])).trim();
+    await git(origin, ['switch', '-q', '-c', 'rebased', 'main']);
+    await commit(origin, 'start sessions from issues, rebased');
+    const rebased = (await git(origin, ['rev-parse', 'HEAD'])).trim();
+    await git(origin, ['update-ref', 'refs/pull/151/head', rebased]);
+    await git(origin, ['switch', '-q', 'main']);
+    await expect(makeWorktreeFrom(repo, 'pr-151', { branch: 'feat/issue-start', pullRequest: 151 })).rejects.toThrow(WorktreeFromError);
+    const made = await makeWorktreeFrom(repo, 'review-d', { branch: 'feat/issue-start', pullRequest: 151, ifTaken: 'ownBranch' });
+    expect(made.branch).toBe('review-151-review-d');
+    expect((await git(made.path, ['rev-parse', 'HEAD'])).trim()).toBe(rebased);
+    // The local branch stays where it was.
+    expect((await git(repo, ['rev-parse', 'feat/issue-start'])).trim()).toBe(old);
+  });
+
   it('makes the worktrees Claude Code makes itself: from this commit, or fresh from origin\'s default branch', async () => {
     // The checkout is a commit ahead of origin, and origin's main a commit ahead of the copy here.
     await commit(repo, 'local work');

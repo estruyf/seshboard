@@ -43,6 +43,9 @@ const PLANS: Record<string, Plan> = {
 
   // The main window's own: the sidebar, Home, the window's terminal outside a session, its dialogs and its queue.
   'toggle-sidebar': 'hide',
+  'nav-back': 'hide',
+  'nav-forward': 'hide',
+  'customize-nav-rail': 'hide',
   home: 'hide',
   'toggle-app-terminal': 'hide',
   'new-app-terminal-tab': 'hide',
@@ -55,6 +58,9 @@ const PLANS: Record<string, Plan> = {
   'install-shell-command': 'hide',
   'export-settings': 'hide',
   'import-settings': 'hide',
+  // Sync now works from any window; its setup is a dialog of the main window's Settings.
+  'sync-now': 'here',
+  'sync-setup': 'hide',
   'memory-import-export': 'hide',
   'memory-paste': 'hide',
   'memory-copy-app': 'hide',
@@ -87,6 +93,7 @@ const PLANS: Record<string, Plan> = {
   'memory-settings': 'main',
   'connect-computer': 'main',
   'vscode-extension': 'main',
+  'browser-extension': 'main',
   'manage-sessions': 'main',
   'delete-archived-sessions': 'main',
   diagnostics: 'main',
@@ -107,6 +114,7 @@ const PLANS: Record<string, Plan> = {
   'catch-up-folded-off': 'here',
   'use-saved-prompt': 'here',
   'new-saved-prompt': 'here',
+  'create-canvas': 'here',
 
   // This session.
   'show-catch-up': 'here',
@@ -170,6 +178,7 @@ const PLANS: Record<string, Plan> = {
   'browser-back': 'here',
   'browser-forward': 'here',
   'browser-stop': 'here',
+  'browser-hard-reload': 'here',
   'browser-close-tab': 'here',
   'browser-reopen-tab': 'here',
   'browser-pin-tab': 'here',
@@ -241,6 +250,9 @@ const PLANS: Record<string, Plan> = {
   // The orchestrator opens in the main window, where its sessions are listed under it.
   'go-to-orchestrator': 'hide',
   'catch-up': 'hide',
+  // Only a preference, which every window follows.
+  'minimal-mode': 'here',
+  'code-highlighting': 'here',
 };
 
 /** The commands made from a list (`sidebar-compact`, `settings-memory`, `theme:solarized`, …) go by their prefix. */

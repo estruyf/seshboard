@@ -35,6 +35,9 @@ const EVENT_SOUND: Record<AttentionEvent['kind'], SoundEvent> = {
   'pipeline-done': 'finished',
   // A reminder that came due (Remind me later) is news like a finished turn.
   reminder: 'finished',
+  // Something device sync needs fixed on this device (a project not here, a token to add): quiet, like an action that ends.
+  'sync-issue': 'actionEnded',
+  canvas: 'actionEnded',
 };
 
 /** Each kind of event has its own moment, and so its own sound. */

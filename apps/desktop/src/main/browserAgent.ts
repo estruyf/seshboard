@@ -1,9 +1,10 @@
-import { app, ipcMain, webContents, type BrowserWindow, type WebContents } from 'electron';
+import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type NativeImage, type WebContents } from 'electron';
 import { IpcChannel, isScriptTool, SCRIPTS_OFF_TEXT, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isProfilePartition, browserProfilePartition } from '@seshboard/protocol/client';
 import { isBrowserSession } from './webPreview.ts';
-import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
+import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
+import { shotAttempts, shotFailureText, type ShotAttempt } from './browserShot.ts';
 
 /*
  * Browser control (docs/browser.md): the engine hands each browser tool call to main, which drives the session's
@@ -27,6 +28,10 @@ const LOAD_MS = 20_000;
 const TARGET_MS = 8_000;
 /** The widest picture `screenshot` sends, so a large window doesn't cost too much of Claude's context. */
 const SHOT_WIDTH = 1280;
+/** How long one screenshot attempt may take: a page that isn't drawn may never answer. */
+const SHOT_MS = 5_000;
+/** How long a repaint may take before `screenshot` captures again. */
+const REPAINT_MS = 250;
 
 /** What the protocol may buffer of a page's responses for `network`, so a body can still be read after it arrived. */
 const NETWORK_BUFFER = { maxTotalBufferSize: 50 * 1024 * 1024, maxResourceBufferSize: 10 * 1024 * 1024 };
@@ -104,11 +109,12 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       contentsId: typeof reply!.contentsId === 'number' ? reply!.contentsId : null,
       url: typeof reply!.url === 'string' ? reply!.url : null,
       profileId: typeof reply!.profileId === 'string' ? reply!.profileId : null,
+      ...(typeof reply!.onScreen === 'boolean' ? { onScreen: reply!.onScreen } : {}),
       ...(typeof reply!.error === 'string' ? { error: reply!.error } : {}),
     });
   });
 
-  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null) =>
+  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, show = false) =>
     new Promise<BrowserAgentTarget>((resolve) => {
       const requestId = nextId++;
       const timer = setTimeout(() => {
@@ -122,7 +128,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
           resolve(answer);
         },
       });
-      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}) };
+      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(show ? { show } : {}) };
       win.webContents.send(IpcChannel.browserAgentTarget, request);
     });
 
@@ -145,6 +151,42 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
   const describe = (page: WebContents) => `${page.getTitle() || 'Untitled'} (${page.getURL()})`;
 
+  /** Resolves with `promise`, or rejects with `timeout` after `ms`. */
+  const within = <T>(promise: Promise<T>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_resolve, reject) => (timer = setTimeout(() => reject(new Error('timeout')), ms)));
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  };
+
+  /** One attempt at the page's picture (browserShot.ts says which, in order): the image, or why there is none. */
+  const shoot = async (page: WebContents, attempt: ShotAttempt): Promise<NativeImage | string> => {
+    try {
+      if (attempt === 'repaint') {
+        page.invalidate();
+        await wait(REPAINT_MS);
+      }
+      if (attempt !== 'devtools') {
+        const image = await within(page.capturePage(), SHOT_MS);
+        return image.isEmpty() ? 'empty' : image;
+      }
+      // DevTools asks the page for a new frame and keeps it visible while it copies. The debugger `network` attached
+      // is used as it is; someone else's (the page's developer tools) is left alone.
+      const ours = networks.get(page.id);
+      const attached = page.debugger.isAttached();
+      if (attached && !(ours && !ours.stopped)) return 'debugger';
+      if (!attached) page.debugger.attach('1.3');
+      try {
+        const shot = (await within(page.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true }), SHOT_MS)) as { data?: string };
+        const image = shot.data ? nativeImage.createFromBuffer(Buffer.from(shot.data, 'base64')) : null;
+        return image && !image.isEmpty() ? image : 'empty';
+      } finally {
+        if (!attached && !page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach();
+      }
+    } catch (error) {
+      return page.isDestroyed() ? 'Frame Gone' : ((error as Error)?.message ?? String(error));
+    }
+  };
+
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
     if (!deps.enabled()) return fail('Claude can’t use the browser: it is off in Seshboard (Settings › General › Allow browser, and Settings › Browser).');
     const win = deps.windowFor(request.sessionId);
@@ -153,7 +195,11 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
     if (tool === 'where') {
       const where = await target(win, request.sessionId, null, false);
-      return { text: '', url: where.url, profileId: where.profileId ?? null };
+      // A click or type names its element by ref: the card says which one, in the page's own words.
+      const ref = typeof args.ref === 'string' ? args.ref : null;
+      const page = ref && where.contentsId !== null ? pageOf(win, where.contentsId) : null;
+      const name = page ? ((await page.executeJavaScript(nameScript(ref!), true).catch(() => null)) as string | null) : null;
+      return { text: '', url: where.url, profileId: where.profileId ?? null, target: name };
     }
 
     if (tool === 'open') {
@@ -172,7 +218,8 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
 
     // Off since the session started: the engine refuses too, and asks per site; this is the last word.
     if (isScriptTool(tool) && !deps.scripts()) return fail(SCRIPTS_OFF_TEXT);
-    const found = await target(win, request.sessionId, null, true);
+    // A screenshot brings the agent's tab in front and the panel open first, so the page is drawn.
+    const found = await target(win, request.sessionId, null, true, null, tool === 'screenshot');
     if (found.error) return fail(found.error);
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('No page is open in this session’s browser. Use browser_open first.');
@@ -220,8 +267,22 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         return { text: `Pressed ${String(args.key)}. Now at ${describe(page)}.`, url: page.getURL() };
       }
       case 'screenshot': {
-        let image = await page.capturePage();
-        if (image.isEmpty()) return fail('The page is not drawn right now. Use browser_open to show it, then try again.');
+        const place = { onScreen: found.onScreen ?? null, windowHidden: win.isMinimized() || !win.isVisible() };
+        const errors: string[] = [];
+        let image: NativeImage | null = null;
+        for (const attempt of shotAttempts(place)) {
+          const shot = await shoot(page, attempt);
+          if (typeof shot !== 'string') {
+            image = shot;
+            break;
+          }
+          errors.push(shot);
+          if (page.isDestroyed()) break;
+        }
+        if (!image) {
+          console.warn(`[browser] screenshot: ${errors.join(', ')} (on screen: ${place.onScreen}, window hidden: ${place.windowHidden})`);
+          return fail(shotFailureText(place, errors));
+        }
         if (image.getSize().width > SHOT_WIDTH) image = image.resize({ width: SHOT_WIDTH });
         return { text: `A picture of ${describe(page)}.`, image: { data: image.toJPEG(80).toString('base64'), mimeType: 'image/jpeg' }, url: page.getURL() };
       }

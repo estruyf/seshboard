@@ -4,6 +4,8 @@ import { guarded } from './guarded.ts';
 export interface EngineProcessOptions {
   entry: string;
   dataDir: string;
+  /** Seshboard's own folder in the home folder (`seshboardHome()`), for the engine's features that keep files there. */
+  seshboardHome: string;
   /** The app's version, which the engine tells the VS Code companion. */
   appVersion: string;
   /** Called after an unexpected exit, once the replacement process is running. */
@@ -25,7 +27,7 @@ export class EngineProcess {
   constructor(private readonly options: EngineProcessOptions) {}
 
   start(): void {
-    const args = ['--data-dir', this.options.dataDir, '--app-version', this.options.appVersion];
+    const args = ['--data-dir', this.options.dataDir, '--seshboard-home', this.options.seshboardHome, '--app-version', this.options.appVersion];
     const child = utilityProcess.fork(this.options.entry, args, {
       serviceName: 'Seshboard Engine',
       stdio: 'inherit',

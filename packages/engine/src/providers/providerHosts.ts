@@ -23,6 +23,10 @@ import {
   SESSIONS_SERVER,
   sessionStartPromptText,
   type SessionStartAsk,
+  approvalReplyOf,
+  type ApprovalAnswer,
+  type ApprovalAsk,
+  type ApprovalCard,
   PROVIDER_NAMES,
   browserAnswerOf,
   browserPromptText,
@@ -47,7 +51,7 @@ export interface ProviderHostsDeps {
    */
   orchestratorServer?(sessionId: () => string | null): Promise<McpStdioServer | null>;
   /** Every other session's `seshboard` MCP server (start_session, which asks you first), as Claude Code's get. */
-  sessionsServer?(sessionId: () => string | null): Promise<McpStdioServer | null>;
+  sessionsServer?(sessionId: () => string | null, cwd: string | null): Promise<McpStdioServer | null>;
   isOrchestrator?(sessionId: string): boolean;
   appendSystemFor?(sessionId: string): string | null;
   /** The provider profile a session belongs to (to resume it with that profile's login). */
@@ -65,6 +69,8 @@ export interface ProviderHostsDeps {
   keepNotes?(sessionId: string, messages: RawSessionMessage[]): void;
   /** Text for after the provider's own system prompt, at each start and resume (Skim's marks); null for none. */
   appendSystem?(): string | null;
+  /** The personal memory for a provider's sessions (its index and folder), while that provider uses it; null otherwise. */
+  personalMemory?(provider: OptionalProvider): { text: string; dir: string } | null;
   /** Seshboard's own throwaway sessions (Ask's forks), which the sidebar never lists. */
   ephemeral?: { add(sessionId: string): void };
   /** A session is a pipeline's read-only step: when it resumes, only tools that read run. */
@@ -123,7 +129,7 @@ export class ProviderHosts {
   /** Permission request id → session. */
   private readonly requests = new Map<string, string>();
   /** Prompts Seshboard raised itself (a browser site, a session to start), not the provider: where their answer goes. */
-  private readonly ownPrompts = new Map<string, { resolve(answer: BrowserAnswer): void }>();
+  private readonly ownPrompts = new Map<string, { resolve(decision: PermissionDecision): void }>();
 
   constructor(private readonly deps: ProviderHostsDeps) {}
 
@@ -166,7 +172,7 @@ export class ProviderHosts {
     host.appendSystem = params.appendSystem?.trim() || null;
     let session: DriverSession;
     try {
-      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host) }, this.eventsFor(host));
+      session = await adapter.driver.start({ cwd: params.cwd, model: params.model, effort, permissionMode, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       throw new RpcError('PROVIDER_FAILED', (error as Error).message);
     }
@@ -273,6 +279,12 @@ export class ProviderHosts {
     return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: [] };
   }
 
+  /** The personal memory for a session of this provider, as a start's config. */
+  private memoryFor(adapter: ProviderAdapter): { personalMemory?: { text: string; dir: string } } {
+    const memory = this.deps.personalMemory?.(adapter.id) ?? null;
+    return memory ? { personalMemory: memory } : {};
+  }
+
   /** What goes after the provider's system prompt now, as a start's config. */
   private appended(host?: Host): { appendSystem?: string; instructions?: string } {
     const text = this.deps.appendSystem?.();
@@ -341,7 +353,7 @@ export class ProviderHosts {
     const browser = (await this.deps.browserServer?.(() => host.info.sessionId || null)) ?? null;
     const orchestrator = host.orchestrator ? ((await this.deps.orchestratorServer?.(() => host.info.sessionId || null)) ?? null) : null;
     // Any other session gets start_session, which asks you before anything starts.
-    const sessions = host.orchestrator ? null : ((await this.deps.sessionsServer?.(() => host.info.sessionId || null)) ?? null);
+    const sessions = host.orchestrator ? null : ((await this.deps.sessionsServer?.(() => host.info.sessionId || null, host.info.cwd ?? null)) ?? null);
     const servers = { ...(this.visualize ? { visualize: this.visualize } : {}), ...(browser ? { [PROVIDER_BROWSER_SERVER]: browser } : {}), ...(orchestrator ? { [ORCHESTRATOR_SERVER]: orchestrator } : {}), ...(sessions ? { [SESSIONS_SERVER]: sessions } : {}) };
     return Object.keys(servers).length ? { mcpServers: servers } : {};
   }
@@ -365,8 +377,21 @@ export class ProviderHosts {
     return (await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(agent, ask), sessionAllow: false })) !== 'deny';
   }
 
+  /** A tool on the session's `seshboard` server asks on an approval card (docs/seshboard-tools.md), as Claude Code's do. */
+  async askApproval(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer> {
+    const host = this.hosts.get(sessionId);
+    if (!host) return { allowed: false, message: null, reply: {} };
+    const agent = PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
+    const decision = await this.askOwnDecision(host, sessionId, ask.tool, JSON.parse(JSON.stringify(ask.input)) as PermissionRequest['input'], { title: `${agent} ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
+    return decision.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(decision.updatedInput) } : { allowed: false, message: decision.message ?? null, reply: {} };
+  }
+
   /** A card Seshboard raises itself, not the provider: the session needs you while it is open. */
-  private askOwn(host: Host, sessionId: string, toolName: string, input: PermissionRequest['input'], text: { title: string; description: string; alwaysLabel: string | null; sessionAllow: boolean }): Promise<BrowserAnswer> {
+  private async askOwn(host: Host, sessionId: string, toolName: string, input: PermissionRequest['input'], text: { title: string; description: string; alwaysLabel: string | null; sessionAllow: boolean; detail?: string }): Promise<BrowserAnswer> {
+    return browserAnswerOf(await this.askOwnDecision(host, sessionId, toolName, input, text));
+  }
+
+  private askOwnDecision(host: Host, sessionId: string, toolName: string, input: PermissionRequest['input'], text: { title: string; description: string; alwaysLabel: string | null; sessionAllow: boolean; detail?: string; approval?: ApprovalCard }): Promise<PermissionDecision> {
     return new Promise((resolve) => {
       const requestId = randomUUID();
       const request: PermissionRequest = {
@@ -379,10 +404,12 @@ export class ProviderHosts {
         description: text.description,
         alwaysLabel: text.alwaysLabel,
         ...(text.sessionAllow ? { sessionAllow: true } : {}),
+        ...(text.detail ? { detail: text.detail } : {}),
         decisionReason: null,
         blockedPath: null,
         agentId: null,
         createdAt: Date.now(),
+        ...(text.approval ? { approval: text.approval } : {}),
       };
       this.ownPrompts.set(requestId, { resolve });
       host.permissions.set(requestId, request);
@@ -428,7 +455,7 @@ export class ProviderHosts {
       this.requests.delete(requestId);
       this.deps.onPermissionResolved(requestId, sessionId);
       if (host.info.state === 'needs-you' && host.permissions.size === 0) this.update(host, { state: host.inTurn ? 'running' : 'idle' });
-      own.resolve(browserAnswerOf(decision));
+      own.resolve(decision);
       return true;
     }
     if (!host?.session) return false;
@@ -503,7 +530,7 @@ export class ProviderHosts {
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
     try {
-      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host) }, this.eventsFor(host));
+      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(await this.ownServers(host)), ...this.appended(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
       this.hosts.delete(sessionId);
       this.update(host, { state: 'closed' });

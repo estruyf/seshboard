@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveRailButton, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
+import { moveRailButton, railCanvases, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
 
 const ALL: RailAvailable = { changes: true, terminal: true, web: true, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: [] };
 const short = (entries: RailEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.id)).join(' ');
@@ -32,6 +32,17 @@ describe('railEntries', () => {
   it('puts the pinned apps last, in their own group, also when the mods are hidden', () => {
     expect(short(railEntries({ ...ALL, apps: ['vscode', 'finder'] }))).toBe('files changes terminal web | ask agents commands | mod:notes | app:vscode app:finder');
     expect(short(railEntries({ ...ALL, apps: ['finder'] }, ['mods']))).toBe('files changes terminal web | ask agents commands | app:finder');
+  });
+});
+
+describe('canvases on the rail', () => {
+  it('puts the project\'s canvases in a group of their own, after the mods and before the apps', () => {
+    expect(short(railEntries({ ...ALL, canvases: ['frontmatter', 'notes'], apps: ['vscode'] }))).toBe('files changes terminal web | ask agents commands | mod:notes | canvas:frontmatter canvas:notes | app:vscode');
+  });
+  it('keeps them when the menu hid the mods, and never moves one', () => {
+    expect(short(railEntries({ ...ALL, canvases: ['notes'] }, ['mods']))).toBe('files changes terminal web | ask agents commands | canvas:notes');
+    expect(sameRailGroup('canvas:notes', 'canvas:frontmatter')).toBe(false);
+    expect(railLabel('canvas:notes', {}, { name: 'Notes' })).toBe('Notes');
   });
 });
 
@@ -111,5 +122,23 @@ describe('toggleRailApp', () => {
     expect(toggleRailApp([], 'finder')).toEqual(['finder']);
     expect(toggleRailApp(['finder'], 'vscode')).toEqual(['finder', 'vscode']);
     expect(toggleRailApp(['finder', 'vscode'], 'finder')).toEqual(['vscode']);
+  });
+});
+
+describe('railCanvases', () => {
+  const canvases = [
+    { id: 'board', source: 'project' as const },
+    { id: 'notes', source: 'project' as const },
+    { id: '~showcase', source: 'user' as const },
+  ];
+  it('shows the project\'s canvases, not your own', () => {
+    expect(railCanvases(canvases, [], [], '/repo')).toEqual(['board', 'notes']);
+  });
+  it('leaves out a project canvas hidden for this project only', () => {
+    expect(railCanvases(canvases, [], ['notes\n/repo'], '/repo')).toEqual(['board']);
+    expect(railCanvases(canvases, [], ['notes\n/other'], '/repo')).toEqual(['board', 'notes']);
+  });
+  it('keeps a button for a canvas open in the session', () => {
+    expect(railCanvases(canvases, ['~showcase', 'notes'], ['notes\n/repo'], '/repo')).toEqual(['board', 'notes', '~showcase']);
   });
 });

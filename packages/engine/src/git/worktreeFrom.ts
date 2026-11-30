@@ -10,6 +10,12 @@ export class WorktreeFromError extends Error {}
 /** Where a worktree named `name` goes: the place Claude Code's `--worktree` uses, so Seshboard treats it like one. */
 export const worktreePath = (root: string, name: string) => joinPath(root, `.claude/worktrees/${name}`);
 
+/** How a worktree is made: git's environment, and `fetchBranch` to fetch a remote's branch the shared way (`BaseFetches`). */
+export interface WorktreeOptions {
+  env?: Record<string, string>;
+  fetchBranch?: (remote: string, branch: string) => Promise<void>;
+}
+
 /** The folder a branch is checked out in (the main checkout or another worktree), or null. */
 async function checkedOutAt(root: string, branch: string): Promise<string | null> {
   const out = await git(root, ['worktree', 'list', '--porcelain']).catch(() => '');
@@ -35,9 +41,10 @@ async function checkedOutAt(root: string, branch: string): Promise<string | null
  *   With `remote`, or when only the remote has the branch, it starts from the remote's copy, fetched first.
  *
  * Refuses (WorktreeFromError, git's first useful line) when the folder is taken, the branch is checked out somewhere
- * else, or git says no. Nothing is pushed.
+ * else or its local copy can't move to the pull request's latest commit (unless `ifTaken` is `ownBranch`: a pull
+ * request then gets `review-<n>-<name>`), or git says no. Nothing is pushed.
  */
-export async function makeWorktreeFrom(root: string, name: string, base: WorktreeBranchBase & { fork?: boolean }, options: { env?: Record<string, string>; remote?: string } = {}): Promise<{ path: string; branch: string }> {
+export async function makeWorktreeFrom(root: string, name: string, base: WorktreeBranchBase & { fork?: boolean }, options: WorktreeOptions & { remote?: string } = {}): Promise<{ path: string; branch: string }> {
   const path = worktreePath(root, name);
   if (existsSync(path)) throw new WorktreeFromError(`There is a worktree named ${name} already. Give this one another name.`);
   const env = { ...options.env, GIT_TERMINAL_PROMPT: '0' };
@@ -53,10 +60,29 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
   const exists = (ref: string) => git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowExitCodes: [1, 128] }).then((out) => out.trim() !== '', () => false);
 
   if (base.pullRequest) {
+    // A branch of its own at the pull request's latest commit, made by the fetch, tracking nothing: the local branch
+    // and any folder it is checked out in are left as they are.
+    const ownBranch = async () => {
+      const own = `review-${base.pullRequest}-${name}`;
+      await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:refs/heads/${own}`], 120_000);
+      await run(['worktree', 'add', '--quiet', path, own]);
+      await copyIncluded(root, path);
+      return { path, branch: own };
+    };
     const elsewhere = await checkedOutAt(root, base.branch);
+    // Git checks a branch out in one folder at a time.
+    if (elsewhere && base.ifTaken === 'ownBranch') return ownBranch();
     if (elsewhere) throw new WorktreeFromError(`${base.branch} is checked out in ${elsewhere}. Work on it there, or switch that folder to another branch first.`);
-    // Without `+`: a local branch with commits the pull request doesn't have is never overwritten.
-    await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:${base.branch}`], 120_000);
+    const hadBranch = await exists(`refs/heads/${base.branch}`);
+    try {
+      // Without `+`: a local branch with commits the pull request doesn't have is never overwritten.
+      await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:${base.branch}`], 120_000);
+    } catch (error) {
+      // The local branch is behind a rebased or force-pushed pull request (or has commits of its own), so git refuses
+      // to move it: a review then works on a branch of its own, as when the branch is taken.
+      if (hadBranch && base.ifTaken === 'ownBranch') return ownBranch();
+      throw error;
+    }
     await run(['worktree', 'add', '--quiet', path, base.branch]);
     await copyIncluded(root, path);
     if (!base.fork) {
@@ -72,7 +98,8 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
     // The remote's copy, asked for or because only the remote has it: fetch it first. Offline, the copy here will do.
     const at = base.remote ?? remote;
     from = `refs/remotes/${at}/${base.branch}`;
-    await git(root, ['fetch', '--quiet', '--no-tags', at, `+refs/heads/${base.branch}:${from}`], { env, timeout: 120_000 }).catch(() => '');
+    if (options.fetchBranch) await options.fetchBranch(at, base.branch).catch(() => {});
+    else await git(root, ['fetch', '--quiet', '--no-tags', at, `+refs/heads/${base.branch}:${from}`], { env, timeout: 120_000 }).catch(() => '');
     if (!(await exists(from))) throw new WorktreeFromError(base.remote ? `There is no branch ${base.branch} on ${at}.` : `There is no branch ${base.branch} here or on ${at}.`);
   }
   const branch = `worktree-${name}`;
@@ -88,7 +115,7 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
  * is no origin, or it doesn't say which branch is its default). Same folder, branch (`worktree-<name>`, tracking
  * nothing) and copied files as `makeWorktreeFrom`.
  */
-export async function makeWorktree(root: string, name: string, baseRef: 'fresh' | 'head', options: { env?: Record<string, string> } = {}): Promise<{ path: string; branch: string }> {
+export async function makeWorktree(root: string, name: string, baseRef: 'fresh' | 'head', options: WorktreeOptions = {}): Promise<{ path: string; branch: string }> {
   if (baseRef === 'fresh') {
     // `origin/main`: what origin's HEAD points at, as the last fetch or clone recorded it.
     const head = (await git(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { allowExitCodes: [1, 128] }).catch(() => '')).trim();

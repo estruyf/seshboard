@@ -79,6 +79,18 @@ function setup(extra: { turnStart?: (params: Record<string, unknown>) => unknown
 }
 
 describe('codexDriver', () => {
+  it('gives a thread the personal memory: in its developer instructions, and its folder as a writable root of the sandbox', async () => {
+    const { server, driver } = setup();
+    // In a mode that writes (the read-only sandbox has no writable roots; writing there asks, as anywhere).
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'acceptEdits', instructions: 'Project rules.', personalMemory: { text: '## Personal memory\n- [A](/m/a.md)', dir: '/m' } }, recorder().events);
+    // `sandbox_workspace_write.writable_roots`, as in Codex's config.toml.
+    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Project rules.\n\n## Personal memory\n- [A](/m/a.md)', config: { sandbox_workspace_write: { writable_roots: ['/m'] } } } });
+    await session.send('hi', []);
+    const turnStart = server.calls.find((c) => c.method === 'turn/start');
+    expect(turnStart?.params).toMatchObject({ sandboxPolicy: { type: 'workspaceWrite', writableRoots: ['/m'] } });
+    await session.close();
+  });
+
   it("gives a thread Seshboard's own MCP servers in its config", async () => {
     const { server, driver } = setup();
     const visualize = { command: '/Apps/Seshboard', args: ['/Apps/visualize.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };

@@ -9,6 +9,7 @@ import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { leafIds, removeLeaves } from './tiling.ts';
 import { openUsage, useUsageView } from './usageViewStore.ts';
+import { openCanvasView, useCanvasView } from './canvasViewStore.ts';
 
 export const useNavHistory = create<{ history: NavHistory }>()(() => ({ history: emptyHistory }));
 
@@ -26,6 +27,10 @@ function currentPlace(): NavPlace {
     }
     case 'usage':
       return { view: 'usage', profileId: useUsageView.getState().profileId };
+    case 'canvas': {
+      const { id } = useCanvasView.getState();
+      return id ? { view: 'canvas', id } : { view: 'session', layout: s.layout, active: s.selectedId };
+    }
     case 'remote': {
       const { pageId } = useComputers.getState();
       return pageId ? { view: 'remote', computerId: pageId } : { view: 'session', layout: s.layout, active: s.selectedId };
@@ -77,9 +82,22 @@ function show(place: NavPlace) {
     case 'remote':
       useComputers.getState().openPage(place.computerId);
       break;
+    case 'canvas':
+      openCanvasView(place.id);
+      break;
     default:
       useSessions.getState().setView(place.view);
   }
+}
+
+/** There is a place back (-1) or forward (1) that can still be shown. */
+export const canGoInHistory = (history: NavHistory, direction: 1 | -1): boolean => step(history, direction, usable) !== null;
+
+/** Whether Back (-1) or Forward (1) has somewhere to go: the title bar's buttons and the palette's commands. */
+export function useCanGoInHistory(direction: 1 | -1): boolean {
+  const history = useNavHistory((s) => s.history);
+  // A session or project that went away changes this too, but rarely: the next visit or step settles it.
+  return canGoInHistory(history, direction);
 }
 
 /** Back (-1) or forward (1) through the places shown, as the mouse's back and forward buttons do. */
@@ -119,7 +137,10 @@ export function startRecording(): () => void {
   const stopUsage = useUsageView.subscribe(note);
   // So is the computer page on screen.
   const stopComputers = useComputers.subscribe(note);
+  // And the canvas on screen.
+  const stopCanvas = useCanvasView.subscribe(note);
   return () => {
+    stopCanvas();
     stopSessions();
     stopProject();
     stopUsage();

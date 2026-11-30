@@ -186,6 +186,9 @@ const summaries = (): SessionSummary[] =>
       }) as SessionSummary,
   );
 
+/** Claude Code's guess at the next message after a finished turn: the message box offers it. Sending anything takes it away. */
+const suggestions = new Map<string, string>([['a0000000-0000-4000-8000-000000000005', 'commit it']]);
+
 const hosts = (): SessionHostInfo[] =>
   SESSIONS.filter((s) => s.state).map(
     (s) =>
@@ -209,6 +212,7 @@ const hosts = (): SessionHostInfo[] =>
         queueHold: null,
         profileId: profileOf(s.root),
         backgroundTasks: s.state === 'running' ? background : [],
+        ...(suggestions.has(s.id) ? { suggestion: suggestions.get(s.id) } : {}),
       }) as unknown as SessionHostInfo,
   );
 
@@ -634,6 +638,7 @@ const setUpNext = (sessionId: string, queue: QueuedMessage[]) => {
 /** A message reaches the conversation, and Claude answers it. */
 const deliver = (sessionId: string, message: string): string => {
   const uuid = `sent-${Date.now()}`;
+  suggestions.delete(sessionId);
   for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: [text(uuid, 'user', message, 0)], error: null } as TranscriptUpdate);
   streamReply(sessionId);
   return uuid;

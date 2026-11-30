@@ -64,13 +64,17 @@ type InternalPreference = 'fileLinkClickRevision';
 const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, string> = {
   colorScheme: 'Appearance',
   sidebarStyle: 'Sidebar style',
-  sidebarCollapsed: 'When the sidebar is collapsed',
   toolActivity: 'Tool activity',
   conversationView: 'Conversation view',
   fileLinkClick: 'Clicking a file link',
   promptOutline: 'Show prompt outline',
   turnDetails: 'Under each reply',
   fadeInactivePanes: 'Fade inactive panes',
+  sidePanelOnNewSession: 'Open the side panel in new sessions',
+  minimalMode: 'Minimal mode',
+  codeHighlighting: 'Code highlighting',
+  projectColors: 'Project colours',
+  fileIconTheme: 'File icons',
   confirmQuit: 'Ask before quitting',
   remoteIdleLine: 'Show in the sidebar when nobody is connected',
   sessionScope: 'Sessions in the sidebar',
@@ -93,6 +97,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   focusCountExternal: 'Count terminal and IDE sessions',
   focusCountRemote: 'Count sessions on other computers',
   themeId: 'Theme',
+  colorThemeId: 'Seshboard theme',
   appIcon: 'App icon',
   appIconOnRemote: 'Use the app icon on your phone too',
   dockActivity: 'Show when Claude is working in the Dock',
@@ -108,6 +113,8 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   doneOnMerge: 'Move to Done when its pull request merges',
   markReadAfter: 'Mark as read after',
   whileWorking: 'Enter while Claude is working',
+  escapeTwiceToStop: 'Press Esc twice to stop',
+  quickReplies: 'Suggested replies',
   autoModel: 'Auto model',
   catchUpSummaries: 'Write catch-up summaries with Haiku',
   activitySummaries: 'Write the day in short with Haiku',
@@ -128,8 +135,17 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   sidebarGroup: 'Group sidebar by',
   sidebarShowDone: 'Show Done in the sidebar',
   railHidden: 'Tools hidden from the rail',
+  railHiddenCanvases: 'Project canvases hidden from the rail',
   railApps: 'Apps pinned to the rail',
+  canvasesFolder: 'Canvases folder',
+  canvasIdleMinutes: 'Stop a canvas after it is idle for',
+  canvasPrefs: 'Your canvases: on, activity bar, Stop when idle',
+  navCanvases: 'Canvases on the activity bar',
+  canvasSessions: 'Sessions your canvases started',
+  siteActions: 'Site actions',
   railOrder: 'Order of the tools on the rail',
+  navRailOrder: 'Order of the views on the left rail',
+  navRailHidden: 'Views hidden from the left rail',
   quickActions: 'Quick actions on hover',
   quickActionsShow: 'Quick actions to show',
   githubStar: 'Star on GitHub',
@@ -339,6 +355,11 @@ export interface ImportOptions {
   preferences: unknown;
   /** The imported themes there are now (their files, from main), to compare with. */
   themes?: readonly unknown[];
+  /**
+   * Replace changes what the file has, but takes nothing out that it lacks and keeps the projects' order: device sync
+   * brings one entry at a time (docs/device-sync.md), and a file of one schedule must not remove the others.
+   */
+  keepUnlisted?: boolean;
 }
 
 export interface ImportPlan {
@@ -373,6 +394,8 @@ const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this compute
  */
 export function planImport(stores: SettingsStores, file: SettingsFile, options: ImportOptions): ImportPlan {
   const replace = options.mode === 'replace';
+  /** Replace's removals (and the projects' new order), unless the file is only some entries (`keepUnlisted`). */
+  const removeUnlisted = replace && !options.keepUnlisted;
   const want = new Set(options.sections);
   const present = BACKUP_SECTIONS.filter((s) => file[s] !== undefined);
   const has = (section: BackupSection) => want.has(section) && file[section] !== undefined;
@@ -503,7 +526,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         });
       } else note('profiles', existing.name, 'keep', `your ${what} ${what === 'name' || what === 'colour' ? 'differs' : 'differ'}`);
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const entry of stores.profiles.exportEntries()) {
         if (entry.dir === null || kept.has(entry.id)) continue;
         note('profiles', entry.name, 'remove', 'its folder, login and sessions stay');
@@ -608,7 +631,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         });
       } else note('projects', root, 'keep', `your ${what} ${what === 'name' || what === 'icon' ? 'differs' : 'differ'}`);
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const root of current.keys()) {
         if (order.includes(root)) continue;
         note('projects', root, 'remove', 'off the list; nothing on disk changes');
@@ -660,7 +683,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         } else note('actions', label, 'keep', 'yours differs');
       }
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [k, entry] of current) {
         if (seen.has(k)) continue;
         note('actions', `${entry.action.name} · ${entry.projectRoot === null ? 'all projects' : basename(entry.projectRoot)}`, 'remove');
@@ -704,7 +727,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => scheduleStore.restore({ ...incoming, lastRun: existing.lastRun, runs: existing.runs, skippedRuns: existing.skippedRuns }));
       } else note('schedules', label, 'keep', 'yours differs');
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [id, schedule] of current) {
         if (seen.has(id)) continue;
         note('schedules', schedule.name, 'remove');
@@ -745,7 +768,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => pipelineStore.restore({ ...incoming, createdAt: existing.createdAt }));
       } else note('pipelines', label, 'keep', 'yours differs');
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [id, pipeline] of current) {
         if (seen.has(id)) continue;
         note('pipelines', pipeline.name, 'remove');
@@ -795,7 +818,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id)));
       } else note('triggers', label, 'keep', 'yours differs');
     }
-    if (replace) {
+    if (removeUnlisted) {
       for (const [id, trigger] of current) {
         if (seen.has(id)) continue;
         note('triggers', trigger.name, 'remove');

@@ -1,0 +1,25 @@
+import type { ContextItem } from '@seshboard/protocol/client';
+import { useClone } from '../../state/cloneStore.ts';
+import { newDraftKey } from '../../state/drafts.ts';
+import { useDrafts } from '../../state/draftsStore.ts';
+import { useLinks } from '../../state/linksStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import type { ComposeRoute } from './canvasView.ts';
+
+/**
+ * A canvas's `host.compose` for another project (#384): New session there with the text and chips in its box, or, for
+ * a repository that is none of your projects, an offer to clone it. Nothing is sent.
+ */
+export function composeElsewhere(route: Exclude<ComposeRoute, { kind: 'here' }>, composed: { text: string; items: ContextItem[] }): void {
+  if (route.kind === 'clone') {
+    toast(`${route.repo} is not one of your projects`, {
+      body: 'Clone it to start a session there.',
+      actions: [{ label: 'Clone…', primary: true, onSelect: () => useClone.getState().cloneInNewSession(`https://github.com/${route.repo}`), data: { 'data-canvas-compose-clone': route.repo } }],
+      data: { 'data-canvas-compose-elsewhere': 'clone' },
+    });
+    return;
+  }
+  const key = newDraftKey(route.folder);
+  if (composed.items.length) useDrafts.getState().addContext(key, composed.items);
+  void useLinks.getState().open({ action: 'new-session', cwd: route.folder, prompt: composed.text.trim() || null, project: null, repo: null, autostart: false, question: false });
+}

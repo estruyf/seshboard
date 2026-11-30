@@ -13,6 +13,8 @@ export type NavPlace =
   | { view: 'upcoming' }
   | { view: 'activity' }
   | { view: 'browser' }
+  /** One of your canvases across the main area, from the activity bar. */
+  | { view: 'canvas'; id: string }
   /** A paired computer's page (its sessions are panes, in a session place). */
   | { view: 'remote'; computerId: string };
 
@@ -38,6 +40,7 @@ function sameStop(a: NavPlace, b: NavPlace): boolean {
   if (a.view === 'project' && b.view === 'project') return a.root === b.root;
   // Another remote session is another stop, as another local one is.
   if (a.view === 'remote' && b.view === 'remote') return a.computerId === b.computerId;
+  if (a.view === 'canvas' && b.view === 'canvas') return a.id === b.id;
   return a.view === b.view;
 }
 

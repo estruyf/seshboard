@@ -277,6 +277,8 @@ export function runPhoneComposerStep(): Promise<string> {
       if (!(await waitInPage(win, `document.querySelector('${box}').value === '1. one\\n2. '`, 2_000))) return `⇧↵ after "1. one" left ${JSON.stringify(await value())}`;
       await set('');
       if ((await js("document.querySelector('[data-remote-session-view] [data-remote-send]')?.dataset.remoteSend")) !== 'empty') return 'Send is ready with an empty box';
+      // The empty box offers Claude Code's guess at the next message (the demo's "commit it"). It is never tapped: nothing is sent.
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-quick-reply]')?.innerText.trim() === 'commit it'", 3_000))) return 'no suggested reply over the empty box';
       // A 1×1 PNG pasted the way a screenshot is.
       await js(`(() => {
         const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='), (c) => c.charCodeAt(0));
@@ -286,7 +288,7 @@ export function runPhoneComposerStep(): Promise<string> {
       })()`);
       if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-image-remove]')", 5_000))) return 'the pasted image did not show in the box';
       if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-send]')?.dataset.remoteSend === 'ready'", 2_000))) return 'Send is not ready with only an image';
-      return 'ok: ⇧↵ continues "- " and "1." and ends the list on an empty item; Send ready with only a pasted image';
+      return 'ok: ⇧↵ continues "- " and "1." and ends the list on an empty item; the suggested reply over the empty box; Send ready with only a pasted image';
     } finally {
       await js("document.querySelectorAll('[data-remote-session-view] [data-remote-image-remove]').forEach((b) => b.click())");
       await set('');
