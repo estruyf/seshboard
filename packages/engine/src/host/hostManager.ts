@@ -338,6 +338,16 @@ export class HostManager {
     return this.hosts.get(sessionId)?.active ?? false;
   }
 
+  /**
+   * Why a session failed before Claude Code ever started (its worktree couldn't be made, the process didn't start), or
+   * null: it started, it is still starting, or there is no such session here. Nothing of it reached a transcript.
+   */
+  failedBeforeStart(sessionId: string): string | null {
+    const host = this.hosts.get(sessionId);
+    if (!host || host.started || host.info.state !== 'error') return null;
+    return host.info.error ?? 'It stopped before Claude Code started';
+  }
+
   async create(params: CreateParams): Promise<string> {
     await this.deps.links?.warm(params.prompt);
     // A warm process started without the read-only hook, the orchestrator's tools and any text after the prompt, and

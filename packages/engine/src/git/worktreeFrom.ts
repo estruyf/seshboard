@@ -41,7 +41,8 @@ async function checkedOutAt(root: string, branch: string): Promise<string | null
  *   With `remote`, or when only the remote has the branch, it starts from the remote's copy, fetched first.
  *
  * Refuses (WorktreeFromError, git's first useful line) when the folder is taken, the branch is checked out somewhere
- * else (unless `ifTaken` is `ownBranch`: a pull request then gets `review-<n>-<name>`), or git says no. Nothing is pushed.
+ * else or its local copy can't move to the pull request's latest commit (unless `ifTaken` is `ownBranch`: a pull
+ * request then gets `review-<n>-<name>`), or git says no. Nothing is pushed.
  */
 export async function makeWorktreeFrom(root: string, name: string, base: WorktreeBranchBase & { fork?: boolean }, options: WorktreeOptions & { remote?: string } = {}): Promise<{ path: string; branch: string }> {
   const path = worktreePath(root, name);
@@ -59,19 +60,29 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
   const exists = (ref: string) => git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { allowExitCodes: [1, 128] }).then((out) => out.trim() !== '', () => false);
 
   if (base.pullRequest) {
-    const elsewhere = await checkedOutAt(root, base.branch);
-    if (elsewhere && base.ifTaken === 'ownBranch') {
-      // Git checks a branch out in one folder at a time. A branch of its own at the pull request's latest commit, made
-      // by the fetch, tracking nothing: the other folder is left as it is.
+    // A branch of its own at the pull request's latest commit, made by the fetch, tracking nothing: the local branch
+    // and any folder it is checked out in are left as they are.
+    const ownBranch = async () => {
       const own = `review-${base.pullRequest}-${name}`;
       await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:refs/heads/${own}`], 120_000);
       await run(['worktree', 'add', '--quiet', path, own]);
       await copyIncluded(root, path);
       return { path, branch: own };
-    }
+    };
+    const elsewhere = await checkedOutAt(root, base.branch);
+    // Git checks a branch out in one folder at a time.
+    if (elsewhere && base.ifTaken === 'ownBranch') return ownBranch();
     if (elsewhere) throw new WorktreeFromError(`${base.branch} is checked out in ${elsewhere}. Work on it there, or switch that folder to another branch first.`);
-    // Without `+`: a local branch with commits the pull request doesn't have is never overwritten.
-    await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:${base.branch}`], 120_000);
+    const hadBranch = await exists(`refs/heads/${base.branch}`);
+    try {
+      // Without `+`: a local branch with commits the pull request doesn't have is never overwritten.
+      await run(['fetch', '--quiet', remote, `pull/${base.pullRequest}/head:${base.branch}`], 120_000);
+    } catch (error) {
+      // The local branch is behind a rebased or force-pushed pull request (or has commits of its own), so git refuses
+      // to move it: a review then works on a branch of its own, as when the branch is taken.
+      if (hadBranch && base.ifTaken === 'ownBranch') return ownBranch();
+      throw error;
+    }
     await run(['worktree', 'add', '--quiet', path, base.branch]);
     await copyIncluded(root, path);
     if (!base.fork) {

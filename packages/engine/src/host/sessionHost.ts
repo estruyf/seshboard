@@ -348,6 +348,8 @@ export class SessionHost {
   private early: { uuid: UUID; text: string; attachments: readonly ImageAttachment[] }[] | null = [];
   private query: Promise<Query | undefined> = Promise.resolve(undefined);
   private closing = false;
+  /** Claude Code sent its first init message: false while its worktree is made, and for good when it failed before that. */
+  private claudeStarted = false;
   private initResolve!: (sessionId: string) => void;
   private initReject!: (error: Error) => void;
   /** Resolves with the real session id once Claude Code has started (matters for forks). */
@@ -412,6 +414,11 @@ export class SessionHost {
 
   get sessionId(): string {
     return this.info.sessionId;
+  }
+
+  /** Whether Claude Code ever started for this session (sent its init message). */
+  get started(): boolean {
+    return this.claudeStarted;
   }
 
   get active(): boolean {
@@ -1009,6 +1016,7 @@ export class SessionHost {
       if (Array.isArray(capabilities)) this.mods.setCapabilities(capabilities.filter((c): c is string => typeof c === 'string'));
       this.initResolve(init.session_id);
       this.early = null;
+      this.claudeStarted = true;
       if (first) {
         void this.loadCatalogs();
         void this.refreshContext();
