@@ -256,7 +256,8 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
     if (!projects) return <p className="text-ui text-muted">Looking at your projects…</p>;
     const matched = projects.filter((p) => p.state === 'linked');
     const choose = projects.filter((p) => p.state === 'choose');
-    const missing = projects.filter((p) => p.state === 'notHere' || p.state === 'moved');
+    // An ignored project is `notHere` with a link (`how` set): it leaves the list, as in Settings › Sync.
+    const missing = projects.filter((p) => (p.state === 'notHere' && p.how === null) || p.state === 'moved');
     const loose = projects.filter((p) => p.state === 'noRemote');
     return (
       <div className="grid gap-4" data-sync-step="projects">

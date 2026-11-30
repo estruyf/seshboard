@@ -34,6 +34,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Ignore in Join sync takes the project off the list.** In the Projects step of joining a sync, Ignore now removes the project from Not on this device, as it does in Settings › Sync.
 - **The active pane's line spans its rail too.** In split view, the accent line along the top of the active session now runs over its rail of tools as well, instead of stopping at it.
 - **A canvas keeps running after a failed request.** A request that fails without a handler, such as a missing favicon, goes to the canvas's log instead of stopping the canvas.
 - **A canvas tried on its own keeps its files out of the project.** Run by hand, a canvas keeps its data in a temporary folder of its own.
