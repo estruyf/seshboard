@@ -24,7 +24,8 @@ const POINTS = [
 
 /**
  * Settings › Sync (docs/device-sync.md): while off, what sync does and Set up sync…; while on, the status with Sync
- * now, what needs you, the devices, projects, the activity and the links to change it.
+ * now on top, and a list on the left of its parts: Overview (what needs you and the sync's settings), Projects,
+ * Devices and Activity, one at a time, so a long list never hides the rest.
  */
 export function SyncSettings() {
   const status = useSync((s) => s.status);
@@ -78,16 +79,21 @@ function useSyncLists(client: SyncClient | null, status: SyncStatus) {
   return { devices, projects, activity, reload };
 }
 
+/** The parts of Settings › Sync, in the list on the left. */
+type SyncTab = 'overview' | 'projects' | 'devices' | 'activity';
+
+/** Project issues shown on the overview; the rest are one row that opens Projects. */
+const PROJECT_ISSUES_SHOWN = 3;
+
+const PROJECT_ISSUE_KINDS: ReadonlySet<SyncIssue['kind']> = new Set(['projectNotHere', 'projectMoved', 'chooseClone']);
+
 function SyncOn({ status }: { status: SyncStatus }) {
   const client = useSyncClient();
   const now = useMinute();
-  const open = useSync((s) => s.open);
-  const notices = useSync((s) => s.notices);
   const { devices, projects, activity, reload } = useSyncLists(client, status);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [restarting, setRestarting] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const [tab, setTab] = useState<SyncTab>('overview');
   const pathText = usePathText();
 
   const syncNow = async () => {
@@ -104,8 +110,13 @@ function SyncOn({ status }: { status: SyncStatus }) {
     }
   };
   const busy = syncing || status.state === 'syncing';
-  const linked = projects.filter((p) => p.state === 'linked');
-  const notHere = projects.filter((p) => p.state === 'notHere' && p.how === null);
+  const toFix = projects.filter((p) => (p.state === 'notHere' && p.how === null) || p.state === 'moved' || p.state === 'choose');
+  const tabs: Array<{ id: SyncTab; label: string; detail: string; tone?: string }> = [
+    { id: 'overview', label: 'Overview', detail: status.issues.length ? `${status.issues.length} to fix` : 'Nothing to fix', tone: status.issues.length ? 'text-caution' : undefined },
+    { id: 'projects', label: 'Projects', detail: toFix.length ? `${toFix.length} not linked here` : `${projects.filter((p) => p.state === 'linked').length} matched`, tone: toFix.length ? 'text-caution' : undefined },
+    { id: 'devices', label: 'Devices', detail: `${devices.length} ${devices.length === 1 ? 'device' : 'devices'}` },
+    { id: 'activity', label: 'Activity', detail: activity[0] ? `Last ${syncedAgo(activity[0].at, now)}` : 'Nothing yet' },
+  ];
 
   return (
     <>
@@ -133,109 +144,169 @@ function SyncOn({ status }: { status: SyncStatus }) {
           </Button>
         }
       >
-        {status.state === 'paused' && status.lastError && <Notice tone="error">{status.lastError}</Notice>}
         {error && (
           <Notice tone="error" onDismiss={() => setError(null)}>
             {error}
           </Notice>
         )}
-        {status.state === 'locked' && (
-          <Notice tone="caution" icon={<KeyRound size={14} aria-hidden />} actions={<Button size="sm" variant="primary" onClick={() => open('unlock')} data-sync-unlock-open>Unlock…</Button>} data-sync-locked>
-            This device doesn't have the key to the sync data any more. Enter the passphrase or the recovery key to go on.
-          </Notice>
-        )}
-        {notices.size > 0 && (
-          <Notice
-            tone="info"
-            actions={
-              <Button
-                size="sm"
-                disabled={restarting}
-                aria-busy={restarting}
-                onClick={() => {
-                  setRestarting(true);
-                  void restartIdleForSync(client).finally(() => setRestarting(false));
-                }}
-                data-sync-restart-idle
-              >
-                {restarting ? 'Restarting…' : 'Restart idle sessions'}
-              </Button>
-            }
-            data-sync-restart-notice
-          >
-            New settings reached {notices.size} running {notices.size === 1 ? 'session' : 'sessions'}. {notices.size === 1 ? 'It uses' : 'They use'} them after a restart.
-          </Notice>
-        )}
-        {status.issues.length > 0 && <IssueList issues={status.issues} projects={projects} client={client} onChanged={reload} />}
       </SyncBlock>
 
-      <SyncBlock title="Devices" attr="data-sync-devices">
+      <div className="@container pb-6">
+        <div className="grid grid-cols-[180px_minmax(0,1fr)] items-start gap-6 @max-[640px]:grid-cols-1">
+          <nav aria-label="Sync" className="grid gap-0.5 @max-[640px]:grid-cols-4 @max-[640px]:gap-1" data-sync-tabs>
+            {tabs.map((t) => {
+              const selected = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  aria-current={selected ? 'page' : undefined}
+                  className={`grid rounded-md px-2.5 py-1.5 text-left ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
+                  data-sync-tab={t.id}
+                >
+                  <span className={`truncate text-ui text-text ${selected ? 'font-semibold' : ''}`}>{t.label}</span>
+                  <span className={`truncate text-meta ${t.tone ?? 'text-muted'}`}>{t.detail}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <div className="min-w-0" data-sync-panel={tab}>
+            {tab === 'overview' && <SyncOverview status={status} projects={projects} client={client} onChanged={reload} onShowProjects={() => setTab('projects')} />}
+            {tab === 'projects' && <SyncProjects projects={projects} toFix={toFix} client={client} onChanged={reload} />}
+            {tab === 'devices' && (
+              <SyncBlock title="Devices" attr="data-sync-devices">
+                <ul className="grid gap-0.5">
+                  {devices.map((d) => (
+                    <DeviceRow key={d.id} device={d} now={now} lastSyncAt={status.lastSyncAt} client={client} onChanged={reload} />
+                  ))}
+                </ul>
+              </SyncBlock>
+            )}
+            {tab === 'activity' && (
+              <SyncBlock title="Activity" attr="data-sync-activity">
+                {activity.length === 0 ? (
+                  <p className="text-ui text-muted">Nothing synced yet.</p>
+                ) : (
+                  <ul className="grid gap-0.5">
+                    {activity.map((entry) => (
+                      <ActivityRow key={entry.id} entry={entry} now={now} client={client} onChanged={reload} />
+                    ))}
+                  </ul>
+                )}
+              </SyncBlock>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** What needs you, the notices, and the settings of the sync: what to sync, profiles, encryption, turning it off. */
+function SyncOverview({ status, projects, client, onChanged, onShowProjects }: { status: SyncStatus; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
+  const open = useSync((s) => s.open);
+  const notices = useSync((s) => s.notices);
+  const [restarting, setRestarting] = useState(false);
+  return (
+    <>
+      {(status.state === 'paused' && status.lastError) || status.state === 'locked' || notices.size > 0 || status.issues.length > 0 ? (
+        <section className="grid gap-3 pb-5">
+          {status.state === 'paused' && status.lastError && <Notice tone="error">{status.lastError}</Notice>}
+          {status.state === 'locked' && (
+            <Notice tone="caution" icon={<KeyRound size={14} aria-hidden />} actions={<Button size="sm" variant="primary" onClick={() => open('unlock')} data-sync-unlock-open>Unlock…</Button>} data-sync-locked>
+              This device doesn't have the key to the sync data any more. Enter the passphrase or the recovery key to go on.
+            </Notice>
+          )}
+          {notices.size > 0 && (
+            <Notice
+              tone="info"
+              actions={
+                <Button
+                  size="sm"
+                  disabled={restarting}
+                  aria-busy={restarting}
+                  onClick={() => {
+                    setRestarting(true);
+                    void restartIdleForSync(client).finally(() => setRestarting(false));
+                  }}
+                  data-sync-restart-idle
+                >
+                  {restarting ? 'Restarting…' : 'Restart idle sessions'}
+                </Button>
+              }
+              data-sync-restart-notice
+            >
+              New settings reached {notices.size} running {notices.size === 1 ? 'session' : 'sessions'}. {notices.size === 1 ? 'It uses' : 'They use'} them after a restart.
+            </Notice>
+          )}
+          {status.issues.length > 0 && <IssueList issues={status.issues} projects={projects} client={client} onChanged={onChanged} onShowProjects={onShowProjects} />}
+        </section>
+      ) : (
+        <p className="pb-5 text-ui text-muted" data-sync-all-good>
+          Nothing to fix on this device.
+        </p>
+      )}
+
+      <SyncBlock title="Settings" attr="data-sync-links">
         <ul className="grid gap-0.5">
-          {devices.map((d) => (
-            <DeviceRow key={d.id} device={d} now={now} lastSyncAt={status.lastSyncAt} client={client} onChanged={reload} />
-          ))}
+          <SyncRow title="What to sync" detail="Each tool, and each part of it, on or off." actions={<Button size="sm" onClick={() => open('what')} data-sync-open-what>What to sync…</Button>} />
+          <SyncRow title="Profiles" detail="Which profiles of this device sync, and as what." actions={<Button size="sm" onClick={() => open('profiles')} data-sync-open-profiles>Profiles…</Button>} />
+          {status.encrypted && (
+            <>
+              <SyncRow title="Passphrase" detail="The passphrase that opens the sync on a new device." actions={<Button size="sm" onClick={() => open('passphrase')} data-sync-open-passphrase>Change passphrase…</Button>} />
+              <SyncRow title="Recovery key" detail="Opens the sync if you forget the passphrase." actions={<Button size="sm" onClick={() => open('recovery')} data-sync-open-recovery>Recovery key…</Button>} />
+            </>
+          )}
+          <SyncRow title="Turn off sync" detail="This device stops syncing. The repo and your other devices keep everything." actions={<Button size="sm" variant="danger" onClick={() => open('turnOff')} data-sync-open-turn-off>Turn off sync…</Button>} />
         </ul>
       </SyncBlock>
+    </>
+  );
+}
 
-      <SyncBlock
-        title="Projects"
-        attr="data-sync-projects"
-        description={`${linked.length} ${linked.length === 1 ? 'project' : 'projects'} matched on this device`}
-        action={
-          projects.length > 0 && (
-            <Button size="sm" variant="quiet" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)} data-sync-projects-all>
-              {showAll ? 'Show less' : 'Show all'}
-            </Button>
-          )
-        }
-      >
+/** Projects: the ones to fix on this device first, with what fixes them; Show all lists every synced project. */
+function SyncProjects({ projects, toFix, client, onChanged }: { projects: SyncProject[]; toFix: SyncProject[]; client: SyncClient | null; onChanged(): void }) {
+  const [showAll, setShowAll] = useState(toFix.length === 0);
+  const pathText = usePathText();
+  const linked = projects.filter((p) => p.state === 'linked');
+  const shown = showAll ? projects : toFix;
+  return (
+    <SyncBlock
+      title="Projects"
+      attr="data-sync-projects"
+      description={`${linked.length} ${linked.length === 1 ? 'project' : 'projects'} matched on this device${toFix.length ? `, ${toFix.length} not linked here` : ''}`}
+      action={
+        projects.length > 0 &&
+        toFix.length > 0 && (
+          <Button size="sm" variant="quiet" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)} data-sync-projects-all>
+            {showAll ? 'Show only to fix' : 'Show all'}
+          </Button>
+        )
+      }
+    >
+      {shown.length === 0 ? (
+        <p className="text-ui text-muted">No synced projects yet.</p>
+      ) : (
         <ul className="grid gap-0.5">
-          {(showAll ? projects : notHere).map((p) => (
+          {shown.map((p) => (
             <SyncRow
               key={p.projectId || p.path || p.label}
               attr={{ 'data-sync-project': p.projectId || p.path || '' }}
               title={p.label}
               detail={[p.projectId && !p.projectId.startsWith('local:') ? p.projectId : null, p.path ? pathText(p.path) : null, PROJECT_STATE[p.state]].filter(Boolean).join(' · ')}
-              actions={p.state === 'notHere' || p.state === 'moved' ? <ProjectFixActions project={p} client={client} onChanged={reload} /> : undefined}
+              actions={
+                p.state === 'notHere' || p.state === 'moved' ? (
+                  <ProjectFixActions project={p} client={client} onChanged={onChanged} />
+                ) : p.state === 'choose' ? (
+                  <ChooseClone project={p} client={client} onChanged={onChanged} />
+                ) : undefined
+              }
             />
           ))}
         </ul>
-      </SyncBlock>
-
-      <SyncBlock title="Activity" attr="data-sync-activity">
-        {activity.length === 0 ? (
-          <p className="text-ui text-muted">Nothing synced yet.</p>
-        ) : (
-          <ul className="grid gap-0.5">
-            {activity.map((entry) => (
-              <ActivityRow key={entry.id} entry={entry} now={now} client={client} onChanged={reload} />
-            ))}
-          </ul>
-        )}
-      </SyncBlock>
-
-      <div className="flex flex-wrap gap-2 py-5" data-sync-links>
-        <Button onClick={() => open('what')} data-sync-open-what>
-          What to sync…
-        </Button>
-        <Button onClick={() => open('profiles')} data-sync-open-profiles>
-          Profiles…
-        </Button>
-        {status.encrypted && (
-          <>
-            <Button onClick={() => open('passphrase')} data-sync-open-passphrase>
-              Change passphrase…
-            </Button>
-            <Button onClick={() => open('recovery')} data-sync-open-recovery>
-              Recovery key…
-            </Button>
-          </>
-        )}
-        <Button variant="danger" onClick={() => open('turnOff')} data-sync-open-turn-off>
-          Turn off sync…
-        </Button>
-      </div>
-    </>
+      )}
+    </SyncBlock>
   );
 }
 
@@ -417,15 +488,21 @@ function IncludeHeld({ itemId, label, client, onChanged }: { itemId: string; lab
   );
 }
 
-/** Sync needs you, in Settings › Sync: every issue on its own, with what fixes it. */
-function IssueList({ issues, projects, client, onChanged }: { issues: SyncIssue[]; projects: SyncProject[]; client: SyncClient | null; onChanged(): void }) {
+/**
+ * Sync needs you, in Settings › Sync: every issue with what fixes it. Projects not on this device show the first few;
+ * the rest are one row that opens Projects, so a long list never pushes the rest of the page away.
+ */
+function IssueList({ issues, projects, client, onChanged, onShowProjects }: { issues: SyncIssue[]; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
+  const projectIssues = issues.filter((i) => PROJECT_ISSUE_KINDS.has(i.kind));
+  const shown = [...issues.filter((i) => !PROJECT_ISSUE_KINDS.has(i.kind)), ...projectIssues.slice(0, PROJECT_ISSUES_SHOWN)];
+  const more = projectIssues.length - PROJECT_ISSUES_SHOWN;
   return (
     <div className="grid gap-1 rounded-lg bg-caution/10 p-2" data-sync-issues={issues.length}>
       <p className="px-2 pt-1 text-ui font-semibold text-text">
         {issues.length} {issues.length === 1 ? 'thing' : 'things'} to fix on this device
       </p>
       <ul className="grid gap-0.5">
-        {issues.map((issue) => {
+        {shown.map((issue) => {
           const project = issue.projectId ? projects.find((p) => p.projectId === issue.projectId) : undefined;
           return (
             <SyncRow
@@ -451,6 +528,18 @@ function IssueList({ issues, projects, client, onChanged }: { issues: SyncIssue[
             />
           );
         })}
+        {more > 0 && (
+          <SyncRow
+            attr={{ 'data-sync-issues-more': String(more) }}
+            title={`${more} more ${more === 1 ? 'project' : 'projects'} to link`}
+            detail="Clone them, link their folders, or leave them off this device."
+            actions={
+              <Button size="sm" onClick={onShowProjects} data-sync-issues-projects>
+                Show in Projects
+              </Button>
+            }
+          />
+        )}
       </ul>
     </div>
   );

@@ -7038,7 +7038,9 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   if (!(await next('Review'))) return 'Continue did not go to Review';
   await d.click('[data-sync-start]');
   if (!(await d.wait(`${d.has('[data-sync-on]')} && !${d.has('[data-sync-setup-dialog]')}`, 60_000))) return `Start syncing did not turn sync on: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
+  await d.click('[data-sync-tab="devices"]');
   if (!(await d.wait(`${d.has('[data-sync-status="idle"]')} && ${d.has('[data-sync-device]')}`, 60_000))) return `sync did not settle: ${String(await d.js("document.querySelector('[data-sync-status]')?.textContent ?? ''"))}`;
+  await d.click('[data-sync-tab="overview"]');
   await shot(win, 'sync-on.png');
   await lightShot(win, 'sync-on-light.png');
   const files = execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n');
@@ -7083,7 +7085,10 @@ async function runSyncJoinStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(d.has('[data-sync-setup-step="Projects"] [data-sync-step="projects"]'), 60_000))) return `Join did not reach Projects: ${String(await d.js("document.querySelector('[data-sync-setup-error]')?.textContent ?? ''"))}`;
   await d.click('[data-sync-setup-done]');
   if (!(await d.wait(`${d.has('[data-sync-on]')} && ${d.has('[data-sync-status="idle"]')}`, 60_000))) return 'sync is not on and idle after joining';
+  await d.click('[data-sync-tab="devices"]');
+  if (!(await d.wait(d.has('[data-sync-device]'), 5_000))) return 'Devices lists no device after joining';
   const devices = (await d.js("document.querySelectorAll('[data-sync-device]').length")) as number;
+  await d.click('[data-sync-tab="overview"]');
   if (!(await d.turnOff())) return 'Turn off sync… did not turn it off at the end';
   await d.click('[data-close-settings]');
   return `ok (${devices} ${devices === 1 ? 'device' : 'devices'})`;
@@ -7114,8 +7119,9 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   const caution = (await d.js("getComputedStyle(document.querySelector('[data-footer-sync]')).color === getComputedStyle(document.documentElement).getPropertyValue('--sb-caution').trim() || document.querySelector('[data-footer-sync]').className.includes('text-caution')")) as boolean;
   if (!caution) return 'the footer state is not in the caution colour';
   if (!(await d.wait(`${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-locate]')} && ${d.has('[data-sync-issue="projectNotHere"] [data-sync-project-ignore]')}`, 5_000))) return 'Settings › Sync lists no project to fix with Locate… and Ignore';
-  if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke PC') && /Last synced [34] min ago/.test(r.textContent))`, 5_000))) return 'Devices does not list the other device with when it last synced';
   await shot(win, 'sync-needs-you-settings.png');
+  await d.click('[data-sync-tab="devices"]');
+  if (!(await d.wait(`[...document.querySelectorAll('[data-sync-device]')].some((r) => r.textContent.includes('Smoke PC') && /Last synced [34] min ago/.test(r.textContent))`, 5_000))) return 'Devices does not list the other device with when it last synced';
   // Slice 8's device list: rename this device, then take the other one (gone) out of the list after a confirm.
   await d.click('[data-sync-device-rename]');
   if (!(await d.wait(d.has('[data-sync-device-name-field]'), 2_000))) return 'Rename shows no field';
@@ -7128,6 +7134,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(d.has('[data-sync-device-remove-dialog] [data-confirm]'), 2_000))) return 'Remove did not ask first';
   await d.click('[data-sync-device-remove-dialog] [data-confirm]');
   if (!(await d.wait(`!${d.has('[data-sync-device="smoke-other-device"]')}`, 10_000))) return 'the removed device is still listed';
+  await d.click('[data-sync-tab="overview"]');
   await d.click('[data-close-settings]');
   await d.click('[data-nav-rail] [data-nav-item="home"]');
   // Home with projects, or the first-project page of the demo home (which shows the card too).

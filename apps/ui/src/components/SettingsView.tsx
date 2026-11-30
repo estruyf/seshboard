@@ -941,7 +941,7 @@ export function SettingsView() {
                 <SettingsSearchResults query={query} groups={groups} pages={SETTINGS_SECTIONS} listId={listId} activeIndex={active} onHover={setActive} onChoose={choose} />
               </div>
             ) : (
-              <div className={`mx-auto min-w-0 px-8 ${shown === 'sessions' ? 'max-w-5xl' : shown === 'pipelines' ? 'max-w-6xl' : shown === 'diagnostics' ? 'max-w-3xl' : 'max-w-2xl'}`} data-settings-page={shown}>
+              <div className={`mx-auto min-w-0 px-8 ${shown === 'sessions' ? 'max-w-5xl' : shown === 'pipelines' ? 'max-w-6xl' : shown === 'sync' ? 'max-w-5xl' : shown === 'diagnostics' ? 'max-w-3xl' : 'max-w-2xl'}`} data-settings-page={shown}>
                 <SectionPage section={shown} scrollRef={scroller} />
               </div>
             )}

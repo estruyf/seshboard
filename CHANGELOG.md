@@ -37,6 +37,10 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Find a project in a canvas's project picker.** The project pickers of a canvas (in its header, in a session's panel and beside the message box) open with a search field. Type part of a project's name to find it, and press Enter to pick it. Each project shows its icon.
 - **Log files.** Seshboard now keeps a log of the app and of its engine, so a hang or a crash leaves a trace after a force quit. **Show log files** in **Settings › Diagnostics** opens the folder. Each log stays under 20 MB, and a log not written for 14 days goes. When the engine stops answering, the app's log says when, and when it answers again.
 
+### Changed
+
+- **Settings › Sync in parts.** Sync now has a list on the left, as Pipelines does: Overview, Projects, Devices and Activity, one at a time. Overview shows what needs you, with the first three projects to link and a row that opens the rest in Projects, and the sync's settings (What to sync, Profiles, the passphrase, Turn off sync) right under it. The status and Sync now stay on top.
+
 ### Fixed
 
 - **Reviews from a trigger start after a rebase.** When your copy of a pull request's branch was behind a rebased or force-pushed pull request, a review the trigger started never opened. It now works on a branch of its own, as when the branch is checked out elsewhere. A triggered session that can't start is now skipped with the reason, so **Start anyway** can try again.
