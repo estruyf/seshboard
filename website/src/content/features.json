@@ -4127,6 +4127,11 @@
       "page": "new-session/schedules"
     },
     {
+      "id": "feature:saved-prompts-backup",
+      "name": "Saved prompts in settings export, import and sync",
+      "page": "settings/backup"
+    },
+    {
       "id": "feature:schedules-backup",
       "name": "Schedules in settings export and import",
       "page": "settings/backup"

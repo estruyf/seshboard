@@ -25,6 +25,7 @@ import { folderForProject, ProjectLinker } from './projectLinker.ts';
 import { partOf, toolShown } from './syncWiring.ts';
 import { SecretVault, memoryBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
+import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import { CanvasSource } from './canvasItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { SyncService } from './syncService.ts';
@@ -115,6 +116,7 @@ function device(name: string, options: DeviceOptions = {}) {
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
     pipelines: new PipelineStore(cache.db),
+    prompts: new SavedPromptStore(cache.db),
   };
   const claudeProfiles: Record<string, string> = { personal: claude, ...(options.claudeProfiles ?? {}) };
   const canvases = join(home, 'canvases');
@@ -506,9 +508,15 @@ describe('projects in sync', () => {
     a.stores.actions.save(null, ProjectAction.parse({ id: 'status', name: 'Status', type: 'prompt', command: 'What changed?' }));
     a.stores.schedules.save({ name: 'Morning review', draft: { cwd: appA, prompt: 'Review' }, rule: { kind: 'weekdays', time: '08:00' }, missed: 'skip', paused: false });
     a.stores.schedules.save({ name: 'Only here', draft: { cwd: elsewhere, prompt: 'Stay' }, rule: { kind: 'weekdays', time: '09:00' }, missed: 'skip', paused: false });
+    a.stores.prompts.save({ name: 'Review', text: 'Review {{what}}', scope: { kind: 'global' } });
+    a.stores.prompts.used('review', { kind: 'global' });
+    a.stores.prompts.save({ name: 'Ship it', text: 'Ship', scope: { kind: 'personal', root: appA } });
+    a.stores.prompts.save({ name: 'Not synced', text: 'Stay', scope: { kind: 'personal', root: elsewhere } });
     await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
     expect(allText(shared)).not.toContain(appA);
     expect(allText(shared)).not.toContain('Only here');
+    expect(allText(shared)).not.toContain('Not synced');
+    expect(allText(shared)).not.toContain('lastUsedAt');
 
     await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
     expect(b.stores.projects.addedEntries()).toMatchObject([{ root: appB, name: 'Acme app' }]);
@@ -516,6 +524,10 @@ describe('projects in sync', () => {
     expect(actions.find((x) => x.action.id === 'test')).toMatchObject({ projectRoot: appB, imported: true });
     expect(actions.find((x) => x.action.id === 'status')).toMatchObject({ projectRoot: null });
     expect(b.stores.schedules.list().map((s) => [s.name, s.draft.cwd])).toEqual([['Morning review', appB]]);
+    expect(b.stores.prompts.all().map((p) => [p.name, p.scope, p.uses])).toEqual([
+      ['Review', { kind: 'global' }, 0],
+      ['Ship it', { kind: 'personal', root: appB }, 0],
+    ]);
 
     // The round trip is exact: B's next sync writes nothing for them, and A's stays as it was.
     const before = allText(shared).replace(/"lastSyncedAt": \d+/g, '');
@@ -523,6 +535,13 @@ describe('projects in sync', () => {
     await a.service.syncNow();
     expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
     expect(a.stores.schedules.list()).toHaveLength(2);
+    expect(a.stores.prompts.get('review', { kind: 'global' }).uses).toBe(1);
+
+    // Deleting one on B takes it off A too.
+    b.stores.prompts.remove('ship-it', { kind: 'personal', root: appB });
+    await b.service.syncNow();
+    await a.service.syncNow();
+    expect(a.stores.prompts.all().map((p) => p.name)).toEqual(['Review', 'Not synced']);
     expect(statSync(shared).isDirectory()).toBe(true);
   });
 });

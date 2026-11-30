@@ -7,7 +7,7 @@ import type { ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
 
 /**
  * Seshboard's own settings as sync items, through the settings backup (`settingsTransfer.ts`): one item per project
- * (its name, icon and defaults), per action, schedule, trigger and pipeline, and one each for the preferences, the
+ * (its name, icon and defaults), per action, schedule, trigger, pipeline and saved prompt, and one each for the preferences, the
  * themes and the app choices. Folders go by project id, never by path: an entry for a folder that isn't a synced
  * project stays on this device, and one for a project not linked here waits until it is.
  *
@@ -87,7 +87,7 @@ export class SeshboardSource implements ItemSource {
       out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(app.preferences) }, modified: app.preferencesAt });
       out.items.push({ id: 'seshboard/themes', label: 'Themes', files: { 'themes.json': json(app.themes) }, modified: app.themesAt });
     }
-    const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'choices'], preferences: {}, appVersion: this.o.appVersion });
+    const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'prompts', 'choices'], preferences: {}, appVersion: this.o.appVersion });
     const choices = Object.fromEntries(SYNCED_CHOICES.flatMap((key) => (file.choices && key in file.choices ? [[key, file.choices[key]]] : [])));
     if (Object.keys(choices).length) out.items.push({ id: 'seshboard/choices', label: 'App choices', files: { 'choices.json': json(choices) }, modified: 0 });
     // exportSettings writes ExportedProject entries (the file's type reads them as unknown, for importing).
@@ -105,6 +105,22 @@ export class SeshboardSource implements ItemSource {
         const action = raw as { id?: unknown; name?: unknown };
         if (typeof action.id !== 'string') continue;
         out.items.push({ id: `seshboard/action/${ref ? enc(ref.projectId) : 'global'}/${enc(action.id)}`, label: `Action ${String(action.name ?? action.id)}`, files: { 'action.json': json(raw) }, modified: 0 });
+      }
+    }
+    // Saved prompts: yours, by project like actions. How often you used one stays on this device.
+    const promptScopes = [{ path: null as string | null, prompts: file.prompts?.global ?? [] }, ...(file.prompts?.projects ?? [])];
+    for (const scope of promptScopes) {
+      const ref = scope.path === null ? null : this.o.projects.idOf(scope.path);
+      if (scope.path !== null && (!ref || ref.rest)) continue;
+      for (const raw of scope.prompts) {
+        const { uses: _uses, lastUsedAt: _last, ...prompt } = raw as { id?: unknown; name?: unknown; updatedAt?: unknown; uses?: unknown; lastUsedAt?: unknown };
+        if (typeof prompt.id !== 'string') continue;
+        out.items.push({
+          id: `seshboard/prompt/${ref ? enc(ref.projectId) : 'global'}/${enc(prompt.id)}`,
+          label: `Prompt ${String(prompt.name ?? prompt.id)}`,
+          files: { 'prompt.json': json(prompt) },
+          modified: typeof prompt.updatedAt === 'number' ? prompt.updatedAt : 0,
+        });
       }
     }
     const entries: Array<{ section: 'schedules' | 'triggers' | 'pipelines'; kind: string; list: unknown[]; folder: (e: Record<string, unknown>) => { get: string | null; set: (e: Record<string, unknown>, v: string) => Record<string, unknown> } }> = [
@@ -198,6 +214,17 @@ export class SeshboardSource implements ItemSource {
         this.importEntry('actions', { actions: { global: [], projects: [{ path: root, actions: [value] }] } }, []);
         return {};
       }
+      case 'prompt': {
+        const projectId = decodeURIComponent(a);
+        if (projectId === 'global') {
+          this.importEntry('prompts', { prompts: { global: [value], projects: [] } }, []);
+          return {};
+        }
+        const root = this.o.projects.pathOf(projectId);
+        if (!root) return { deferred: 'Its project isn’t on this device' };
+        this.importEntry('prompts', { prompts: { global: [], projects: [{ path: root, prompts: [value] }] } }, []);
+        return {};
+      }
       case 'schedule':
       case 'trigger':
       case 'pipeline': {
@@ -240,6 +267,13 @@ export class SeshboardSource implements ItemSource {
         const root = projectId === 'global' ? null : this.o.projects.pathOf(projectId);
         if (projectId !== 'global' && !root) return { deferred: 'Its project isn’t on this device' };
         stores.actions.remove(root, decodeURIComponent(b));
+        break;
+      }
+      case 'prompt': {
+        const projectId = decodeURIComponent(a);
+        const root = projectId === 'global' ? null : this.o.projects.pathOf(projectId);
+        if (projectId !== 'global' && !root) return { deferred: 'Its project isn’t on this device' };
+        stores.prompts?.remove(decodeURIComponent(b), root === null ? { kind: 'global' } : { kind: 'personal', root });
         break;
       }
       case 'schedule':

@@ -8,6 +8,7 @@ import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { ProfileStore } from '../profiles/profileStore.ts';
 import { ProjectRegistry } from '../projects/projectRegistry.ts';
+import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settingsTransfer.ts';
@@ -38,6 +39,7 @@ function mac() {
     actions: new ActionStore(cache.db),
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
+    prompts: new SavedPromptStore(cache.db),
   };
   return { data, stores };
 }
@@ -64,6 +66,51 @@ describe('settings export and import', () => {
     planImport(stores, file, { sections: ['schedules', 'actions'], mode: 'replace', relocate: [], preferences: DEFAULT_PREFERENCES, keepUnlisted: true }).apply();
     expect(stores.schedules!.list().map((s) => s.name).sort()).toEqual(['One, renamed', 'Two']);
     expect(stores.actions.all().map((a) => a.action.id).sort()).toEqual(['keep', 'new']);
+  });
+
+  it('carries your saved prompts, keeps use counts here and leaves shared ones in the project', () => {
+    const before = mac();
+    const web = tempDir();
+    const gone = join(tempDir(), 'gone');
+    mkdirSync(gone);
+    const prompts = before.stores.prompts!;
+    prompts.save({ name: 'Review', text: 'Review {{what}}', scope: { kind: 'global' } }, 10);
+    prompts.used('review', { kind: 'global' }, 20);
+    prompts.save({ name: 'Ship it', text: 'Ship', scope: { kind: 'personal', root: web } }, 10);
+    prompts.save({ name: 'Away', text: 'Gone', scope: { kind: 'personal', root: gone } }, 10);
+    prompts.save({ name: 'Team', text: 'Shared', scope: { kind: 'shared', root: web } }, 10);
+    const file = roundTrip(before.stores);
+    rmSync(gone, { recursive: true });
+    expect(file.prompts!.global).toEqual([{ id: 'review', name: 'Review', text: 'Review {{what}}', createdAt: 10, updatedAt: 10, uses: 1, lastUsedAt: 20 }]);
+    expect(JSON.stringify(file.prompts)).not.toContain('Shared');
+
+    const after = mac();
+    after.stores.prompts!.save({ name: 'Review', text: 'Mine differs', scope: { kind: 'global' } }, 5);
+    const merge = planImport(after.stores, file, { ...ALL, sections: ['prompts'] });
+    expect(merge.preview.changes.map((c) => [c.label, c.change, c.detail])).toEqual([
+      ['Review · all projects', 'keep', 'yours differs'],
+      [`Ship it · ${web.split('/').at(-1)}`, 'add', null],
+      ['Away · gone', 'skip', `folder not found on ${process.platform === 'darwin' ? 'this Mac' : 'this computer'}`],
+    ]);
+    merge.apply();
+    // The shared one is still there, in the project's own file.
+    expect(after.stores.prompts!.list(web).prompts.map((p) => [p.name, p.text]).sort()).toEqual([
+      ['Review', 'Mine differs'],
+      ['Ship it', 'Ship'],
+      ['Team', 'Shared'],
+    ]);
+
+    planImport(after.stores, file, { ...ALL, sections: ['prompts'], mode: 'replace' }).apply();
+    const review = after.stores.prompts!.get('review', { kind: 'global' });
+    expect([review.text, review.uses]).toEqual(['Review {{what}}', 0]);
+  });
+
+  it('Replace takes out saved prompts the file does not have', () => {
+    const { stores } = mac();
+    stores.prompts!.save({ name: 'Old', text: 'x', scope: { kind: 'global' } });
+    const file = { kind: 'switchboard-settings' as const, format: 2, appVersion: 'x', exportedAt: '', prompts: { global: [{ id: 'new', name: 'New', text: 'y' }], projects: [] } };
+    planImport(stores, file, { ...ALL, sections: ['prompts'], mode: 'replace' }).apply();
+    expect(stores.prompts!.all().map((p) => p.id)).toEqual(['new']);
   });
 
   it('carries schedules, and imports one whose folder is missing paused', () => {
@@ -285,7 +332,7 @@ describe('settings export and import', () => {
     const full = roundTrip(before.stores);
     const after = mac();
     const plan = planImport(after.stores, full, { ...ALL, sections: ['projects'] });
-    expect(plan.preview.sections).toEqual(['preferences', 'themes', 'profiles', 'projects', 'actions', 'schedules', 'triggers', 'choices', 'sessions']);
+    expect(plan.preview.sections).toEqual(['preferences', 'themes', 'profiles', 'projects', 'actions', 'schedules', 'triggers', 'prompts', 'choices', 'sessions']);
     expect(new Set(plan.preview.changes.map((c) => c.section))).toEqual(new Set(['projects']));
     plan.apply();
     expect(after.stores.actions.all()).toEqual([]);

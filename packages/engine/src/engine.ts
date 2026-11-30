@@ -3202,7 +3202,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   const defaultEditorKey = 'editor.default';
-  const settingsStores: SettingsStores = { db: cache.db, appState, projects, profiles, actions, schedules, triggers, pipelines: pipelineStore };
+  const settingsStores: SettingsStores = { db: cache.db, appState, projects, profiles, actions, schedules, triggers, pipelines: pipelineStore, prompts: savedPrompts };
   // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
   const sync = createSync({
     dataDir: options.dataDir,
@@ -3238,6 +3238,7 @@ export function createEngine(options: EngineOptions): Engine {
         schedulesBroadcast();
         scheduler.rearm();
         triggersBroadcast();
+        broadcast('savedPrompts.changed', { root: null });
       },
     },
   });
@@ -4688,16 +4689,19 @@ export function createEngine(options: EngineOptions): Engine {
     'savedPrompts.save': ({ prompt }) => {
       const saved = savedPrompts.save(prompt);
       promptsChanged(prompt.scope);
+      syncHook();
       return { prompt: saved };
     },
     'savedPrompts.delete': ({ id, scope }) => {
       savedPrompts.remove(id, scope);
       promptsChanged(scope);
+      syncHook();
       return {};
     },
     'savedPrompts.move': ({ id, from, to }) => {
       const prompt = savedPrompts.move(id, from, to);
       promptsChanged(from, to);
+      syncHook();
       return { prompt };
     },
     'savedPrompts.used': ({ id, scope }) => {
@@ -5703,6 +5707,7 @@ export function createEngine(options: EngineOptions): Engine {
       schedulesBroadcast();
       scheduler.rearm();
       triggersBroadcast();
+      broadcast('savedPrompts.changed', { root: null });
       broadcast('settings.imported', {});
       log('info', `Imported settings from ${path} (${mode}); backup at ${backupPath}`);
       return { preview: plan.preview, backupPath, preferences: result.preferences, themes: result.themes };

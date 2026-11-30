@@ -10,6 +10,7 @@ export const SECTION_INFO: Record<BackupSection, { label: string; detail: string
   schedules: { label: 'Schedules', detail: 'Scheduled sessions with their prompts and choices. One for a folder that isn’t on this computer comes in paused.' },
   triggers: { label: 'Triggers', detail: 'Triggers with their sources, prompts and choices. They come in paused: check each one, then resume it.' },
   pipelines: { label: 'Pipelines', detail: 'Your pipelines with their steps. Built-in ones are always there, and runs stay on this computer.' },
+  prompts: { label: 'Saved prompts', detail: 'Your saved prompts for every project and for one project. Prompts shared in a project’s .seshboard.json stay with the project.' },
   choices: { label: 'App choices', detail: 'Default editor, New session defaults, Claude Code update checks.' },
   sessions: { label: 'Pinned and Done sessions', detail: 'Only useful on this Mac, or when ~/.claude is copied too.' },
 };

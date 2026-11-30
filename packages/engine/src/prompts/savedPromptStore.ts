@@ -36,6 +36,10 @@ export class SavedPromptStore {
   constructor(db: DatabaseSync) {
     this.statements = {
       list: db.prepare("SELECT * FROM saved_prompts WHERE COALESCE(project_root, '') = ?"),
+      all: db.prepare("SELECT * FROM saved_prompts ORDER BY COALESCE(project_root, ''), id"),
+      restore: db.prepare(
+        "INSERT INTO saved_prompts (id, project_root, name, text, created_at, updated_at, uses, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (COALESCE(project_root, ''), id) DO UPDATE SET name = excluded.name, text = excluded.text, updated_at = excluded.updated_at",
+      ),
       get: db.prepare("SELECT * FROM saved_prompts WHERE COALESCE(project_root, '') = ? AND id = ?"),
       insert: db.prepare('INSERT INTO saved_prompts (id, project_root, name, text, created_at, updated_at, uses, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
       update: db.prepare("UPDATE saved_prompts SET name = ?, text = ?, updated_at = ? WHERE COALESCE(project_root, '') = ? AND id = ?"),
@@ -119,6 +123,20 @@ export class SavedPromptStore {
       throw explain(error, `Couldn't move “${prompt.name}” out of ${scopeName(from)}`);
     }
     return moved;
+  }
+
+  /** Your own prompts in the database, for every project and each project (not the shared ones): for a backup and sync. */
+  all(): SavedPrompt[] {
+    return (this.statements.all.all() as unknown as Row[]).map((row) => fromRow(row, row.project_root === null ? { kind: 'global' } : { kind: 'personal', root: row.project_root }));
+  }
+
+  /**
+   * Puts one of your own prompts back as a backup or another device has it: a new one with its counts, or the name and
+   * text of the one here (its counts are this computer's).
+   */
+  restore(prompt: SavedPrompt): void {
+    if (prompt.scope.kind === 'shared') return;
+    this.statements.restore.run(prompt.id, prompt.scope.kind === 'global' ? null : prompt.scope.root, prompt.name, prompt.text, prompt.createdAt, prompt.updatedAt, prompt.uses, prompt.lastUsedAt);
   }
 
   /** It was sent: one more use, now. */

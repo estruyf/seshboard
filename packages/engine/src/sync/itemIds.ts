@@ -13,7 +13,7 @@ export const PERSONAL_MEMORY = 'memory/personal/';
 
 export const projectMemoryPrefix = (projectId: string) => `project-memory/${enc(projectId)}/`;
 
-/** The project an item belongs to (project memory, a project's Seshboard settings and actions); null for the rest. */
+/** The project an item belongs to (project memory, a project's Seshboard settings, actions and saved prompts); null for the rest. */
 export function projectOfItem(id: string): string | null {
   const parts = id.split('/');
   const decode = (part: string | undefined) => {
@@ -25,6 +25,6 @@ export function projectOfItem(id: string): string | null {
   };
   if (parts[0] === 'project-memory') return decode(parts[1]);
   if (parts[0] === 'seshboard' && parts[1] === 'project') return decode(parts[2]);
-  if (parts[0] === 'seshboard' && parts[1] === 'action' && parts[2] !== 'global') return decode(parts[2]);
+  if (parts[0] === 'seshboard' && (parts[1] === 'action' || parts[1] === 'prompt') && parts[2] !== 'global') return decode(parts[2]);
   return null;
 }

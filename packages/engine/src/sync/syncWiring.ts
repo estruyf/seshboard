@@ -76,7 +76,7 @@ export function toolShown(group: SyncGroup, providers: ReadonlySet<string>): boo
  * Seshboard's own lines in What to sync, by item kind, in the order they show. Every one is listed, even with nothing
  * in it yet, so its switch can be set before the first item comes.
  */
-export const SESHBOARD_PARTS: Record<string, string> = { preferences: 'Preferences', themes: 'Themes', choices: 'App choices', project: 'Project defaults', action: 'Actions', schedule: 'Schedules', trigger: 'Triggers', pipeline: 'Pipelines' };
+export const SESHBOARD_PARTS: Record<string, string> = { preferences: 'Preferences', themes: 'Themes', choices: 'App choices', project: 'Project defaults', action: 'Actions', schedule: 'Schedules', trigger: 'Triggers', pipeline: 'Pipelines', prompt: 'Saved prompts' };
 
 /**
  * The kind of item an id is, for What to sync's lines ("Skills", "CLAUDE.md and rules"): its key and its label. Pure.

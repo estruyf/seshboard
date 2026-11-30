@@ -9,6 +9,8 @@ import {
   Trigger,
   Pipeline,
   isBuiltInPipeline,
+  SavedPrompt,
+  SavedPromptInput,
   BUILTIN_PROFILE_ID,
   ExportedProfile,
   ExportedProject,
@@ -40,6 +42,7 @@ import type { ActionStore } from '../actions/actionStore.ts';
 import type { ScheduleStore } from '../schedules/scheduleStore.ts';
 import type { TriggerStore } from '../triggers/triggerStore.ts';
 import type { PipelineStore } from '../pipelines/pipelineStore.ts';
+import type { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import type { AppStateStore, JsonValue } from '../db/appState.ts';
 import { readProfileDefaults, type ProfileStore } from '../profiles/profileStore.ts';
 import { parseDefaults, type ProjectRegistry, type StoredIcon } from '../projects/projectRegistry.ts';
@@ -169,6 +172,8 @@ export interface SettingsStores {
   triggers?: TriggerStore;
   /** Your pipelines; a file's pipelines are skipped without it. */
   pipelines?: PipelineStore;
+  /** Your saved prompts; a file's prompts are skipped without it. */
+  prompts?: SavedPromptStore;
 }
 
 export interface ExportOptions {
@@ -286,6 +291,16 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
   if (want.has('pipelines') && stores.pipelines) {
     // Built-ins come with every Seshboard, and runs point at sessions on this computer: neither goes in the file.
     file.pipelines = stores.pipelines.own();
+  }
+  if (want.has('prompts') && stores.prompts) {
+    // Yours only: shared prompts are in the project's .seshboard.json, which travels with the project.
+    const global: unknown[] = [];
+    const byProject = new Map<string, unknown[]>();
+    for (const { scope, ...prompt } of stores.prompts.all()) {
+      if (scope.kind === 'global') global.push(prompt);
+      else if (scope.kind === 'personal') byProject.set(scope.root, [...(byProject.get(scope.root) ?? []), prompt]);
+    }
+    file.prompts = { global, projects: [...byProject].map(([path, prompts]) => ({ path, prompts })) };
   }
   if (want.has('choices')) {
     const choices: Record<string, JsonValue> = {};
@@ -777,6 +792,55 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     }
   }
 
+  // --- Saved prompts ------------------------------------------------------------------------
+  // By folder and id, like actions. Their use counts stay this computer's when one is here already.
+  if (has('prompts') && stores.prompts) {
+    const promptStore = stores.prompts;
+    const key = (root: string | null, id: string) => `${root ?? ''}\0${id}`;
+    const rootOf = (prompt: SavedPrompt) => (prompt.scope.kind === 'global' ? null : prompt.scope.root);
+    const current = new Map(promptStore.all().map((p) => [key(rootOf(p), p.id), p]));
+    const seen = new Set<string>();
+    const scopes: Array<{ path: string | null; prompts: unknown[] }> = [{ path: null, prompts: file.prompts!.global }, ...file.prompts!.projects];
+    for (const scope of scopes) {
+      const root = scope.path === null ? null : locate(scope.path);
+      const where = scope.path === null ? 'all projects' : basename(root ?? scope.path);
+      for (const [index, raw] of scope.prompts.entries()) {
+        const at = Date.now();
+        const parsed = ImportedPrompt.safeParse({ createdAt: at, updatedAt: at, uses: 0, lastUsedAt: null, ...(raw as object), scope: root === null ? { kind: 'global' } : { kind: 'personal', root } });
+        const name = (raw as { name?: unknown })?.name;
+        const label = `${parsed.success ? parsed.data.name : typeof name === 'string' ? name : `Prompt ${index + 1}`} · ${where}`;
+        if (scope.path !== null && !root) {
+          note('prompts', label, 'skip', `folder not found on ${THIS_COMPUTER}`);
+          continue;
+        }
+        if (!parsed.success) {
+          note('prompts', label, 'skip', 'not readable');
+          continue;
+        }
+        const incoming = parsed.data;
+        const k = key(root, incoming.id);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const existing = current.get(k);
+        if (!existing) {
+          note('prompts', label, 'add');
+          writes.push(() => promptStore.restore(incoming));
+        } else if (existing.name === incoming.name && existing.text === incoming.text) unchanged++;
+        else if (replace) {
+          note('prompts', label, 'change');
+          writes.push(() => promptStore.restore(incoming));
+        } else note('prompts', label, 'keep', 'yours differs');
+      }
+    }
+    if (removeUnlisted) {
+      for (const [k, prompt] of current) {
+        if (seen.has(k)) continue;
+        note('prompts', `${prompt.name} · ${prompt.scope.kind === 'global' ? 'all projects' : basename(prompt.scope.root)}`, 'remove');
+        writes.push(() => promptStore.remove(prompt.id, prompt.scope));
+      }
+    }
+  }
+
   // --- Event triggers -----------------------------------------------------------------------
   // By id, like schedules. Every trigger comes in paused, so it starts nothing on this computer until you have looked
   // at it and resumed it; resumed, its first check marks what is there as seen.
@@ -943,6 +1007,9 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     },
   };
 }
+
+/** A saved prompt from a file: the same checks as saving one. */
+const ImportedPrompt = SavedPrompt.extend({ name: SavedPromptInput.shape.name, text: SavedPromptInput.shape.text });
 
 /** Why an imported trigger is paused. */
 export const IMPORTED_TRIGGER = 'Imported. Check it, then resume.';

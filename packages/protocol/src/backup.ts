@@ -90,6 +90,16 @@ export const SettingsFile = z.object({
   triggers: z.array(z.unknown()).max(1000).optional(),
   /** Your pipelines (#179), without their runs; a list of unknowns so one bad entry is skipped. */
   pipelines: z.array(z.unknown()).max(1000).optional(),
+  /**
+   * Your saved prompts, for every project (`global`) and per project folder; a list of unknowns so one bad entry is
+   * skipped. The ones shared in a project's .seshboard.json travel with the project, not here.
+   */
+  prompts: z
+    .object({
+      global: z.array(z.unknown()).max(5000).default([]),
+      projects: z.array(z.object({ path: AnyAbsolutePath, prompts: z.array(z.unknown()).max(5000) })).max(5000).default([]),
+    })
+    .optional(),
   /** App choices by key (default editor, New session defaults, …); only known keys are imported. */
   choices: z.record(z.string(), z.json()).optional(),
   /** Session ids are only meaningful where the same transcripts are (the same Mac, or a copied ~/.claude). */
