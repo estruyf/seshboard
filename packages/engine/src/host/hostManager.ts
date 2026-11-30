@@ -722,7 +722,9 @@ export class HostManager {
   async restart(sessionId: string): Promise<void> {
     if (!this.has(sessionId)) return;
     await this.release(sessionId);
-    await this.ensureHost(sessionId, false, 'This session is open in another Claude Code window. Close it there to restart it here.');
+    const host = await this.ensureHost(sessionId, false, 'This session is open in another Claude Code window. Close it there to restart it here.');
+    // Nothing is sent, so no turn's init marks it idle.
+    void host.idleWhenReady();
   }
 
   /** Stops a session this app runs (if it does) and waits for its process to leave the registry. */

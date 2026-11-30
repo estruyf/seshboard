@@ -189,6 +189,10 @@ class FakeQuery {
   /** Skills written to disk after start, picked up by reloadSkills(). */
   newSkills: Array<{ name: string; description: string; argumentHint: string }> = [];
   private skills: Array<{ name: string; description: string; argumentHint: string }> = [];
+  /** Claude Code answers the initialize request at start, before any turn. */
+  async initializationResult() {
+    return { capabilities: [] };
+  }
   async supportedCommands() {
     return [
       { name: 'review', description: 'Review the diff', argumentHint: '' },
@@ -408,6 +412,8 @@ describe('HostManager', () => {
     expect(t.queries[1]!.options).toMatchObject({ resume: 'old', cwd: '/work/app' });
     expect(t.queries[1]!.received).toEqual([]);
     expect(t.manager.has('old')).toBe(true);
+    // Nothing is sent, so no turn's init comes: the restarted process is idle once it has initialised, not working.
+    await until(() => t.queries.length === 2 && lastState(t.infos, 'old') === 'idle' && t.infos.filter((i) => i.sessionId === 'old').some((i, n, all) => n > 0 && all[n - 1]!.state === 'starting' && i.state === 'idle'));
     // The next message goes to the restarted process.
     await t.manager.send({ sessionId: 'old', text: 'And again', attachments: [], fork: false });
     await until(() => t.queries[1]!.received.length === 1);

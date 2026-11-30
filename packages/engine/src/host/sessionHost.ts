@@ -768,6 +768,26 @@ export class SessionHost {
     }
   }
 
+  /**
+   * Claude Code sends its init message only with the first turn, so a process resumed with nothing to send (a restart
+   * after a sync) would stay starting, shown as working. Once it has initialised with no message waiting, it is idle.
+   * Only for a resume that sends nothing: a send right after start would race the initialize answer.
+   */
+  async idleWhenReady(): Promise<void> {
+    const query = await this.query;
+    if (!query) return;
+    try {
+      await query.initializationResult();
+    } catch {
+      // It failed to start: `fail` reports that.
+      return;
+    }
+    if (!this.active || this.info.state !== 'starting' || this.early === null || this.early.length > 0) return;
+    this.update({ state: 'idle' });
+    void this.loadCatalogs();
+    void this.refreshContext();
+  }
+
   private retract(uuids: string[]): void {
     if (uuids.length > 0) this.events.retract?.(this.sessionId, uuids);
   }
@@ -969,6 +989,7 @@ export class SessionHost {
         this.events.log('warn', `Session ${this.sessionId}: ignored a startup message from Claude Code without a session id`);
         return;
       }
+      // A restarted process that went idle before its first turn (`idleWhenReady`) already loaded its catalogs.
       const first = this.info.state === 'starting';
       // Every turn's init comes before any API call and names the main model (Claude Code tries it again each turn), so it is always taken as the main one: a /model change or a swap that stuck is not shown as the fallback.
       if (typeof init.model === 'string' && init.model) this.mainModel = init.model;
