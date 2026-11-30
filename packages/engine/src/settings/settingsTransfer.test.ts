@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
@@ -96,7 +96,7 @@ describe('settings export and import', () => {
     expect(merge.preview.changes.map((c) => [c.label, c.change, c.detail]).sort()).toEqual([
       ['Away · gone', 'skip', `folder not found on ${process.platform === 'darwin' ? 'this Mac' : 'this computer'}`],
       ['Review · all projects', 'keep', 'yours differs'],
-      [`Ship it · ${web.split('/').at(-1)}`, 'add', null],
+      [`Ship it · ${basename(web)}`, 'add', null],
     ]);
     merge.apply();
     // The shared one is still there, in the project's own file.
@@ -125,8 +125,8 @@ describe('settings export and import', () => {
     after.stores.actions.trustHash(web, 'hash-2');
     const merge = planImport(after.stores, file, { ...ALL, sections: ['actions'] });
     expect(merge.preview.changes.map((c) => [c.label, c.change])).toEqual([
-      [`Order of actions · ${web.split('/').at(-1)}`, 'keep'],
-      [`1 approved command · ${web.split('/').at(-1)}`, 'add'],
+      [`Order of actions · ${basename(web)}`, 'keep'],
+      [`1 approved command · ${basename(web)}`, 'add'],
     ]);
     merge.apply();
     expect(after.stores.actions.isTrustedHash(web, 'hash-1')).toBe(true);
