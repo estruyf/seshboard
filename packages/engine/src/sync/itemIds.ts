@@ -26,5 +26,6 @@ export function projectOfItem(id: string): string | null {
   if (parts[0] === 'project-memory') return decode(parts[1]);
   if (parts[0] === 'seshboard' && parts[1] === 'project') return decode(parts[2]);
   if (parts[0] === 'seshboard' && (parts[1] === 'action' || parts[1] === 'prompt') && parts[2] !== 'global') return decode(parts[2]);
+  if (parts[0] === 'seshboard' && parts[1] === 'action-order') return decode(parts[2]);
   return null;
 }

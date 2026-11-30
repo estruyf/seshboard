@@ -1,4 +1,4 @@
-import { joinPath, SETTINGS_FILE_FORMAT, type BackupSection, type ExportedProject, type FolderMapping, type SettingsFile } from '@seshboard/protocol';
+import { isSameOrInside, joinPath, pathInside, SETTINGS_FILE_FORMAT, type BackupSection, type ExportedProject, type FolderMapping, type SettingsFile } from '@seshboard/protocol';
 import { exportSettings, planImport, type SettingsStores } from '../settings/settingsTransfer.ts';
 import type { SyncItem } from './itemFormat.ts';
 import { projectOfItem } from './itemIds.ts';
@@ -7,8 +7,9 @@ import type { ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
 
 /**
  * Seshboard's own settings as sync items, through the settings backup (`settingsTransfer.ts`): one item per project
- * (its name, icon and defaults), per action, schedule, trigger, pipeline and saved prompt, and one each for the preferences, the
- * themes and the app choices. Folders go by project id, never by path: an entry for a folder that isn't a synced
+ * (its name, icon and defaults), per action, schedule, trigger, pipeline, saved prompt, queued prompt, browser profile,
+ * bookmark and favourite, one per project for the order of its actions, and one
+ * each for the preferences, the themes and the app choices. Folders go by project id, never by path: an entry for a folder that isn't a synced
  * project stays on this device, and one for a project not linked here waits until it is.
  *
  * Coming in, an entry goes through the same import as a settings file (Replace, for that entry alone), so its checks
@@ -16,7 +17,7 @@ import type { ItemSource, LocalRead, WriteOutcome } from './itemSources.ts';
  */
 
 /** The app choices that mean the same on every device (not the personal folder's path, not New session's folder). */
-export const SYNCED_CHOICES = ['editor.default', 'claudeUpdate.enabled'] as const;
+export const SYNCED_CHOICES = ['editor.default', 'claudeUpdate.enabled', 'pipelines.showBuiltIns', 'clone.settings'] as const;
 
 /** How a folder is written in a synced entry: the project's id, and the folder inside it. */
 const REF = 'seshboard-project:';
@@ -36,6 +37,8 @@ export interface SeshboardItemsOptions {
   /** Hands synced preferences or themes to the renderer, which gives them to main. */
   applyAppSettings(change: { preferences?: unknown; themes?: unknown[] }, at: number): void;
   appVersion: string;
+  /** The home folder: the clone folder inside it syncs as `~/…`, so it means the same folder on every device. */
+  home?: string;
   /** Something changed that views show (projects, actions, schedules): they read again. */
   changed(): void;
 }
@@ -59,6 +62,20 @@ export function fromProjectRef(value: string, projects: Pick<ProjectPaths, 'path
   return root ? (rest.length ? joinPath(root, rest.join('/')) : root) : null;
 }
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** The clone settings with their folder as `~/…` when it is in `home`, and back. Other values pass through. */
+export function cloneSettingsOut(value: unknown, home: string | undefined): unknown {
+  const folder = (value as { folder?: unknown } | null)?.folder;
+  if (!home || typeof folder !== 'string' || !isSameOrInside(folder, home)) return value;
+  const rest = pathInside(folder, home) ?? '';
+  return { ...(value as object), folder: rest ? `~/${rest.replace(/\\/g, '/')}` : '~' };
+}
+
+export function cloneSettingsIn(value: unknown, home: string | undefined): unknown {
+  const folder = (value as { folder?: unknown } | null)?.folder;
+  if (!home || typeof folder !== 'string' || !(folder === '~' || folder.startsWith('~/'))) return value;
+  return { ...(value as object), folder: folder === '~' ? home : joinPath(home, folder.slice(2)) };
+}
 
 export class SeshboardSource implements ItemSource {
   readonly prefix = 'seshboard/';
@@ -87,8 +104,10 @@ export class SeshboardSource implements ItemSource {
       out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(app.preferences) }, modified: app.preferencesAt });
       out.items.push({ id: 'seshboard/themes', label: 'Themes', files: { 'themes.json': json(app.themes) }, modified: app.themesAt });
     }
-    const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'prompts', 'choices'], preferences: {}, appVersion: this.o.appVersion });
-    const choices = Object.fromEntries(SYNCED_CHOICES.flatMap((key) => (file.choices && key in file.choices ? [[key, file.choices[key]]] : [])));
+    const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'prompts', 'later', 'browser', 'choices'], preferences: {}, appVersion: this.o.appVersion });
+    const choices = Object.fromEntries(
+      SYNCED_CHOICES.flatMap((key) => (file.choices && key in file.choices ? [[key, key === 'clone.settings' ? cloneSettingsOut(file.choices[key], this.o.home) : file.choices[key]]] : [])),
+    );
     if (Object.keys(choices).length) out.items.push({ id: 'seshboard/choices', label: 'App choices', files: { 'choices.json': json(choices) }, modified: 0 });
     // exportSettings writes ExportedProject entries (the file's type reads them as unknown, for importing).
     for (const project of (file.projects ?? []) as ExportedProject[]) {
@@ -105,6 +124,46 @@ export class SeshboardSource implements ItemSource {
         const action = raw as { id?: unknown; name?: unknown };
         if (typeof action.id !== 'string') continue;
         out.items.push({ id: `seshboard/action/${ref ? enc(ref.projectId) : 'global'}/${enc(action.id)}`, label: `Action ${String(action.name ?? action.id)}`, files: { 'action.json': json(raw) }, modified: 0 });
+      }
+    }
+    // The order of a project's actions. The commands you approved never sync: each device asks you itself.
+    for (const { path, ids } of file.actions?.order ?? []) {
+      const ref = this.o.projects.idOf(path);
+      if (!ref || ref.rest) continue;
+      out.items.push({ id: `seshboard/action-order/${enc(ref.projectId)}`, label: 'Order of actions', files: { 'order.json': json(ids) }, modified: 0 });
+    }
+    // The queue: whether an item starts by itself, and its place, stay this device's, so two devices never both start it.
+    for (const raw of (file.later ?? []) as Array<Record<string, unknown>>) {
+      if (typeof raw.id !== 'string' || typeof raw.cwd !== 'string') continue;
+      const id = `seshboard/later/${enc(raw.id)}`;
+      const cwd = this.ref(raw.cwd);
+      if (!cwd) {
+        out.skipped.push(id);
+        continue;
+      }
+      const { position: _position, autoStart: _autoStart, ...item } = raw;
+      out.items.push({ id, label: `Queued ${String(raw.prompt ?? raw.id).slice(0, 40)}`, files: { 'later.json': json({ ...item, cwd }) }, modified: typeof raw.createdAt === 'number' ? raw.createdAt : 0 });
+    }
+    // Browser profiles (never their pages' data), bookmarks and favourites; one for a project not synced stays here.
+    const browserKinds = [
+      { kind: 'browser-profile', file: 'profile.json', list: file.browser?.profiles ?? [], label: (e: Record<string, unknown>) => `Browser profile ${String(e.name)}` },
+      { kind: 'bookmark', file: 'bookmark.json', list: file.browser?.bookmarks ?? [], label: (e: Record<string, unknown>) => `Bookmark ${String(e.title || e.url)}` },
+      { kind: 'favorite', file: 'favorite.json', list: file.browser?.favorites ?? [], label: (e: Record<string, unknown>) => `Favourite ${String(e.title || e.url)}` },
+    ];
+    for (const { kind, file: name, list, label } of browserKinds) {
+      for (const raw of list as Array<Record<string, unknown>>) {
+        if (typeof raw.id !== 'string') continue;
+        const id = `seshboard/${kind}/${enc(raw.id)}`;
+        let entry = raw;
+        if (typeof raw.projectRoot === 'string') {
+          const ref = this.ref(raw.projectRoot);
+          if (!ref) {
+            out.skipped.push(id);
+            continue;
+          }
+          entry = { ...raw, projectRoot: ref };
+        }
+        out.items.push({ id, label: label(raw), files: { [name]: json(entry) }, modified: 0 });
       }
     }
     // Saved prompts: yours, by project like actions. How often you used one stays on this device.
@@ -193,7 +252,11 @@ export class SeshboardSource implements ItemSource {
         this.o.applyAppSettings({ themes: Array.isArray(value) ? value : [] }, item.updatedAt);
         return {};
       case 'choices': {
-        const choices = Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([key]) => (SYNCED_CHOICES as readonly string[]).includes(key)));
+        const choices = Object.fromEntries(
+          Object.entries(value as Record<string, unknown>)
+            .filter(([key]) => (SYNCED_CHOICES as readonly string[]).includes(key))
+            .map(([key, v]) => [key, key === 'clone.settings' ? cloneSettingsIn(v, this.o.home) : v]),
+        );
         this.importEntry('choices', { choices: choices as SettingsFile['choices'] }, []);
         return {};
       }
@@ -212,6 +275,33 @@ export class SeshboardSource implements ItemSource {
         const root = this.o.projects.pathOf(projectId);
         if (!root) return { deferred: 'Its project isn’t on this device' };
         this.importEntry('actions', { actions: { global: [], projects: [{ path: root, actions: [value] }] } }, []);
+        return {};
+      }
+      case 'action-order': {
+        const root = this.o.projects.pathOf(decodeURIComponent(a));
+        if (!root) return { deferred: 'Its project isn’t on this device' };
+        const ids = Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+        this.importEntry('actions', { actions: { global: [], projects: [], order: [{ path: root, ids }] } }, []);
+        return {};
+      }
+      case 'later': {
+        const entry = value as Record<string, unknown>;
+        const cwd = typeof entry.cwd === 'string' ? this.unref(entry.cwd) : null;
+        if (cwd === null) return { deferred: 'Its project isn’t on this device' };
+        // Starting by itself is this device's choice: one that comes from another device waits for you to start it.
+        const here = this.o.stores.later?.get(decodeURIComponent(a));
+        this.importEntry('later', { later: [{ ...entry, cwd, autoStart: here?.autoStart ?? false, position: here?.position ?? Number.MAX_SAFE_INTEGER }] }, []);
+        return {};
+      }
+      case 'browser-profile':
+      case 'bookmark':
+      case 'favorite': {
+        const entry = value as Record<string, unknown>;
+        const root = typeof entry.projectRoot === 'string' ? this.unref(entry.projectRoot) : null;
+        if (typeof entry.projectRoot === 'string' && root === null) return { deferred: 'Its project isn’t on this device' };
+        const resolved = typeof entry.projectRoot === 'string' ? { ...entry, projectRoot: root } : entry;
+        const lists = { profiles: kind === 'browser-profile' ? [resolved] : [], bookmarks: kind === 'bookmark' ? [resolved] : [], favorites: kind === 'favorite' ? [resolved] : [] };
+        this.importEntry('browser', { browser: lists }, []);
         return {};
       }
       case 'prompt': {
@@ -269,6 +359,24 @@ export class SeshboardSource implements ItemSource {
         stores.actions.remove(root, decodeURIComponent(b));
         break;
       }
+      case 'action-order': {
+        const root = this.o.projects.pathOf(decodeURIComponent(a));
+        if (!root) return { deferred: 'Its project isn’t on this device' };
+        stores.actions.setOrder(root, []);
+        break;
+      }
+      case 'later':
+        stores.later?.remove(decodeURIComponent(a));
+        break;
+      case 'browser-profile':
+        stores.browser?.profiles.remove(decodeURIComponent(a));
+        break;
+      case 'bookmark':
+        stores.browser?.bookmarks.remove(decodeURIComponent(a));
+        break;
+      case 'favorite':
+        stores.browser?.favorites.remove(decodeURIComponent(a));
+        break;
       case 'prompt': {
         const projectId = decodeURIComponent(a);
         const root = projectId === 'global' ? null : this.o.projects.pathOf(projectId);

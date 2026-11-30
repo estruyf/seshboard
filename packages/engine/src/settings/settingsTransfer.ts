@@ -11,6 +11,11 @@ import {
   isBuiltInPipeline,
   SavedPrompt,
   SavedPromptInput,
+  BrowserBookmark,
+  BrowserFavorite,
+  BrowserProfile,
+  LaterItem,
+  browserProfileNameClash,
   BUILTIN_PROFILE_ID,
   ExportedProfile,
   ExportedProject,
@@ -43,6 +48,10 @@ import type { ScheduleStore } from '../schedules/scheduleStore.ts';
 import type { TriggerStore } from '../triggers/triggerStore.ts';
 import type { PipelineStore } from '../pipelines/pipelineStore.ts';
 import type { SavedPromptStore } from '../prompts/savedPromptStore.ts';
+import type { LaterStore } from '../later/laterStore.ts';
+import { BrowserProfileError, type BrowserProfiles } from '../browser/profiles.ts';
+import type { BrowserBookmarks } from '../browser/bookmarks.ts';
+import type { BrowserFavorites } from '../browser/favorites.ts';
 import type { AppStateStore, JsonValue } from '../db/appState.ts';
 import { readProfileDefaults, type ProfileStore } from '../profiles/profileStore.ts';
 import { parseDefaults, type ProjectRegistry, type StoredIcon } from '../projects/projectRegistry.ts';
@@ -58,6 +67,8 @@ export const CHOICE_KEYS: Record<string, string> = {
   'editor.default': 'Default editor',
   'newSession.defaults': 'New session defaults',
   'claudeUpdate.enabled': 'Check for Claude Code updates',
+  'clone.settings': 'Clone new projects',
+  'pipelines.showBuiltIns': 'Show built-in pipelines',
   [PERSONAL_DIR_KEY]: 'Personal memory folder',
 };
 
@@ -174,6 +185,10 @@ export interface SettingsStores {
   pipelines?: PipelineStore;
   /** Your saved prompts; a file's prompts are skipped without it. */
   prompts?: SavedPromptStore;
+  /** The queue; a file's queue is skipped without it. */
+  later?: LaterStore;
+  /** Browser profiles, bookmarks and favourites; a file's browser section is skipped without them. */
+  browser?: { profiles: BrowserProfiles; bookmarks: BrowserBookmarks; favorites: BrowserFavorites };
 }
 
 export interface ExportOptions {
@@ -278,7 +293,14 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       if (projectRoot === null) global.push(action);
       else byProject.set(projectRoot, [...(byProject.get(projectRoot) ?? []), action]);
     }
-    file.actions = { global, projects: [...byProject].map(([path, actions]) => ({ path, actions })) };
+    const trusted = new Map<string, string[]>();
+    for (const { projectRoot, hash } of stores.actions.trustedAll()) trusted.set(projectRoot, [...(trusted.get(projectRoot) ?? []), hash]);
+    file.actions = {
+      global,
+      projects: [...byProject].map(([path, actions]) => ({ path, actions })),
+      order: stores.actions.orders().map(({ projectRoot, ids }) => ({ path: projectRoot, ids })),
+      trusted: [...trusted].map(([path, hashes]) => ({ path, hashes })),
+    };
   }
   if (want.has('schedules') && stores.schedules) {
     // The last run stays here: it points at sessions on this computer.
@@ -301,6 +323,11 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       else if (scope.kind === 'personal') byProject.set(scope.root, [...(byProject.get(scope.root) ?? []), prompt]);
     }
     file.prompts = { global, projects: [...byProject].map(([path, prompts]) => ({ path, prompts })) };
+  }
+  if (want.has('later') && stores.later) file.later = stores.later.list();
+  if (want.has('browser') && stores.browser) {
+    // The pages' cookies and storage stay on this computer: only the profiles' names, colours and projects go.
+    file.browser = { profiles: stores.browser.profiles.list(), bookmarks: stores.browser.bookmarks.list(), favorites: stores.browser.favorites.list() };
   }
   if (want.has('choices')) {
     const choices: Record<string, JsonValue> = {};
@@ -705,6 +732,37 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => stores.actions.remove(entry.projectRoot, entry.action.id));
       }
     }
+    // The order you gave a project's actions: yours stays on Merge, unless you never moved them.
+    for (const { path, ids } of file.actions!.order ?? []) {
+      const root = locate(path);
+      const label = `Order of actions · ${basename(root ?? path)}`;
+      if (!root) {
+        note('actions', label, 'skip', `folder not found on ${THIS_COMPUTER}`);
+        continue;
+      }
+      const mine = stores.actions.order(root);
+      if (same(mine, ids)) unchanged++;
+      else if (replace || mine.length === 0) {
+        note('actions', label, 'change');
+        writes.push(() => stores.actions.setOrder(root, ids));
+      } else note('actions', label, 'keep', 'yours differs');
+    }
+    // Commands you approved: only ever added, so nothing approved here is taken back.
+    for (const { path, hashes } of file.actions!.trusted ?? []) {
+      const root = locate(path);
+      const label = `Approved commands · ${basename(root ?? path)}`;
+      if (!root) {
+        note('actions', label, 'skip', `folder not found on ${THIS_COMPUTER}`);
+        continue;
+      }
+      const fresh = [...new Set(hashes)].filter((hash) => !stores.actions.isTrustedHash(root, hash));
+      unchanged += hashes.length - fresh.length;
+      if (fresh.length === 0) continue;
+      note('actions', `${fresh.length} approved ${fresh.length === 1 ? 'command' : 'commands'} · ${basename(root)}`, 'add', 'they run without asking');
+      writes.push(() => {
+        for (const hash of fresh) stores.actions.trustHash(root, hash);
+      });
+    }
   }
 
   // --- Scheduled sessions -------------------------------------------------------------------
@@ -839,6 +897,141 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => promptStore.remove(prompt.id, prompt.scope));
       }
     }
+  }
+
+  /**
+   * Entries kept by id (the queue, the browser's lists): added, changed on Replace, kept on Merge when yours differs,
+   * and on Replace taken out when the file doesn't have them. `read` gives an entry with this computer's folder, or a
+   * reason to skip it.
+   */
+  const byId = <T extends { id: string }>(section: BackupSection, raws: readonly unknown[], o: {
+    current: readonly T[];
+    read(raw: unknown, index: number): { entry: T; label: string } | { skip: string; label: string };
+    label(entry: T): string;
+    /** Whether two entries are the same, leaving out what is this computer's own. */
+    same(a: T, b: T): boolean;
+    save(entry: T, existing: T | undefined): void;
+    remove(entry: T): void;
+    /** A save that may be refused: its reason is noted as a skip. */
+    check?(entry: T): string | null;
+  }) => {
+    const current = new Map(o.current.map((e) => [e.id, e]));
+    const seen = new Set<string>();
+    for (const [index, raw] of raws.entries()) {
+      const read = o.read(raw, index);
+      if ('skip' in read) {
+        note(section, read.label, 'skip', read.skip);
+        continue;
+      }
+      const { entry, label } = read;
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      const existing = current.get(entry.id);
+      if (existing && o.same(existing, entry)) {
+        unchanged++;
+        continue;
+      }
+      if (existing && !replace) {
+        note(section, label, 'keep', 'yours differs');
+        continue;
+      }
+      const problem = o.check?.(entry) ?? null;
+      if (problem) {
+        note(section, label, 'skip', problem);
+        continue;
+      }
+      note(section, label, existing ? 'change' : 'add');
+      writes.push(() => o.save(entry, existing));
+    }
+    if (removeUnlisted) {
+      for (const [id, entry] of current) {
+        if (seen.has(id)) continue;
+        note(section, o.label(entry), 'remove');
+        writes.push(() => o.remove(entry));
+      }
+    }
+  };
+  /** A folder of an entry (null: everywhere) on this computer; undefined when it isn't here. */
+  const folderOf = (path: string | null): string | null | undefined => (path === null ? null : (locate(path) ?? undefined));
+  const notHere = `folder not found on ${THIS_COMPUTER}`;
+  const nameOf = (raw: unknown, fallback: string) => {
+    const value = (raw as { name?: unknown; title?: unknown; prompt?: unknown } | null) ?? {};
+    const text = [value.name, value.title, value.prompt].find((v): v is string => typeof v === 'string' && v.trim() !== '');
+    return text ? (text.length > 60 ? `${text.slice(0, 59)}…` : text) : fallback;
+  };
+
+  // --- The queue ----------------------------------------------------------------------------
+  if (has('later') && stores.later) {
+    const laterStore = stores.later;
+    const all = laterStore.list();
+    const strip = ({ position: _position, ...rest }: LaterItem) => rest;
+    byId<LaterItem>('later', file.later!, {
+      current: all,
+      read: (raw, index) => {
+        const label = nameOf(raw, `Queued prompt ${index + 1}`);
+        const from = (raw as { cwd?: unknown } | null)?.cwd;
+        const cwd = typeof from === 'string' ? folderOf(from) : null;
+        if (typeof from === 'string' && cwd === undefined) return { skip: notHere, label };
+        const parsed = LaterItem.safeParse({ position: 0, ...(raw as object), ...(typeof from === 'string' ? { cwd } : {}) });
+        return parsed.success ? { entry: parsed.data, label } : { skip: 'not readable', label };
+      },
+      label: (item) => nameOf(item, 'Queued prompt'),
+      same: (a, b) => same(strip(a), strip(b)),
+      save: (item, existing) => {
+        const { id, createdAt, waitFor, position, ...draft } = item;
+        laterStore.add(draft, { id, createdAt, waitFor, index: existing ? existing.position : position });
+      },
+      remove: (item) => laterStore.remove(item.id),
+    });
+  }
+
+  // --- Browser ------------------------------------------------------------------------------
+  if (has('browser') && stores.browser) {
+    const browser = stores.browser;
+    const withFolder = <T extends { projectRoot: string | null }>(raw: unknown, schema: { safeParse(v: unknown): { success: boolean; data?: T } }, label: string): { entry: T; label: string } | { skip: string; label: string } => {
+      const from = (raw as { projectRoot?: unknown } | null)?.projectRoot;
+      const root = typeof from === 'string' ? folderOf(from) : null;
+      if (root === undefined) return { skip: notHere, label };
+      const parsed = schema.safeParse({ ...(raw as object), projectRoot: root });
+      return parsed.success && parsed.data ? { entry: parsed.data, label } : { skip: 'not readable', label };
+    };
+    const where = (root: string | null) => (root === null ? 'all projects' : basename(root));
+    byId<BrowserProfile>('browser', file.browser!.profiles, {
+      current: browser.profiles.list(),
+      read: (raw, index) => withFolder<BrowserProfile>(raw, BrowserProfile, `Profile ${nameOf(raw, String(index + 1))}`),
+      label: (p) => `Profile ${p.name} · ${where(p.projectRoot)}`,
+      same: (a, b) => a.name === b.name && a.color === b.color && a.projectRoot === b.projectRoot,
+      check: (p) => browserProfileNameClash(browser.profiles.list(), p.name, p.projectRoot, p.id),
+      save: (p) => {
+        try {
+          browser.profiles.restore(p);
+        } catch (error) {
+          // Another profile here has its name: yours stays, the file's is left out.
+          if (!(error instanceof BrowserProfileError)) throw error;
+        }
+      },
+      remove: (p) => browser.profiles.remove(p.id),
+    });
+    byId<BrowserBookmark>('browser', file.browser!.bookmarks, {
+      current: browser.bookmarks.list(),
+      read: (raw, index) => withFolder<BrowserBookmark>(raw, BrowserBookmark, `Bookmark ${nameOf(raw, String(index + 1))}`),
+      label: (b) => `Bookmark ${b.title || b.url} · ${where(b.projectRoot)}`,
+      same: (a, b) => a.url === b.url && a.title === b.title && a.folder === b.folder && a.projectRoot === b.projectRoot && a.favicon === b.favicon && a.position === b.position,
+      save: (b) => browser.bookmarks.save(b),
+      remove: (b) => browser.bookmarks.remove(b.id),
+    });
+    byId<BrowserFavorite>('browser', file.browser!.favorites, {
+      current: browser.favorites.list(),
+      read: (raw, index) => {
+        const label = `Favourite ${nameOf(raw, String(index + 1))}`;
+        const parsed = BrowserFavorite.safeParse(raw);
+        return parsed.success ? { entry: parsed.data, label } : { skip: 'not readable', label };
+      },
+      label: (f) => `Favourite ${f.title || f.url}`,
+      same: (a, b) => a.url === b.url && a.title === b.title && a.favicon === b.favicon && a.position === b.position,
+      save: (f) => browser.favorites.save(f),
+      remove: (f) => browser.favorites.remove(f.id),
+    });
   }
 
   // --- Event triggers -----------------------------------------------------------------------

@@ -4127,6 +4127,16 @@
       "page": "new-session/schedules"
     },
     {
+      "id": "feature:queue-browser-backup",
+      "name": "Queue, browser profiles, bookmarks and favourites in settings export, import and sync",
+      "page": "settings/backup"
+    },
+    {
+      "id": "feature:action-order-approvals-backup",
+      "name": "Order of actions in settings export, import and sync, approved commands in the backup",
+      "page": "settings/backup"
+    },
+    {
       "id": "feature:saved-prompts-backup",
       "name": "Saved prompts in settings export, import and sync",
       "page": "settings/backup"

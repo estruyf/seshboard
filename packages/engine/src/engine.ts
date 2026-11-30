@@ -249,7 +249,7 @@ import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
 import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
-import { createSync, SYNC_AFTER_EVENTS } from './sync/syncWiring.ts';
+import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS } from './sync/syncWiring.ts';
 import type { SyncSecretBridge } from './sync/secretVault.ts';
 import type { McpStdioServer } from './providers/provider.ts';
 
@@ -3202,7 +3202,33 @@ export function createEngine(options: EngineOptions): Engine {
   };
 
   const defaultEditorKey = 'editor.default';
-  const settingsStores: SettingsStores = { db: cache.db, appState, projects, profiles, actions, schedules, triggers, pipelines: pipelineStore, prompts: savedPrompts };
+  const settingsStores: SettingsStores = {
+    db: cache.db,
+    appState,
+    projects,
+    profiles,
+    actions,
+    schedules,
+    triggers,
+    pipelines: pipelineStore,
+    prompts: savedPrompts,
+    later,
+    browser: { profiles: browserProfiles, bookmarks: browserBookmarks, favorites: browserFavorites },
+  };
+  /** After an import or a sync brought settings in: what keeps them in memory reads them again, and every window shows them. */
+  const settingsReloaded = () => {
+    schedulesBroadcast();
+    scheduler.rearm();
+    triggersBroadcast();
+    pipelineStore.showBuiltIns = appState.get('pipelines.showBuiltIns') !== false;
+    pipelinesBroadcast();
+    laterChanged();
+    broadcast('browser.profiles.changed', { profiles: browserProfiles.list() });
+    broadcast('projects.cloneSettings', clones.settings());
+    broadcast('actions.changed', { root: null });
+    broadcast('savedPrompts.changed', { root: null });
+    broadcast('settings.imported', {});
+  };
   // --- Device sync (docs/device-sync.md): this device's side of the loop, through Seshboard's own format ------------
   const sync = createSync({
     dataDir: options.dataDir,
@@ -3233,13 +3259,7 @@ export function createEngine(options: EngineOptions): Engine {
       changed: (status) => broadcast('sync.changed', status),
       applied: (summary) => broadcast('sync.applied', summary),
       appSettings: (change) => broadcast('sync.appSettings', change),
-      settingsChanged: () => {
-        broadcast('settings.imported', {});
-        schedulesBroadcast();
-        scheduler.rearm();
-        triggersBroadcast();
-        broadcast('savedPrompts.changed', { root: null });
-      },
+      settingsChanged: settingsReloaded,
     },
   });
   linkedFolderOf = (projectId) => sync.linker.pathOf(projectId);
@@ -4689,19 +4709,16 @@ export function createEngine(options: EngineOptions): Engine {
     'savedPrompts.save': ({ prompt }) => {
       const saved = savedPrompts.save(prompt);
       promptsChanged(prompt.scope);
-      syncHook();
       return { prompt: saved };
     },
     'savedPrompts.delete': ({ id, scope }) => {
       savedPrompts.remove(id, scope);
       promptsChanged(scope);
-      syncHook();
       return {};
     },
     'savedPrompts.move': ({ id, from, to }) => {
       const prompt = savedPrompts.move(id, from, to);
       promptsChanged(from, to);
-      syncHook();
       return { prompt };
     },
     'savedPrompts.used': ({ id, scope }) => {
@@ -5704,11 +5721,7 @@ export function createEngine(options: EngineOptions): Engine {
       sessions.reloadFlags();
       // The allowed providers may have changed: their folders are read (or no longer) from now on.
       void sessions.rootsChanged();
-      schedulesBroadcast();
-      scheduler.rearm();
-      triggersBroadcast();
-      broadcast('savedPrompts.changed', { root: null });
-      broadcast('settings.imported', {});
+      settingsReloaded();
       log('info', `Imported settings from ${path} (${mode}); backup at ${backupPath}`);
       return { preview: plan.preview, backupPath, preferences: result.preferences, themes: result.themes };
     },
@@ -5765,6 +5778,16 @@ export function createEngine(options: EngineOptions): Engine {
       }
     },
   };
+
+  // Requests that change something sync carries, without an event of their own: a sync runs a moment later.
+  for (const name of SYNC_AFTER_REQUESTS) {
+    const handler = handlers[name] as (...args: unknown[]) => unknown;
+    (handlers as Record<string, unknown>)[name] = async (...args: unknown[]) => {
+      const result = await handler(...args);
+      syncHook();
+      return result;
+    };
+  }
 
   // The tools call the handlers as a window would, with no window to send events to.
   const ownContext: HandlerContext<Contract> = { emit: () => {}, onDispose: () => {} };

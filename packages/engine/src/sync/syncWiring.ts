@@ -76,7 +76,22 @@ export function toolShown(group: SyncGroup, providers: ReadonlySet<string>): boo
  * Seshboard's own lines in What to sync, by item kind, in the order they show. Every one is listed, even with nothing
  * in it yet, so its switch can be set before the first item comes.
  */
-export const SESHBOARD_PARTS: Record<string, string> = { preferences: 'Preferences', themes: 'Themes', choices: 'App choices', project: 'Project defaults', action: 'Actions', schedule: 'Schedules', trigger: 'Triggers', pipeline: 'Pipelines', prompt: 'Saved prompts' };
+export const SESHBOARD_PARTS: Record<string, string> = {
+  preferences: 'Preferences',
+  themes: 'Themes',
+  choices: 'App choices',
+  project: 'Project defaults',
+  action: 'Actions',
+  schedule: 'Schedules',
+  trigger: 'Triggers',
+  pipeline: 'Pipelines',
+  prompt: 'Saved prompts',
+  'action-order': 'Order of actions',
+  later: 'Queue',
+  'browser-profile': 'Browser profiles',
+  bookmark: 'Bookmarks',
+  favorite: 'Favourites',
+};
 
 /**
  * The kind of item an id is, for What to sync's lines ("Skills", "CLAUDE.md and rules"): its key and its label. Pure.
@@ -151,6 +166,7 @@ export function createSync(deps: SyncDeps) {
       deps.broadcast.appSettings({ preferences: (change.preferences as Record<string, unknown> | undefined) ?? null, themes: change.themes ?? null });
     },
     appVersion: deps.appVersion,
+    home: deps.home,
     changed: () => deps.broadcast.settingsChanged(),
   });
 
@@ -382,6 +398,27 @@ export function createSync(deps: SyncDeps) {
 
   return { service, handlers, state, linker };
 }
+
+/** Requests after which a sync runs a moment later: they save something that syncs, with no event in SYNC_AFTER_EVENTS. */
+export const SYNC_AFTER_REQUESTS = [
+  'savedPrompts.save',
+  'savedPrompts.delete',
+  'savedPrompts.move',
+  'later.add',
+  'later.remove',
+  'later.reorder',
+  'later.update',
+  'later.start',
+  'browser.profiles.create',
+  'browser.profiles.update',
+  'browser.profiles.delete',
+  'browser.bookmarks.save',
+  'browser.bookmarks.remove',
+  'browser.favorites.save',
+  'browser.favorites.remove',
+  'pipelines.showBuiltIns',
+  'projects.setCloneSettings',
+] as const;
 
 /** Broadcast events after which a sync runs a moment later: Seshboard saved something that syncs. */
 export const SYNC_AFTER_EVENTS: ReadonlySet<string> = new Set(['memory.changed', 'actions.changed', 'profiles.changed', 'schedules.changed', 'triggers.changed', 'pipelines.changed', 'projects.changed']);

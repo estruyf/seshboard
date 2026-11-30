@@ -191,6 +191,7 @@ export class ActionStore {
       count: db.prepare("SELECT COUNT(*) AS n FROM project_actions WHERE COALESCE(project_id, '') = ?"),
       trusted: db.prepare('SELECT 1 FROM trusted_commands WHERE project_id = ? AND command_hash = ?'),
       trust: db.prepare('INSERT OR IGNORE INTO trusted_commands (project_id, command_hash, trusted_at) VALUES (?, ?, ?)'),
+      trustedAll: db.prepare('SELECT project_id, command_hash, trusted_at FROM trusted_commands ORDER BY project_id, command_hash'),
       order: db.prepare('SELECT ids FROM action_order WHERE project_id = ?'),
       orders: db.prepare('SELECT project_id, ids FROM action_order'),
       setOrder: db.prepare('INSERT INTO action_order (project_id, ids) VALUES (?, ?) ON CONFLICT (project_id) DO UPDATE SET ids = excluded.ids'),
@@ -240,8 +241,13 @@ export class ActionStore {
     return this.statements.trusted.get(projectRoot, hash) !== undefined;
   }
 
-  trustHash(projectRoot: string, hash: string): void {
-    this.statements.trust.run(projectRoot, hash, Date.now());
+  trustHash(projectRoot: string, hash: string, at = Date.now()): void {
+    this.statements.trust.run(projectRoot, hash, at);
+  }
+
+  /** Every approval you gave, per project: for a backup and sync. */
+  trustedAll(): Array<{ projectRoot: string; hash: string; at: number }> {
+    return (this.statements.trustedAll.all() as unknown as Array<{ project_id: string; command_hash: string; trusted_at: number }>).map((row) => ({ projectRoot: row.project_id, hash: row.command_hash, at: row.trusted_at }));
   }
 
   /** Yours for this project win over shared, which win over your global ones (matched by id). */
@@ -258,6 +264,11 @@ export class ActionStore {
   order(projectRoot: string): string[] {
     const row = this.statements.order.get(projectRoot) as { ids: string } | undefined;
     return row ? parseOrder(row.ids) : [];
+  }
+
+  /** The order of every project whose actions you moved: for a backup and sync. */
+  orders(): Array<{ projectRoot: string; ids: string[] }> {
+    return (this.statements.orders.all() as unknown as Array<{ project_id: string; ids: string }>).map((row) => ({ projectRoot: row.project_id, ids: parseOrder(row.ids) })).filter((o) => o.ids.length > 0);
   }
 
   /** Keeps the order of the project's actions, by id (each once). */

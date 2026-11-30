@@ -26,6 +26,10 @@ import { partOf, toolShown } from './syncWiring.ts';
 import { SecretVault, memoryBridge } from './secretVault.ts';
 import { SeshboardSource } from './seshboardItems.ts';
 import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
+import { LaterStore } from '../later/laterStore.ts';
+import { BrowserProfiles } from '../browser/profiles.ts';
+import { BrowserBookmarks } from '../browser/bookmarks.ts';
+import { BrowserFavorites } from '../browser/favorites.ts';
 import { CanvasSource } from './canvasItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { SyncService } from './syncService.ts';
@@ -117,6 +121,8 @@ function device(name: string, options: DeviceOptions = {}) {
     triggers: new TriggerStore(cache.db),
     pipelines: new PipelineStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
+    later: new LaterStore(cache.db),
+    browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
   };
   const claudeProfiles: Record<string, string> = { personal: claude, ...(options.claudeProfiles ?? {}) };
   const canvases = join(home, 'canvases');
@@ -142,7 +148,7 @@ function device(name: string, options: DeviceOptions = {}) {
     new MemoryFolderSource({ prefix: PERSONAL_MEMORY, dir: () => personal, personal: true, home, trash }),
     ...[...linker.linked()].map(([id, path]) => new MemoryFolderSource({ prefix: projectMemoryPrefix(id), dir: () => memoryDirFor(claude, path), personal: false, home, trash })),
     ...(options.canvases ? [canvasSource] : []),
-    ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: (change, at) => state.applySyncedAppSettings(change, at), appVersion: '1.6.0', changed: () => {} })] : []),
+    ...(options.seshboard ? [new SeshboardSource({ stores, projects: linker, appSettings: () => state.appSettings(), applyAppSettings: (change, at) => state.applySyncedAppSettings(change, at), appVersion: '1.6.0', home, changed: () => {} })] : []),
   ];
   const applied: SyncApplied[] = [];
   const service = new SyncService({
@@ -512,9 +518,20 @@ describe('projects in sync', () => {
     a.stores.prompts.used('review', { kind: 'global' });
     a.stores.prompts.save({ name: 'Ship it', text: 'Ship', scope: { kind: 'personal', root: appA } });
     a.stores.prompts.save({ name: 'Not synced', text: 'Stay', scope: { kind: 'personal', root: elsewhere } });
+    a.stores.actions.setOrder(appA, ['test', 'status']);
+    a.stores.actions.trustHash(appA, 'hash-1');
+    const queued = a.stores.later.add({ cwd: appA, prompt: 'Fix the build', autoStart: true });
+    a.stores.later.add({ cwd: elsewhere, prompt: 'Queued only here' });
+    a.stores.browser.profiles.create({ name: 'Work', color: 'blue', projectRoot: appA });
+    a.stores.browser.bookmarks.save({ id: 'b1', url: 'https://example.com/docs', title: 'Docs', favicon: null, folder: '', projectRoot: null, position: 0 });
+    a.stores.browser.favorites.save({ id: 'f1', url: 'https://example.com', title: 'Example', favicon: null, position: 0 });
+    a.stores.appState.set('clone.settings', { enabled: true, folder: join(a.home, 'Developer') });
+    a.stores.appState.set('pipelines.showBuiltIns', false);
     await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
     expect(allText(shared)).not.toContain(appA);
     expect(allText(shared)).not.toContain('Only here');
+    expect(allText(shared)).not.toContain('Queued only here');
+    expect(allText(shared)).not.toContain(a.home);
     expect(allText(shared)).not.toContain('Not synced');
     expect(allText(shared)).not.toContain('lastUsedAt');
 
@@ -524,6 +541,16 @@ describe('projects in sync', () => {
     expect(actions.find((x) => x.action.id === 'test')).toMatchObject({ projectRoot: appB, imported: true });
     expect(actions.find((x) => x.action.id === 'status')).toMatchObject({ projectRoot: null });
     expect(b.stores.schedules.list().map((s) => [s.name, s.draft.cwd])).toEqual([['Morning review', appB]]);
+    expect(b.stores.actions.order(appB)).toEqual(['test', 'status']);
+    // Approvals stay on each device: B asks you itself.
+    expect(b.stores.actions.isTrustedHash(appB, 'hash-1')).toBe(false);
+    // A queued prompt from another device waits for you there: it never starts by itself on both.
+    expect(b.stores.later.list()).toMatchObject([{ id: queued.id, cwd: appB, prompt: 'Fix the build', autoStart: false }]);
+    expect(b.stores.browser.profiles.list()).toMatchObject([{ name: 'Work', projectRoot: appB }]);
+    expect(b.stores.browser.bookmarks.list().map((x) => x.id)).toEqual(['b1']);
+    expect(b.stores.browser.favorites.list().map((x) => x.id)).toEqual(['f1']);
+    expect(b.stores.appState.get('clone.settings')).toEqual({ enabled: true, folder: join(b.home, 'Developer') });
+    expect(b.stores.appState.get('pipelines.showBuiltIns')).toBe(false);
     expect(b.stores.prompts.all().map((p) => [p.name, p.scope, p.uses])).toEqual([
       ['Review', { kind: 'global' }, 0],
       ['Ship it', { kind: 'personal', root: appB }, 0],
@@ -536,12 +563,19 @@ describe('projects in sync', () => {
     expect(allText(shared).replace(/"lastSyncedAt": \d+/g, '')).toBe(before);
     expect(a.stores.schedules.list()).toHaveLength(2);
     expect(a.stores.prompts.get('review', { kind: 'global' }).uses).toBe(1);
+    expect(a.stores.later.get(queued.id)?.autoStart).toBe(true);
 
     // Deleting one on B takes it off A too.
     b.stores.prompts.remove('ship-it', { kind: 'personal', root: appB });
     await b.service.syncNow();
     await a.service.syncNow();
+    b.stores.later.remove(queued.id);
+    b.stores.browser.favorites.remove('f1');
+    await b.service.syncNow();
+    await a.service.syncNow();
     expect(a.stores.prompts.all().map((p) => p.name)).toEqual(['Review', 'Not synced']);
+    expect(a.stores.later.list().map((x) => x.prompt)).toEqual(['Queued only here']);
+    expect(a.stores.browser.favorites.list()).toEqual([]);
     expect(statSync(shared).isDirectory()).toBe(true);
   });
 });

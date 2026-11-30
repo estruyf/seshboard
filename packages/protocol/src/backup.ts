@@ -76,6 +76,10 @@ export const SettingsFile = z.object({
     .object({
       global: z.array(z.unknown()).max(1000).default([]),
       projects: z.array(z.object({ path: AnyAbsolutePath, actions: z.array(z.unknown()).max(1000) })).max(5000).default([]),
+      /** The order you gave each project's actions (their ids); left out by versions from before. */
+      order: z.array(z.object({ path: AnyAbsolutePath, ids: z.array(z.string().max(200)).max(1000) })).max(5000).optional(),
+      /** Commands of a project you approved, by their hash; left out by versions from before. */
+      trusted: z.array(z.object({ path: AnyAbsolutePath, hashes: z.array(z.string().min(1).max(200)).max(10_000) })).max(5000).optional(),
     })
     .optional(),
   /**
@@ -98,6 +102,16 @@ export const SettingsFile = z.object({
     .object({
       global: z.array(z.unknown()).max(5000).default([]),
       projects: z.array(z.object({ path: AnyAbsolutePath, prompts: z.array(z.unknown()).max(5000) })).max(5000).default([]),
+    })
+    .optional(),
+  /** The queue (the Later list): prompts to start later; a list of unknowns so one bad entry is skipped. */
+  later: z.array(z.unknown()).max(1000).optional(),
+  /** Browser profiles (without their pages' data), bookmarks and favourites; lists of unknowns so one bad entry is skipped. */
+  browser: z
+    .object({
+      profiles: z.array(z.unknown()).max(500).default([]),
+      bookmarks: z.array(z.unknown()).max(10_000).default([]),
+      favorites: z.array(z.unknown()).max(1000).default([]),
     })
     .optional(),
   /** App choices by key (default editor, New session defaults, …); only known keys are imported. */

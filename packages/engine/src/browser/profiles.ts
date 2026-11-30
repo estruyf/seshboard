@@ -51,6 +51,9 @@ export class BrowserProfiles {
       list: db.prepare('SELECT * FROM browser_profiles ORDER BY position, created_at'),
       insert: db.prepare('INSERT INTO browser_profiles (id, name, color, project_root, position, created_at) VALUES (?, ?, ?, ?, ?, ?)'),
       update: db.prepare('UPDATE browser_profiles SET name = ?, color = ?, project_root = ? WHERE id = ?'),
+      restore: db.prepare(
+        'INSERT INTO browser_profiles (id, name, color, project_root, position, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, color = excluded.color, project_root = excluded.project_root, position = excluded.position',
+      ),
       remove: db.prepare('DELETE FROM browser_profiles WHERE id = ?'),
       tabs: db.prepare('DELETE FROM browser_tabs WHERE profile_id = ?'),
       history: db.prepare('DELETE FROM browser_history WHERE profile_id = ?'),
@@ -79,6 +82,15 @@ export class BrowserProfiles {
     const next = { ...existing, name, color: change.color ?? existing.color, projectRoot };
     this.statements.update.run(next.name, next.color, next.projectRoot, id);
     return next;
+  }
+
+  /**
+   * Puts a profile back as a backup or another device has it, by its id. Refused (BrowserProfileError) when another
+   * profile here answers to the same name there.
+   */
+  restore(profile: BrowserProfile): void {
+    const name = this.checkedName(profile.name, profile.projectRoot, profile.id);
+    this.statements.restore.run(profile.id, name, profile.color, profile.projectRoot, profile.position, profile.createdAt);
   }
 
   /** Removes a profile, its pinned tabs and its history. */

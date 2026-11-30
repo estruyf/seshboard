@@ -9,6 +9,10 @@ import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { ProfileStore } from '../profiles/profileStore.ts';
 import { ProjectRegistry } from '../projects/projectRegistry.ts';
 import { SavedPromptStore } from '../prompts/savedPromptStore.ts';
+import { LaterStore } from '../later/laterStore.ts';
+import { BrowserProfiles } from '../browser/profiles.ts';
+import { BrowserBookmarks } from '../browser/bookmarks.ts';
+import { BrowserFavorites } from '../browser/favorites.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settingsTransfer.ts';
@@ -40,6 +44,8 @@ function mac() {
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
+    later: new LaterStore(cache.db),
+    browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
   };
   return { data, stores };
 }
@@ -87,10 +93,10 @@ describe('settings export and import', () => {
     const after = mac();
     after.stores.prompts!.save({ name: 'Review', text: 'Mine differs', scope: { kind: 'global' } }, 5);
     const merge = planImport(after.stores, file, { ...ALL, sections: ['prompts'] });
-    expect(merge.preview.changes.map((c) => [c.label, c.change, c.detail])).toEqual([
+    expect(merge.preview.changes.map((c) => [c.label, c.change, c.detail]).sort()).toEqual([
+      ['Away · gone', 'skip', `folder not found on ${process.platform === 'darwin' ? 'this Mac' : 'this computer'}`],
       ['Review · all projects', 'keep', 'yours differs'],
       [`Ship it · ${web.split('/').at(-1)}`, 'add', null],
-      ['Away · gone', 'skip', `folder not found on ${process.platform === 'darwin' ? 'this Mac' : 'this computer'}`],
     ]);
     merge.apply();
     // The shared one is still there, in the project's own file.
@@ -103,6 +109,90 @@ describe('settings export and import', () => {
     planImport(after.stores, file, { ...ALL, sections: ['prompts'], mode: 'replace' }).apply();
     const review = after.stores.prompts!.get('review', { kind: 'global' });
     expect([review.text, review.uses]).toEqual(['Review {{what}}', 0]);
+  });
+
+  it('carries the order of actions and approved commands, and never takes an approval back', () => {
+    const before = mac();
+    const web = tempDir();
+    before.stores.actions.setOrder(web, ['b', 'a']);
+    before.stores.actions.trustHash(web, 'hash-1');
+    const file = roundTrip(before.stores);
+    expect(file.actions!.order).toEqual([{ path: web, ids: ['b', 'a'] }]);
+    expect(file.actions!.trusted).toEqual([{ path: web, hashes: ['hash-1'] }]);
+
+    const after = mac();
+    after.stores.actions.setOrder(web, ['a', 'b']);
+    after.stores.actions.trustHash(web, 'hash-2');
+    const merge = planImport(after.stores, file, { ...ALL, sections: ['actions'] });
+    expect(merge.preview.changes.map((c) => [c.label, c.change])).toEqual([
+      [`Order of actions · ${web.split('/').at(-1)}`, 'keep'],
+      [`1 approved command · ${web.split('/').at(-1)}`, 'add'],
+    ]);
+    merge.apply();
+    expect(after.stores.actions.isTrustedHash(web, 'hash-1')).toBe(true);
+    planImport(after.stores, file, { ...ALL, sections: ['actions'], mode: 'replace' }).apply();
+    expect(after.stores.actions.order(web)).toEqual(['b', 'a']);
+    expect(after.stores.actions.isTrustedHash(web, 'hash-2')).toBe(true);
+  });
+
+  it('carries the queue, skipping a prompt whose folder is missing', () => {
+    const before = mac();
+    const web = tempDir();
+    const gone = join(tempDir(), 'gone');
+    mkdirSync(gone);
+    const first = before.stores.later!.add({ cwd: web, prompt: 'Fix the build', autoStart: true }, { waitFor: { kind: 'slot' } });
+    before.stores.later!.add({ cwd: gone, prompt: 'Elsewhere' });
+    const file = roundTrip(before.stores);
+    rmSync(gone, { recursive: true });
+
+    const after = mac();
+    const plan = planImport(after.stores, file, { ...ALL, sections: ['later'] });
+    expect(plan.preview.changes.map((c) => [c.label, c.change])).toEqual([
+      ['Fix the build', 'add'],
+      ['Elsewhere', 'skip'],
+    ]);
+    plan.apply();
+    expect(after.stores.later!.list()).toMatchObject([{ id: first.id, prompt: 'Fix the build', autoStart: true, waitFor: { kind: 'slot' } }]);
+    expect(planImport(after.stores, file, { ...ALL, sections: ['later'] }).preview.changes.map((c) => c.change)).toEqual(['skip']);
+  });
+
+  it('carries browser profiles, bookmarks and favourites, and skips a profile whose name is taken', () => {
+    const before = mac();
+    const web = tempDir();
+    const { profiles, bookmarks, favorites } = before.stores.browser!;
+    const work = profiles.create({ name: 'Work', color: 'blue', projectRoot: null });
+    profiles.create({ name: 'Test', color: 'green', projectRoot: web });
+    bookmarks.save({ id: 'b1', url: 'https://example.com/docs', title: 'Docs', favicon: null, folder: 'Ref', projectRoot: web, position: 0 });
+    favorites.save({ id: 'f1', url: 'https://example.com', title: 'Example', favicon: null, position: 0 });
+    const file = roundTrip(before.stores);
+
+    const after = mac();
+    after.stores.browser!.profiles.create({ name: 'Test', color: 'red', projectRoot: null });
+    const plan = planImport(after.stores, file, { ...ALL, sections: ['browser'] });
+    expect(plan.preview.changes.map((c) => [c.label, c.change])).toEqual([
+      ['Profile Work', 'add'],
+      ['Profile Test', 'skip'],
+      ['Bookmark Docs', 'add'],
+      ['Favourite Example', 'add'],
+    ]);
+    plan.apply();
+    expect(after.stores.browser!.profiles.list().map((p) => [p.id === work.id, p.name]).sort()).toEqual([
+      [false, 'Test'],
+      [true, 'Work'],
+    ]);
+    expect(after.stores.browser!.bookmarks.list()).toMatchObject([{ id: 'b1', projectRoot: web, folder: 'Ref' }]);
+    expect(after.stores.browser!.favorites.list()).toMatchObject([{ id: 'f1', url: 'https://example.com' }]);
+  });
+
+  it('carries the clone settings and whether built-in pipelines show, as app choices', () => {
+    const before = mac();
+    before.stores.appState.set('clone.settings', { enabled: true, folder: '/Users/me/Developer' });
+    before.stores.appState.set('pipelines.showBuiltIns', false);
+    const file = roundTrip(before.stores);
+    expect(file.choices).toMatchObject({ 'clone.settings': { enabled: true, folder: '/Users/me/Developer' }, 'pipelines.showBuiltIns': false });
+    const after = mac();
+    planImport(after.stores, file, { ...ALL, sections: ['choices'] }).apply();
+    expect(after.stores.appState.get('pipelines.showBuiltIns')).toBe(false);
   });
 
   it('Replace takes out saved prompts the file does not have', () => {
@@ -332,7 +422,7 @@ describe('settings export and import', () => {
     const full = roundTrip(before.stores);
     const after = mac();
     const plan = planImport(after.stores, full, { ...ALL, sections: ['projects'] });
-    expect(plan.preview.sections).toEqual(['preferences', 'themes', 'profiles', 'projects', 'actions', 'schedules', 'triggers', 'prompts', 'choices', 'sessions']);
+    expect(plan.preview.sections).toEqual(['preferences', 'themes', 'profiles', 'projects', 'actions', 'schedules', 'triggers', 'prompts', 'later', 'browser', 'choices', 'sessions']);
     expect(new Set(plan.preview.changes.map((c) => c.section))).toEqual(new Set(['projects']));
     plan.apply();
     expect(after.stores.actions.all()).toEqual([]);

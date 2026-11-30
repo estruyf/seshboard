@@ -159,7 +159,9 @@ export class LaterStore {
     ids.forEach((id, position) => this.statements.setPosition.run(position, id));
   }
 
+  /** Runs `fn` in a transaction, or inside the one already open (a settings import's). */
   private transaction(fn: () => void): void {
+    if (this.db.isTransaction) return fn();
     this.db.exec('BEGIN');
     try {
       fn();
