@@ -116,7 +116,7 @@ function ThemeCard({ entry, selected, mode, onMenu }: { entry: ThemeEntry; selec
  * A card at the top of Settings › Theme: a window in miniature in that choice's colours (three lines in the sidebar and
  * a button), its name and a line on what it is.
  */
-function AppearanceCard({ value, title, detail, tokens, lines, selected, onPick }: { value: AppearanceChoice; title: string; detail: string; tokens: ThemeTokens; lines: [string, string, string]; selected: boolean; onPick(value: AppearanceChoice): void }) {
+export function AppearanceCard({ value, title, detail, tokens, lines, selected, onPick }: { value: AppearanceChoice; title: string; detail: string; tokens: ThemeTokens; lines: [string, string, string]; selected: boolean; onPick(value: AppearanceChoice): void }) {
   // Values are validated colours (see parseColor), so they are safe in a style attribute, as in ThemePreview.
   return (
     <button

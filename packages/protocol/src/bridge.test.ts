@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
+import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
 
 describe('contextWarning preference', () => {
   it('warns about a large context from 60%, and asks on quitting only once until turned on', () => {
@@ -412,5 +412,35 @@ describe('notification and sound preferences', () => {
     expect(resolveSound('Ping', list, 'needsYou')).toBe('Windows Ding');
     expect(resolveSound('none', list, 'finished')).toBeNull();
     expect(resolveSound('Glass', { sounds: [], fallback: { needsYou: null, finished: null, error: null, actionEnded: null } }, 'finished')).toBeNull();
+  });
+});
+
+describe('setupCompletedAt preference', () => {
+  it('is null on a fresh install, so the first launch setup opens', () => {
+    expect(preferencesFromDisk(undefined).setupCompletedAt).toBeUndefined();
+    expect(preferencesFromDisk({}).setupCompletedAt).toBeUndefined();
+    expect({ ...DEFAULT_PREFERENCES, ...preferencesFromDisk(null) }.setupCompletedAt).toBeNull();
+  });
+
+  it('is 0 for preferences saved before the setup existed, so they never see it uninvited', () => {
+    expect(preferencesFromDisk({ minimalMode: false }).setupCompletedAt).toBe(0);
+  });
+
+  it('keeps a time, and null while the setup is not finished', () => {
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: 1_700_000_000_000 }).setupCompletedAt).toBe(1_700_000_000_000);
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: null }).setupCompletedAt).toBeNull();
+    expect(preferencesFromDisk({ setupCompletedAt: 0 }).setupCompletedAt).toBe(0);
+  });
+
+  it('falls back by the same rule for a wrong value', () => {
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: 'soon' }).setupCompletedAt).toBe(0);
+    expect(preferencesFromDisk({ minimalMode: true, setupCompletedAt: -5 }).setupCompletedAt).toBe(0);
+    expect(preferencesFromDisk({ setupCompletedAt: 'soon' }).setupCompletedAt).toBeUndefined();
+  });
+
+  it('a change leaves it alone', () => {
+    expect(sanitizePreferences({ minimalMode: true })).toEqual({ minimalMode: true });
+    expect(sanitizePreferences(mergePreferences({ ...DEFAULT_PREFERENCES }, { minimalMode: true })).setupCompletedAt).toBeNull();
+    expect(sanitizePreferences({ setupCompletedAt: 'soon' })).toEqual({});
   });
 });

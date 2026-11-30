@@ -38,6 +38,7 @@ import { popOut } from '../../state/popoutsStore.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useSync } from '../../state/syncStore.ts';
+import { useSetup } from '../../state/setupStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { openActivity } from '../../state/activityStore.ts';
@@ -178,6 +179,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       useSessions.getState().openSettings('sync');
       useSync.getState().open('setup');
     },
+    runSetup: () => useSetup.getState().start(false),
     selectTheme: (id) => useThemes.getState().select(id, { announce: true }),
     importTheme: () => void useThemes.getState().chooseImport(),
     exportTheme: () => {

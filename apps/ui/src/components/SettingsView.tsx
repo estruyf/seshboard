@@ -1,4 +1,5 @@
 import { currentPlatform, fileManagerName } from '../lib/platform.ts';
+import { useSetup } from '../state/setupStore.ts';
 import { X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { ConversationView, FileLinkClick, NewSessionMode, ProjectOrder, QuickActionsShow, SidebarStyle, ResumeAtLimit, StartupView, ToolActivity, TurnDetails, WhileWorking } from '@seshboard/protocol/bridge';
@@ -530,6 +531,17 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           </Section>
           <Section title="Sleep">
             <KeepAwakeSetting />
+          </Section>
+          <Section title="First launch setup">
+            <div className="flex items-center justify-between gap-4" data-setting-row data-setup-again-row>
+              <span>
+                <span className="block text-ui">Run setup again</span>
+                <span className="block text-meta text-muted">Your agents, your sessions, the look and notifications, with what you have now filled in.</span>
+              </span>
+              <Button className="shrink-0" onClick={() => useSetup.getState().start(false)} data-setup-again>
+                Run setup again
+              </Button>
+            </div>
           </Section>
           <Section title={menuBarTitle()}>
             <MenuBarSettings />

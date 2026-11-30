@@ -31,6 +31,7 @@ import { Notifier, type RecordedAlert } from './notifier.ts';
 import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
+import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
 import { runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
@@ -175,11 +176,12 @@ if (process.platform === 'linux' && !app.commandLine.hasSwitch('password-store')
 
 // SESHBOARD_COLOR_SCHEME=light|dark forces a scheme without saving it (to check both in the smoke test).
 const forcedScheme = process.env.SESHBOARD_COLOR_SCHEME;
-const preferences = new PreferencesStore(join(app.getPath('userData'), 'preferences.json'), sanitizePreferences({ colorScheme: forcedScheme }).colorScheme);
+const preferences = new PreferencesStore(join(app.getPath('userData'), 'preferences.json'), sanitizePreferences({ colorScheme: forcedScheme }).colorScheme, !scripted);
 // The smoke steps need sessions to click; on the real ~/.claude most were started elsewhere. Star on GitHub stays out
 // of the screenshots (the smoke step that checks it asks for it), and so does the browser's card. The browser starts
 // off, so the web preview steps check the local-only preview; the browser's own steps turn it on.
-if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', browserEnabled: false });
+// The first launch setup stays closed too (its own steps open it); a driven profile reopened later keeps its own mark.
+if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
 
 /** Built-in and imported themes; a change (an import, an edited file) goes to every window. */
 const themes = new ThemeStore(join(app.getPath('userData'), 'themes'), BUILT_IN_THEMES, (state) => {
@@ -17784,6 +17786,25 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('minimal: settings', () => runMinimalSettingsStep(win, minimal));
   await step('fields: edge', () => runFieldsEdgeStep(win, minimal));
   await step('minimal: fields', () => runMinimalFieldsStep(win, minimal));
+  // The first launch setup (setupSmoke.ts): each step opens it on its own step and puts back what it changed.
+  const setup: SetupSmoke = {
+    shot: (name) => shot(win, name),
+    prefs: () => preferences.get(),
+    update: (patch) => updatePreferences(patch),
+    host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
+    tempFolder: () => {
+      const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-setup-')));
+      return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
+    },
+    focused: () => focusedSessions.get(win.webContents.id) ?? null,
+  };
+  await step('setup: shell', () => runSetupShellStep(win, setup));
+  await step('setup: agents', () => runSetupAgentsStep(win, setup), { timeoutMs: 45_000 });
+  await step('setup: sessions', () => runSetupSessionsStep(win, setup));
+  await step('setup: look', () => runSetupLookStep(win, setup));
+  await step('setup: notify', () => runSetupNotifyStep(win, setup));
+  await step('setup: ready', () => runSetupReadyStep(win, setup));
+  await step('setup: again', () => runSetupAgainStep(win, setup));
   await step('settings: theme, sidebar style, session scope, tool activity, open at login, keep awake, startup and quit prompt apply at once and are saved', () => runSettingsStep(win));
   await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
   await step('settings groups: four headers and the bottom block, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));

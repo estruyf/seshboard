@@ -6010,6 +6010,16 @@
       "id": "feature:device-sync-devices",
       "name": "Sync's device list: name, system, profiles, version and last sync of each device, the needs-an-update line, Rename this device, and Remove from the device list",
       "page": "settings"
+    },
+    {
+      "id": "palette:setup-again",
+      "name": "Run setup again",
+      "page": "getting-started/first-launch"
+    },
+    {
+      "id": "feature:first-launch-setup",
+      "name": "The first launch setup: find your coding agents, add your projects, pick a calm look, and turn on notifications and focus mode, in five steps; Run setup again in Settings › General",
+      "page": "getting-started/first-launch"
     }
   ]
 }

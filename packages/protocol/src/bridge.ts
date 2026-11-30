@@ -778,6 +778,11 @@ export interface Preferences {
   notifications: NotificationPrefs;
   /** Settings › Notifications: a sound per moment, with or without the notification. */
   sounds: SoundPrefs;
+  /**
+   * When the first launch setup was finished or left (ms since epoch). Null on a fresh install, which opens the setup;
+   * 0 for preferences saved before the setup existed, so people who used Seshboard before never see it uninvited.
+   */
+  setupCompletedAt: number | null;
 }
 
 /** A mod in `hiddenMods`: its name per Claude profile (the same plugin can be in two profiles). */
@@ -876,7 +881,14 @@ export const DEFAULT_PREFERENCES: Preferences = {
   githubStar: "ask",
   notifications: DEFAULT_NOTIFICATIONS,
   sounds: DEFAULT_SOUNDS,
+  setupCompletedAt: null,
 };
+
+/**
+ * What a fresh install starts with besides the defaults (the first launch setup shows them): the calm version first.
+ * Never applied to preferences that are already saved.
+ */
+export const NEW_USER_PREFERENCES: Partial<Preferences> = { minimalMode: true, focusLimit: null };
 
 /** The sounds this computer has to pick from (its system sounds), and what each moment plays when the saved one is missing. */
 export interface SoundList {
@@ -1152,6 +1164,21 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   }
   const sounds = sanitizeSounds(raw);
   if (sounds) out.sounds = sounds;
+  // A time, or null while the first launch setup is not finished; anything else keeps what was there.
+  if (raw.setupCompletedAt === null || (typeof raw.setupCompletedAt === "number" && Number.isFinite(raw.setupCompletedAt) && raw.setupCompletedAt >= 0))
+    out.setupCompletedAt = raw.setupCompletedAt === null ? null : Math.round(raw.setupCompletedAt);
+  return out;
+}
+
+/**
+ * The preferences in the saved file, as main loads them: `sanitizePreferences`, plus the first launch setup's mark.
+ * Saved preferences without a valid one come from before the setup existed: 0, so that person never sees it
+ * uninvited. Nothing saved at all is a fresh install: the default (null) opens the setup.
+ */
+export function preferencesFromDisk(input: unknown): Partial<Preferences> {
+  const out = sanitizePreferences(input);
+  const raw = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  if (out.setupCompletedAt === undefined && Object.keys(raw).some((key) => key !== "setupCompletedAt")) out.setupCompletedAt = 0;
   return out;
 }
 

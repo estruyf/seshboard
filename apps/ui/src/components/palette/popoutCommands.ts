@@ -61,6 +61,7 @@ const PLANS: Record<string, Plan> = {
   // Sync now works from any window; its setup is a dialog of the main window's Settings.
   'sync-now': 'here',
   'sync-setup': 'hide',
+  'setup-again': 'hide',
   'memory-import-export': 'hide',
   'memory-paste': 'hide',
   'memory-copy-app': 'hide',
