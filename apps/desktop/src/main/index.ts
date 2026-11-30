@@ -17102,6 +17102,18 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${listRow} [data-canvas-list-show-button]').click()`);
     if (!(await waitInPage(win, `document.querySelector('${item}')?.nextElementSibling?.matches('[data-nav-canvas="~smoke-bar"]') === true`, 3_000))) return 'failed: Show on activity bar did not put a button right below the Canvases item';
     if (!(await waitInPage(win, svgIcon(barButton), 3_000))) return "failed: the activity bar's button does not draw the canvas's icon.svg";
+    // Customize the rail lists your canvases (checked while on the bar), with a line above the bottom group.
+    if (!(await barMenu())) return 'failed: Customize the rail did not open';
+    const menuCheck = (id: string) => `document.querySelector('[role=menu] [data-nav-menu-canvas="${id}"]')?.getAttribute('aria-checked')`;
+    if ((await js(menuCheck('~smoke-bar'))) !== 'true' || (await js(menuCheck('~smoke-any'))) !== 'false') return `failed: Customize the rail does not list your canvases as checked on the bar and not (${await js(menuCheck('~smoke-bar'))}, ${await js(menuCheck('~smoke-any'))})`;
+    if (!(await js("document.querySelector('[role=menu] [data-nav-menu-item=\"projects\"]')?.previousElementSibling?.getAttribute('role') === 'separator'"))) return 'failed: Customize the rail has no line between the top and bottom items';
+    await closeMenu();
+    // ⌥↑ moves a canvas among the items, as it does them: above the Canvases item, then back.
+    await js(`document.querySelector('${barButton}').focus()`);
+    pressKey(win, 'Up', ['alt']);
+    if (!(await waitInPage(win, `document.querySelector('${barButton}')?.nextElementSibling?.matches('[data-nav="canvases"]') === true && document.activeElement?.matches('${barButton}')`, 3_000))) return 'failed: ⌥↑ did not move the canvas button above the Canvases item';
+    pressKey(win, 'Down', ['alt']);
+    if (!(await waitInPage(win, `document.querySelector('${item}')?.nextElementSibling?.matches('[data-nav-canvas="~smoke-bar"]') === true`, 3_000))) return 'failed: ⌥↓ did not move the canvas button back below the Canvases item';
     await js(`document.querySelector('${listRow} button').click()`);
     if (!(await waitInPage(win, `document.querySelector('${view}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: the canvas did not show across the main area (${await js(`document.querySelector('${view}')?.dataset.canvasView ?? document.querySelector('[data-canvas-view-id]')?.innerText`)})`;
     if (!(await until(() => guestIds().length > 0, 5_000))) return 'failed: no page of the canvas attached';

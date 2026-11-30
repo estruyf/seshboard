@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NAV_RAIL_ITEMS } from '@seshboard/protocol/bridge';
-import { moveNavItem, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, type NavRailEntry } from './navRail.ts';
+import { bottomStart, moveNavItem, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, type NavRailEntry } from './navRail.ts';
 
 const ALL = { browser: true, computers: true, running: true };
 /** The rows as short text: ids, `|` for the line after Home, `~` for the space. */
-const rows = (entries: NavRailEntry[]) => entries.map((e) => (e.kind === 'item' ? e.id : e.kind === 'divider' ? '|' : '~'));
+const rows = (entries: NavRailEntry[]) => entries.map((e) => (e.kind === 'item' || e.kind === 'canvas' ? e.id : e.kind === 'divider' ? '|' : '~'));
 
 describe('navRailEntries', () => {
   it('lists every item in the default order, a line after Home and the space above Projects', () => {
@@ -33,6 +33,40 @@ describe('navRailEntries', () => {
 
   it('lists the ids alone', () => {
     expect(navRailIds(navRailEntries(ALL, ['home']))).toEqual(['sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running']);
+  });
+});
+
+describe('your canvases on the rail', () => {
+  const WITH = { ...ALL, canvases: true };
+
+  it('puts a canvas without a place after the Canvases item, after the canvases already there', () => {
+    expect(withCanvases(['home', 'canvases', '~a', 'browser'], ['~a', '~b'])).toEqual(['home', 'canvases', '~a', '~b', 'browser']);
+  });
+
+  it('keeps a dragged canvas where it is and drops the places of canvases off the bar', () => {
+    expect(withCanvases(['home', '~b', 'canvases', '~gone', 'browser'], ['~a', '~b'])).toEqual(['home', '~b', 'canvases', '~a', 'browser']);
+  });
+
+  it('lists the canvases as rows of their own, a canvas after Home counting as a view for the line', () => {
+    expect(rows(navRailEntries(WITH, [], ['home', '~a', 'sessions', 'canvases', 'projects'], ['~a', '~b']))).toEqual(['home', '|', '~a', 'sessions', 'canvases', '~b', '~', 'projects']);
+  });
+
+  it('keeps the canvases at the place of a hidden Canvases item', () => {
+    expect(rows(navRailEntries(WITH, ['canvases'], ['home', 'sessions', 'canvases', 'projects'], ['~a']))).toEqual(['home', '|', 'sessions', '~a', '~', 'projects']);
+  });
+
+  it('moves a canvas among the items', () => {
+    const order = withCanvases(['home', 'sessions', 'canvases', 'projects'], ['~a']);
+    expect(moveNavItem(order, '~a', 0)).toEqual(['~a', 'home', 'sessions', 'canvases', 'projects']);
+    expect(moveNavItem(order, 'sessions', 3)).toEqual(['home', 'canvases', '~a', 'sessions', 'projects']);
+  });
+});
+
+describe('bottomStart', () => {
+  it('finds the last run of Projects, Computers and Running', () => {
+    expect(bottomStart(NAV_RAIL_ITEMS)).toBe(6);
+    expect(bottomStart(['home', 'projects', 'sessions'])).toBe(3);
+    expect(bottomStart(['projects', 'running'])).toBe(0);
   });
 });
 

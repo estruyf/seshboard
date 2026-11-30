@@ -69,6 +69,8 @@ describe('nav rail preferences', () => {
       navRailOrder: ['activity', 'canvases', 'sessions', 'upcoming', 'home', 'browser', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: 'home' })).toEqual({});
+    // A canvas of yours keeps its place among the items; anything else that is not an item is left out.
+    expect(sanitizePreferences({ navRailOrder: ['~fm', 'home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'fm', '~fm', '~BAD'] }).navRailOrder).toEqual(['~fm', 'home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
   });
 });
 

@@ -16,7 +16,7 @@ import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstim
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
-import { CANVAS_IDLE_MINUTES, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
+import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
 export * from "./autoModel.ts";
@@ -387,6 +387,8 @@ export * from "./canvasPrefs.ts";
 
 export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "activity", "canvases", "browser", "projects", "computers", "running"] as const;
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
+/** A place on the nav rail: one of its items, or one of your canvases on it by its id (`~name`). */
+export type NavRailSlot = NavRailItem | `~${string}`;
 /** An editor id as `editors.list` gives it, for `railApps`. */
 const RAIL_APP_ID = /^[a-z0-9-]{1,40}$/;
 const RAIL_APPS_MAX = 20;
@@ -742,8 +744,8 @@ export interface Preferences {
   railHidden: RailTool[];
   /** The rail's tools in the order you dragged them to: every tool once, each group's in its own order. */
   railOrder: Exclude<RailTool, "mods">[];
-  /** The nav rail's items in the order you dragged them to: every item once. */
-  navRailOrder: NavRailItem[];
+  /** The nav rail's items in the order you dragged them to: every item once, and the places of the canvases you dragged (`navCanvases` says which show). */
+  navRailOrder: NavRailSlot[];
   /** Items left off the nav rail (its right-click menu, or More › Customize the rail). They keep their shortcuts and palette commands. */
   navRailHidden: NavRailItem[];
   /** Apps pinned to the rail (its right-click menu), by editor id (`editors.list`), top to bottom. A click opens the session's folder in one. */
@@ -1110,9 +1112,10 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.navRailHidden = NAV_RAIL_ITEMS.filter((item) => (raw.navRailHidden as unknown[]).includes(item));
   // Every item once, as railOrder: the ones the list leaves out (an item added later) go where they are by default.
   if (Array.isArray(raw.navRailOrder)) {
-    const known = NAV_RAIL_ITEMS.filter((item) => (raw.navRailOrder as unknown[]).includes(item)).sort((a, b) => (raw.navRailOrder as unknown[]).indexOf(a) - (raw.navRailOrder as unknown[]).indexOf(b));
+    const slot = (value: unknown): value is NavRailSlot => typeof value === "string" && ((NAV_RAIL_ITEMS as readonly string[]).includes(value) || (CANVAS_ID.test(value) && isMyCanvas(value)));
+    const known = [...new Set((raw.navRailOrder as unknown[]).filter(slot))].slice(0, NAV_RAIL_ITEMS.length + 30);
     // A missing item goes at its own place; Canvases, which came later, right after Activity, wherever you moved it.
-    out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailItem[]>((order, item) => {
+    out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailSlot[]>((order, item) => {
       if (order.includes(item)) return order;
       const at = item === 'canvases' && order.includes('activity') ? order.indexOf('activity') + 1 : NAV_RAIL_ITEMS.indexOf(item);
       return [...order.slice(0, at), item, ...order.slice(at)];
