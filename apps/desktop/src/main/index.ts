@@ -13,6 +13,7 @@ import type { RemoteContract } from '@seshboard/protocol';
 import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
+import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
@@ -153,6 +154,12 @@ appInfo.fromSwitchboard = scripted ? process.env.SESHBOARD_SMOKE_FROM_SWITCHBOAR
 // app.quit() would let this module run on: the updater would delete the running instance's update marker and
 // whenReady would start a second engine. app.exit() ends the process before the next line.
 if (!app.requestSingleInstanceLock()) app.exit(0);
+
+// Main's console also goes to `<data folder>/logs/main.log` (next to the engine's `engine.log`), so a hang or a crash
+// leaves a trace after a force quit: opened from the Dock, the app's console goes nowhere.
+const logsDir = join(app.getPath('userData'), LOGS_FOLDER);
+teeConsole(new LogFile(join(logsDir, 'main.log')));
+console.log(`[main] Seshboard ${appInfo.version}${appInfo.commit ? ` (${appInfo.commit})` : ''}${appInfo.dev ? ' dev' : ''} started (pid ${process.pid}, ${process.platform} ${process.arch})`);
 
 // Windows shows an app's notifications only under an AppUserModelID: the installer's (the appId) once installed,
 // Electron's own path in development, where no Start menu entry carries one.
@@ -2255,6 +2262,19 @@ ipcMain.on(IpcChannel.showRemoteLog, () => {
   const file = join(app.getPath('userData'), REMOTE_LOG_FILE);
   if (existsSync(file)) shell.showItemInFolder(file);
   else void shell.openPath(app.getPath('userData'));
+});
+
+// Settings › Diagnostics: the folder with main.log and engine.log (and the files they rolled over to).
+ipcMain.on(IpcChannel.showLogs, () => {
+  const file = join(logsDir, 'main.log');
+  if (existsSync(file)) shell.showItemInFolder(file);
+  else void shell.openPath(app.getPath('userData'));
+});
+
+// A hung engine can't write its own log, so main notes when a window stops getting answers from it, and when it gets
+// one again. Each window says so for itself.
+ipcMain.on(IpcChannel.engineStalled, (_event, stalled: unknown) => {
+  console.warn(`[main] a window ${stalled === true ? "gets no answer from the engine" : 'gets answers from the engine again'} (engine pid ${engine?.pid ?? 'none'})`);
 });
 
 const readyReports: TimedReport[] = [];
@@ -16670,9 +16690,19 @@ async function runDiagnosticsStep(win: BrowserWindow): Promise<string> {
       (await waitInPage(win, "document.querySelector('[data-rendering-check] [data-code-preview] h2')", 3_000));
     if (!markdownPreview) return 'failed: the markdown block did not open rendered and switch to its source and back';
     // Not clicked: it would open Finder.
-    if (!(await waitInPage(win, "document.querySelector('[data-diagnostics-reveal=\"config-dir\"]') && document.querySelector('[data-diagnostics-reveal=\"database\"]')", 3_000))) return 'failed: no Finder buttons for the config folder and the cache database';
+    if (!(await waitInPage(win, "document.querySelector('[data-diagnostics-reveal=\"config-dir\"]') && document.querySelector('[data-diagnostics-reveal=\"database\"]') && document.querySelector('[data-diagnostics-show-logs]')", 3_000))) return 'failed: no Finder buttons for the config folder, the cache database and the log files';
+    // Both processes write their start line to their log in the throwaway profile.
+    const logged = (name: string, text: string) => {
+      try {
+        return readFileSync(join(logsDir, name), 'utf8').includes(text);
+      } catch {
+        return false;
+      }
+    };
+    if (!logged('main.log', `[main] Seshboard ${appInfo.version}`)) return `failed: main.log in ${logsDir} has no start line`;
+    if (!(await until(() => logged('engine.log', 'Engine started (pid'), 3_000))) return `failed: engine.log in ${logsDir} has no start line`;
     await shot(win, 'diagnostics.png');
-    return 'ok: syntax highlighting coloured a code block with a copy button and no Run, markdown opens rendered and switches to its source, Finder buttons for the config folder and cache database';
+    return 'ok: syntax highlighting coloured a code block with a copy button and no Run, markdown opens rendered and switches to its source, Finder buttons for the config folder, cache database and log files, main.log and engine.log written';
   } finally {
     await js("document.querySelector('[data-close-settings]')?.click()");
   }

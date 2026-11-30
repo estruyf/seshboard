@@ -3287,6 +3287,11 @@
       "page": "troubleshooting"
     },
     {
+      "id": "feature:log-files",
+      "name": "Log files: main.log and engine.log in the data folder's logs folder, at most 20 MB each and 14 days old, with Show log files in Settings › Diagnostics",
+      "page": "troubleshooting"
+    },
+    {
       "id": "feature:engine-reconnect",
       "name": "Engine restart and reconnect",
       "page": "troubleshooting"

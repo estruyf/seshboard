@@ -64,6 +64,7 @@ export class EngineConnection {
   private setStalled(stalled: boolean): void {
     if (this.stalled === stalled) return;
     this.stalled = stalled;
+    window.seshboard?.reportEngineStalled?.(stalled);
     this.notify();
   }
 

@@ -4,9 +4,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createEngine, demoAntigravity, demoCodex, demoCopilot, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
+import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
 
 function argValue(name: string): string | undefined {
@@ -19,6 +21,10 @@ if (!dataDir) {
   console.error('[engine] missing --data-dir');
   process.exit(1);
 }
+
+// The engine's console (its log lines, uncaught errors, warnings) also goes to `<data folder>/logs/engine.log`, which
+// stays after a force quit. Opened from the Dock, the app's console goes nowhere.
+teeConsole(new LogFile(join(dataDir, LOGS_FOLDER, 'engine.log')));
 
 /** Moving files to the Trash needs Electron's shell, which lives in the main process. */
 let nextTrashId = 1;
@@ -374,4 +380,4 @@ process.parentPort.on('message', (event) => {
   port.on('close', detach);
 });
 
-engine.log('info', `Engine started (pid ${process.pid})`);
+engine.log('info', `Engine started (pid ${process.pid}, version ${appVersion})`);

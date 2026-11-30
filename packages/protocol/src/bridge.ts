@@ -55,6 +55,8 @@ export const IpcChannel = {
   saveTextFile: "seshboard:save-text-file",
   showSavedImage: "seshboard:show-saved-image",
   showRemoteLog: "seshboard:show-remote-log",
+  engineStalled: "seshboard:engine-stalled",
+  showLogs: "seshboard:show-logs",
   focusSession: "seshboard:focus-session",
   selectSession: "seshboard:select-session",
   quitRequested: "seshboard:quit-requested",
@@ -1359,6 +1361,10 @@ export interface SeshboardBridge {
   showSavedImage(path: string): void;
   /** Shows Remote's log (`REMOTE_LOG_FILE` in the data folder) in Finder, or the folder before there is one. */
   showRemoteLog(): void;
+  /** Shows the folder with the app's log files (`main.log`, `engine.log`) in Finder. */
+  showLogs(): void;
+  /** The window's pings to the engine stopped getting answers (true) or got one again (false): main notes it in its log. */
+  reportEngineStalled(stalled: boolean): void;
   /** The path on disk of a dropped file or folder; empty for files that aren't on disk (made in the page, pasted). */
   getPathForFile(file: File): string;
   /** ⌘Q was pressed: show the quit prompt. Pressing ⌘Q again while it's open quits without it. */
