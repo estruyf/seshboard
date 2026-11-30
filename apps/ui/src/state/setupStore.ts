@@ -6,6 +6,7 @@ import { RENDER_COUNTS } from '../lib/renderCounts.ts';
 import { useClaudeUpdate } from './claudeUpdateStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { useProfiles } from './profilesStore.ts';
+import { useProjects } from './projectsStore.ts';
 import { useProviders } from './providersStore.ts';
 
 interface SetupState {
@@ -20,6 +21,8 @@ interface SetupState {
   addedProfiles: string[];
   /** Providers the person turned off on step 1, so their default (on) no longer applies. */
   declined: OptionalProvider[];
+  /** The projects this setup added on step 2: unchecking one removes only these, never a project added before. */
+  addedProjects: string[];
   /** "Work and personal" on step 1: Ready offers to add the second profile. */
   twoProfiles: boolean;
   /** Opens the setup: on Welcome for a fresh install, on step 1 from Settings › General. */
@@ -33,6 +36,8 @@ interface SetupState {
   forgetProfile(id: string): void;
   decline(provider: OptionalProvider, declined: boolean): void;
   setTwoProfiles(two: boolean): void;
+  addProject(root: string): void;
+  forgetProject(root: string): void;
 }
 
 // A fresh install opens on the setup from the first paint (the preload reads the preferences synchronously).
@@ -45,8 +50,9 @@ export const useSetup = create<SetupState>()((set, get) => ({
   fresh: pendingAtLaunch,
   addedProfiles: [],
   declined: [],
+  addedProjects: [],
   twoProfiles: false,
-  start: (fresh) => set({ open: true, fresh, step: fresh ? 0 : 1, visited: fresh ? 0 : 1, addedProfiles: [], declined: [], twoProfiles: false }),
+  start: (fresh) => set({ open: true, fresh, step: fresh ? 0 : 1, visited: fresh ? 0 : 1, addedProfiles: [], declined: [], addedProjects: [], twoProfiles: false }),
   next: () => set((s) => nextStep(s)),
   back: () => set((s) => backStep(s)),
   jump: (step) => set((s) => jumpTo(s, step)),
@@ -59,6 +65,8 @@ export const useSetup = create<SetupState>()((set, get) => ({
   forgetProfile: (id) => set((s) => ({ addedProfiles: s.addedProfiles.filter((p) => p !== id) })),
   decline: (provider, declined) => set((s) => ({ declined: declined ? [...new Set([...s.declined, provider])] : s.declined.filter((p) => p !== provider) })),
   setTwoProfiles: (twoProfiles) => set({ twoProfiles }),
+  addProject: (root) => set((s) => ({ addedProjects: s.addedProjects.includes(root) ? s.addedProjects : [...s.addedProjects, root] })),
+  forgetProject: (root) => set((s) => ({ addedProjects: s.addedProjects.filter((p) => p !== root) })),
 }));
 
 /** Opens the setup while it was never finished (a fresh install): at launch, and when the preference goes back to null. */
@@ -76,7 +84,7 @@ export function useSetupSync(): void {
 if (RENDER_COUNTS && typeof window !== 'undefined') {
   const smoke = ((window as unknown as { __smoke?: Record<string, unknown> }).__smoke ??= {});
   smoke.setup = {
-    open: (step: SetupStep, fresh = false) => useSetup.setState({ open: true, step, visited: step, fresh, addedProfiles: [], declined: [], twoProfiles: false }),
+    open: (step: SetupStep, fresh = false) => useSetup.setState({ open: true, step, visited: step, fresh, addedProfiles: [], declined: [], addedProjects: [], twoProfiles: false }),
     close: () => useSetup.setState({ open: false }),
     state: () => ({ open: useSetup.getState().open, step: useSetup.getState().step }),
     /** Null asks the engine again. */
@@ -84,6 +92,8 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
     detected: () => useProviders.getState().detected,
     claude: (state: ClaudeUpdateState | null) => useClaudeUpdate.setState({ state }),
     claudeState: () => useClaudeUpdate.getState().state,
+    /** The projects added (Settings › Projects' list), as the window has them. */
+    addedProjects: () => [...useProjects.getState().projects.values()].filter((p) => p.added).map((p) => p.root),
     profiles: () => useProfiles.getState().profiles.map((p) => ({ id: p.id, provider: p.provider ?? 'claude' })),
   };
 }

@@ -9,7 +9,7 @@ export const LAST_STEP: SetupStep = 5;
 /** The five steps on the left, in order. */
 export const SETUP_STEPS: ReadonlyArray<{ step: Exclude<SetupStep, 0>; label: string }> = [
   { step: 1, label: 'Your agents' },
-  { step: 2, label: 'Your sessions' },
+  { step: 2, label: 'Your projects' },
   { step: 3, label: 'How it looks' },
   { step: 4, label: 'When it needs you' },
   { step: 5, label: 'Ready' },

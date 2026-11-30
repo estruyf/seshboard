@@ -6018,7 +6018,7 @@
     },
     {
       "id": "feature:first-launch-setup",
-      "name": "The first launch setup: find your coding agents, bring in your sessions, pick a calm look, and turn on notifications and focus mode, in five steps; Run setup again in Settings › General",
+      "name": "The first launch setup: find your coding agents, add your projects, pick a calm look, and turn on notifications and focus mode, in five steps; Run setup again in Settings › General",
       "page": "getting-started/first-launch"
     }
   ]

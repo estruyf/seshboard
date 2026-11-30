@@ -1,43 +1,37 @@
-import { joinWords, PROVIDER_NAMES, SESSION_PROVIDERS, type SessionProvider } from '@seshboard/protocol/client';
-
 /** What step 2 reads from a session row. */
 export interface CountedRow {
   projectRoot: string;
   updatedAt: number;
-  provider: SessionProvider;
+  /** Started or continued in Seshboard: listed whatever the sidebar's scope. */
+  inApp: boolean;
 }
 
-export interface ProjectCount {
+export interface ProjectFound {
   root: string;
-  sessions: number;
   /** Its newest session's last activity. */
   lastUsed: number;
 }
 
-export interface SessionCounts {
-  total: number;
+export interface ProjectsFound {
   /** Most recent first. */
-  projects: ProjectCount[];
-  /** Per agent, in `SESSION_PROVIDERS` order, only the agents with sessions. */
-  byProvider: Array<{ provider: SessionProvider; sessions: number }>;
+  projects: ProjectFound[];
+  /** Sessions from other apps (a terminal, an editor), which the sidebar lists only with the switch on. */
+  otherSessions: number;
 }
 
-/** The sessions found, by project (most recent first) and by agent. */
-export function countSessions(rows: readonly CountedRow[]): SessionCounts {
-  const projects = new Map<string, ProjectCount>();
-  const providers = new Map<SessionProvider, number>();
+/** The projects found in the sessions, most recent first, and how many sessions came from other apps. */
+export function findProjects(rows: readonly CountedRow[]): ProjectsFound {
+  const projects = new Map<string, ProjectFound>();
+  let otherSessions = 0;
   for (const row of rows) {
     const project = projects.get(row.projectRoot);
-    if (project) {
-      project.sessions++;
-      project.lastUsed = Math.max(project.lastUsed, row.updatedAt);
-    } else projects.set(row.projectRoot, { root: row.projectRoot, sessions: 1, lastUsed: row.updatedAt });
-    providers.set(row.provider, (providers.get(row.provider) ?? 0) + 1);
+    if (project) project.lastUsed = Math.max(project.lastUsed, row.updatedAt);
+    else projects.set(row.projectRoot, { root: row.projectRoot, lastUsed: row.updatedAt });
+    if (!row.inApp) otherSessions++;
   }
   return {
-    total: rows.length,
     projects: [...projects.values()].sort((a, b) => b.lastUsed - a.lastUsed || a.root.localeCompare(b.root)),
-    byProvider: SESSION_PROVIDERS.filter((p) => providers.has(p)).map((provider) => ({ provider, sessions: providers.get(provider)! })),
+    otherSessions,
   };
 }
 
@@ -45,20 +39,24 @@ export function countSessions(rows: readonly CountedRow[]): SessionCounts {
 export const PROJECTS_SHOWN = 6;
 
 /** The projects to show and how many more there are. */
-export function projectsCut(projects: readonly ProjectCount[], expanded: boolean): { shown: ProjectCount[]; more: number } {
+export function projectsCut(projects: readonly ProjectFound[], expanded: boolean): { shown: ProjectFound[]; more: number } {
   if (expanded || projects.length <= PROJECTS_SHOWN) return { shown: [...projects], more: 0 };
   return { shown: projects.slice(0, PROJECTS_SHOWN), more: projects.length - PROJECTS_SHOWN };
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** The step's heading: "We found 38 sessions in 7 projects", or the way to add a first project. */
-export function sessionsHeading(counts: SessionCounts): string {
-  if (counts.total === 0) return "Let's add your first project";
-  return `We found ${plural(counts.total, 'session', 'sessions')} in ${plural(counts.projects.length, 'project', 'projects')}`;
+/** The step's heading: "Seshboard found 16 projects", or the way to add a first project. */
+export function projectsHeading(found: number): string {
+  if (found === 0) return "Let's add your first project";
+  return `Seshboard found ${plural(found, 'project', 'projects')}`;
 }
 
-/** "29 Claude Code and 6 GitHub Copilot": only the agents with sessions. */
-export function agentsLine(counts: SessionCounts): string {
-  return joinWords(counts.byProvider.map(({ provider, sessions }) => `${sessions} ${PROVIDER_NAMES[provider]}`));
+/** The All projects box: on when every project is added, mixed when some are. */
+export function allState(roots: readonly string[], added: ReadonlySet<string>): boolean | 'mixed' {
+  const count = roots.filter((root) => added.has(root)).length;
+  return count === 0 ? false : count === roots.length ? true : 'mixed';
 }
+
+/** The switch's label: "Show 55 sessions from other apps". */
+export const otherSessionsLabel = (n: number): string => `Show ${plural(n, 'session', 'sessions')} from other apps`;

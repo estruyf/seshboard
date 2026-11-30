@@ -1,37 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { agentsLine, countSessions, projectsCut, sessionsHeading, type CountedRow } from './sessionCounts.ts';
+import { allState, findProjects, otherSessionsLabel, projectsCut, projectsHeading, type CountedRow } from './sessionCounts.ts';
 
-const row = (projectRoot: string, updatedAt: number, provider: CountedRow['provider'] = 'claude'): CountedRow => ({ projectRoot, updatedAt, provider });
+const row = (projectRoot: string, updatedAt: number, inApp = false): CountedRow => ({ projectRoot, updatedAt, inApp });
 
-describe('the sessions step', () => {
-  it('groups and counts by project, most recent first', () => {
-    const counts = countSessions([row('/a', 10), row('/b', 30), row('/a', 50), row('/c', 20, 'copilot')]);
-    expect(counts.total).toBe(4);
-    expect(counts.projects).toEqual([
-      { root: '/a', sessions: 2, lastUsed: 50 },
-      { root: '/b', sessions: 1, lastUsed: 30 },
-      { root: '/c', sessions: 1, lastUsed: 20 },
+describe('the projects step', () => {
+  it('finds the projects, most recent first', () => {
+    const found = findProjects([row('/a', 10), row('/b', 30), row('/a', 50), row('/c', 20)]);
+    expect(found.projects).toEqual([
+      { root: '/a', lastUsed: 50 },
+      { root: '/b', lastUsed: 30 },
+      { root: '/c', lastUsed: 20 },
     ]);
   });
 
-  it('counts by agent, naming only the agents with sessions, in their order', () => {
-    const counts = countSessions([row('/a', 1, 'copilot'), row('/a', 2), row('/b', 3), row('/b', 4, 'copilot'), row('/b', 5)]);
-    expect(counts.byProvider).toEqual([
-      { provider: 'claude', sessions: 3 },
-      { provider: 'copilot', sessions: 2 },
-    ]);
-    expect(agentsLine(counts)).toBe('3 Claude Code and 2 GitHub Copilot');
-    expect(agentsLine(countSessions([row('/a', 1)]))).toBe('1 Claude Code');
+  it('counts only the sessions from other apps for the switch', () => {
+    expect(findProjects([row('/a', 1), row('/a', 2, true), row('/b', 3)]).otherSessions).toBe(2);
+    expect(otherSessionsLabel(2)).toBe('Show 2 sessions from other apps');
+    expect(otherSessionsLabel(1)).toBe('Show 1 session from other apps');
   });
 
   it('says what it found, or asks for a first project', () => {
-    expect(sessionsHeading(countSessions([row('/a', 1), row('/b', 2)]))).toBe('We found 2 sessions in 2 projects');
-    expect(sessionsHeading(countSessions([row('/a', 1)]))).toBe('We found 1 session in 1 project');
-    expect(sessionsHeading(countSessions([]))).toBe("Let's add your first project");
+    expect(projectsHeading(16)).toBe('Seshboard found 16 projects');
+    expect(projectsHeading(1)).toBe('Seshboard found 1 project');
+    expect(projectsHeading(0)).toBe("Let's add your first project");
+  });
+
+  it('checks All projects when every one is added, and shows it mixed for some', () => {
+    const roots = ['/a', '/b'];
+    expect(allState(roots, new Set())).toBe(false);
+    expect(allState(roots, new Set(['/a']))).toBe('mixed');
+    expect(allState(roots, new Set(['/a', '/b', '/elsewhere']))).toBe(true);
   });
 
   it('shows six projects, then "+ N more"', () => {
-    const projects = countSessions(Array.from({ length: 8 }, (_, i) => row(`/p${i}`, i))).projects;
+    const projects = findProjects(Array.from({ length: 8 }, (_, i) => row(`/p${i}`, i))).projects;
     expect(projectsCut(projects, false)).toEqual({ shown: projects.slice(0, 6), more: 2 });
     expect(projectsCut(projects, true)).toEqual({ shown: projects, more: 0 });
     expect(projectsCut(projects.slice(0, 6), false)).toEqual({ shown: projects.slice(0, 6), more: 0 });

@@ -144,35 +144,48 @@ export async function runSetupAgentsStep(win: BrowserWindow, deps: Pick<SetupSmo
 }
 
 /**
- * setup: sessions. The heading's counts match the projects listed (all of them, after "+ N more"), and the switch
- * for other apps' sessions writes the sidebar's scope.
+ * setup: sessions. The heading counts the projects listed (all of them, after "+ N more"); a project's box adds it
+ * and unchecking removes it again; the switch for other apps' sessions writes the sidebar's scope.
  */
 export async function runSetupSessionsStep(win: BrowserWindow, deps: SetupSmoke): Promise<string> {
   const scope = deps.prefs().sessionScope;
+  const isAdded = (root: string) => `${S}.addedProjects().includes(${JSON.stringify(root)})`;
+  let picked: string | null = null;
   try {
     if (!(await open(win, 2))) return 'the setup did not open on step 2';
-    if (!(await waitInPage(win, `!!document.querySelector('[data-setup-sessions]')`, 3_000))) return 'no sessions step';
-    if (await js(win, `!!document.querySelector('[data-setup-sessions-empty]')`)) return process.env.SESHBOARD_SMOKE_DEMO ? 'the demo has sessions, but the step says there are none' : 'ok: skipped, no sessions here';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-setup-sessions]')`, 3_000))) return 'no projects step';
+    if (await js(win, `!!document.querySelector('[data-setup-sessions-empty]')`)) return process.env.SESHBOARD_SMOKE_DEMO ? 'the demo has sessions, but the step says there are no projects' : 'ok: skipped, no sessions here';
     await deps.shot('setup-sessions.png');
     await js(win, `document.querySelector('[data-setup-more]')?.click()`);
     const facts = JSON.parse(
-      (await js(
-        win,
-        `JSON.stringify({ heading: document.querySelector('[data-setup-heading]').textContent, rows: document.querySelectorAll('[data-setup-project]').length, sum: [...document.querySelectorAll('[data-setup-project-count]')].reduce((n, el) => n + parseInt(el.textContent, 10), 0), total: document.querySelector('[data-setup-total]').textContent, intro: document.querySelector('[data-setup-intro]').textContent })`,
-      )) as string,
-    ) as { heading: string; rows: number; sum: number; total: string; intro: string };
-    const match = /^We found (\d+) sessions? in (\d+) projects?$/.exec(facts.heading);
+      (await js(win, `JSON.stringify({ heading: document.querySelector('[data-setup-heading]').textContent, rows: document.querySelectorAll('[data-setup-project]').length, count: document.querySelector('[data-setup-added-count]').textContent })`)) as string,
+    ) as { heading: string; rows: number; count: string };
+    const match = /^Seshboard found (\d+) projects?$/.exec(facts.heading);
     if (!match) return `the heading reads ${JSON.stringify(facts.heading)}`;
-    if (Number(match[1]) !== facts.sum || Number(match[2]) !== facts.rows || parseInt(facts.total, 10) !== facts.sum) return `the heading says ${facts.heading}, the list has ${facts.rows} projects and ${facts.sum} sessions (total ${facts.total})`;
-    if (!/Claude Code/.test(facts.intro)) return `the intro does not name the agents: ${JSON.stringify(facts.intro)}`;
+    if (Number(match[1]) !== facts.rows || !facts.count.endsWith(`of ${facts.rows} added`)) return `the heading says ${facts.heading}, the list has ${facts.rows} projects (${facts.count})`;
+    // A project's box adds it to Seshboard, and unchecking it takes it off again.
+    picked = (await js(win, `[...document.querySelectorAll('[data-setup-project-box]')].find((el) => el.getAttribute('aria-checked') === 'false')?.getAttribute('data-setup-project-box') ?? null`)) as string | null;
+    if (picked) {
+      const box = `document.querySelector('[data-setup-project-box="' + ${JSON.stringify(picked)} + '"]')`;
+      await js(win, `${box}.click()`);
+      if (!(await waitInPage(win, isAdded(picked), 3_000))) return `checking ${picked} did not add it`;
+      if (!(await waitInPage(win, `${box}.getAttribute('aria-checked') === 'true'`, 3_000))) return 'the box did not show the project as added';
+      await js(win, `${box}.click()`);
+      if (!(await waitInPage(win, `!${isAdded(picked)}`, 3_000))) return `unchecking ${picked} did not remove it`;
+      picked = null;
+    }
     // The switch for other apps' sessions is the sidebar's scope.
-    const want = scope === 'all' ? 'switchboard' : 'all';
-    await js(win, `document.querySelector('[data-setup-scope]').click()`);
-    if (!(await until(() => deps.prefs().sessionScope === want))) return `the switch did not set sessionScope to ${want}`;
-    await js(win, `document.querySelector('[data-setup-scope]').click()`);
-    if (!(await until(() => deps.prefs().sessionScope === scope))) return 'the switch did not set sessionScope back';
-    return `ok: ${facts.heading}, the list adds up, the switch sets the sidebar's scope`;
+    if (await js(win, `!!document.querySelector('[data-setup-scope]')`)) {
+      const want = scope === 'all' ? 'switchboard' : 'all';
+      await js(win, `document.querySelector('[data-setup-scope]').click()`);
+      if (!(await until(() => deps.prefs().sessionScope === want))) return `the switch did not set sessionScope to ${want}`;
+      await js(win, `document.querySelector('[data-setup-scope]').click()`);
+      if (!(await until(() => deps.prefs().sessionScope === scope))) return 'the switch did not set sessionScope back';
+    }
+    return `ok: ${facts.heading}, a box adds and removes a project, the switch sets the sidebar's scope`;
   } finally {
+    // A project the step added and could not remove above: one more try.
+    if (picked && (await js(win, isAdded(picked)).catch(() => false))) await js(win, `document.querySelector('[data-setup-project-box="' + ${JSON.stringify(picked)} + '"]')?.click()`).catch(() => {});
     await close(win);
     deps.update({ sessionScope: scope });
   }
