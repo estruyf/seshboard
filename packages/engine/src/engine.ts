@@ -3249,6 +3249,8 @@ export function createEngine(options: EngineOptions): Engine {
     schedules,
     triggers,
     automation,
+    // An import that turns triggers on goes the way Turn on does: Triggers settings say what happens with what came in.
+    triggerSwitch: (scope, on, offUntil) => void triggerWatcher?.setSwitch(scope, on, offUntil),
     pipelines: pipelineStore,
     prompts: savedPrompts,
     later,

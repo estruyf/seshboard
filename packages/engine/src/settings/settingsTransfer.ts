@@ -187,6 +187,11 @@ export interface SettingsStores {
   triggers?: TriggerStore;
   /** Triggers settings and the switches for triggers and schedules; a file's are skipped without it. */
   automation?: AutomationSettingsStore;
+  /**
+   * Flips the switch for all triggers or a project's the way `triggers.setSwitch` does, without a choice for what came
+   * in meanwhile, so Triggers settings decide (Ask skips). Without it, the switch is only stored.
+   */
+  triggerSwitch?(scope: { kind: 'all' } | { kind: 'project'; root: string }, on: boolean, offUntil: number | null): void;
   /** Your pipelines; a file's pipelines are skipped without it. */
   pipelines?: PipelineStore;
   /** Your saved prompts; a file's prompts are skipped without it. */
@@ -1103,6 +1108,9 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     /** A switch as it is compared: on, and until when; not since when. */
     const state = (value: AutomationSwitch) => ({ on: value.on, offUntil: value.on ? null : value.offUntil });
     const DEFAULT_SWITCH = AutomationSwitch.parse({});
+    /** A trigger switch as the file has it, through the same path as turning it on or off by hand. */
+    const flipTriggers = (scope: { kind: 'all' } | { kind: 'project'; root: string }, value: { on: boolean; offUntil: number | null }) =>
+      stores.triggerSwitch ? stores.triggerSwitch(scope, value.on, value.on ? null : value.offUntil) : automation.restoreSwitch(scope, AutomationSwitch.parse(value));
     if (want.has('triggers') && file.triggerSettings !== undefined) {
       const parsed = TriggerSettings.safeParse(file.triggerSettings);
       if (!parsed.success) note('triggers', 'Triggers settings', 'skip', 'not readable');
@@ -1114,7 +1122,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
           note('triggers', 'Triggers settings', same(comparable(mine), comparable(TriggerSettings.parse({}))) ? 'add' : 'change', parsed.data.switch.on ? null : 'all triggers come in off');
           writes.push(() => {
             automation.replaceTriggerSettings({ ...parsed.data, switch: mine.switch });
-            automation.restoreSwitch({ kind: 'all' }, parsed.data.switch);
+            flipTriggers({ kind: 'all' }, parsed.data.switch);
           });
         } else note('triggers', 'Triggers settings', 'keep', 'yours differs');
       }
@@ -1134,14 +1142,14 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         if (same(state(mine), state(parsed.data))) unchanged++;
         else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
           note('triggers', label, mine.on ? 'add' : 'change', parsed.data.on ? null : 'off');
-          writes.push(() => automation.restoreSwitch({ kind: 'project', root }, parsed.data));
+          writes.push(() => flipTriggers({ kind: 'project', root }, parsed.data));
         } else note('triggers', label, 'keep', 'yours differs');
       }
       if (removeUnlisted) {
         for (const { root } of automation.projectSwitches()) {
           if (listed.has(root)) continue;
           note('triggers', `Triggers of ${basename(root)}`, 'change', 'on');
-          writes.push(() => automation.setProjectSwitch(root, true));
+          writes.push(() => flipTriggers({ kind: 'project', root }, { on: true, offUntil: null }));
         }
       }
     }

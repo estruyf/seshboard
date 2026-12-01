@@ -288,6 +288,14 @@ describe('settings export and import', () => {
     mine.saveTriggerSettings({ maxAtOnce: 9 });
     expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.label === 'Triggers settings')).toEqual([{ section: 'triggers', label: 'Triggers settings', change: 'keep', detail: 'yours differs' }]);
 
+    // Turned on by an import: through the same path as Turn on, with no choice, so Triggers settings decide.
+    const flips: unknown[][] = [];
+    after.stores.triggerSwitch = (...args) => void flips.push(args);
+    expect(mine.projectSwitch(web).on).toBe(false);
+    planImport(after.stores, { kind: 'switchboard-settings', format: 1, appVersion: 'x', exportedAt: '', triggers: file.triggers, triggerSwitches: [] }, { ...ALL, sections: ['triggers'], mode: 'replace' }).apply();
+    expect(flips).toContainEqual([{ kind: 'project', root: web }, true, null]);
+    after.stores.triggerSwitch = undefined;
+
     // Device sync brings one trigger at a time (only `triggers`): the switches and settings stay as they are.
     mine.setGlobalSwitch(true);
     mine.setProjectSwitch(web, true);
