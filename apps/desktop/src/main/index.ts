@@ -13955,6 +13955,107 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Duplicate to… and Sync from…, in the throwaway profile with the smoke's fake gh (whose labels are `other-label`, so the
+ * trigger's `seshboard` label doesn't exist in the second project). A paused trigger is duplicated to a second project
+ * without AI: the missing label is marked, a label that exists is picked, Duplicate saves the copy and the original says
+ * "1 copy". The original then changes (its prompt, and its priority, which Sync leaves unticked): it says "1 is behind",
+ * and the copy's Sync from… lists both with the prompt ticked and the priority not. Syncing takes the prompt only and the
+ * copy is in step again. Fit with AI is never called (it costs tokens). The copy, the second project and its folder are
+ * removed again.
+ */
+async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const stateFile = process.env.FAKE_GH_TRIGGERS!;
+    writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['other-label'], issues: [] }, null, 2));
+    const second = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-duplicate-')));
+    engine.send({ type: 'smokeProject', path: second, add: true });
+    const originalId = await c.trigger('Smoke duplicate: original', true);
+    const view = '[data-triggers-view]';
+    const row = (id: string) => `${view} [data-trigger-row="${id}"]`;
+    const dialog = '[data-duplicate-dialog]';
+    const target = `${dialog} [data-duplicate-target=${JSON.stringify(second)}]`;
+    try {
+      await c.click('[data-triggers-nav]');
+      if (!(await c.wait(`!!document.querySelector('${row(originalId)}')`, 8_000))) return 'the Triggers view did not list the trigger';
+      if (await c.has(`${row(originalId)} [data-trigger-copy]`)) return 'a trigger with no copies already talks about copies';
+
+      // The row's menu: Duplicate to…, and no Sync for a trigger that is no copy.
+      await c.click(`${row(originalId)} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-duplicate]')", 2_000))) return "the row's menu has no Duplicate to…";
+      if (await c.has('[role=menu] [data-trigger-menu-sync]')) return 'an original has a Sync from… in its menu';
+      await c.click('[role=menu] [data-trigger-menu-duplicate]');
+      if (!(await c.wait(`!!document.querySelector('${dialog}')`, 3_000))) return 'Duplicate to… did not open its dialog';
+      const projectBox = `${dialog} [data-duplicate-project=${JSON.stringify(second)}] [role=checkbox]`;
+      if (!(await c.wait(`!!document.querySelector('${projectBox}')`, 5_000))) return 'the dialog does not list the second project';
+      if (await c.js(`document.querySelector('${dialog} [data-duplicate-save]')?.disabled === false`)) return 'Duplicate is enabled before a project is picked';
+      await c.click(projectBox);
+
+      // Fitted without AI: the label is not there, with a pick from what is.
+      if (!(await c.wait(`!!document.querySelector('${target}[data-duplicate-target-ready]')`, 8_000))) return 'the dialog did not read the second project';
+      const check = `${target} [data-fit-check="label"]`;
+      if (!(await c.wait(`!!document.querySelector('${check}')`, 3_000))) return "the missing label was not marked (the project's repo info may have no labels)";
+      const said = await c.text(check);
+      if (!/seshboard/.test(said) || !/doesn't exist/.test(said)) return `the label mark says "${said}"`;
+      if (!(await c.has(`${target} [data-fit-run]`)) || !/costs a little/i.test(await c.text(`${dialog} [data-fit-intro]`))) return 'Fit with AI is not offered as optional, with its cost';
+      await c.click(`${check} [data-fit-check-pick="label"]`);
+      if (!(await c.wait("!!document.querySelector('[data-select-list] [data-option-value=\"other-label\"]')", 2_000))) return 'the label picker does not offer the labels that exist there';
+      await c.click('[data-select-list] [data-option-value="other-label"]');
+      if (!(await c.wait(`document.querySelector('${check}')?.dataset.fitCheckResolved === 'true'`, 2_000))) return 'picking a label that exists did not resolve the mark';
+      await shot(win, 'trigger-duplicate.png');
+      const saveButton = `${dialog} [data-duplicate-save]`;
+      if (!(await c.wait(`document.querySelector('${saveButton}')?.disabled === false`, 2_000))) return 'Duplicate stayed disabled after a project was picked';
+      await c.click(saveButton);
+      if (!(await c.wait(`!document.querySelector('${dialog}') && !!document.querySelector('[data-trigger-duplicated-toast]')`, 6_000))) return 'saving did not close the dialog and say so in a toast';
+
+      // The copy remembers where it came from, with the label that exists there.
+      const copyOf = async () => (await c.client.call('triggers.list', {})).triggers.find((t) => t.projectRoot === second);
+      const copy = await copyOf();
+      if (!copy) return 'no trigger was made in the second project';
+      if (copy.copiedFrom?.triggerId !== originalId) return `the copy's copiedFrom is ${JSON.stringify(copy.copiedFrom)}, not the original`;
+      if (copy.source.kind !== 'issues' || copy.source.label !== 'other-label') return `the copy watches ${JSON.stringify(copy.source)}, not the picked label`;
+      if (!(await c.wait(`document.querySelector('${row(originalId)} [data-trigger-copy="copies"]')?.innerText === '1 copy'`, 4_000))) return `the original does not say "1 copy" (it says "${await c.text(`${row(originalId)} [data-trigger-row-status]`)}")`;
+      if (await c.has(`${row(originalId)} [data-trigger-copy="behind"]`)) return 'a fresh copy is behind';
+      if (!(await c.wait(`!!document.querySelector('${row(copy.id)} [data-trigger-copy="copy-of"]')`, 3_000))) return 'the copy does not say what it is a copy of';
+
+      // The original changes: its prompt, and its priority (which Sync leaves alone).
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const { trigger: original } = await c.client.call('triggers.save', { trigger: { id: originalId, projectRoot: c.folder, name: 'Smoke duplicate: original', source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true }, prompt: 'Smoke duplicate, changed: {{event.title}}', priority: 'high', paused: true } });
+      if (!(await c.wait(`document.querySelector('${row(originalId)} [data-trigger-copy="behind"]')?.innerText === '1 is behind'`, 4_000))) return `after a change the original does not say "1 is behind" (it says "${await c.text(`${row(originalId)} [data-trigger-row-status]`)}")`;
+      if (!(await c.wait(`document.querySelector('${row(copy.id)} [data-trigger-copy="original-changed"]')?.innerText === 'Original changed'`, 3_000))) return 'the copy does not say its original changed';
+
+      // Sync from… on the copy: a diff with the prompt ticked and the priority not.
+      await c.click(`${row(copy.id)} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-sync]')", 2_000))) return "the copy's menu has no Sync from…";
+      await c.click('[role=menu] [data-trigger-menu-sync]');
+      const sync = '[data-sync-dialog]';
+      if (!(await c.wait(`!!document.querySelector('${sync} [data-change="prompt"]')`, 6_000))) return 'Sync from… does not list the changed prompt';
+      if (!(await c.wait(`document.querySelector('${sync} [data-change="prompt"]')?.dataset.changeTicked === 'true' && document.querySelector('${sync} [data-change="priority"]')?.dataset.changeTicked === 'false'`, 3_000))) return 'the prompt is not ticked by default, or the priority is';
+      if (!(await c.wait(`(document.querySelector('${sync} [data-change="prompt"] [data-change-incoming]')?.innerText ?? '').includes('changed')`, 2_000))) return "the diff does not show the original's new prompt";
+      if (await c.has(`${sync} [data-change="name"]`)) return 'the name is listed although it is the same';
+      await shot(win, 'trigger-sync.png');
+      if (!/^Sync 1 field$/.test((await c.text(`${sync} [data-sync-save]`)).trim())) return `the button says "${await c.text(`${sync} [data-sync-save]`)}", not "Sync 1 field"`;
+      await c.click(`${sync} [data-sync-save]`);
+      if (!(await c.wait(`!document.querySelector('${sync}') && !!document.querySelector('[data-trigger-synced-toast]')`, 6_000))) return 'syncing did not close the dialog and say so in a toast';
+      const synced = await copyOf();
+      if (!synced?.prompt.includes('changed')) return `the copy's prompt did not change: ${synced?.prompt}`;
+      if (synced.priority !== 'normal') return `the unticked priority changed to ${synced.priority}`;
+      if (!synced.copiedFrom || synced.copiedFrom.at < original.updatedAt) return 'the copy was not marked as synced after the original changed';
+      if (!(await c.wait(`!document.querySelector('${row(originalId)} [data-trigger-copy="behind"]') && !document.querySelector('${row(copy.id)} [data-trigger-copy="original-changed"]')`, 4_000))) return 'after the sync the original or the copy still says it is behind';
+      return 'ok: Duplicate to… marks the missing label, a label that exists can be picked, saving makes a copy that remembers its original and the original says "1 copy"; after a change it says "1 is behind", Sync from… lists the prompt ticked and the priority not, takes the prompt only and the copy is in step again; Fit with AI is offered as optional and never run';
+    } finally {
+      const left = (await c.client.call('triggers.list', {})).triggers.filter((t) => t.projectRoot === second);
+      for (const t of left) await c.client.call('triggers.delete', { id: t.id }).catch((e: Error) => console.error(`[smoke] duplicate cleanup: trigger: ${e.message}`));
+      engine.send({ type: 'smokeProject', path: second, add: false });
+      try {
+        rmSync(second, { recursive: true, force: true });
+      } catch {
+        // A temp folder left behind is harmless.
+      }
+    }
+  });
+}
+
+/**
  * Event triggers (#180), in the throwaway profile, against a temp folder and the smoke's fake gh, whose repository is
  * the file FAKE_GH_TRIGGERS names (tests/fixtures/fake-gh-triggers.cjs): nothing reaches GitHub. A prompt in New
  * session goes through Start ▾ › Start when… to an issues trigger on the `seshboard` label with state labels on. Its first
@@ -18164,6 +18265,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers switches: the Schedules switch in Upcoming off, a schedule comes due, Turn on lists it and Skip all runs nothing', () => runSchedulesSwitchStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.

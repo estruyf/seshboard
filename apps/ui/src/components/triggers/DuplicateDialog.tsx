@@ -55,6 +55,10 @@ function DuplicateDialog({ trigger }: { trigger: Trigger }) {
   const listed = useProjects((s) => s.listed);
   const all = useTriggers((s) => s.triggers);
   const choice = useFitChoice();
+  // A project added in another window, or since the list was read, is there to pick.
+  useEffect(() => {
+    useProjects.getState().reload();
+  }, []);
   const [selected, setSelected] = useState<string[]>([]);
   const [plans, setPlans] = useState<Record<string, TargetPlan>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
