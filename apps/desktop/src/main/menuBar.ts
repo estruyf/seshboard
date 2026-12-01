@@ -6,6 +6,7 @@
  */
 
 import { NOTIFICATION_PAUSES, type NotificationPause } from '@seshboard/protocol/bridge';
+import { OFF_CHOICES, untilClock, type OffChoice } from '@seshboard/protocol/client';
 import { FREE_JACK_CELLS, jackCell, PANEL_SIZE, WORKING_ROUND_MS, WORKING_STILL_LEVEL, WORKING_TAIL } from '@seshboard/protocol/working-panel';
 
 /** A grid cell's centre on the icon's 1024px canvas (`build/icon.svg`): the jacks sit 200px apart, the first at 312. */
@@ -160,14 +161,33 @@ export type TrayMenuItem =
   | { kind: 'line'; label: string }
   | { kind: 'separator' }
   | { kind: 'action'; id: 'open' | 'new-session' | 'quit'; label: string }
-  | { kind: 'pause'; label: string; choices: { id: NotificationPause | 'resume'; label: string }[] };
+  | { kind: 'pause'; label: string; choices: { id: NotificationPause | 'resume'; label: string }[] }
+  /** The switch over all triggers: its state in the label, and what it can be turned to. */
+  | { kind: 'triggers'; label: string; choices: { id: OffChoice | 'on'; label: string }[] };
 
-export function trayMenu(counts: MenuBarCounts, paused: boolean): TrayMenuItem[] {
+/** The switch over all triggers, as the menu says it: on, or off (until a time, or until it is turned on). */
+export interface TrayTriggers {
+  on: boolean;
+  offUntil: number | null;
+}
+
+/** "Triggers: on", "Triggers: off until 14:00" or "Triggers: off". */
+export const triggersLabel = (triggers: TrayTriggers, now: number): string => (triggers.on ? 'Triggers: on' : triggers.offUntil === null ? 'Triggers: off' : `Triggers: off until ${untilClock(triggers.offUntil, now)}`);
+
+/**
+ * What the Triggers submenu offers: while on, Off for 1 hour, Off until tomorrow morning and Off until I turn it on; while
+ * off, Turn on first (it asks nothing: Triggers settings decide what happens with what came in), then the same choices
+ * to change when it comes back.
+ */
+export const triggersChoices = (triggers: TrayTriggers): { id: OffChoice | 'on'; label: string }[] => [...(triggers.on ? [] : [{ id: 'on' as const, label: 'Turn on' }]), ...OFF_CHOICES.map(({ value, label }) => ({ id: value, label }))];
+
+export function trayMenu(counts: MenuBarCounts, paused: boolean, triggers: TrayTriggers = { on: true, offUntil: null }, now = Date.now()): TrayMenuItem[] {
   return [
     { kind: 'line', label: countsLine(counts) },
     { kind: 'separator' },
     { kind: 'action', id: 'open', label: 'Open Seshboard' },
     { kind: 'action', id: 'new-session', label: 'New session…' },
+    { kind: 'triggers', label: triggersLabel(triggers, now), choices: triggersChoices(triggers) },
     { kind: 'pause', label: 'Pause notifications', choices: [...NOTIFICATION_PAUSES.map(({ id, label }) => ({ id, label })), ...(paused ? [{ id: 'resume' as const, label: 'Resume notifications' }] : [])] },
     { kind: 'separator' },
     { kind: 'action', id: 'quit', label: 'Quit Seshboard' },

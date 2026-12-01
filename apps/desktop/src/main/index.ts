@@ -10,14 +10,14 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, i
 import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts } from './menuBar.ts';
+import { MenuBar, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts, type TrayTriggers } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -903,6 +903,8 @@ function bringToFront(win: BrowserWindow): void {
 let tray: Tray | null = null;
 /** What the icon says now, for its right-click menu. */
 let trayCounts: MenuBarCounts = { working: 0, needsYou: 0 };
+/** The switch over all triggers, for its submenu: kept as the engine says it (`triggers.changed`). */
+let trayTriggers: TrayTriggers = { on: true, offUntil: null };
 /**
  * The icon: idle, working (its free jacks light up in turn) and needs you (with the count), from the Notifier's
  * `Attention`, as the Dock and its badge are.
@@ -956,9 +958,19 @@ nativeTheme.on('updated', () => dockActivity.refresh());
 function trayContextMenu(): Menu {
   const paused = (preferences.get().notificationsPausedUntil ?? 0) > Date.now();
   return Menu.buildFromTemplate(
-    trayMenu(trayCounts, paused).map((item): MenuItemConstructorOptions => {
+    trayMenu(trayCounts, paused, trayTriggers).map((item): MenuItemConstructorOptions => {
       if (item.kind === 'line') return { label: item.label, enabled: false };
       if (item.kind === 'separator') return { type: 'separator' };
+      if (item.kind === 'triggers') {
+        return {
+          label: item.label,
+          submenu: item.choices.map((choice) => ({
+            label: choice.label,
+            // Turning on sends nothing for what came in: Triggers settings decide.
+            click: () => void notifier.setTriggersSwitch(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => console.error('[main] triggers switch failed', error.message)),
+          })),
+        };
+      }
       if (item.kind === 'pause') return { label: item.label, submenu: item.choices.map((choice) => ({ label: choice.label, click: () => pauseNotifications(choice.id === 'resume' ? null : choice.id) })) };
       const click = item.id === 'open' ? () => showWindow() : item.id === 'new-session' ? () => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'new-session', cwd: null, worktree: false } satisfies MainWindowRequest) : () => requestQuit();
       return { label: item.label, click };
@@ -18026,6 +18038,11 @@ app.whenReady().then(() => {
       },
     },
     openTriggers: (root) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'project', root, tab: 'triggers' } satisfies MainWindowRequest),
+    // The menu bar's menu says whether triggers are on; on Linux it is the only menu, so it is made again with each change.
+    triggersSwitch: (state) => {
+      trayTriggers = state;
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    },
     showAllSessions: () => preferences.get().sessionScope === 'all',
     alerts: () => preferences.get(),
     cachePrefs: () => ({ ...preferences.get(), locale: app.getLocale() }),
