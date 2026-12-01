@@ -2281,8 +2281,23 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** The usage limit a queued item's profile is at: its own profile, else its project's. */
   const queueLimit = (item: LaterItem) => limits.of(item.profileId && profiles.has(item.profileId) ? item.profileId : folderProfile(item.cwd));
+  /**
+   * A trigger's event that waited in the queue is looked at again first, since that can be hours later: one that no
+   * longer fits leaves the queue without starting (its event says why), one that fits starts with what its item says now.
+   */
+  const lookAgainQueued = async (item: LaterItem): Promise<LaterItem> => {
+    const looked = await triggerWatcher?.beforeQueuedStart(item.id);
+    if (!looked) return item;
+    if ('skip' in looked) {
+      later.remove(item.id);
+      laterChanged();
+      throw new RpcError('INVALID', `Not started: it ${looked.skip}`);
+    }
+    return { ...item, prompt: looked.prompt, pullRequest: looked.pullRequest ? { ...looked.pullRequest, fork: looked.pullRequest.fork ?? false } : null };
+  };
   /** Starts a queued item, as Start does and as an item that starts by itself does. */
-  const startQueued = async (item: LaterItem) => {
+  const startQueued = async (queued: LaterItem) => {
+    const item = await lookAgainQueued(queued);
     // The same path as New session: its folder, choices and route, and a worktree with a made-up name.
     const { sessionId } = await createSession(
       {

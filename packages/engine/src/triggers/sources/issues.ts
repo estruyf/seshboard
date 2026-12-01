@@ -74,6 +74,33 @@ export async function readIssue(gh: GhRun, root: string, number: number): Promis
   };
 }
 
+/**
+ * An issue as it is now, read again before its waiting event starts (never from the last minute's answer): open or
+ * closed, its labels and assignees, and what a session gets to read.
+ */
+export async function readIssueNow(gh: GhRun, root: string, number: number): Promise<SourceRead<IssueItem & { state: string }>> {
+  const result = await gh(['issue', 'view', String(number), '--json', 'number,title,url,labels,assignees,author,body,updatedAt,state'], root, 20_000);
+  if (result.code !== 0 || result.missing) return readFailure(result);
+  const raw = json(result.stdout) as Record<string, unknown> | null;
+  if (!raw || typeof raw.title !== 'string' || typeof raw.url !== 'string') return { ok: false, message: "gh's answer didn't read", rateLimited: false };
+  const list = (value: unknown) => (Array.isArray(value) ? value : []) as Array<Record<string, unknown>>;
+  const author = raw.author as { login?: unknown } | null | undefined;
+  return {
+    ok: true,
+    value: {
+      number: typeof raw.number === 'number' ? raw.number : number,
+      title: raw.title,
+      url: raw.url,
+      labels: list(raw.labels).flatMap((l) => (typeof l.name === 'string' ? [{ name: l.name }] : [])),
+      assignees: list(raw.assignees).flatMap((a) => (typeof a.login === 'string' ? [{ login: a.login }] : [])),
+      author: typeof author?.login === 'string' ? { login: author.login } : null,
+      body: typeof raw.body === 'string' ? raw.body : null,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+      state: typeof raw.state === 'string' ? raw.state.toLowerCase() : 'open',
+    },
+  };
+}
+
 /** How many people can push to the project's repository; null when gh can't tell (you can't list them). */
 export async function readCollaborators(gh: GhRun, root: string): Promise<number | null> {
   const result = await gh(['api', 'repos/{owner}/{repo}/collaborators?per_page=100', '--jq', 'length'], root, 15_000);

@@ -26,6 +26,7 @@ afterEach(async () => {
 
 interface FakeIssue {
   number: number;
+  closed?: boolean;
   title: string;
   body?: string;
   labels?: string[];
@@ -37,6 +38,7 @@ interface FakeIssue {
 }
 interface FakeRun {
   databaseId: number;
+  conclusion?: string;
   number?: number;
   workflowName: string;
   headSha: string;
@@ -46,6 +48,10 @@ interface FakeRun {
 }
 interface FakePr {
   number: number;
+  closed?: boolean;
+  merged?: boolean;
+  teams?: string[];
+  headRefOid?: string;
   title: string;
   body?: string;
   labels?: string[];
@@ -1128,5 +1134,124 @@ describe('looking without starting', () => {
     expect(await w.watcher.look([w.store.get(ci.id)!])).toMatchObject({ runs: 0, complete: false });
     // A failed look counts nothing against the trigger.
     expect(w.store.get(ci.id)!.failures).toBe(0);
+  });
+});
+
+describe('looking again before a waiting event starts', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+  const status = (w: ReturnType<typeof world>) => Object.fromEntries(w.store.events().map((e) => [e.key, [e.status, e.reason]]));
+
+  it('skips an issue closed, unlabelled or labelled elsewhere while it waited, and starts one that fits with what it says now', async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3), issue(4), issue(5)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1']);
+    w.fake.write((s) => {
+      s.issues!.find((i) => i.number === 2)!.closed = true;
+      s.issues!.find((i) => i.number === 3)!.labels = [];
+      s.issues!.find((i) => i.number === 4)!.labels = ['seshboard', 'seshboard: working'];
+      s.issues!.find((i) => i.number === 5)!.title = 'Issue 5, renamed';
+    });
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)).toMatchObject({
+      '#2': ['skipped', 'closed while waiting'],
+      '#3': ['skipped', 'lost the seshboard label while waiting'],
+      '#4': ['skipped', 'got the seshboard: working label while waiting'],
+      '#5': ['started', null],
+    });
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#5 Issue 5, renamed']);
+    expect(w.started[1]!.draft.prompt).toContain('Work on Issue 5, renamed');
+  });
+
+  it('takes the working label off an issue that no longer fits, and keeps one gh can\'t answer about waiting', async () => {
+    const w = world();
+    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    // Picked up: the trigger's label came off, the working label went on; it still fits by that label.
+    expect(w.fake.issue(2).labels).toEqual(['seshboard: working']);
+    w.fake.write((s) => (s.issues!.find((i) => i.number === 2)!.closed = true));
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['skipped', 'closed while waiting']);
+    expect(w.fake.issue(2).labels).toEqual([]);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#3 Issue 3']);
+
+    // gh can't answer: it keeps waiting, and starts once gh answers again.
+    const v = world();
+    v.save({ ...issues, maxAtOnce: 1 });
+    await v.watcher.check();
+    v.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await v.tick();
+    v.sessions.set('session-1', null);
+    v.fake.write((s) => (s.fail = 'offline'));
+    await v.tick(MINUTE);
+    expect(status(v)['#2']).toEqual(['waiting', null]);
+    v.fake.write((s) => (s.fail = null));
+    await v.tick(MINUTE);
+    expect(v.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+  });
+
+  it('skips a review whose pull request was merged or no longer asks, and starts one on its new head commit', async () => {
+    const pr = (number: number, extra: Partial<FakePr> = {}): FakePr => ({ number, title: `PR ${number}`, reviewers: ['estruyf'], association: 'MEMBER', updatedAt: new Date(START + number * 1000).toISOString(), ...extra });
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews', source: { kind: 'reviews' }, prompt: 'Review {{event.title}} at {{event.commit}}.', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(1), pr(2), pr(3), pr(4), pr(5, { headRefOid: 'aaaaaaa000' })));
+    await w.tick();
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 2)!.merged = true;
+      s.prs!.find((p) => p.number === 3)!.reviewers = [];
+      // Asked of a team: still counts.
+      Object.assign(s.prs!.find((p) => p.number === 4)!, { reviewers: [], teams: ['core'] });
+      s.prs!.find((p) => p.number === 5)!.headRefOid = 'bbbbbbb111';
+    });
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)).toMatchObject({ '#2': ['skipped', 'merged while waiting'], '#3': ['skipped', 'no longer asks for the review'], '#4': ['started', null], '#5': ['waiting', null] });
+    w.sessions.set('session-2', null);
+    await w.tick(MINUTE);
+    expect(w.started.map((s) => s.draft.prompt.split('\n')[0])).toEqual(['Review PR 1 at abcdef1.', 'Review PR 4 at abcdef1.', 'Review PR 5 at bbbbbbb.']);
+  });
+
+  it('skips a CI failure that passed on a re-run, or that a later run fixed', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix {{event.workflow}}', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift(...[1, 2, 3].map((n) => ({ databaseId: n, workflowName: ['lint', 'test', 'build'][n - 1]!, headSha: ['aaa', 'bbb', 'ccc'][n - 1]!, createdAt: new Date(START + n * 1000).toISOString() }))));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    w.fake.write((s) => {
+      s.runs!.find((r) => r.databaseId === 2)!.conclusion = 'success';
+      s.runs!.unshift({ databaseId: 4, workflowName: 'build', headSha: 'ddd', conclusion: 'success' });
+    });
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    const left = Object.fromEntries(w.store.events().map((e) => [e.fields.workflow, [e.status, e.reason]]));
+    expect(left).toMatchObject({ test: ['skipped', 'passed on a re-run'], build: ['skipped', 'a later run passed'] });
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('looks again when the queue starts a held event: drops one that no longer fits, and starts one that fits as it is now', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(7), issue(8)));
+    await w.tick();
+    expect(status(w)).toMatchObject({ '#7': ['queued', 'at the focus limit'], '#8': ['queued', 'at the focus limit'] });
+    w.fake.write((s) => {
+      s.issues!.find((i) => i.number === 7)!.closed = true;
+      s.issues!.find((i) => i.number === 8)!.title = 'Issue 8, now clearer';
+    });
+    expect(await w.watcher.beforeQueuedStart('item-1')).toEqual({ skip: 'closed while waiting' });
+    expect(status(w)['#7']).toEqual(['skipped', 'closed while waiting']);
+    const fits = await w.watcher.beforeQueuedStart('item-2');
+    expect(fits && 'prompt' in fits && fits.prompt).toMatch(/^Work on Issue 8, now clearer/);
+    expect(await w.watcher.beforeQueuedStart('not-a-trigger-item')).toBeNull();
   });
 });

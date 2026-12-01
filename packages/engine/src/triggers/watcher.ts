@@ -5,6 +5,7 @@ import {
   eventPullRequest,
   eventRef,
   fillTriggerPrompt,
+  toEvent,
   hasStateLabels,
   newEvents,
   nextStateLabel,
@@ -42,10 +43,11 @@ import {
 import { switchEnded, type AutomationSettingsStore } from './automationSettings.ts';
 import { GITHUB_CACHE_MS } from '../git/github.ts';
 import type { RunHold } from '../schedules/scheduler.ts';
-import { readFailedLog, readFailedRuns } from './sources/ci.ts';
+import { issueGone, prGone, runGone } from './lookAgain.ts';
+import { readFailedLog, readFailedRuns, readLatestRun } from './sources/ci.ts';
 import { readLogin, readRepo, type GhRun, type SourceRead } from './sources/gh.ts';
-import { editIssue, ensureStateLabels, readAssociations, readIssue, readIssues } from './sources/issues.ts';
-import { readPullRequest, readReviewRequests } from './sources/reviews.ts';
+import { editIssue, ensureStateLabels, readAssociations, readIssue, readIssueNow, readIssues } from './sources/issues.ts';
+import { readPullRequest, readPullRequestNow, readReviewRequests } from './sources/reviews.ts';
 import type { TriggerStore } from './triggerStore.ts';
 
 export interface TriggerWatcherDeps {
@@ -250,6 +252,29 @@ export class TriggerWatcher {
   }
 
   /**
+   * Looks again at a trigger's event that waited in the queue (the focus or usage limit held it), just before the
+   * queue starts it, since that can be hours later. One that no longer fits is skipped with why (`skip`: the queue
+   * drops the item instead of starting it). One that fits starts with what the item says now: the prompt and the
+   * pull request to check out. Null for an item that isn't a trigger's, or when gh couldn't answer (it starts as it is).
+   */
+  async beforeQueuedStart(itemId: string): Promise<{ skip: string } | { prompt: string; pullRequest: LaterDraft['pullRequest'] } | null> {
+    const stored = this.deps.store.eventOfItem(itemId);
+    const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
+    if (!stored || !trigger || stored.event.status !== 'queued' || trigger.start.kind === 'pipeline') return null;
+    const looked = await this.lookAgain(trigger, stored.event);
+    if (looked.kind === 'later') {
+      this.deps.log('warn', `Triggers: couldn't look at ${eventRef(stored.event)} of “${trigger.name}” again before the queue starts it: ${looked.reason}`);
+      return null;
+    }
+    if (looked.kind === 'gone') {
+      await this.skipGone(trigger, stored.event, looked.reason);
+      this.deps.changed();
+      return { skip: looked.reason };
+    }
+    return { prompt: triggerPrompt(trigger.prompt, looked.event, await this.context(trigger, looked.event)), pullRequest: eventPullRequest(looked.event) };
+  }
+
+  /**
    * A queued item an event became has started: the event follows its session, and is told as a direct start is.
    * Returns the session's title, which the queue doesn't know, or null when the item isn't a trigger's.
    */
@@ -276,11 +301,13 @@ export class TriggerWatcher {
     const stored = this.deps.store.event(eventId);
     const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
     if (!stored || !trigger) return null;
-    if (stored.event.status === 'skipped' || stored.event.status === 'replaced') {
+    // Start anyway goes past why it was skipped; Start now on a waiting one looks at it again first.
+    const anyway = stored.event.status === 'skipped' || stored.event.status === 'replaced';
+    if (anyway) {
       this.deps.store.setStatus(eventId, 'waiting');
       await this.pickUp(trigger, { ...stored.event, status: 'waiting' });
     }
-    await this.startOne(trigger, this.deps.store.event(eventId)!.event);
+    await this.startOne(trigger, this.deps.store.event(eventId)!.event, { lookAgain: !anyway, byHand: true });
     this.deps.changed();
     return this.deps.store.event(eventId)?.event ?? null;
   }
@@ -555,12 +582,20 @@ export class TriggerWatcher {
     this.deps.notify([{ kind: 'paused', triggerId: trigger.id, triggerName: trigger.name, projectRoot: trigger.projectRoot, projectName: this.deps.projectName(trigger.projectRoot), eventKind: null, branch: null, ref: null, title: null, sessionId: null, reason: told }]);
   }
 
-  /** Starts what fits under `maxAtOnce`, lets the next wait, skips past `maxWaiting`, and picks up what is new. */
+  /**
+   * Starts what fits under `maxAtOnce`, lets the next wait, skips past `maxWaiting`, and picks up what is new. A start
+   * its look skipped frees its slot for the next in line, in the same pass.
+   */
   private async advance(trigger: Trigger): Promise<void> {
+    for (let round = 0; round < 100; round++) if (!(await this.advanceOnce(trigger))) return;
+  }
+
+  /** One round of `advance`; true when a start was skipped by its look, so the line moves on. */
+  private async advanceOnce(trigger: Trigger): Promise<boolean> {
     const { store } = this.deps;
     const events = store.eventsOf(trigger.id).map((s) => s.event);
     const line = events.filter((e) => e.status === 'waiting' && !this.starting.has(e.id));
-    if (!line.length) return;
+    if (!line.length) return false;
     const plan = slots(trigger, this.busy(events), line);
     for (const event of plan.replaced) {
       store.setStatus(event.id, 'replaced', { reason: `a newer failure of ${event.fields.workflow || 'the workflow'} took its place` });
@@ -570,10 +605,14 @@ export class TriggerWatcher {
       store.setStatus(event.id, 'skipped', { reason: waitingFullReason(trigger.maxWaiting) });
       this.fresh.delete(event.id);
     }
+    // Found by this check: what gh said a moment ago, so no need to ask again before it starts.
+    const justFound = new Set(plan.start.filter((e) => this.fresh.has(e.id)).map((e) => e.id));
     for (const event of [...plan.start, ...plan.wait]) {
       if (this.fresh.delete(event.id)) await this.pickUp(trigger, event);
     }
-    for (const event of plan.start) await this.startOne(trigger, store.event(event.id)?.event ?? event);
+    let gone = false;
+    for (const event of plan.start) if ((await this.startOne(trigger, store.event(event.id)?.event ?? event, { lookAgain: !justFound.has(event.id) })) === 'gone') gone = true;
+    return gone;
   }
 
   /**
@@ -646,12 +685,29 @@ export class TriggerWatcher {
     return done.ok;
   }
 
-  /** Starts one event: a new session with the filled prompt and what it read, or the queue when a limit holds it. */
-  private async startOne(trigger: Trigger, event: TriggerEvent): Promise<void> {
-    if (this.starting.has(event.id) || event.status !== 'waiting') return;
+  /**
+   * Starts one event: a new session with the filled prompt and what it read, or the queue when a limit holds it. One
+   * that waited is looked at again first (`lookAgain`): one that no longer fits is skipped with why, one that fits
+   * starts with what the item says now, and one gh couldn't answer about waits for the next pass (started by hand,
+   * it starts as it is).
+   */
+  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'gone' | void> {
+    if (this.starting.has(waiting.id) || waiting.status !== 'waiting') return;
     const { store } = this.deps;
-    this.starting.add(event.id);
+    this.starting.add(waiting.id);
+    let event = waiting;
     try {
+      if (options.lookAgain) {
+        const looked = await this.lookAgain(trigger, event);
+        if (looked.kind === 'gone') {
+          await this.skipGone(trigger, event, looked.reason);
+          return 'gone';
+        }
+        if (looked.kind === 'later') {
+          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again: ${looked.reason}${options.byHand ? '; starting it as it is' : '; it keeps waiting'}`);
+          if (!options.byHand) return;
+        } else event = looked.event;
+      }
       if (trigger.start.kind === 'pipeline') {
         await this.startRun(trigger, trigger.start, event);
         return;
@@ -692,6 +748,48 @@ export class TriggerWatcher {
     } finally {
       this.starting.delete(event.id);
     }
+  }
+
+  /**
+   * Reads an event's item again: whether it still fits the trigger (`fits`, with the event as it is now), no longer
+   * does (`gone`, with why), or gh couldn't say (`later`).
+   */
+  private async lookAgain(trigger: Trigger, event: TriggerEvent): Promise<{ kind: 'fits'; event: TriggerEvent } | { kind: 'gone'; reason: string } | { kind: 'later'; reason: string }> {
+    const { store } = this.deps;
+    const root = trigger.projectRoot;
+    const login = async (who: string | null) => (who === '@me' ? await this.account(root).then((a) => (a.ok ? a.value.login : null)) : null);
+    const fits = (found: ReturnType<typeof toEvent>) => ({ kind: 'fits' as const, event: store.refreshEvent(event.id, found) ?? event });
+    if (event.kind === 'issue' && trigger.source.kind === 'issues') {
+      const issue = await readIssueNow(this.deps.gh, root, Number(event.fields.number));
+      if (!issue.ok) return { kind: 'later', reason: issue.message };
+      const reason = issueGone(trigger, event, issue.value, await login(trigger.source.assignee));
+      return reason ? { kind: 'gone', reason } : fits(toEvent(trigger, issue.value));
+    }
+    if (event.kind === 'pr' && trigger.source.kind === 'reviews') {
+      const pr = await readPullRequestNow(this.deps.gh, root, Number(event.fields.number));
+      if (!pr.ok) return { kind: 'later', reason: pr.message };
+      const reason = prGone(trigger, event, pr.value, await login(trigger.source.reviewer));
+      return reason ? { kind: 'gone', reason } : fits(toEvent(trigger, pr.value));
+    }
+    if (event.kind === 'ci' && event.fields.branch && event.fields.workflow) {
+      const latest = await readLatestRun(this.deps.gh, root, event.fields.branch, event.fields.workflow);
+      if (!latest.ok) return { kind: 'later', reason: latest.message };
+      const reason = runGone(event, latest.value);
+      if (reason) return { kind: 'gone', reason };
+      // The same failure (or a re-run that failed again): its run as it is now, for the log.
+      return latest.value && latest.value.headSha === event.fields.sha ? fits(toEvent(trigger, latest.value, event.fields.branch)) : { kind: 'fits', event };
+    }
+    return { kind: 'fits', event };
+  }
+
+  /** An event that no longer fits is skipped with why, and the state label Seshboard put on its item comes off. */
+  private async skipGone(trigger: Trigger, event: TriggerEvent, reason: string): Promise<void> {
+    this.deps.log('info', `Triggers: skipped ${eventRef(event)} of “${trigger.name}”: ${reason}`);
+    const skipped = this.deps.store.setStatus(event.id, 'skipped', { reason });
+    this.fresh.delete(event.id);
+    if (!skipped?.label || !trigger.stateLabels.on || event.kind === 'ci') return;
+    const args = stateLabelEdit(Number(event.fields.number), null, skipped.label, { pr: event.kind === 'pr' });
+    if (args && (await this.edit(trigger, skipped, args))) this.deps.store.setLabel(event.id, null);
   }
 
   /**

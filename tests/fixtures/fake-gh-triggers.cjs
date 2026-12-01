@@ -6,10 +6,12 @@
  *
  * The file: { repo, login, defaultBranch, fail: null | 'signed-out' | 'rate-limit' | 'not-found' | 'offline',
  *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, updatedAt, comments: [{ author, body }] }],
- *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle }], logs: { [runId]: text },
+ *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion }] (newest
+ *     first; a run is a finished failure unless it says otherwise), logs: { [runId]: text },
  *   labels: [name], collaborators, workflows: [name],
  *   prs: [{ number, title, body, labels: [name], reviewers: [login], author, association, headRefName, baseRefName,
- *     headRefOid, fork, headOwner, draft, updatedAt, comments: [{ author, body }], reviews: [{ author, state, body }] }] }
+ *     headRefOid, fork, headOwner, draft, closed, merged, teams: [slug], updatedAt, comments: [{ author, body }],
+ *     reviews: [{ author, state, body }] }] }
  */
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 
@@ -64,6 +66,9 @@ const prJson = (pr) => ({
   headRepositoryOwner: { login: pr.headOwner || repo.split('/')[0] },
   comments: (pr.comments || []).map((c) => ({ author: { login: c.author }, body: c.body })),
   reviews: (pr.reviews || []).map((r) => ({ author: { login: r.author }, state: r.state, body: r.body || '' })),
+  state: pr.merged ? 'MERGED' : pr.closed ? 'CLOSED' : 'OPEN',
+  isDraft: !!pr.draft,
+  reviewRequests: [...(pr.reviewers || []).map((login) => ({ __typename: 'User', login })), ...(pr.teams || []).map((slug) => ({ __typename: 'Team', name: slug, slug }))],
 });
 const pick = (item) => Object.fromEntries((flag('--json') || '').split(',').map((k) => [k, item[k]]));
 const findIssue = (n) => (state.issues || []).find((i) => i.number === Number(n)) || fail(`GraphQL: Could not resolve to an issue or pull request with the number of ${n}.`);
@@ -134,8 +139,12 @@ else if (a === 'label' && b === 'create') {
   save();
 } else if (a === 'run' && b === 'list') {
   const branch = flag('--branch');
-  const runs = (state.runs || []).filter((r) => !branch || (r.headBranch || 'main') === branch);
-  out(runs.map((r) => ({ headBranch: 'main', url: `https://github.com/${repo}/actions/runs/${r.databaseId}`, ...r })).map(pick));
+  const workflow = flag('--workflow');
+  const status = flag('--status');
+  const runs = (state.runs || []).filter(
+    (r) => (!branch || (r.headBranch || 'main') === branch) && (!workflow || r.workflowName === workflow) && (!status || (r.conclusion || 'failure') === status),
+  );
+  out(runs.slice(0, Number(flag('--limit') || 20)).map((r) => ({ headBranch: 'main', url: `https://github.com/${repo}/actions/runs/${r.databaseId}`, status: 'completed', conclusion: 'failure', ...r })).map(pick));
 } else if (a === 'run' && b === 'view') {
   const log = (state.logs || {})[argv[2]];
   if (log === undefined) fail(`run ${argv[2]} not found`);
