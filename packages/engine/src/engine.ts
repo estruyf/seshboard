@@ -3556,6 +3556,10 @@ export function createEngine(options: EngineOptions): Engine {
           const names = new Map(listProjects().map((p) => [p.root, p.name]));
           return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir() });
         },
+        trigger: async (id) => {
+          const trigger = triggers.get(id);
+          return trigger ? { name: trigger.name, paused: trigger.paused, pausedReason: trigger.pausedReason } : null;
+        },
         setTriggerPaused: async (id, paused) => void (await callRpc!('triggers.setPaused', { id, paused })),
         setSwitch: async (what, on, offUntil) =>
           void (what === 'triggers'

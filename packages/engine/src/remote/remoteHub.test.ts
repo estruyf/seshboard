@@ -229,6 +229,13 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
         schedulesSwitch: { on: false, offSince: 1, offUntil: 99 },
         schedules: 2,
       }),
+      // The whole list: the phone's is cut to 500, so one far down it (`far`, imported) isn't in what `read` gives.
+      trigger: async (id) =>
+        id === 't1' || /^x\d+$/.test(id)
+          ? { name: id === 't1' ? 'CI fails on main' : `Extra ${id.slice(1)}`, paused: false, pausedReason: null }
+          : (id === 'imp' && options.imported) || id === 'far'
+            ? { name: id === 'far' ? 'Far down the list' : 'Imported one', paused: true, pausedReason: 'Imported. Check it, then resume' }
+            : null,
       setTriggerPaused: async (id, paused) => void calls.push(`trigger ${id} ${paused}`),
       setSwitch: async (what, on, offUntil) => void calls.push(`switch ${what} ${on} ${offUntil === null ? 'null' : Math.round((offUntil - Date.now()) / 60_000)}`),
     },
@@ -858,6 +865,10 @@ describe('Remote hub', () => {
     await on();
     const { remote } = await pair(hub, port);
     await expect(remote.call('automation.setTriggerPaused', { id: 'imp', paused: false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    // One the phone's list doesn't hold (it is cut to 500) is looked up in the whole list, and one that isn't there is refused.
+    await expect(remote.call('automation.setTriggerPaused', { id: 'far', paused: false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(remote.call('automation.setTriggerPaused', { id: 'gone', paused: false })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('automation.setTriggerPaused', { id: 'gone', paused: true })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(calls).toEqual([]);
     await remote.call('automation.setTriggerPaused', { id: 't1', paused: false });
     await remote.call('automation.setSwitch', { what: 'triggers', on: false, off: 'tomorrow' });

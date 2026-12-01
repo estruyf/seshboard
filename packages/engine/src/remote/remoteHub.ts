@@ -212,6 +212,8 @@ export interface RemoteHubOptions {
    */
   automation?: {
     read(): Promise<RemoteAutomation>;
+    /** One trigger by id, from the engine's whole list (the phone's list is cut to 500); null when there is none. */
+    trigger(id: string): Promise<{ name: string; paused: boolean; pausedReason: string | null } | null>;
     setTriggerPaused(id: string, paused: boolean): Promise<void>;
     setSwitch(what: 'triggers' | 'schedules', on: boolean, offUntil: number | null): Promise<void>;
   };
@@ -1465,11 +1467,13 @@ export class RemoteHub {
       'automation.setTriggerPaused': async ({ id, paused }) => {
         const automation = this.options.automation;
         if (!automation) return {};
-        const trigger = (await automation.read()).triggers.find((t) => t.id === id);
+        // Looked up by id in the engine's whole list, not the phone's (cut to 500): one that isn't there is refused.
+        const trigger = await automation.trigger(id);
+        if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
         // What an import or device sync paused hasn't been looked at here: the phone can't show what it starts, so it stays paused.
-        if (!paused && trigger && pausedByImport(trigger)) throw new RpcError('FORBIDDEN', 'Check it on your computer first');
+        if (!paused && pausedByImport(trigger)) throw new RpcError('FORBIDDEN', 'Check it on your computer first');
         await automation.setTriggerPaused(id, paused);
-        this.log('info', `Remote: ${device.name} ${paused ? 'paused' : 'resumed'} the trigger ${JSON.stringify(trigger?.name ?? id)}`);
+        this.log('info', `Remote: ${device.name} ${paused ? 'paused' : 'resumed'} the trigger ${JSON.stringify(trigger.name)}`);
         return {};
       },
       // The phone says which choice; the computer works out the time, in its own time zone.
