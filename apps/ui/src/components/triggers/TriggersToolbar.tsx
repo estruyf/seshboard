@@ -62,7 +62,7 @@ function ChoiceButton({ label, value, options, onPick, hook }: { label: string; 
 }
 
 /**
- * Under the header: search, the filter chips (Status, then Source, Account, Provider, Model, Starts and Repository
+ * Under the header: search, the filter chips (Status, then Priority, Source, Account, Provider, Model, Starts and Repository
  * while there is more than one of them), Group by and Sort. All of it is remembered (`useTriggersView`).
  */
 export function TriggersToolbar({ triggers, ctx }: { triggers: readonly Trigger[]; ctx: ListContext }) {
@@ -88,7 +88,7 @@ export function TriggersToolbar({ triggers, ctx }: { triggers: readonly Trigger[
         const options = facetOptions(triggers, facet, ctx);
         const picked = filter.facets[facet] ?? [];
         // A facet with one value tells nothing, unless it is picked (so it can be cleared).
-        if (options.length < 2 && picked.length === 0 && facet !== 'source' && facet !== 'account' && facet !== 'model' && facet !== 'starts') return null;
+        if (options.length < 2 && picked.length === 0 && facet !== 'priority' && facet !== 'source' && facet !== 'account' && facet !== 'model' && facet !== 'starts') return null;
         const labels = picked.map((key) => options.find((o) => o.key === key)?.label ?? key);
         return (
           <Chip

@@ -19,7 +19,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { ViewHeader } from '../ViewHeader.tsx';
 import { OffSwitch } from './OffSwitch.tsx';
 import { TriggerCard } from './TriggerCard.tsx';
-import { TriggerRow } from './TriggerRow.tsx';
+import { ROW_COLUMNS, TriggerRow } from './TriggerRow.tsx';
 import { TriggersPanel } from './TriggersPanel.tsx';
 import { TriggersToolbar } from './TriggersToolbar.tsx';
 import { useTriggerSessions } from './useTriggerSessions.ts';
@@ -70,7 +70,7 @@ export function TriggersView() {
   const summary = summaryParts(counts, global, now);
   const waitingCount = useMemo(() => events.filter((e) => e.status === 'waiting').length, [events]);
   const { filter, groupBy, sortBy } = view;
-  const shown = useMemo(() => sortTriggers(triggers.filter((t) => matches(t, filter, ctx)), sortBy, statsOf), [triggers, filter, ctx, sortBy, statsById]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => sortTriggers(triggers.filter((t) => matches(t, filter, ctx)), sortBy, statsOf, ctx), [triggers, filter, ctx, sortBy, statsById]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => groupTriggers(shown, groupBy, ctx), [shown, groupBy, ctx]);
   const filtered = isFiltered(filter);
 
@@ -233,9 +233,10 @@ export function TriggersView() {
                 <span className="w-3.5 shrink-0" />
                 <span className="w-9 shrink-0" />
                 <span className="w-7 shrink-0" />
-                <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_minmax(0,1.8fr)] gap-3">
+                <span className={`grid min-w-0 flex-1 ${ROW_COLUMNS} gap-3`}>
                   <span>Trigger</span>
                   <span>Starts with</span>
+                  <span>Priority</span>
                   <span>Status</span>
                 </span>
                 <span className="w-20 shrink-0">Last started</span>

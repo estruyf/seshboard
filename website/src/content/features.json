@@ -4617,6 +4617,11 @@
       "page": "projects/actions"
     },
     {
+      "id": "shortcut:triggers.project-move",
+      "name": "Move a project in Settings › Triggers › Projects in order",
+      "page": "projects/triggers"
+    },
+    {
       "id": "shortcut:rail.move",
       "name": "Move a tool or an app on the rail up or down",
       "page": "sessions/tool-rail"
@@ -5709,6 +5714,11 @@
     {
       "id": "feature:triggers-view",
       "name": "Triggers view: every trigger across projects as rows, grouped by project (with its switch), repository, source, account, provider, model, starts or status, with search, filter chips, sort and a sidebar of status and projects",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-priority",
+      "name": "Trigger priority: High, Normal or Low in the editor's Limits and the row's ⋯ menu (Priority ›), a Priority column and chip, Sort, Group by and a filter for priority in the Triggers view, Settings: Triggers: Projects in order (drag or arrows) and Keep slots for High, and why a waiting event waits when a limit over all triggers holds it",
       "page": "projects/triggers"
     },
     {

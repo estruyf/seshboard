@@ -1,17 +1,17 @@
 import { effectiveMaxAtOnce, PROVIDER_NAMES, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
-import { checkedLine } from './triggers.ts';
+import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank, waitReason } from './triggers.ts';
 import { heldBy, needsYouReason, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
 
 // The Triggers view's list: what a row says, and how rows are filtered, grouped and sorted. Without React or the stores.
 
 export type StatusFilter = 'all' | 'needs-you' | 'paused' | 'off';
 /** What a trigger can be told apart by, for a chip (several values: any of them) and for grouping. */
-export type Facet = 'source' | 'account' | 'provider' | 'model' | 'starts' | 'repository';
-export type GroupBy = 'project' | 'repository' | 'source' | 'account' | 'provider' | 'model' | 'starts' | 'status' | 'none';
-export type SortBy = 'name' | 'last-started' | 'last-checked' | 'most-events';
+export type Facet = 'priority' | 'source' | 'account' | 'provider' | 'model' | 'starts' | 'repository';
+export type GroupBy = 'project' | 'repository' | 'source' | 'account' | 'provider' | 'model' | 'starts' | 'priority' | 'status' | 'none';
+export type SortBy = 'priority' | 'name' | 'last-started' | 'last-checked' | 'most-events';
 
-export const FACETS: readonly Facet[] = ['source', 'account', 'provider', 'model', 'starts', 'repository'];
-export const FACET_NAME: Record<Facet, string> = { source: 'Source', account: 'Account', provider: 'Provider', model: 'Model', starts: 'Starts', repository: 'Repository' };
+export const FACETS: readonly Facet[] = ['priority', 'source', 'account', 'provider', 'model', 'starts', 'repository'];
+export const FACET_NAME: Record<Facet, string> = { priority: 'Priority', source: 'Source', account: 'Account', provider: 'Provider', model: 'Model', starts: 'Starts', repository: 'Repository' };
 export const GROUPS: ReadonlyArray<{ value: GroupBy; label: string }> = [
   { value: 'project', label: 'Project' },
   { value: 'repository', label: 'Repository' },
@@ -20,10 +20,12 @@ export const GROUPS: ReadonlyArray<{ value: GroupBy; label: string }> = [
   { value: 'provider', label: 'Provider' },
   { value: 'model', label: 'Model' },
   { value: 'starts', label: 'Starts' },
+  { value: 'priority', label: 'Priority' },
   { value: 'status', label: 'Status' },
   { value: 'none', label: 'None' },
 ];
 export const SORTS: ReadonlyArray<{ value: SortBy; label: string }> = [
+  { value: 'priority', label: 'Priority' },
   { value: 'name', label: 'Name' },
   { value: 'last-started', label: 'Last started' },
   { value: 'last-checked', label: 'Last checked' },
@@ -48,10 +50,19 @@ export interface ViewPrefs {
 }
 
 export const DEFAULT_FILTER: TriggersFilter = { search: '', status: 'all', project: null, facets: {} };
-export const DEFAULT_VIEW: ViewPrefs = { filter: DEFAULT_FILTER, groupBy: 'project', sortBy: 'name' };
+export const DEFAULT_VIEW: ViewPrefs = { filter: DEFAULT_FILTER, groupBy: 'project', sortBy: 'priority' };
 
 /** Whether anything narrows the list (the search counts too). */
 export const isFiltered = (filter: TriggersFilter): boolean => filter.search.trim() !== '' || filter.status !== 'all' || filter.project !== null || Object.values(filter.facets).some((v) => v && v.length > 0);
+
+/**
+ * The version the view is stored with. Version 2 made Sort by priority the default: a view stored before it (no version)
+ * is read with that sort once, and everything else it remembers stays.
+ */
+export const VIEW_VERSION = 2;
+
+/** Whether a stored view is from before the current version, and so is read again once. */
+export const isOldView = (raw: unknown): boolean => !!raw && typeof raw === 'object' && (raw as Record<string, unknown>).version !== VIEW_VERSION;
 
 /** Prefs read back from storage: anything unknown falls back to the default. */
 export function readView(raw: unknown): ViewPrefs {
@@ -75,7 +86,7 @@ export function readView(raw: unknown): ViewPrefs {
       facets,
     },
     groupBy: GROUPS.find((g) => g.value === r.groupBy)?.value ?? DEFAULT_VIEW.groupBy,
-    sortBy: SORTS.find((s) => s.value === r.sortBy)?.value ?? DEFAULT_VIEW.sortBy,
+    sortBy: isOldView(raw) ? DEFAULT_VIEW.sortBy : (SORTS.find((s) => s.value === r.sortBy)?.value ?? DEFAULT_VIEW.sortBy),
   };
 }
 
@@ -94,6 +105,8 @@ export interface ListContext {
   pipelineName(id: string): string | null;
   /** Who gh is signed in as, for `@me`. */
   login(root: string): string | null;
+  /** The projects in priority order (Triggers settings); the ones not listed come after, by name. */
+  projectOrder: readonly string[];
 }
 
 const SOURCE_NAME = { ci: 'CI failures', issues: 'Issues', reviews: 'Reviews' } as const;
@@ -109,6 +122,10 @@ export function modelOf(trigger: Trigger, ctx: ListContext): { key: string; labe
 /** One value of a facet for a trigger: its key (what a chip stores) and its label. */
 export function facetValue(trigger: Trigger, facet: Facet, ctx: ListContext): { key: string; label: string } {
   switch (facet) {
+    case 'priority': {
+      const priority = priorityOf(trigger);
+      return { key: priority, label: PRIORITY_NAME[priority] };
+    }
     case 'source':
       return { key: trigger.source.kind, label: SOURCE_NAME[trigger.source.kind] };
     case 'account': {
@@ -133,13 +150,15 @@ export function facetValue(trigger: Trigger, facet: Facet, ctx: ListContext): { 
 /** The values a facet has across `triggers`, for its chip's menu: sorted by label, each once with how many triggers have it. */
 export function facetOptions(triggers: readonly Trigger[], facet: Facet, ctx: ListContext): Array<{ key: string; label: string; count: number }> {
   const seen = new Map<string, { key: string; label: string; count: number }>();
+  // All three priorities are always there, High first, so a chip can pick one nothing has yet.
+  if (facet === 'priority') for (const p of PRIORITIES) seen.set(p.value, { key: p.value, label: p.label, count: 0 });
   for (const trigger of triggers) {
     const { key, label } = facetValue(trigger, facet, ctx);
     const known = seen.get(key);
     if (known) known.count++;
     else seen.set(key, { key, label, count: 1 });
   }
-  return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
+  return [...seen.values()].sort((a, b) => (facet === 'priority' ? priorityRank(a.key) - priorityRank(b.key) : a.label.localeCompare(b.label)));
 }
 
 /** A trigger's place among the statuses, for the Status filter and Group by status: needing you comes first. */
@@ -188,6 +207,8 @@ export interface RowStats {
   waiting: number;
   /** Events held in Upcoming's queue by the focus or usage limit. */
   queued: number;
+  /** Why the oldest waiting event waits when a limit over all triggers holds it ("waits: day limit reached"). */
+  waitReason: string | null;
 }
 
 const WEEK = 7 * 86_400_000;
@@ -197,16 +218,21 @@ export function rowStats(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, events: 
   let events7d = 0;
   let waiting = 0;
   let queued = 0;
+  let held: { at: number; text: string } | null = null;
   for (const event of events) {
     if (event.status === 'started') {
       const at = event.startedAt ?? event.createdAt;
       if (lastStartedAt === null || at > lastStartedAt) lastStartedAt = at;
     }
     if (event.createdAt >= now - WEEK) events7d++;
-    if (event.status === 'waiting') waiting++;
+    if (event.status === 'waiting') {
+      waiting++;
+      const reason = waitReason(event);
+      if (reason && (held === null || event.createdAt < held.at)) held = { at: event.createdAt, text: reason };
+    }
     if (event.status === 'queued') queued++;
   }
-  return { lastStartedAt, events7d, busy: events.filter(busy).length, max: effectiveMaxAtOnce(trigger), waiting, queued };
+  return { lastStartedAt, events7d, busy: events.filter(busy).length, max: effectiveMaxAtOnce(trigger), waiting, queued, waitReason: held?.text ?? null };
 }
 
 /** A part of a row's status: text, in the needs-you colour, or a link to where the events wait. */
@@ -221,7 +247,7 @@ export interface StatusPart {
  * needs you says what is wrong.
  */
 export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchState, now: number): StatusPart[] {
-  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
+  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
   const why = whyNotRunning(trigger, state);
   const needs = needsYouReason(trigger, now);
   if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];
@@ -260,9 +286,56 @@ export function matches(trigger: Trigger, filter: TriggersFilter, ctx: ListConte
   return words.every((word) => text.includes(word));
 }
 
-/** Triggers sorted: by name, or by a number (largest first) with the name breaking ties and never-started ones last. */
-export function sortTriggers(triggers: readonly Trigger[], sortBy: SortBy, stats: (trigger: Trigger) => RowStats): Trigger[] {
+/**
+ * Two projects in priority order: the ones in Triggers settings' order first, the rest after them by name. The same order
+ * the engine uses when something is short.
+ */
+export function compareProjects(ctx: Pick<ListContext, 'projectOrder' | 'projectName'>): (a: string, b: string) => number {
+  const place = (root: string) => {
+    const at = ctx.projectOrder.indexOf(root);
+    return at === -1 ? Number.POSITIVE_INFINITY : at;
+  };
+  return (a, b) => {
+    const [x, y] = [place(a), place(b)];
+    if (x !== y) return x < y ? -1 : 1;
+    return ctx.projectName(a).localeCompare(ctx.projectName(b)) || a.localeCompare(b);
+  };
+}
+
+/** Triggers in the order they go first: High, Normal, Low, then the project order, then by name. */
+export function comparePriority(ctx: Pick<ListContext, 'projectOrder' | 'projectName'>): (a: Trigger, b: Trigger) => number {
+  const byProject = compareProjects(ctx);
+  return (a, b) => priorityRank(priorityOf(a)) - priorityRank(priorityOf(b)) || byProject(a.projectRoot, b.projectRoot) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+/**
+ * The projects Settings › Triggers lists, in order: the ones in `projectOrder` first (those that have no trigger any more
+ * are left out), then the rest by name.
+ */
+export function orderedProjects(roots: readonly string[], projectOrder: readonly string[], projectName: (root: string) => string): string[] {
+  return [...new Set(roots)].sort(compareProjects({ projectOrder, projectName }));
+}
+
+/**
+ * The order to save after the projects shown were reordered: `shown` is their new order. Entries of the stored order that
+ * aren't shown (a project with no trigger now, or one that is gone) keep the place they have, and the shown ones fill
+ * the other places in their new order.
+ */
+export function placeShown(stored: readonly string[], shown: readonly string[]): string[] {
+  const showing = new Set(shown);
+  const total = stored.filter((root) => !showing.has(root)).length + shown.length;
+  const out: Array<string | undefined> = Array.from({ length: total }, () => undefined);
+  stored.forEach((root, at) => {
+    if (!showing.has(root)) out[at] = root;
+  });
+  const queue = [...shown];
+  return out.map((root) => root ?? queue.shift()!);
+}
+
+/** Triggers sorted: by priority, by name, or by a number (largest first) with the name breaking ties and never-started ones last. */
+export function sortTriggers(triggers: readonly Trigger[], sortBy: SortBy, stats: (trigger: Trigger) => RowStats, ctx: Pick<ListContext, 'projectOrder' | 'projectName'>): Trigger[] {
   const byName = (a: Trigger, b: Trigger) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  if (sortBy === 'priority') return [...triggers].sort(comparePriority(ctx));
   const number = (trigger: Trigger): number | null => (sortBy === 'last-started' ? stats(trigger).lastStartedAt : sortBy === 'last-checked' ? trigger.lastCheckedAt : sortBy === 'most-events' ? stats(trigger).events7d : null);
   return [...triggers].sort((a, b) => {
     if (sortBy === 'name') return byName(a, b);
@@ -282,10 +355,14 @@ export interface TriggerGroup {
   triggers: Trigger[];
 }
 
+const PRIORITY_ORDER = PRIORITIES.map((p) => p.value as string);
 const STATUS_ORDER: StatusKey[] = ['needs-you', 'on', 'paused', 'off'];
 const STATUS_GROUP_LABEL: Record<StatusKey, string> = { 'needs-you': 'Needs you', on: 'On', paused: 'Paused', off: 'Off' };
 
-/** Groups already sorted triggers; each group keeps their order. Groups are by name, Status by importance, None is one. */
+/**
+ * Groups already sorted triggers; each group keeps their order. Groups are by name (projects in the project order), Priority
+ * from High to Low, Status by importance, None is one.
+ */
 export function groupTriggers(triggers: readonly Trigger[], groupBy: GroupBy, ctx: ListContext): TriggerGroup[] {
   if (groupBy === 'none') return triggers.length ? [{ key: 'all', label: 'Triggers', triggers: [...triggers] }] : [];
   const groups = new Map<string, TriggerGroup>();
@@ -309,7 +386,13 @@ export function groupTriggers(triggers: readonly Trigger[], groupBy: GroupBy, ct
     else groups.set(key, { key, label, root, triggers: [trigger] });
   }
   const list = [...groups.values()];
-  return groupBy === 'status' ? list.sort((a, b) => STATUS_ORDER.indexOf(a.key as StatusKey) - STATUS_ORDER.indexOf(b.key as StatusKey)) : list.sort((a, b) => a.label.localeCompare(b.label));
+  if (groupBy === 'status') return list.sort((a, b) => STATUS_ORDER.indexOf(a.key as StatusKey) - STATUS_ORDER.indexOf(b.key as StatusKey));
+  if (groupBy === 'priority') return list.sort((a, b) => PRIORITY_ORDER.indexOf(a.key) - PRIORITY_ORDER.indexOf(b.key));
+  if (groupBy === 'project') {
+    const byProject = compareProjects(ctx);
+    return list.sort((a, b) => byProject(a.key, b.key));
+  }
+  return list.sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** The sidebar's projects, with how many triggers each has and whether its switch is off. */
