@@ -6,7 +6,7 @@ import { endQuiet, startQuiet, type QuietWindows } from './triggerSwitches.ts';
 // (`triggersActions.ts`) wait on these answers; `TriggersDialogs` shows them.
 
 /** What a turn-on dialog is about: all triggers, one project's, or the triggers being resumed. */
-export type TurnOnSubject = { kind: 'all' } | { kind: 'project'; root: string; name: string } | { kind: 'places'; names: string[] } | { kind: 'triggers'; triggers: Trigger[] };
+export type TurnOnSubject = { kind: 'all' } | { kind: 'project'; root: string; name: string } | { kind: 'places'; all: boolean; names: string[] } | { kind: 'triggers'; triggers: Trigger[] };
 
 /** The answer of a turn-on dialog: what happens with what came in, and whether to stop asking. */
 export interface TurnOnAnswer {

@@ -1,14 +1,12 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { TRIGGER_LIMITS, type ActiveHours, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useStartableProfiles } from '../../state/providersStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { toast } from '../../state/toastStore.ts';
-import { createPatchQueue } from '../../state/patchQueue.ts';
 import { backOnLine } from '../../state/triggerSwitches.ts';
-import { turnTriggersOff, turnTriggersOn, saveTriggerSettings } from '../../state/triggersActions.ts';
+import { latestTriggerSettings, queueTriggerSettings, turnTriggersOff, turnTriggersOn, useTriggerSettingsLocal } from '../../state/triggersActions.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { WAITING_CHOICES, waitingChoice, waitingFields, type WaitingChoice } from '../../state/triggers.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -45,8 +43,6 @@ function Card({ title, children, hook }: { title: string; children: ReactNode; h
   );
 }
 
-const failed = (error: unknown) => void toast(`Couldn't save that: ${error instanceof Error ? error.message : String(error)}`);
-type SettingsPatch = Parameters<typeof saveTriggerSettings>[0];
 
 /** A limit that can be off (no limit) or a number: a switch, and the number while it is on. */
 function OptionalLimit({ label, detail, value, min, max, fallback, unit, hook, onChange }: { label: string; detail: string; value: number | null; min: number; max: number; fallback: number; unit?: string; hook: string; onChange(value: number | null): void }) {
@@ -93,10 +89,10 @@ export function TriggersSettings() {
   const stored = useTriggers((s) => s.settings);
   // A change shows at once and is kept here until its save has answered; the saves go out in order, and a field saved
   // whole (new triggers, active hours) is built from the latest value, so a quick second change keeps the first.
-  const [local, setLocal] = useState<SettingsPatch>({});
-  const queue = useMemo(() => createPatchQueue<SettingsPatch>((patch) => saveTriggerSettings(patch), setLocal, failed), []);
-  const save = (patch: SettingsPatch) => queue.push(patch);
-  const latest = (): TriggerSettings => ({ ...useTriggers.getState().settings, ...queue.local() }) as TriggerSettings;
+  // The queue is shared with the turn-on dialogs' "Don't ask again", so neither overwrites the other.
+  const local = useTriggerSettingsLocal((s) => s.local);
+  const save = queueTriggerSettings;
+  const latest = latestTriggerSettings;
   const settings = { ...stored, ...local } as TriggerSettings;
   const profiles = useProfiles((s) => s.profiles);
   const defaultId = useProfiles((s) => s.defaultId);

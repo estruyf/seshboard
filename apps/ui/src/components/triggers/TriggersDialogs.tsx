@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { defaultRuns, dueLine, lookLine, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
+import { defaultRuns, dueLine, lookLine, placesTitle, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
 import { useSchedules } from '../../state/schedulesStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -28,7 +28,7 @@ function turnOnHeading(request: TurnOnRequest): string {
   const { subject } = request;
   if (subject.kind === 'all') return turnOnTitle({ kind: 'all' }, request.offForMs);
   if (subject.kind === 'project') return turnOnTitle({ kind: 'project', name: subject.name }, request.offForMs);
-  if (subject.kind === 'places') return `Triggers of ${subject.names.join(', ')} were off`;
+  if (subject.kind === 'places') return placesTitle(subject.all, subject.names);
   const [first] = subject.triggers;
   return subject.triggers.length === 1 ? `${first!.name} was paused` : `${subject.triggers.length} triggers were paused`;
 }

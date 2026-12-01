@@ -24,6 +24,8 @@ import {
   resumeFor,
   runState,
   schedulesOffTitle,
+  placesTitle,
+  resumeToastText,
   splitUndoResume,
   startQuiet,
   turnedElsewhereLine,
@@ -299,16 +301,36 @@ describe('when a schedule came due', () => {
 });
 
 describe('undoing a resume', () => {
-  it('pauses again the triggers you paused, and leaves the ones Seshboard paused resumed', () => {
-    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true })];
+  const imported = trigger({ id: 'd', paused: true, pausedReason: 'Imported. Check it, then resume.' });
+
+  it('pauses again the triggers you paused, and leaves the ones Seshboard or an import paused resumed', () => {
+    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true }), imported];
     const { again, kept } = splitUndoResume(list);
     expect(again.map((t) => t.id)).toEqual(['a', 'c']);
-    expect(kept.map((t) => t.id)).toEqual(['b']);
+    expect(kept.map((t) => t.id)).toEqual(['b', 'd']);
+  });
+
+  it('says in the toast that Undo only pauses again after Skip', () => {
+    expect(resumeToastText([{ name: 'CI on main' }], false)).toBe('Resumed CI on main');
+    expect(resumeToastText([{ name: 'CI on main' }], true)).toBe('Resumed CI on main. Undo pauses it again. What was skipped stays skipped.');
+    expect(resumeToastText([{ name: 'a' }, { name: 'b' }], true)).toBe('Resumed 2 triggers. Undo pauses them again. What was skipped stays skipped.');
   });
 
   it('says so only when something stays on', () => {
-    expect(undoResumeNote(2, 1)).toBe('2 paused again. 1 paused by Seshboard stays on.');
-    expect(undoResumeNote(3, 0)).toBeNull();
+    const seshboard = trigger({ paused: true, pausedReason: 'gh is signed out' });
+    expect(undoResumeNote(2, [seshboard])).toBe('2 paused again. 1 paused by Seshboard stays on.');
+    expect(undoResumeNote(0, [imported])).toBe('1 imported stays on.');
+    expect(undoResumeNote(1, [seshboard, imported])).toBe('1 paused again. 1 paused by Seshboard and 1 imported stay on.');
+    expect(undoResumeNote(3, [])).toBeNull();
+  });
+});
+
+describe('one question for several switches', () => {
+  it('names them in its title', () => {
+    expect(placesTitle(false, ['acme'])).toBe('Triggers of acme were off');
+    expect(placesTitle(false, ['acme', 'docs', 'web'])).toBe('Triggers of acme, docs and web were off');
+    expect(placesTitle(true, ['acme'])).toBe('All triggers and the triggers of acme were off');
+    expect(placesTitle(true, [])).toBe('Triggers were off');
   });
 });
 
