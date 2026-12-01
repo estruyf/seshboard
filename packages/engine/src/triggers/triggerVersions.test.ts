@@ -82,9 +82,6 @@ describe('trigger versions', () => {
     const versions = store.history(trigger.id);
     store.remove(trigger.id);
     expect(store.history(trigger.id)).toEqual([]);
-    // Versions of a trigger that isn't there are not kept.
-    store.addVersions(versions);
-    expect(store.history(trigger.id)).toEqual([]);
     store.restore(trigger);
     store.addVersions(versions);
     store.addVersions(versions);

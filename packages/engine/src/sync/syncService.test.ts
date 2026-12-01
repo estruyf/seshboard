@@ -578,6 +578,33 @@ describe('projects in sync', () => {
     expect(a.stores.browser.favorites.list()).toEqual([]);
     expect(statSync(shared).isDirectory()).toBe(true);
   });
+
+  it('syncs a trigger but never its history: the other device keeps its own, with a version made by sync', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { seshboard: true });
+    const b = device('B', { seshboard: true });
+    const appA = repo({ origin: 'git@github.com:acme/app.git' });
+    const appB = repo({ origin: 'https://github.com/acme/app' });
+    a.folders.push(appA);
+    b.folders.push(appB);
+    a.stores.projects.add(appA);
+    const first = a.stores.triggers.save({ projectRoot: appA, name: 'CI', source: { kind: 'ci' }, prompt: 'An old prompt nobody wants', paused: false });
+    a.stores.triggers.save({ ...first, prompt: 'The current prompt' });
+    expect(a.stores.triggers.history(first.id)).toHaveLength(2);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(allText(shared)).not.toContain('An old prompt nobody wants');
+
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    expect(b.stores.triggers.get(first.id)).toMatchObject({ projectRoot: appB, prompt: 'The current prompt', paused: true });
+    expect(b.stores.triggers.history(first.id).map((v) => [v.by, v.trigger.prompt])).toEqual([['sync', 'The current prompt']]);
+
+    // A change on A comes to B as one more version made by sync; A's own history is as it was.
+    a.stores.triggers.save({ ...a.stores.triggers.get(first.id)!, prompt: 'Changed on A' });
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(b.stores.triggers.history(first.id).map((v) => [v.by, v.trigger.prompt])).toEqual([['sync', 'Changed on A'], ['sync', 'The current prompt']]);
+    expect(a.stores.triggers.history(first.id).map((v) => v.by)).toEqual(['you', 'you', 'you']);
+  });
 });
 
 describe('shared memory and sync', () => {

@@ -301,13 +301,13 @@ export class TriggerStore {
   }
 
   /**
-   * Puts versions back (Undo of a delete, a backup's history) for triggers that are here: those already kept stay, and
-   * each trigger keeps its newest `TRIGGER_VERSIONS_KEPT`.
+   * Puts versions back (Undo of a delete, a backup's history): those already kept stay, and each trigger keeps its
+   * newest `TRIGGER_VERSIONS_KEPT`. Given newest first, as `history` returns them; they go in oldest first, so a version
+   * made after (an import's) comes before them in the history. The caller says which triggers they are for.
    */
   addVersions(versions: readonly TriggerVersion[]): void {
     const touched = new Set<string>();
-    for (const v of versions) {
-      if (!this.statements.one.get(v.triggerId)) continue;
+    for (const v of [...versions].reverse().sort((a, b) => a.at - b.at)) {
       this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify({ ...v.trigger, id: v.triggerId }));
       touched.add(v.triggerId);
     }

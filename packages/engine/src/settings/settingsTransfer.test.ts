@@ -240,7 +240,9 @@ describe('settings export and import', () => {
     const before = mac();
     const web = tempDir();
     const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
-    const file = roundTrip(before.stores);
+    // Without the history a backup carries, so only what the import itself makes shows.
+    const bare = (f: ReturnType<typeof roundTrip>) => ({ ...f, triggerVersions: undefined });
+    const file = bare(roundTrip(before.stores));
 
     const imported = mac();
     planImport(imported.stores, file, ALL).apply();
@@ -251,7 +253,7 @@ describe('settings export and import', () => {
 
     // Changed on the other computer: Replace puts it in as a new version.
     before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, prompt: 'Fix it properly' });
-    planImport(imported.stores, roundTrip(before.stores), { ...ALL, mode: 'replace' }).apply();
+    planImport(imported.stores, bare(roundTrip(before.stores)), { ...ALL, mode: 'replace' }).apply();
     expect(imported.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt])).toEqual([['import', 'Fix it properly'], ['import', 'Fix it']]);
 
     const synced = mac();
@@ -259,8 +261,45 @@ describe('settings export and import', () => {
     expect(synced.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['sync']);
     // Only its name changes: in place, and still a version.
     before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, name: 'CI, renamed' });
-    planImport(synced.stores, roundTrip(before.stores), { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    planImport(synced.stores, bare(roundTrip(before.stores)), { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
     expect(synced.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.name])).toEqual([['sync', 'CI, renamed'], ['sync', 'CI']]);
+  });
+
+  it('carries a trigger\'s history in a backup, with the folder of this computer, and keeps it out of device sync\'s files', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    before.stores.triggers!.save({ ...saved, prompt: 'Fix it properly' }, {}, 'agent');
+    const gone = before.stores.triggers!.save({ projectRoot: web, name: 'Gone', source: { kind: 'ci' }, prompt: 'Not in the file', paused: false });
+    const file = roundTrip(before.stores);
+    expect(file.triggerVersions).toHaveLength(3);
+    // Device sync's export leaves them out.
+    expect(exportSettings(before.stores, { sections: ['triggers'], preferences: {}, appVersion: '1', withoutTriggerVersions: true }).triggerVersions).toBeUndefined();
+
+    // On another computer, the folder is elsewhere: the history comes with it, pointed at the folder there.
+    const after = mac();
+    const there = tempDir();
+    planImport(after.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === saved.id) }, { ...ALL, relocate: [{ from: web, to: there }] }).apply();
+    const history = after.stores.triggers!.history(saved.id);
+    expect(history.map((v) => [v.by, v.trigger.prompt, v.trigger.projectRoot])).toEqual([
+      ['import', 'Fix it properly', there],
+      ['agent', 'Fix it properly', there],
+      ['you', 'Fix it', there],
+    ]);
+    // The trigger that wasn't imported brings no history; importing again adds nothing.
+    expect(after.stores.triggers!.history(gone.id)).toEqual([]);
+    planImport(after.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === saved.id) }, { ...ALL, relocate: [{ from: web, to: there }] }).apply();
+    expect(after.stores.triggers!.history(saved.id)).toHaveLength(3);
+
+    // A backup from before history has none: the import makes its own version.
+    const old = mac();
+    const { triggerVersions: _versions, ...withoutHistory } = file;
+    planImport(old.stores, withoutHistory, ALL).apply();
+    expect(old.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['import']);
+    // A history entry nobody can read is skipped.
+    const rough = mac();
+    planImport(rough.stores, { ...file, triggerVersions: [...file.triggerVersions!, { id: 'x' }, 7] }, ALL).apply();
+    expect(rough.stores.triggers!.history(saved.id)).toHaveLength(3);
   });
 
   it('carries triggers without what their checks found, and imports them paused', () => {
