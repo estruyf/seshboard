@@ -166,7 +166,6 @@ function PromptDiff({ before, after }: { before: string; after: string }) {
  * values as the old on the removed tint and the new on the added. `ai` marks a change Fit with AI proposed.
  */
 export function ChangeRow({ change, ticked, onToggle, ai = false, hook }: { change: FieldChange; ticked: boolean; onToggle(on: boolean): void; ai?: boolean; hook: string }) {
-  const box = 'block min-w-0 rounded-md px-2 py-1 text-ui whitespace-pre-wrap break-words select-text';
   return (
     <li className="rounded-md px-1 py-1.5 hover:bg-border/45" data-change={change.key} data-change-ticked={ticked} data-change-ai={ai || undefined} data-change-hook={hook}>
       <Checkbox checked={ticked} onChange={onToggle} className="w-full">
@@ -175,22 +174,34 @@ export function ChangeRow({ change, ticked, onToggle, ai = false, hook }: { chan
           {ai && <span className="text-meta font-normal text-accent-ink">Fit with AI</span>}
         </span>
       </Checkbox>
-      <div className="grid gap-1 pt-1 pl-[22px]" role="group" aria-label={`${change.label}: what changes`}>
-        {change.long ? (
-          <PromptDiff before={change.current} after={change.incoming} />
-        ) : (
-          <>
-            <span className={`${box} bg-diff-removed text-text/80`} data-change-current>
-              <span className="sr-only">Now: </span>
-              {change.current}
-            </span>
-            <span className={`${box} bg-diff-added text-text`} data-change-incoming>
-              <span className="sr-only">New: </span>
-              {change.incoming}
-            </span>
-          </>
-        )}
-      </div>
+      <ChangeDiff change={change} className="pt-1 pl-[22px]" />
     </li>
+  );
+}
+
+/**
+ * What one field is now and what it would become, as a read-only block: a prompt as a sentence by sentence diff, other
+ * values as the old on the removed tint and the new on the added. `words` are what a screen reader hears before each
+ * (the History dialog says "Restored" for the new one).
+ */
+export function ChangeDiff({ change, className = '', words = { now: 'Now: ', next: 'New: ' } }: { change: FieldChange; className?: string; words?: { now: string; next: string } }) {
+  const box = 'block min-w-0 rounded-md px-2 py-1 text-ui whitespace-pre-wrap break-words select-text';
+  return (
+    <div className={`grid gap-1 ${className}`} role="group" aria-label={`${change.label}: what changes`}>
+      {change.long ? (
+        <PromptDiff before={change.current} after={change.incoming} />
+      ) : (
+        <>
+          <span className={`${box} bg-diff-removed text-text/80`} data-change-current>
+            <span className="sr-only">{words.now}</span>
+            {change.current}
+          </span>
+          <span className={`${box} bg-diff-added text-text`} data-change-incoming>
+            <span className="sr-only">{words.next}</span>
+            {change.incoming}
+          </span>
+        </>
+      )}
+    </div>
   );
 }

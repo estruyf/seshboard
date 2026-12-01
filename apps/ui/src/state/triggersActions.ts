@@ -38,8 +38,8 @@ import {
   type TurnOnAnswer,
   type TurnOnSubject,
 } from './triggersFlowStore.ts';
-import { checkedNowLine } from './triggers.ts';
-import { setTriggerPaused, useTriggers } from './triggersStore.ts';
+import { checkedNowLine, priorityOf, PRIORITIES } from './triggers.ts';
+import { setTriggerPaused, setTriggerPriority, useTriggers } from './triggersStore.ts';
 
 // What the Triggers view, the rail, the palette and Upcoming do with the switches: turning them off (with Undo), turning
 // them on (asking what happens with what came in meanwhile), and resuming triggers that sit under a switch that is off.
@@ -318,14 +318,24 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
     choice = answer.choice;
     if (answer.remember) void saveTriggerSettings({ whenOnAgain: answer.choice }).catch(failed('save that'));
   }
-  // Both questions are answered: now it changes.
-  for (const place of asks) if (!turnOn.includes(place)) makeQuiet(place.kind === 'all' ? QUIET_ALL : place.root);
+  // Both questions are answered: now it changes. What this turns on or makes quiet is kept, for the Undo.
+  const quietKeys: string[] = [];
+  const switchedOn: Array<{ scope: SwitchScope; before: AutomationSwitch }> = [];
+  for (const place of asks) {
+    if (turnOn.includes(place)) continue;
+    const key = place.kind === 'all' ? QUIET_ALL : place.root;
+    makeQuiet(key);
+    quietKeys.push(key);
+  }
   for (const place of turnOn) {
     const scope: SwitchScope = place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root };
     // Turned on from another device while the questions were open: its answer was settings' to give.
     if (switchIsOn(scope)) continue;
+    const state = switchState();
+    const before = scope.kind === 'all' ? state.global : projectSwitch(state, scope.root);
     try {
       await callSetSwitch(scope, true, choice ? { onResume: choice } : {});
+      switchedOn.push({ scope, before });
     } catch (error) {
       return failed('turn them on')(error);
     }
@@ -341,10 +351,17 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
     const { again, kept } = splitUndoResume(resumed);
     toast(resumed.length === 1 ? `Resumed ${resumed[0]!.name}` : `Resumed ${resumed.length} triggers`, {
       undo: () =>
-        void Promise.allSettled(again.map((t) => setTriggerPaused(t, true))).then(() => {
+        void (async () => {
+          await Promise.allSettled(again.map((t) => setTriggerPaused(t, true)));
+          // The switches this turned on go back as they were, and the quiet window it started ends.
+          for (const { scope, before } of switchedOn) {
+            const back = undoOff(before);
+            await callSetSwitch(scope, back.on, back.on ? { onResume: back.onResume } : { offUntil: back.offUntil }).catch(failed('put the switch back'));
+          }
+          for (const key of quietKeys) clearQuiet(key);
           const note = undoResumeNote(again.length, kept.length);
           if (note) toast(note);
-        }),
+        })(),
       data: { 'data-triggers-resumed-toast': true },
     });
   }
@@ -358,7 +375,20 @@ export async function pauseTriggers(triggers: readonly Trigger[], options: BulkO
   const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
   if (failures.length > 0) failed(running.length === 1 ? 'pause it' : `pause ${failures.length} of ${running.length}`)(failures[0]);
   const done = running.filter((_, i) => results[i]!.status === 'fulfilled');
-  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start'))), data: { 'data-triggers-paused-toast': true } });
+  // Undo resumes the way Resume does: Triggers settings decide what happens with what came in (and ask when they say Ask),
+  // and a switch that is off asks too. It works on the triggers as they are then (one resumed meanwhile has nothing to undo).
+  const ids = new Set(done.map((t) => t.id));
+  const resumeAgain = () => resumeTriggers(useTriggers.getState().triggers.filter((t) => ids.has(t.id) && t.paused)).catch(failed(done.length === 1 ? 'resume it' : 'resume them'));
+  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void resumeAgain(), data: { 'data-triggers-paused-toast': true } });
+}
+
+/** Changes a trigger's priority (the ⋯ menu's Priority ›), with an Undo that puts the old one back. */
+export async function changePriority(trigger: Trigger, priority: Trigger['priority']): Promise<void> {
+  const was = priorityOf(trigger);
+  if (was === priority) return;
+  await setTriggerPriority(trigger, priority);
+  const label = (p: Trigger['priority']) => PRIORITIES.find((x) => x.value === p)?.label ?? p;
+  toast(`${trigger.name} is now ${label(priority).toLowerCase()} priority`, { undo: () => void setTriggerPriority({ ...trigger, priority }, was).catch(failed('put it back')), data: { 'data-trigger-priority-toast': true } });
 }
 
 /** Checks the selected triggers now: one toast for all of them, saying what the checks found. */
