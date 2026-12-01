@@ -296,13 +296,14 @@ describe('the other saves', () => {
       stateLabels: { on: true },
       assignOnPickUp: true,
       doneWhenFinished: true,
+      copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' },
       paused: true,
       createdAt: 1,
       updatedAt: 2,
     });
     triggers.push(saved);
     await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
-    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, source: { collaboratorsOnly: false } };
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
     expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
     expect(asks[0]!.card.options).toEqual([]);
     expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });

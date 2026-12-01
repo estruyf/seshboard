@@ -152,7 +152,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
             ))}
           </ul>
         )}
-        {!loading && changes.length > 0 && <p className="text-meta text-muted">Its own name, switch, priority, limits and state labels stay unless you tick them.</p>}
+        {!loading && changes.length > 0 && <p className="text-meta text-muted">Its own name, switch, priority, choice after a pause, limits and state labels stay unless you tick them.</p>}
       </div>
     </Dialog>
   );
