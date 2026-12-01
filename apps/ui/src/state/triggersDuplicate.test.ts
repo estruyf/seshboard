@@ -491,6 +491,17 @@ describe('reading a prompt change', () => {
     expect(rows.some((r) => r.kind === 'same' && r.text === 'Read the issue.')).toBe(true);
   });
 
+  it('shows a "…" row where sentences are left out between two changes', () => {
+    const sentences = (changed: number[]) => Array.from({ length: 12 }, (_, i) => (changed.includes(i) ? `Sentence ${i} changed.` : `Sentence ${i}.`)).join(' ');
+    const rows = promptDiffRows(sentences([]), sentences([1, 10]));
+    expect(rows.filter((r) => r.kind === 'note').map((r) => r.text)).toEqual(['…']);
+    const at = rows.findIndex((r) => r.kind === 'note');
+    expect(rows.slice(0, at).some((r) => r.kind === 'add' && r.text === 'Sentence 1 changed.')).toBe(true);
+    expect(rows.slice(at).some((r) => r.kind === 'add' && r.text === 'Sentence 10 changed.')).toBe(true);
+    // Changes close together are one stretch, without a gap.
+    expect(promptDiffRows(sentences([]), sentences([1, 3])).some((r) => r.kind === 'note')).toBe(false);
+  });
+
   it('has no rows when nothing changed', () => {
     expect(promptDiffRows('Same.', 'Same.').filter((r) => r.kind === 'add' || r.kind === 'del')).toEqual([]);
   });

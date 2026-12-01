@@ -596,9 +596,11 @@ const bySentence = (text: string): string => `${text.replace(/([.!?])[ \t]+/g, '
 
 /**
  * A prompt change as rows (`parseUnifiedDiff`'s): sentence by sentence (and line by line), removed text and added text,
- * with a line of context around each. Hunk headers are left out.
+ * with two sentences of context around each. Hunk headers are left out; where sentences are left out between two
+ * changes, a "…" row says so.
  */
 export function promptDiffRows(before: string, after: string): Array<Exclude<UnifiedRow, { kind: 'hunk' }>> {
   const patch = createPatch('prompt', bySentence(before), bySentence(after), '', '', { context: 2 });
-  return parseUnifiedDiff(patch).filter((row): row is Exclude<UnifiedRow, { kind: 'hunk' }> => row.kind !== 'hunk');
+  let hunks = 0;
+  return parseUnifiedDiff(patch).flatMap((row): Array<Exclude<UnifiedRow, { kind: 'hunk' }>> => (row.kind !== 'hunk' ? [row] : hunks++ > 0 ? [{ kind: 'note', text: '…' }] : []));
 }
