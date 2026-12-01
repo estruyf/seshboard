@@ -142,6 +142,7 @@ export class TriggerStore {
       eventOfSession: db.prepare('SELECT * FROM trigger_events WHERE session_id = ?'),
       eventOfItem: db.prepare('SELECT * FROM trigger_events WHERE item_id = ?'),
       eventOfRun: db.prepare('SELECT * FROM trigger_events WHERE run_id = ?'),
+      startedRefs: db.prepare("SELECT id, trigger_id, session_id, run_id FROM trigger_events WHERE status = 'started'"),
       insertEvent: db.prepare(`
         INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, context, status, reason, session_id, item_id, label, reassigned_to, created_at, started_at, item_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL, ?)
@@ -390,6 +391,19 @@ export class TriggerStore {
   eventOfSession(sessionId: string): StoredEvent | null {
     const row = this.statements.eventOfSession.get(sessionId) as unknown as EventRow | undefined;
     return row ? toEvent(row) : null;
+  }
+
+  /**
+   * Every started event's session or run, without reading the events whole: what the cap over all triggers asks at
+   * each start (`TriggerWatcher.capCounts`), cheap even with every trigger's last events kept.
+   */
+  startedRefs(): Array<{ id: string; triggerId: string; sessionId: string | null; runId: string | null }> {
+    return (this.statements.startedRefs.all() as Array<{ id: string; trigger_id: string; session_id: string | null; run_id: string | null }>).map((row) => ({
+      id: row.id,
+      triggerId: row.trigger_id,
+      sessionId: row.session_id,
+      runId: row.run_id,
+    }));
   }
 
   /** The event a pipeline run works on. */

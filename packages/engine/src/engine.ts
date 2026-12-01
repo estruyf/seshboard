@@ -150,7 +150,8 @@ import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './trigge
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
-import { eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
@@ -2347,6 +2348,8 @@ export function createEngine(options: EngineOptions): Engine {
     start: startQueuedOrStub,
     // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
     held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
+    // After a restart, a schedule's run or a trigger's event the cap held starts again once a slot frees.
+    capHeld: (item) => (triggerWatcher ? triggerWatcher.capsItem(item.id) : null),
     changed: laterBroadcast,
     started: (event) => broadcast('later.autoStarted', event),
     skipped: (event) => broadcast('later.autoSkipped', event),
@@ -2552,35 +2555,37 @@ export function createEngine(options: EngineOptions): Engine {
    * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
    * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
    */
+  /** When the items of deleted triggers' events were opened, for their Undo (`triggers.restore`). */
+  const deletedItemTimes = new DeletedItemTimes();
   const scheduleRuns = () => {
-    const started = new Map(later.startedLinks().map((s) => [s.itemId, s.sessionId]));
-    const place = new Map(later.list().map((item, i) => [item.id, i]));
-    const ids = new Set(schedules.sessions().map((s) => s.sessionId));
-    const held = new Set<string>();
-    for (const { lastRun, runs } of schedules.list()) {
-      for (const run of lastRun ? [lastRun, ...runs] : runs) {
-        if (run.sessionId) ids.add(run.sessionId);
-        if (!run.itemId) continue;
-        if (place.has(run.itemId)) held.add(run.itemId);
-        else {
-          const sessionId = started.get(run.itemId);
-          if (sessionId) ids.add(sessionId);
-        }
-      }
-    }
-    const busy = queueSessions().filter((s) => s.busy && ids.has(s.id)).length + launchingRuns();
-    return { busy, held: [...held].sort((a, b) => place.get(a)! - place.get(b)!) };
+    const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
+    return scheduleRunsOf({
+      queue: later.list(),
+      startedLinks: later.startedLinks(),
+      scheduleSessions: schedules.sessions().map((s) => s.sessionId),
+      schedules: schedules.list(),
+      busy: (id) => busy.has(id),
+      launching: launchingRuns(),
+    });
   };
   /**
-   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on and neither the
-   * focus limit nor its account's usage limit holds it. Only those count.
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on, its account's
+   * usage limit doesn't hold it, and the focus limit has a slot left for it (`queueReadiness`). Only those count.
    */
   const queueItems = () => {
-    const focusFull = queueFocus.limit !== null && focusCount() >= queueFocus.limit;
-    return later.list().map((item) => {
-      const hit = queueLimit(item);
-      return { id: item.id, ready: item.autoStart && !focusFull && !(hit && limitAhead(hit)) };
-    });
+    const items = later.list();
+    const byId = new Map(items.map((item) => [item.id, item]));
+    // What the queue's starter would start but for the focus limit; one that waits on a session takes no focus slot.
+    const ready = autoStarter?.readyButForFocus() ?? new Set(items.map((item) => item.id));
+    return queueReadiness(
+      items,
+      { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() },
+      (id) => {
+        const hit = queueLimit(byId.get(id)!);
+        return !!hit && limitAhead(hit);
+      },
+      (id) => !ready.has(id) || (triggerWatcher?.heldByOwnSettings(id) ?? false),
+    );
   };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
@@ -5083,13 +5088,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
-      const { events, queuedPrompts } = eventsForUndo(triggers.eventsOf(id));
+      const stored = triggers.eventsOf(id);
+      const { events, queuedPrompts } = eventsForUndo(stored);
+      deletedItemTimes.keep(id, stored);
       triggers.remove(id);
       triggersBroadcast();
       return { trigger, events, queuedPrompts };
     },
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
-      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts));
+      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, deletedItemTimes.take(input.id)));
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };

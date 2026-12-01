@@ -1854,6 +1854,150 @@ describe('priority and one line', () => {
     });
   });
 
+  it('starts with the trigger as it is saved when it starts, not as the line read it', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    // The usage guard is asked as the line gives the slot: the prompt and the model are changed meanwhile.
+    w.automation.saveTriggerSettings({ usageGuardPercent: 90 });
+    const deps = (w.watcher as unknown as { deps: { usageAbove: NonNullable<ConstructorParameters<typeof TriggerWatcher>[0]['usageAbove']> } }).deps;
+    const usageAbove = deps.usageAbove;
+    deps.usageAbove = async (target, percent) => {
+      const { createdAt: _c, updatedAt: _u, ...now } = w.store.get(t.id)!;
+      w.store.save({ ...now, prompt: 'Changed: {{event.title}}', draft: { ...now.draft, model: 'opus' } });
+      return usageAbove(target, percent);
+    };
+    await w.tick();
+    expect(w.started.map((s) => [s.draft.prompt.split('\n')[0], s.draft.model])).toEqual([['Changed: Issue 1', 'opus']]);
+  });
+
+  it('counts a start of the line once against the cap while its session is made', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2 });
+    w.save(issues);
+    await w.watcher.check();
+    const holds: Array<unknown> = [];
+    w.hooks.start = () => void holds.push(w.watcher.scheduleHold());
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // One start on its way of a cap of 2: a schedule's run may still start.
+    expect(holds).toEqual([null]);
+  });
+
+  it('says when a trigger\'s own settings hold its queued item, for the queue\'s count of what may start', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect([w.watcher.heldByOwnSettings('item-1'), w.watcher.heldByOwnSettings('yours')]).toEqual([false, false]);
+    w.store.setPaused(t.id, true);
+    expect(w.watcher.heldByOwnSettings('item-1')).toBe(true);
+  });
+
+  it('says which queued items the cap holds, with a cap set: a trigger\'s queued event and a schedule\'s run, nothing else', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.scheduleRuns.held = ['schedule-item'];
+    // Without a cap, nothing is the cap's.
+    expect([w.watcher.capsItem('item-1'), w.watcher.capsItem('schedule-item')]).toEqual([false, false]);
+    w.automation.saveTriggerSettings({ maxAtOnce: 3 });
+    expect([w.watcher.capsItem('item-1'), w.watcher.capsItem('schedule-item'), w.watcher.capsItem('yours')]).toEqual([true, true, false]);
+  });
+
+  it('keeps the slots for High when a Normal item waits in the queue: the cap holds it, so it takes no slot', async () => {
+    const w = world();
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high' });
+    await w.watcher.check();
+    // A Normal item went to the queue (the focus limit held it), then three Normal sessions started.
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.holds.next = null;
+    w.fake.write((s) => s.issues!.push(issue(2), issue(3), issue(4)));
+    await w.tick();
+    // Now a cap of 4, one kept for High: the queued Normal item may start as far as the focus limit goes, but not the cap.
+    w.automation.saveTriggerSettings({ maxAtOnce: 4, highSlots: 1 });
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    w.fake.write((s) => s.issues!.push(issue(5, { labels: ['urgent'] })));
+    await w.tick();
+    expect(byName(w).High).toEqual([['#5', 'started', null]]);
+    // A schedule's run is High: the slot left goes to it, not to the Normal item ahead of it.
+    w.sessions.set(w.started.at(-1)!.id, null);
+    w.scheduleRuns.held = ['schedule-item'];
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(false);
+    // And it takes that slot: a new schedule run now waits behind it.
+    expect(w.watcher.scheduleHold()).not.toBeNull();
+  });
+
+  it('lets a queued schedule run use the slots kept for High, where a Normal item waits', async () => {
+    const w = world();
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    // Two Normal busy of a cap of 3 with one kept for High: no room for Normal, one for High.
+    w.automation.saveTriggerSettings({ maxAtOnce: 3, highSlots: 1 });
+    w.scheduleRuns.held = ['schedule-item'];
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(false);
+  });
+
+  it('counts a queued schedule run ahead as High: it doesn\'t take a Normal start\'s share', async () => {
+    const w = world();
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // One Normal busy, a schedule run waits ahead, a cap of 3 with one kept for High: one more Normal fits.
+    w.automation.saveTriggerSettings({ maxAtOnce: 3, highSlots: 1 });
+    w.scheduleRuns.held = ['schedule-item'];
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick();
+    expect(byName(w).Normal).toEqual([
+      ['#1', 'started', null],
+      ['#2', 'started', null],
+    ]);
+  });
+
+  it('leaves a queued item its trigger\'s own settings hold out of the cap', async () => {
+    const w = world();
+    const held = w.save({ ...issues, name: 'Held' });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'Other' });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.holds.next = null;
+    // Its trigger is paused: the queue holds the item, so it takes no slot of the cap of 1.
+    w.store.setPaused(held.id, true);
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.fake.write((s) => s.issues!.push(issue(2, { labels: ['urgent'] })));
+    await w.tick();
+    expect(byName(w).Other).toEqual([['#2', 'started', null]]);
+  });
+
+  it('checks no High trigger before the last shared slot goes to Normal while slots are kept for High', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2, highSlots: 1 });
+    w.save({ ...issues, name: 'Normal' });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    w.fake.clearCalls();
+    await w.tick();
+    expect(byName(w).Normal).toEqual([['#1', 'started', null]]);
+    // High has a slot kept for it anyway: it isn't checked before its time.
+    expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'list' && c.includes('urgent'))).toBe(false);
+  });
+
   it('checks a higher priority not checked in the last minute before the last slot goes to a lower one, and only then', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 2 });
@@ -1970,6 +2114,41 @@ describe('priority and one line', () => {
     expect(reads('urgent')).toBe(1);
     expect(reads('pressing')).toBe(0);
     expect(byName(w).Normal).toContainEqual(['#2', 'started', null]);
+  });
+
+  it('drops why an event waits for a limit over all triggers once its trigger is paused or switched off', async () => {
+    for (const how of ['pause', 'off'] as const) {
+      const w = world();
+      w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+      const t = w.save({ ...issues, name: 'Normal' });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      await w.tick();
+      expect(byName(w).Normal).toContainEqual(['#2', 'waiting', 'waits: 1 at once across all triggers']);
+      if (how === 'pause') w.store.setPaused(t.id, true);
+      else w.watcher.setSwitch({ kind: 'project', root: w.dir }, false);
+      await w.tick();
+      expect([how, byName(w).Normal]).toContainEqual(expect.arrayContaining([['#2', 'waiting', null]]));
+    }
+  });
+
+  it('stops looking up higher priorities once a look again is rate limited too', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15 });
+    await w.watcher.check();
+    // #1 works, #2 to #4 wait for the cap.
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3), issue(4)));
+    await w.tick();
+    expect(byName(w).Normal!.map((e) => e[1])).toEqual(['started', 'waiting', 'waiting', 'waiting']);
+    // The cap goes to 3: #2's look again meets a rate limit, #3 starts, and the last slot goes to #4 without a look-up.
+    w.automation.saveTriggerSettings({ maxAtOnce: 3 });
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '2' ? { code: 1, stdout: '', stderr: 'API rate limit exceeded for user ID 1.', missing: false } : null);
+    w.fake.clearCalls();
+    await w.tick(MINUTE);
+    expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'list' && c.includes('urgent'))).toBe(false);
+    expect(byName(w).Normal!.map((e) => e[1])).toEqual(['started', 'waiting', 'started', 'started']);
   });
 
   it('records a check at the start of a pass that runs past the next beat, so that beat isn\'t skipped', async () => {

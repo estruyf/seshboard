@@ -6,7 +6,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { LaterStore } from '../later/laterStore.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { AutomationSettingsStore } from './automationSettings.ts';
-import { lookAgainQueued, lookTargets, offUntilProblem, oncePerItem, type QueuedLookDeps } from './engineGlue.ts';
+import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem, type QueuedLookDeps } from './engineGlue.ts';
 import { TriggerStore } from './triggerStore.ts';
 
 const dirs: string[] = [];
@@ -123,5 +123,30 @@ describe('what the turn-on dialog looks at', () => {
     expect(offUntilProblem(false, null, 1_000)).toBeNull();
     expect(offUntilProblem(false, undefined, 1_000)).toBeNull();
     expect(offUntilProblem(true, 999, 1_000)).toBeNull();
+  });
+});
+
+describe('Undo of a delete', () => {
+  it('puts the events back with when their items were opened, so they keep their place in the line', () => {
+    const s = stores();
+    const t = s.triggers.save({ projectRoot: s.dir, name: 'Issues', prompt: 'Fix', source: { kind: 'issues', label: 'x' }, paused: false });
+    s.triggers.addEvent(t.id, { key: '#7', kind: 'issue', title: 'Seven', url: '', fields: { number: '7' }, at: 42_000, context: null }, 'waiting');
+    const times = new DeletedItemTimes();
+    // As triggers.delete and triggers.restore do.
+    const stored = s.triggers.eventsOf(t.id);
+    const { events, queuedPrompts } = eventsForUndo(stored);
+    times.keep(t.id, stored);
+    s.triggers.remove(t.id);
+    s.triggers.restore(t, eventsFromUndo(events, queuedPrompts, times.take(t.id)));
+    expect(s.triggers.eventsOf(t.id).map((e) => e.itemAt)).toEqual([42_000]);
+    // Given once.
+    expect(times.take(t.id)).toEqual({});
+  });
+
+  it('keeps only the last deletes', () => {
+    const times = new DeletedItemTimes(2);
+    const one = (id: string) => [{ event: { id: `e-${id}` }, context: null, itemAt: 1 }] as never;
+    for (const id of ['a', 'b', 'c']) times.keep(id, one(id));
+    expect([times.take('a'), times.take('b'), times.take('c')]).toEqual([{}, { 'e-b': 1 }, { 'e-c': 1 }]);
   });
 });

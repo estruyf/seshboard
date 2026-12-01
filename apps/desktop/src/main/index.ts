@@ -13974,8 +13974,14 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
       }
       const problem = await settingsChecks();
       if (problem) return problem;
-      return "ok: two Normal triggers listed by name; High set in the editor's Limits and Low from the ⋯ menu's Priority › saved; sorted by priority the High one goes first, grouped by priority High and Low are groups, rows have their chips, and the Priority chip filters; in Settings › Triggers Keep slots for High is greyed out without a cap, goes up to the cap minus one and comes down with the cap, and an arrow moves a project in Projects in order, keeps focus on it and saves the order";
+      return "ok: two Normal triggers listed oldest first; High set in the editor's Limits and Low from the ⋯ menu's Priority › saved; sorted by priority the High one goes first, grouped by priority High and Low are groups, rows have their chips, and the Priority chip filters; in Settings › Triggers Keep slots for High is greyed out without a cap, goes up to the cap minus one and comes down with the cap, and an arrow moves a project in Projects in order, keeps focus on it and saves the order";
     } finally {
+      // A Settings check that failed leaves Settings › Triggers open over the view (and the next step): close it first.
+      // A menu open in it takes the first Escape.
+      for (let i = 0; i < 3 && (await c.has('[data-triggers-settings-section]')); i++) {
+        pressKey(win, 'Escape');
+        await c.wait("!document.querySelector('[data-triggers-settings-section]')", 1_000);
+      }
       await pick('group', groupBefore);
       await pick('sort', sortBefore);
       await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: settingsBefore.maxAtOnce, highSlots: settingsBefore.highSlots, projectOrder: settingsBefore.projectOrder } }).catch((e: Error) => console.error(`[smoke] priority cleanup: settings: ${e.message}`));

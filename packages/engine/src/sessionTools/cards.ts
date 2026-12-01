@@ -103,6 +103,13 @@ export function afterResumeWords(afterPause: Trigger['afterPause'], whenOnAgain:
   return whenOnAgain === 'skip' ? 'What came in while it was paused is marked as seen and doesn’t start, as Triggers settings say.' : 'What came in while it was paused starts, oldest first, as Triggers settings say.';
 }
 
+/** A trigger's priority, in a few words for a card. */
+const PRIORITY_WORDS: Record<Trigger['priority'], string> = {
+  high: 'High: goes first when slots or starts are short',
+  normal: 'Normal',
+  low: 'Low: goes last when slots or starts are short',
+};
+
 /** What a trigger's `afterPause` does, in a few words for a card. */
 const AFTER_PAUSE_WORDS: Record<Trigger['afterPause'], string> = {
   start: 'starts what came in meanwhile',
@@ -141,6 +148,10 @@ export function triggerCard(trigger: TriggerSave, projectName: string, pipelineN
     line('Checks', `every ${trigger.intervalMinutes ?? 5} minutes, ${atOnce} at most at once`),
     line('Project', projectName),
   ];
+  // A new one's priority when it isn't Normal, or a change of a saved one's (back to Normal too).
+  const priorityBefore = before?.priority ?? null;
+  const priority = trigger.priority ?? priorityBefore ?? 'normal';
+  if (priorityBefore === null ? priority !== 'normal' : priority !== priorityBefore) lines.push(line('Priority', PRIORITY_WORDS[priority]));
   // A new one's own choice, or a change of a saved one's (back to the default too).
   const afterPauseBefore = before?.afterPause ?? null;
   const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
