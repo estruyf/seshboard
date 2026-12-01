@@ -1,4 +1,4 @@
-import { backOnLine, needsYouReason, triggerHoldLine, type RemoteAutomation, type RemoteTrigger } from '@seshboard/protocol/remote-client';
+import { backOnLine, needsYouReason, pausedByImport, triggerHoldLine, type RemoteAutomation, type RemoteTrigger } from '@seshboard/protocol/remote-client';
 
 // The phone's page for triggers and schedules (`automation.*`): what a row says, how the list is ordered, and the lines
 // under the two switches. Without React, so they are tested on their own. The words are the computer's own
@@ -17,6 +17,11 @@ export interface TriggerRow {
   paused: boolean;
   /** A switch above it is off: the row is dimmed, its own switch as set. */
   held: boolean;
+  /**
+   * The phone may resume it. Not one an import or device sync paused ("Imported. Check it, then resume"): the phone can't
+   * show what it starts, so that is checked on the computer. The computer refuses it too.
+   */
+  canResume: boolean;
 }
 
 /** The rows: what needs you first, then by project and name. */
@@ -30,6 +35,7 @@ export function triggerRows(triggers: readonly RemoteTrigger[], now: number): Tr
       needsYou: needsYouReason(t, now) !== null,
       paused: t.paused,
       held: !t.paused && t.held !== null,
+      canResume: !pausedByImport(t),
     }),
   );
   return rows.sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || a.project.localeCompare(b.project) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

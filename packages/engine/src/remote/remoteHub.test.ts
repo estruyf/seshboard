@@ -109,7 +109,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[] } = {}) {
+async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -134,6 +134,8 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
+  /** How often the triggers list was built for a phone. */
+  let automationReads = 0;
   /** How each session stands with its usage limit. */
   const limitOf: Record<string, RemoteLimitStanding> = {};
   // The session's checkout: a real repository with one change.
@@ -221,14 +223,14 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
     branches: async (root) => (root === ROOT ? { current: 'main', branches: ['main', 'feat/login', 'taken'], checkedOutElsewhere: ['taken'], remoteBranches: ['origin/main', 'origin/dev'], remote: 'origin', baseBranch: 'main' } : { current: null, branches: [], checkedOutElsewhere: [] }),
     queue: (root, prompt, choice) => (queued.push({ root, prompt, choice }), { id: 'later-1' }),
     automation: {
-      read: async () => ({
-        triggers: [{ id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, lastCheckedAt: 5, held: null }],
+      read: async () => (automationReads++, {
+        triggers: [...(options.imported ? [{ id: 'imp', name: 'Imported one', project: 'Web', source: 'issues' as const, paused: true, pausedReason: 'Imported. Check it, then resume', failures: 0, lastError: null, blockedUntil: null, held: null }] : []), { id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, held: null }],
         triggersSwitch: { on: true, offSince: null, offUntil: null },
         schedulesSwitch: { on: false, offSince: 1, offUntil: 99 },
         schedules: 2,
       }),
       setTriggerPaused: async (id, paused) => void calls.push(`trigger ${id} ${paused}`),
-      setSwitch: async (what, on, offUntil) => void calls.push(`switch ${what} ${on} ${offUntil}`),
+      setSwitch: async (what, on, offUntil) => void calls.push(`switch ${what} ${on} ${offUntil === null ? 'null' : Math.round((offUntil - Date.now()) / 60_000)}`),
     },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
@@ -314,7 +316,7 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   });
   const port = await freePort();
   const on = (change: Partial<RemoteSettings> = {}) => hub.configure({ enabled: true, port, ...change });
-  return { hub, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
+  return { hub, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
@@ -830,12 +832,42 @@ describe('Remote hub', () => {
     expect(list.schedulesSwitch).toEqual({ on: false, offSince: 1, offUntil: 99 });
     expect(JSON.stringify(list)).not.toContain('/work');
     await remote.call('automation.setTriggerPaused', { id: 't1', paused: true });
-    await remote.call('automation.setSwitch', { what: 'triggers', on: false, offUntil: 1234 });
+    // The phone says which choice; the computer works out the time (minutes from now here), never the phone.
+    await remote.call('automation.setSwitch', { what: 'triggers', on: false, off: 'hour' });
+    await remote.call('automation.setSwitch', { what: 'schedules', on: false, off: 'tomorrow' });
     // Turning on takes no time to go back on by itself: it sends nothing for what came in or what came due.
-    await remote.call('automation.setSwitch', { what: 'schedules', on: true, offUntil: 1234 });
+    await remote.call('automation.setSwitch', { what: 'schedules', on: true, off: 'hour' });
     await remote.call('automation.setSwitch', { what: 'schedules', on: false });
-    expect(calls).toEqual(['trigger t1 true', 'switch triggers false 1234', 'switch schedules true null', 'switch schedules false null']);
+    expect(calls.slice(0, 3)).toEqual(['trigger t1 true', 'switch triggers false 60', expect.stringMatching(/^switch schedules false \d+$/)]);
+    expect(calls.slice(3)).toEqual(['switch schedules true null', 'switch schedules false null']);
     await expect(remote.call('automation.setSwitch', { what: 'projects', on: true } as never)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    // A time sent by the phone is not a thing it can send any more.
+    await expect(remote.call('automation.setSwitch', { what: 'triggers', on: false, offUntil: 1234 } as never)).resolves.toBeDefined();
+    expect(calls.at(-1)).toBe('switch triggers false null');
+  });
+
+  it('keeps what an import paused on the computer, and logs who flipped what', async () => {
+    const { hub, port, on, calls, dir } = await setup({ imported: true });
+    await on();
+    const { remote } = await pair(hub, port);
+    await expect(remote.call('automation.setTriggerPaused', { id: 'imp', paused: false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(calls).toEqual([]);
+    await remote.call('automation.setTriggerPaused', { id: 't1', paused: false });
+    await remote.call('automation.setSwitch', { what: 'triggers', on: false, off: 'tomorrow' });
+    const log = readFileSync(join(dir, 'remote.log'), 'utf8');
+    expect(log).toContain(`resumed the trigger "CI fails on main"`);
+    expect(log).toContain('turned all triggers off until tomorrow morning');
+    expect(log).toMatch(/Remote: .+ resumed/);
+  });
+
+  it('tells phones when the list changed (one event for a burst), and builds nothing for no phone or no change', async () => {
+    const { hub, port, on, reads } = await setup();
+    await on();
+    // No phone yet: nothing is built.
+    hub.automationChanged();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(reads()).toBe(0);
+    const { remote } = await pair(hub, port);
     const heard: number[] = [];
     remote.on('automation.changed', (a) => heard.push(a.triggers.length));
     hub.automationChanged();
@@ -843,6 +875,12 @@ describe('Remote hub', () => {
     hub.automationChanged();
     await until(() => heard.length > 0);
     await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(heard).toEqual([1]);
+    expect(reads()).toBe(1);
+    // The same list again says nothing new: it is built, and not sent.
+    hub.automationChanged();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(reads()).toBe(2);
     expect(heard).toEqual([1]);
   });
 

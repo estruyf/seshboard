@@ -226,6 +226,7 @@ import { diagnoseTranscript } from './sessions/transcriptDiagnosis.ts';
 import { continueInEditor, detectEditors, openInEditor } from './system/editors.ts';
 import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
+import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -3552,26 +3553,8 @@ export function createEngine(options: EngineOptions): Engine {
       automation: {
         read: async () => {
           const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
-          const off = new Set(t.projectSwitches.filter((p) => !p.switch.on).map((p) => p.root));
           const names = new Map(listProjects().map((p) => [p.root, p.name]));
-          return {
-            triggers: t.triggers.map((trigger) => ({
-              id: trigger.id,
-              name: trigger.name,
-              project: names.get(trigger.projectRoot) ?? basename(trigger.projectRoot),
-              source: trigger.source.kind,
-              paused: trigger.paused,
-              pausedReason: trigger.pausedReason,
-              failures: trigger.failures,
-              lastError: trigger.lastError,
-              blockedUntil: trigger.blockedUntil,
-              lastCheckedAt: trigger.lastCheckedAt,
-              held: !t.settings.switch.on ? ('all' as const) : off.has(trigger.projectRoot) ? ('project' as const) : null,
-            })),
-            triggersSwitch: t.settings.switch,
-            schedulesSwitch: s.switch,
-            schedules: s.schedules.length,
-          };
+          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir() });
         },
         setTriggerPaused: async (id, paused) => void (await callRpc!('triggers.setPaused', { id, paused })),
         setSwitch: async (what, on, offUntil) =>

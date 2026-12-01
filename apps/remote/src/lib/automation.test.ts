@@ -3,7 +3,7 @@ import type { RemoteTrigger } from '@seshboard/protocol/remote-client';
 import { counts, schedulesLine, triggerRows, triggersLine } from './automation.ts';
 
 const NOW = new Date(2026, 11, 1, 11, 0, 0).getTime();
-const trigger = (over: Partial<RemoteTrigger> = {}): RemoteTrigger => ({ id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, lastCheckedAt: null, held: null, ...over });
+const trigger = (over: Partial<RemoteTrigger> = {}): RemoteTrigger => ({ id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, held: null, ...over });
 const ON = { on: true, offSince: null, offUntil: null };
 
 describe('the phone page for triggers', () => {
@@ -24,6 +24,11 @@ describe('the phone page for triggers', () => {
     expect(rows.find((r) => r.id === 'd')).toMatchObject({ held: true, paused: false });
     // A paused trigger under a switch that is off is paused, not dimmed: its own switch is what you set.
     expect(triggerRows([trigger({ paused: true, held: 'all' })], NOW)[0]).toMatchObject({ held: false, paused: true });
+  });
+
+  it('does not let the phone resume what an import paused', () => {
+    const rows = triggerRows([trigger({ id: 'a', paused: true, pausedReason: 'Imported. Check it, then resume' }), trigger({ id: 'b', paused: true }), trigger({ id: 'c' })], NOW);
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.canResume]))).toEqual({ a: false, b: true, c: true });
   });
 
   it('counts and words the line under All triggers', () => {

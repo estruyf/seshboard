@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronLeft, Pause, Play } from 'lucide-react';
-import { OFF_CHOICES, offUntilFor, REMOTE_FEATURE_AUTOMATION, type OffChoice, type RemoteAutomation } from '@seshboard/protocol/remote-client';
+import { OFF_CHOICES, REMOTE_FEATURE_AUTOMATION, type OffChoice, type RemoteAutomation } from '@seshboard/protocol/remote-client';
 import { schedulesLine, triggerRows, triggersLine, type TriggerRow } from '../lib/automation.ts';
 import type { Client } from './Connected.tsx';
 import { MenuButton, type MenuItem } from './Menu.tsx';
@@ -87,7 +87,7 @@ function ComputerAutomation({ computer, label }: { computer: AutomationComputer 
       () => client.call('automation.get', {}).then(setData, () => {}),
       () => toast(`Couldn't ${what}.`, { tone: 'error' }),
     );
-  const setSwitch = (what: 'triggers' | 'schedules', on: boolean, choice?: OffChoice) => run(client.call('automation.setSwitch', { what, on, ...(choice ? { offUntil: offUntilFor(choice, Date.now()) } : {}) }), `turn ${what} ${on ? 'on' : 'off'}`);
+  const setSwitch = (what: 'triggers' | 'schedules', on: boolean, choice?: OffChoice) => run(client.call('automation.setSwitch', { what, on, ...(choice ? { off: choice } : {}) }), `turn ${what} ${on ? 'on' : 'off'}`);
   const setPaused = (row: TriggerRow, paused: boolean) => run(client.call('automation.setTriggerPaused', { id: row.id, paused }), `${paused ? 'pause' : 'resume'} ${row.name}`);
 
   if (!data) {
@@ -123,10 +123,16 @@ function ComputerAutomation({ computer, label }: { computer: AutomationComputer 
                     {row.why}
                   </span>
                 )}
-                <Button variant="secondary" size="md" onClick={() => setPaused(row, !row.paused)} className="shrink-0" data-remote-automation-pause={row.id}>
-                  {row.paused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
-                  {row.paused ? 'Resume' : 'Pause'}
-                </Button>
+                {row.paused && !row.canResume ? (
+                  <span className="max-w-[40%] shrink-0 text-right text-meta text-muted" data-remote-automation-check={row.id}>
+                    Check it on your computer
+                  </span>
+                ) : (
+                  <Button variant="secondary" size="md" onClick={() => setPaused(row, !row.paused)} className="shrink-0" data-remote-automation-pause={row.id}>
+                    {row.paused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
+                    {row.paused ? 'Resume' : 'Pause'}
+                  </Button>
+                )}
               </li>
             ))}
           </ul>

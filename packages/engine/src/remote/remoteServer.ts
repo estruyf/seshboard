@@ -242,6 +242,11 @@ export class RemoteServer {
     this.backoff.clear();
   }
 
+  /** How many phones are connected now: what is only for them isn't built while there are none. */
+  connectionCount(): number {
+    return this.connections.size;
+  }
+
   /** Sends an event to every connected phone (the hub decides what each may see). */
   each(fn: (rpc: RpcServer<RemoteContract>, deviceId: string) => void): void {
     for (const connection of this.connections.values()) fn(connection.rpc, connection.deviceId);

@@ -63,6 +63,8 @@ import {
   type RemoteRunState,
   type RunChoices,
   Effort,
+  offUntilFor,
+  pausedByImport,
   runOfParent,
   withRunStub,
   REMOTE_DIFF_LINES,
@@ -71,7 +73,7 @@ import {
   REMOTE_DESKTOP_ORIGIN,
   type RemoteProfile,
   type TriggerSession,
-  type RemoteAutomation,
+  RemoteAutomation,
   type OrchestratorInfo,
   type StartedChild,
   remoteOnlyBranches,
@@ -371,6 +373,8 @@ export class RemoteHub {
   private generation = 0;
   private changeTimer: ReturnType<typeof setTimeout> | undefined;
   private automationTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The last `automation.changed` sent, so one that says nothing new isn't sent again. */
+  private lastAutomation = '';
   private lastSessions = '';
   private readonly watches = new Map<HandlerContext<RemoteContract>, Watch>();
   /** Connections whose app is on the device's screen, with their device: no pushes to those devices. */
@@ -647,13 +651,26 @@ export class RemoteHub {
     if (this.server.listening) this.server.each((rpc) => rpc.emit('theme.changed', theme));
   }
 
-  /** Triggers, schedules or a switch changed: every phone gets the list again (a burst of changes makes one). */
+  /**
+   * Triggers, schedules or a switch changed: every phone gets the list again (a burst of changes makes one), but only when
+   * the list the phone would get is not the one it got last. Nothing is built while no phone is connected: a phone that
+   * connects later asks (`automation.get`).
+   */
   automationChanged(): void {
-    if (!this.options.automation || !this.server.listening || this.automationTimer) return;
+    if (!this.options.automation || !this.server.listening || this.automationTimer || this.server.connectionCount() === 0) return;
     this.automationTimer = setTimeout(() => {
       this.automationTimer = undefined;
+      if (this.server.connectionCount() === 0) return;
       void this.options.automation?.read().then(
-        (automation) => this.server.listening && this.server.each((rpc) => rpc.emit('automation.changed', automation)),
+        (automation) => {
+          // The same shape as `automation.get` gives: one that doesn't fit isn't sent, and is in the log.
+          const checked = RemoteAutomation.safeParse(automation);
+          if (!checked.success) return this.log('warn', `Remote: the triggers list doesn't fit what phones read: ${checked.error.issues[0]?.message ?? 'unknown'}`);
+          const json = JSON.stringify(checked.data);
+          if (json === this.lastAutomation || !this.server.listening) return;
+          this.lastAutomation = json;
+          this.server.each((rpc) => rpc.emit('automation.changed', checked.data));
+        },
         () => {},
       );
     }, 300);
@@ -1429,11 +1446,20 @@ export class RemoteHub {
       'theme.get': () => ({ theme: this.theme }),
       'automation.get': async () => (await this.options.automation?.read()) ?? { triggers: [], triggersSwitch: { on: true, offSince: null, offUntil: null }, schedulesSwitch: { on: true, offSince: null, offUntil: null }, schedules: 0 },
       'automation.setTriggerPaused': async ({ id, paused }) => {
-        await this.options.automation?.setTriggerPaused(id, paused);
+        const automation = this.options.automation;
+        if (!automation) return {};
+        const trigger = (await automation.read()).triggers.find((t) => t.id === id);
+        // What an import or device sync paused hasn't been looked at here: the phone can't show what it starts, so it stays paused.
+        if (!paused && trigger && pausedByImport(trigger)) throw new RpcError('FORBIDDEN', 'Check it on your computer first');
+        await automation.setTriggerPaused(id, paused);
+        this.log('info', `Remote: ${device.name} ${paused ? 'paused' : 'resumed'} the trigger ${JSON.stringify(trigger?.name ?? id)}`);
         return {};
       },
-      'automation.setSwitch': async ({ what, on, offUntil }) => {
-        await this.options.automation?.setSwitch(what, on, on ? null : (offUntil ?? null));
+      // The phone says which choice; the computer works out the time, in its own time zone.
+      'automation.setSwitch': async ({ what, on, off }) => {
+        const offUntil = on ? null : offUntilFor(off ?? 'manual', Date.now());
+        await this.options.automation?.setSwitch(what, on, offUntil);
+        this.log('info', `Remote: ${device.name} turned ${what === 'triggers' ? 'all triggers' : 'all schedules'} ${on ? 'on' : off === 'hour' ? 'off for 1 hour' : off === 'tomorrow' ? 'off until tomorrow morning' : 'off until turned on'}`);
         return {};
       },
       // Only Seshboard on another paired computer, never a phone or a browser (docs/remote-access.md, the threat model).
