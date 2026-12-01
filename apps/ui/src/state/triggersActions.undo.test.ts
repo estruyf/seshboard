@@ -44,8 +44,8 @@ beforeEach(() => {
 });
 
 describe('Undo of a pause', () => {
-  it('resumes through the normal rules: Triggers settings decide what comes in, not always start', async () => {
-    const t = trigger('a');
+  it('resumes as if it was never paused: an Undo that starts what came in, whatever Triggers settings or its own choice say', async () => {
+    const t = trigger('a', { afterPause: 'skip' });
     setStore([t], { whenOnAgain: 'skip' });
     await pauseTriggers([t], { announce: true });
     // The engine's change reaches the store.
@@ -53,10 +53,10 @@ describe('Undo of a pause', () => {
     calls.length = 0;
     lastToast().undo!();
     await settle();
-    expect(calls).toEqual([{ method: 'triggers.setPaused', params: { id: 'a', paused: false, onResume: 'skip' } }]);
+    expect(calls).toEqual([{ method: 'triggers.setPaused', params: { id: 'a', paused: false, onResume: 'start', undo: true } }]);
   });
 
-  it('asks when Triggers settings say Ask, and changes nothing before the answer', async () => {
+  it('asks nothing when Triggers settings say Ask: an Undo has nothing to decide', async () => {
     const t = trigger('a');
     setStore([t], { whenOnAgain: 'ask' });
     await pauseTriggers([t], { announce: true });
@@ -64,9 +64,8 @@ describe('Undo of a pause', () => {
     calls.length = 0;
     lastToast().undo!();
     await settle();
-    expect(useTriggersFlow.getState().turnOn).not.toBeNull();
-    expect(methods().filter((m) => m === 'triggers.setPaused')).toEqual([]);
-    useTriggersFlow.getState().turnOn!.resolve(null);
+    expect(useTriggersFlow.getState().turnOn).toBeNull();
+    expect(methods()).toEqual(['triggers.setPaused']);
   });
 
   it('has nothing to do for a trigger resumed since', async () => {

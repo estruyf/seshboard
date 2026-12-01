@@ -493,7 +493,14 @@ export async function pauseTriggers(triggers: readonly Trigger[], options: BulkO
   const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
   if (failures.length > 0) failed(running.length === 1 ? 'pause it' : `pause ${failures.length} of ${running.length}`)(failures[0]);
   const done = running.filter((_, i) => results[i]!.status === 'fulfilled');
-  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start', { undo: true }))), data: { 'data-triggers-paused-toast': true } });
+  // Undo is as if they were never paused: what came in since starts, whatever their own After a pause says. It works on
+  // the triggers as they are then: one resumed meanwhile has nothing to undo.
+  const ids = new Set(done.map((t) => t.id));
+  const undo = () => {
+    const still = useTriggers.getState().triggers.filter((t) => ids.has(t.id) && t.paused);
+    void Promise.allSettled(still.map((t) => setTriggerPaused(t, false, 'start', { undo: true })));
+  };
+  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo, data: { 'data-triggers-paused-toast': true } });
 }
 
 /** Changes a trigger's priority (the ⋯ menu's Priority ›), with an Undo that puts the old one back. */

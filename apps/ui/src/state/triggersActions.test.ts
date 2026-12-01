@@ -139,6 +139,8 @@ describe('Undo puts things back as if they never went off', () => {
     const a = trigger({ id: 'a' });
     const b = trigger({ id: 'b', afterPause: 'skip' });
     await pauseTriggers([a, b], { announce: true });
+    // The engine's change reaches the store: the Undo works on them as they are then.
+    useTriggers.setState({ triggers: [{ ...a, paused: true }, { ...b, paused: true }] });
     const mark = calls.length;
     await undoLast();
     expect(sent(mark).map((c) => c.params)).toEqual([
