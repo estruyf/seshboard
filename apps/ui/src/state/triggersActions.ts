@@ -12,6 +12,7 @@ import {
   heldBy,
   ownAfterPause,
   questionDecides,
+  runAfter,
   offAmong,
   offUntilFor,
   projectSwitch,
@@ -201,9 +202,9 @@ function askTurnOn(subject: TurnOnSubject, offForMs: number | null, calls: Array
   });
 }
 
-/** The triggers a switch going on lets run again: the ones under it that aren't paused. */
+/** The triggers under `scopes` that run once they are on: what the question's answer reaches (the engine's rule). */
 function reachedBy(scopes: readonly SwitchScope[]): Trigger[] {
-  return useTriggers.getState().triggers.filter((t) => !t.paused && scopes.some((scope) => scope.kind === 'all' || t.projectRoot === scope.root));
+  return underAny(scopes, runAfter(useTriggers.getState().triggers, switchState(), scopes));
 }
 
 const ownCount = (triggers: readonly Trigger[]) => triggers.filter((t) => ownAfterPause(t) !== null).length;
@@ -333,14 +334,22 @@ export interface BulkOptions {
 
 const scopeOf = (place: PlaceRef): SwitchScope => (place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root });
 
-/** A switch's own turn-on question, for a place a Resume turns on too: "Triggers of acme were off for 3 hours", with that place's counts. */
-function askPlaceTurnOn(place: OffAsk, ownChoice: number): Promise<TurnOnAnswer | null> {
+/**
+ * A switch's own turn-on question, for a place a Resume turns on too: "Triggers of acme were off for 3 hours". Its counts
+ * are the switch's look (the triggers under it that run) and each paused trigger the Resume puts under it.
+ */
+function askPlaceTurnOn(place: OffAsk, resumed: readonly Trigger[], ownChoice: number): Promise<TurnOnAnswer | null> {
   const state = switchState();
   const sw = place.kind === 'all' ? state.global : projectSwitch(state, place.root);
   const subject: TurnOnSubject = place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root, name: projectNameOf(place.root) };
   const offForMs = sw.offSince === null ? null : Math.max(0, Date.now() - sw.offSince);
   const scope = scopeOf(place);
-  return askTurnOn(subject, offForMs, [() => clientNow().call('triggers.look', { scope })], ownChoice);
+  return askTurnOn(
+    subject,
+    offForMs,
+    [() => clientNow().call('triggers.look', { scope }), ...resumed.map((t) => () => clientNow().call('triggers.look', { scope: { kind: 'trigger', id: t.id } }))],
+    ownChoice,
+  );
 }
 
 /**
@@ -371,13 +380,17 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
   // Each switch turned on asks for itself, one after the other; its answer goes to the switch and the triggers under it
   // that are on the default. One whose triggers all have their own choice has nothing to ask.
   const placeChoice = new Map<OffAsk, 'start' | 'skip' | undefined>();
+  // What runs once every switch this turns on is on and these are resumed, by the engine's rule; each place answers for
+  // the ones nearest to it.
+  const after = runAfter(useTriggers.getState().triggers, switchState(), turnOn.map(refOf), new Set(paused.map((t) => t.id)));
   for (const place of turnOn) {
-    const reached = [...reachedBy([scopeOf(place)]), ...paused.filter((t) => placeOf(t) === place)];
+    const reached = after.filter((t) => placeOf(t) === place);
+    const resumedHere = paused.filter((t) => placeOf(t) === place);
     if (!asking || !questionDecides(reached)) {
       placeChoice.set(place, fallback);
       continue;
     }
-    const answer = await askPlaceTurnOn(place, ownCount(reached));
+    const answer = await askPlaceTurnOn(place, resumedHere, ownCount(reached));
     if (!answer) {
       // Turned on from another device while its question was open: settings answered for it (the dialog said so).
       if (switchIsOn(scopeOf(place))) {

@@ -18,6 +18,7 @@ export function OffSwitch({
   hook,
   framed = false,
   busy = false,
+  offTip,
 }: {
   /** What it switches, as it reads inside a sentence ("Turn off all triggers"): "all triggers", "acme-store's triggers". A framed switch shows it with a capital. */
   label: string;
@@ -29,12 +30,14 @@ export function OffSwitch({
   framed?: boolean;
   /** Turning it on is under way (asking, then switching): a spinner and "Turning on…", and clicks wait for it. */
   busy?: boolean;
+  /** While off, the switch's tooltip: "Back on at 14:00" (the header hides it in a narrow pane). */
+  offTip?: string;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const control = (
     <>
       {busy && <Loader2 size={13} className="shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden />}
-      <Switch checked={on} label={busy ? `Turning on ${label}…` : on ? `Turn off ${label}` : `Turn on ${label}`} disabled={busy} onChange={(next) => (next ? onTurnOn() : onTurnOff('manual'))} dataAttrs={{ [`data-${hook}-switch`]: true, 'data-switch-on': on }} />
+      <Switch checked={on} label={busy ? `Turning on ${label}…` : on ? `Turn off ${label}` : `Turn on ${label}`} disabled={busy} onChange={(next) => (next ? onTurnOn() : onTurnOff('manual'))} dataAttrs={{ [`data-${hook}-switch`]: true, 'data-switch-on': on, 'data-tooltip': !on ? offTip : undefined }} />
       <Button
         variant="quiet"
         size="sm"

@@ -32,6 +32,7 @@ import {
   ownAfterPause,
   ownChoiceLine,
   questionDecides,
+  runAfter,
   resumeToastText,
   splitUndoResume,
   startQuiet,
@@ -343,6 +344,21 @@ describe("a trigger's own choice after a pause", () => {
     expect(effectiveAfterPause(own('default'), 'skip', 'start')).toBe('skip');
     expect(effectiveAfterPause(own('default'), undefined, 'ask')).toBe('start');
     expect(effectiveAfterPause(own('default'), undefined, 'skip')).toBe('skip');
+  });
+
+  it('reaches what runs once the switches are on, by the engine\'s rule', () => {
+    const a = trigger({ id: 'a' });
+    const d = trigger({ id: 'd', projectRoot: DOCS });
+    const p = trigger({ id: 'p', paused: true });
+    const docsOffOnly: SwitchState = { global: SWITCH_ON, projects: [{ root: DOCS, switch: off() }] };
+    const ids = (list: Trigger[]) => list.map((t) => t.id);
+    // All triggers going on: not one under a project that stays off, nor a paused one.
+    expect(ids(runAfter([a, d, p], { global: off(), projects: docsOffOnly.projects }, [{ kind: 'all' }]))).toEqual(['a']);
+    // A project going on while all triggers stay off: nothing runs.
+    expect(ids(runAfter([a, d], { global: off(), projects: docsOffOnly.projects }, [{ kind: 'project', root: DOCS }]))).toEqual([]);
+    expect(ids(runAfter([a, d], docsOffOnly, [{ kind: 'project', root: DOCS }]))).toEqual(['a', 'd']);
+    // A paused trigger being resumed runs too.
+    expect(ids(runAfter([a, p], docsOffOnly, [], new Set(['p'])))).toEqual(['a', 'p']);
   });
 
   it('asks only when the answer decides for some trigger', () => {
