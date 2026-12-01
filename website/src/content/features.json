@@ -4617,6 +4617,11 @@
       "page": "projects/actions"
     },
     {
+      "id": "shortcut:triggers.project-move",
+      "name": "Move a project in Settings › Triggers › Projects in order",
+      "page": "projects/triggers"
+    },
+    {
       "id": "shortcut:rail.move",
       "name": "Move a tool or an app on the rail up or down",
       "page": "sessions/tool-rail"
