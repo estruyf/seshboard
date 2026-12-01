@@ -150,7 +150,7 @@ import { readCollaborators } from './triggers/sources/issues.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
-import { eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
@@ -2555,6 +2555,8 @@ export function createEngine(options: EngineOptions): Engine {
    * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
    * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
    */
+  /** When the items of deleted triggers' events were opened, for their Undo (`triggers.restore`). */
+  const deletedItemTimes = new DeletedItemTimes();
   const scheduleRuns = () => {
     const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
     return scheduleRunsOf({
@@ -5022,13 +5024,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
-      const { events, queuedPrompts } = eventsForUndo(triggers.eventsOf(id));
+      const stored = triggers.eventsOf(id);
+      const { events, queuedPrompts } = eventsForUndo(stored);
+      deletedItemTimes.keep(id, stored);
       triggers.remove(id);
       triggersBroadcast();
       return { trigger, events, queuedPrompts };
     },
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
-      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts));
+      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, deletedItemTimes.take(input.id)));
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };

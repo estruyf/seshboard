@@ -95,7 +95,35 @@ export function eventsForUndo(stored: readonly StoredEvent[]): { events: Trigger
   return { events: stored.map((s) => s.event), queuedPrompts };
 }
 
-/** The events `triggers.restore` puts back, with the prompts their queued ones were queued with. */
-export function eventsFromUndo(events: readonly TriggerEvent[], queuedPrompts: Record<string, string> | undefined): StoredEvent[] {
-  return events.map((event) => ({ event, context: null, queuedPrompt: queuedPrompts?.[event.id] ?? null }));
+/**
+ * The events `triggers.restore` puts back, with the prompts their queued ones were queued with, and when each item was
+ * opened on GitHub (`itemAts`, by event id), so they keep their place in the line.
+ */
+export function eventsFromUndo(events: readonly TriggerEvent[], queuedPrompts: Record<string, string> | undefined, itemAts: Record<string, number> = {}): StoredEvent[] {
+  return events.map((event) => ({ event, context: null, queuedPrompt: queuedPrompts?.[event.id] ?? null, itemAt: itemAts[event.id] ?? null }));
+}
+
+/**
+ * When the items of deleted triggers' events were opened, kept in the engine for their Undo (the windows never need it):
+ * the last `max` deletes, until the engine restarts.
+ */
+export class DeletedItemTimes {
+  private readonly kept = new Map<string, Record<string, number>>();
+
+  constructor(private readonly max = 500) {}
+
+  keep(triggerId: string, stored: readonly StoredEvent[]): void {
+    const times: Record<string, number> = {};
+    for (const { event, itemAt } of stored) if (itemAt !== null && itemAt !== undefined) times[event.id] = itemAt;
+    this.kept.delete(triggerId);
+    this.kept.set(triggerId, times);
+    for (const old of [...this.kept.keys()].slice(0, -this.max)) this.kept.delete(old);
+  }
+
+  /** What was kept for a trigger, given once. */
+  take(triggerId: string): Record<string, number> {
+    const times = this.kept.get(triggerId) ?? {};
+    this.kept.delete(triggerId);
+    return times;
+  }
 }
