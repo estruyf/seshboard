@@ -171,8 +171,10 @@ describe('Fit with AI', () => {
   });
 
   it('says why when the helper had no answer in time', async () => {
-    const { d } = deps({ answer: null, error: 'Claude took too long to answer.', usage: [] });
+    const { d, recorded } = deps({ answer: null, error: 'Claude took too long to answer.', usage });
     await expect(fitTrigger(d, input(ISSUES), { profileId: 'p', model: 'haiku' })).rejects.toThrow('Claude took too long to answer.');
+    // What it spent before it was stopped still counts in Usage.
+    expect(recorded).toEqual([{ profileId: 'p', usage }]);
     const { d: thrown } = deps(async () => {
       throw new Error('Claude Code is not installed');
     });

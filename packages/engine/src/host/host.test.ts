@@ -261,7 +261,11 @@ class FakeQuery {
     const hook = this.options.hooks?.PreToolUse?.[0]?.hooks[0];
     const out = (await hook?.({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision?: string } } | undefined;
     this.hookDecisions.push({ tool: 'Read', decision: out?.hookSpecificOutput?.permissionDecision ?? 'none' });
-    if (text === 'hang') return new Promise<void>(() => {});
+    if (text === 'hang') {
+      // A first response came in (its tokens are spent), then nothing.
+      this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: 'msg-slow', model: 'claude-haiku-fake', usage: { input_tokens: 400, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: '{' }] } });
+      return new Promise<void>(() => {});
+    }
     if (text === 'fail') {
       this.out.push({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Overloaded'], session_id: sessionId });
       return;
@@ -993,10 +997,41 @@ describe('HostManager', () => {
       expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
       // An error, and one that takes too long: stopped, with a reason.
       await expect(t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'fail', timeoutMs: 2_000 })).resolves.toEqual({ answer: null, error: 'Overloaded', usage: [] });
-      await expect(t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'hang', timeoutMs: 50 })).resolves.toEqual({ answer: null, error: 'Claude took too long to answer.', usage: [] });
+      // The tokens of what came in before the timeout are kept: they were spent.
+      await expect(t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'hang', timeoutMs: 50 })).resolves.toEqual({
+        answer: null,
+        error: 'Claude took too long to answer.',
+        usage: [{ model: 'claude-haiku-fake', tokens: { input: 400, output: 5, cacheRead: 0, cacheWrite: 0 } }],
+      });
       expect(t.queries[2]!.closed).toBe(true);
       expect(t.queries[2]!.options.model).toBeUndefined();
       t.manager.closeAll();
+    });
+
+    it('lets go of a one-question helper’s id after a timeout, an error, and a start that throws', async () => {
+      vi.useFakeTimers();
+      try {
+        const t = setup();
+        const hang = t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'hang', timeoutMs: 1_000 });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await expect(hang).resolves.toMatchObject({ error: 'Claude took too long to answer.' });
+        const failed = await t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'fail', timeoutMs: 1_000 });
+        expect(failed.error).toBe('Overloaded');
+        const ids = t.queries.map((q) => q.options.sessionId!);
+        expect(ids.every((id) => t.ephemeral.has(id))).toBe(true);
+        // Its registry entry goes once the process has had time to exit.
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(ids.some((id) => t.ephemeral.has(id))).toBe(false);
+        // Claude Code can't start at all: the id is let go too, and the reason comes back.
+        const broken = setup({ startFails: 'spawn claude ENOENT' });
+        await expect(broken.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'x', timeoutMs: 1_000 })).resolves.toEqual({ answer: null, error: 'spawn claude ENOENT', usage: [] });
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(broken.ephemeral.size).toBe(0);
+        t.manager.closeAll();
+        broken.manager.closeAll();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('answers a session that left a background task behind, past the empty turn for its notification', async () => {

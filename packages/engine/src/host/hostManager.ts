@@ -984,12 +984,11 @@ export class HostManager {
   async answerOnce(params: { profileId: string; model: string | null; system: string; prompt: string; timeoutMs: number }): Promise<AskResult> {
     const [env, claudePath, sdk] = await Promise.all([this.deps.env(params.profileId), this.deps.claudePath(), this.deps.sdk()]);
     const helperId = randomUUID();
-    this.deps.ephemeral?.add(helperId);
     const input: AsyncIterable<SDKUserMessage> = (async function* () {
       yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: params.prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
     })();
     const refuse: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: NO_TOOLS_REASON } });
-    const query = sdk.query({
+    const start = () => sdk.query({
       prompt: input,
       options: {
         sessionId: helperId,
@@ -1011,10 +1010,12 @@ export class HostManager {
         stderr: (data) => this.deps.log('debug', `[claude once] ${data.trimEnd()}`),
       },
     });
+    // Each API response once, by its message id. What came in before a timeout is kept: those tokens were spent.
     const responses = new Map<string, AskUsage>();
     let answer: string | null = null;
     let error: string | undefined;
-    const run = async () => {
+    let query: Query | undefined;
+    const run = async (query: Query) => {
       for await (const event of query) {
         if (event.type === 'assistant') {
           const usage = readUsage(event.message);
@@ -1028,12 +1029,15 @@ export class HostManager {
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([run(), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Claude took too long to answer.')), params.timeoutMs)))]);
+      // Registered inside the try, so a start that throws at once still lets go of it below.
+      this.deps.ephemeral?.add(helperId);
+      query = start();
+      await Promise.race([run(query), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Claude took too long to answer.')), params.timeoutMs)))]);
     } catch (e) {
       error = (e as Error).message;
     } finally {
       clearTimeout(timer);
-      query.close();
+      query?.close();
       // Its registry entry stays until the process has exited.
       setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
     }
