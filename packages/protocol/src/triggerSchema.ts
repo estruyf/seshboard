@@ -91,11 +91,11 @@ export const StateLabels = z.object({
 });
 export type StateLabels = z.infer<typeof StateLabels>;
 
-/** A trigger: starts a session in its project when its source has a new event. */
 /** A trigger's own choice for what came in while it was off (`Trigger.afterPause`). */
 export const TriggerAfterPause = z.enum(['default', 'start', 'skip']);
 export type TriggerAfterPause = z.infer<typeof TriggerAfterPause>;
 
+/** A trigger: starts a session in its project when its source has a new event. */
 export const Trigger = z.object({
   id: z.string().min(1).max(100),
   /** The project it belongs to: its folder, where sessions start (or the worktrees they get). */
