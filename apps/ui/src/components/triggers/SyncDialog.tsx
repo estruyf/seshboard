@@ -1,10 +1,11 @@
+import { Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { Trigger } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { closeSync, nextSync, useTriggersCopy } from '../../state/triggersCopyStore.ts';
-import { applyPicks, buildSync, checkAgainstTarget, copiedFromOf, fieldsOf, originOf, repoProblem, syncPicks, syncPlan, takeFields, takesAiPrompt, targetWarning, toSave, type FieldKey } from '../../state/triggersDuplicate.ts';
+import { aiTakenLine, applyPicks, buildSync, checkAgainstTarget, copiedFromOf, fieldsOf, originOf, repoProblem, syncPicks, syncPlan, takeFields, takenFromAi, targetWarning, toSave, type FieldKey } from '../../state/triggersDuplicate.ts';
 import { saveTrigger, useTriggers } from '../../state/triggersStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -33,8 +34,9 @@ export function SyncDialogHost() {
 
 /**
  * A copy against its original: a diff per field with a checkbox (the ones that are the copy's own, such as its name,
- * switch, priority and limits, start unticked), the project's missing labels, workflows and pipelines marked, and
- * Fit with AI if you ask. Saving takes the ticked fields and says the copy is in step with the original from now.
+ * priority and limits, and anything Fit with AI wrote, start unticked), the project's missing labels, workflows and
+ * pipelines marked, and Fit with AI if you ask. Saving takes the ticked fields and says the copy is in step with the
+ * original from now. It never changes the copy's switch: a paused copy is resumed with Resume, which asks.
  */
 function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger; more: number }) {
   const root = copy.projectRoot;
@@ -51,12 +53,13 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
   const [error, setError] = useState<string | null>(null);
   const picks = useMemo(() => ({ ...syncPicks(checks, copy, original), ...chosen }), [checks, copy, original, chosen]);
   const proposal = fit.run.status === 'done' ? (fit.run.answer?.proposal ?? null) : null;
-  const { incoming, changes } = useMemo(() => syncPlan(copy, original, { checks, picks, proposal, ticks }, describe), [copy, original, checks, picks, proposal, ticks, describe]);
+  const { incoming, changes } = useMemo(() => syncPlan(copy, original, { checks, picks, chosen, proposal, ticks }, describe), [copy, original, checks, picks, chosen, proposal, ticks, describe]);
   const ticked = changes.filter((c) => c.ticked);
   const problem = repoProblem(info);
   const fitting = fit.run.status === 'running';
-  // A prompt Fit with AI wrote is not what anyone read before: the copy waits for you again. So does one whose project has a problem.
-  const aiPrompt = takesAiPrompt(changes);
+  // What Fit with AI wrote is not what anyone read before: taking any of it, the copy waits for you again. So does one
+  // whose project has a problem.
+  const aiTaken = aiTakenLine(takenFromAi(changes));
   const warning = targetWarning(takeFields(fieldsOf(copy), incoming, ticked.map((c) => c.key)).source, info);
 
   const save = async () => {
@@ -68,9 +71,9 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
       const { triggers } = useTriggers.getState();
       const liveOriginal = triggers.find((t) => t.id === original.id) ?? original;
       const liveCopy = triggers.find((t) => t.id === copy.id) ?? copy;
-      const plan = syncPlan(liveCopy, liveOriginal, { checks, picks, proposal, ticks }, describe);
+      const plan = syncPlan(liveCopy, liveOriginal, { checks, picks, chosen, proposal, ticks }, describe);
       const keys = plan.changes.filter((c) => c.ticked).map((c) => c.key);
-      const pause = takesAiPrompt(plan.changes) || problem !== null;
+      const pause = takenFromAi(plan.changes).length > 0 || problem !== null;
       await saveTrigger(buildSync(liveCopy, liveOriginal, plan.incoming, keys, Date.now(), { pause }));
       toast(`${keys.length > 0 ? `Synced ${copy.name} from ${original.name}` : `${copy.name} is marked as synced`}${pause ? '. It is paused: check it, then resume.' : ''}`, { tone: 'ok', data: { 'data-trigger-synced-toast': true } });
       nextSync();
@@ -96,7 +99,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
       onSubmit={() => void save()}
       footer={
         <>
-          <Button onClick={closeSync} disabled={saving} data-sync-cancel>
+          <Button kbd="Esc" onClick={closeSync} disabled={saving} data-sync-cancel>
             Cancel
           </Button>
           {more > 0 && (
@@ -104,7 +107,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
               Skip
             </Button>
           )}
-          <Button variant="primary" disabled={loading || saving || fitting} aria-busy={saving || undefined} onClick={() => void save()} data-sync-save>
+          <Button variant="primary" kbd="⌘↵" icon={saving ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : undefined} disabled={loading || saving || fitting} aria-busy={saving || undefined} onClick={() => void save()} data-sync-save>
             {saving ? 'Saving…' : ticked.length > 0 ? `Sync ${ticked.length} ${ticked.length === 1 ? 'field' : 'fields'}` : 'Mark as synced'}
           </Button>
         </>
@@ -123,9 +126,9 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
             {warning}
           </Notice>
         )}
-        {aiPrompt && (
+        {aiTaken && (
           <Notice tone="caution" data-sync-ai-prompt>
-            Fit with AI wrote the prompt. The copy is paused. Check it, then resume.
+            {aiTaken}
           </Notice>
         )}
         {error && <Notice tone="error">Couldn't save it: {error}</Notice>}
@@ -136,9 +139,10 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
             <span className="text-ui font-medium text-text">Fit with AI</span>
             <span className="text-meta text-muted">Optional, and it costs a little. A short helper rewrites the original for {name}. You tick what to take.</span>
           </div>
-          {choice.profiles && choice.profiles.length === 0 && <span className="text-meta text-muted">No profile can do this yet.</span>}
+          {choice.profiles && choice.profiles.length === 0 && <span className="text-meta text-muted">Fit with AI needs a Claude Code profile.</span>}
+          {choice.failed && <span className="text-meta text-muted">Couldn't read the profiles it can run on.</span>}
           <FitPickers choice={choice} disabled={fit.run.status === 'running'} />
-          <FitButton run={fit.run} noProfile={!choice.selection.profile} onRun={runFit} hook={root} />
+          <FitButton run={fit.run} noProfile={!choice.selection.profile} loadingProfiles={!choice.profiles && !choice.failed} onRun={runFit} hook={root} />
         </section>
 
         {loading ? null : changes.length === 0 ? (
@@ -152,7 +156,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
             ))}
           </ul>
         )}
-        {!loading && changes.length > 0 && <p className="text-meta text-muted">Its own name, switch, priority, choice after a pause, limits and state labels stay unless you tick them.</p>}
+        {!loading && changes.length > 0 && <p className="text-meta text-muted">Its own name, priority, choice after a pause, limits and state labels stay unless you tick them, and so does what Fit with AI wrote. Its switch always stays.</p>}
       </div>
     </Dialog>
   );
