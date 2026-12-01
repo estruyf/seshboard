@@ -150,7 +150,7 @@ import { readCollaborators } from './triggers/sources/issues.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
-import { lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
@@ -4976,13 +4976,13 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
-      const events = triggers.eventsOf(id).map((s) => s.event);
+      const { events, queuedPrompts } = eventsForUndo(triggers.eventsOf(id));
       triggers.remove(id);
       triggersBroadcast();
-      return { trigger, events };
+      return { trigger, events, queuedPrompts };
     },
-    'triggers.restore': ({ trigger: input, events }) => {
-      const trigger = triggers.restore(input, events.map((event) => ({ event, context: null })));
+    'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
+      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts));
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };

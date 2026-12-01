@@ -1453,10 +1453,22 @@ export const contract = {
      * looks at once and marks what is there as seen; only what comes after starts a session.
      */
     'triggers.save': { params: z.object({ trigger: TriggerSave }), result: z.object({ trigger: Trigger }) },
-    /** Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt. */
-    'triggers.delete': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent) }) },
-    /** Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. */
-    'triggers.restore': { params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000) }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt.
+     * `queuedPrompts`: the prompt each of its queued events went on the queue with, by event id, for `triggers.restore`.
+     */
+    'triggers.delete': {
+      params: z.object({ id: z.string().min(1).max(100) }),
+      result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent), queuedPrompts: z.record(z.string(), z.string()).optional() }),
+    },
+    /**
+     * Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. `queuedPrompts`, as
+     * `triggers.delete` gave them, keep a queued event's prompt as it was queued, so an edit of its item stays yours.
+     */
+    'triggers.restore': {
+      params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000), queuedPrompts: z.record(z.string(), z.string().max(200_000)).optional() }),
+      result: z.object({ trigger: Trigger }),
+    },
     /**
      * Pauses or resumes. Resumed, it looks again first. What came in while it was paused: `start` keeps its seen
      * list, so the next check finds it (oldest first); `skip` marks it as seen. A trigger whose `afterPause` is `start`

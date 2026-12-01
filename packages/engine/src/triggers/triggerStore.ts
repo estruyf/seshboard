@@ -226,16 +226,21 @@ export class TriggerStore {
     return trigger;
   }
 
-  /** Puts a deleted trigger back as it was (Undo), with its events; it looks again before it starts anything. */
+  /**
+   * Puts a deleted trigger back as it was (Undo), with its events (and the prompt a queued one was queued with); it
+   * looks again before it starts anything.
+   */
   restore(trigger: Trigger, events: readonly StoredEvent[] = []): Trigger {
     const parsed = Trigger.parse({ ...trigger, seededAt: null, lastCheckedAt: null });
     this.write(parsed, null);
-    for (const { event, context } of events) {
+    for (const { event, context, queuedPrompt } of events) {
       if (event.triggerId !== parsed.id) continue;
       this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt);
       this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
       if (event.label) this.statements.setLabel.run(event.label, event.id);
       if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
+      // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
+      if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
     }
     return this.get(parsed.id)!;
   }

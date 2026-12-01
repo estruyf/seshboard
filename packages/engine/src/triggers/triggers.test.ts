@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaterDraft, Pipeline, PipelineRunState, PipelineRunStatus, TriggerNotice, TriggerSave } from '@seshboard/protocol';
+import { contract } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { runGh, type RunResult } from '../git/pullRequest.ts';
 import { builtInPipelines } from '../pipelines/pipelineStore.ts';
@@ -12,6 +13,7 @@ import type { GhRun } from './sources/gh.ts';
 import { AutomationSettingsStore } from './automationSettings.ts';
 import { TriggerStore } from './triggerStore.ts';
 import { DONE_QUIET_MS, TRIGGER_LATER_TO_SKIP, TriggerWatcher } from './watcher.ts';
+import { eventsForUndo, eventsFromUndo } from './engineGlue.ts';
 
 const FAKE_GH = resolve(import.meta.dirname, '../../../../tests/fixtures/fake-gh-triggers.cjs');
 const START = Date.parse('2026-10-20T10:00:00Z');
@@ -1332,6 +1334,22 @@ describe('looking again before a waiting event starts', () => {
     // With the prompt it went on the queue with, so an edit made since is kept.
     expect(fits && 'prompt' in fits && fits.queuedPrompt).toBe(w.queued[1]!.prompt);
     expect(await w.watcher.beforeQueuedStart('not-a-trigger-item')).toBeNull();
+  });
+
+  it('keeps the prompt a queued event was queued with across a delete and its Undo', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(7)));
+    await w.tick();
+    // As triggers.delete and triggers.restore do, through the contract (JSON both ways).
+    const deleted = contract.requests['triggers.delete'].result.parse(JSON.parse(JSON.stringify({ trigger: w.store.get(t.id), ...eventsForUndo(w.store.eventsOf(t.id)) })));
+    w.store.remove(t.id);
+    const params = contract.requests['triggers.restore'].params.parse(JSON.parse(JSON.stringify({ trigger: deleted.trigger, events: deleted.events, queuedPrompts: deleted.queuedPrompts })));
+    w.store.restore(params.trigger, eventsFromUndo(params.events, params.queuedPrompts));
+    const looked = await w.watcher.beforeQueuedStart('item-1');
+    expect(looked && 'queuedPrompt' in looked && looked.queuedPrompt).toBe(w.queued[0]!.prompt);
   });
 
   it('skips an issue deleted on GitHub at once, and the next in line takes its slot', async () => {

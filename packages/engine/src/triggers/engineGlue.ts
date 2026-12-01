@@ -1,5 +1,5 @@
-import { RpcError, type AutomationSwitch, type LaterItem, type Trigger } from '@seshboard/protocol';
-import type { TriggerStore } from './triggerStore.ts';
+import { RpcError, type AutomationSwitch, type LaterItem, type Trigger, type TriggerEvent } from '@seshboard/protocol';
+import type { StoredEvent, TriggerStore } from './triggerStore.ts';
 import type { TriggerWatcher } from './watcher.ts';
 
 // What the engine's calls do between triggers, the queue and the switches, apart from `engine.ts` so it is tested
@@ -82,4 +82,19 @@ export function lookTargets(
  */
 export function offUntilProblem(on: boolean, offUntil: number | null | undefined, now: number): string | null {
   return !on && offUntil !== undefined && offUntil !== null && offUntil <= now ? 'Pick a time still to come' : null;
+}
+
+/**
+ * A deleted trigger's events as `triggers.delete` hands them out for Undo: the events, and the prompt each queued one
+ * was queued with (the windows don't need it otherwise), by event id.
+ */
+export function eventsForUndo(stored: readonly StoredEvent[]): { events: TriggerEvent[]; queuedPrompts: Record<string, string> } {
+  const queuedPrompts: Record<string, string> = {};
+  for (const { event, queuedPrompt } of stored) if (queuedPrompt) queuedPrompts[event.id] = queuedPrompt;
+  return { events: stored.map((s) => s.event), queuedPrompts };
+}
+
+/** The events `triggers.restore` puts back, with the prompts their queued ones were queued with. */
+export function eventsFromUndo(events: readonly TriggerEvent[], queuedPrompts: Record<string, string> | undefined): StoredEvent[] {
+  return events.map((event) => ({ event, context: null, queuedPrompt: queuedPrompts?.[event.id] ?? null }));
 }
