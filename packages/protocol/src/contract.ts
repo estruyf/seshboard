@@ -57,7 +57,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { AutomationSwitch, Trigger, TriggerEvent, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
+import { AutomationSwitch, Trigger, TriggerEvent, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1482,7 +1482,7 @@ export const contract = {
       result: TriggerLookResult,
     },
     /** Changes Triggers settings; the switch has its own call. */
-    'triggers.saveSettings': { params: z.object({ settings: TriggerSettings.omit({ switch: true }).partial() }), result: z.object({ settings: TriggerSettings }) },
+    'triggers.saveSettings': { params: z.object({ settings: TriggerSettingsChange }), result: z.object({ settings: TriggerSettings }) },
     /** Checks a trigger now, whether due or not: the trigger after it, and how many new events the check found. */
     'triggers.checkNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger, found: z.number().int().min(0) }) },
     /** Start now (a waiting event) or Start anyway (a skipped one), past `maxAtOnce`; the focus and usage limits still hold it. */

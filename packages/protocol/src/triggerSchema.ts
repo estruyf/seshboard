@@ -336,6 +336,16 @@ export const TriggerSettings = z.object({
 });
 export type TriggerSettings = z.infer<typeof TriggerSettings>;
 
+const withoutSwitch = TriggerSettings.omit({ switch: true });
+/**
+ * A change to Triggers settings: only the fields given, and nothing else. `TriggerSettings.partial()` would fill every
+ * field left out with its default, so one saved field wiped the others (a cap, the project order). The type is the
+ * partial's; at runtime the defaults are taken off first.
+ */
+export const TriggerSettingsChange = z
+  .object(Object.fromEntries(Object.entries(withoutSwitch.shape).map(([key, field]) => [key, field instanceof z.ZodDefault ? field.unwrap() : field])) as unknown as typeof withoutSwitch.shape)
+  .partial() as unknown as ReturnType<typeof withoutSwitch.partial>;
+
 /** The furthest a timed off may reach: a week. */
 export const OFF_UNTIL_MAX_MS = 7 * 86_400_000;
 
