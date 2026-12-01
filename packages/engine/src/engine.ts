@@ -151,6 +151,7 @@ import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
 import { eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
@@ -2553,33 +2554,26 @@ export function createEngine(options: EngineOptions): Engine {
    * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
    */
   const scheduleRuns = () => {
-    const started = new Map(later.startedLinks().map((s) => [s.itemId, s.sessionId]));
-    const place = new Map(later.list().map((item, i) => [item.id, i]));
-    const ids = new Set(schedules.sessions().map((s) => s.sessionId));
-    const held = new Set<string>();
-    for (const { lastRun, runs } of schedules.list()) {
-      for (const run of lastRun ? [lastRun, ...runs] : runs) {
-        if (run.sessionId) ids.add(run.sessionId);
-        if (!run.itemId) continue;
-        if (place.has(run.itemId)) held.add(run.itemId);
-        else {
-          const sessionId = started.get(run.itemId);
-          if (sessionId) ids.add(sessionId);
-        }
-      }
-    }
-    const busy = queueSessions().filter((s) => s.busy && ids.has(s.id)).length + launchingRuns();
-    return { busy, held: [...held].sort((a, b) => place.get(a)! - place.get(b)!) };
+    const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
+    return scheduleRunsOf({
+      queue: later.list(),
+      startedLinks: later.startedLinks(),
+      scheduleSessions: schedules.sessions().map((s) => s.sessionId),
+      schedules: schedules.list(),
+      busy: (id) => busy.has(id),
+      launching: launchingRuns(),
+    });
   };
   /**
-   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on and neither the
-   * focus limit nor its account's usage limit holds it. Only those count.
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on, its account's
+   * usage limit doesn't hold it, and the focus limit has a slot left for it (`queueReadiness`). Only those count.
    */
   const queueItems = () => {
-    const focusFull = queueFocus.limit !== null && focusCount() >= queueFocus.limit;
-    return later.list().map((item) => {
-      const hit = queueLimit(item);
-      return { id: item.id, ready: item.autoStart && !focusFull && !(hit && limitAhead(hit)) };
+    const items = later.list();
+    const byId = new Map(items.map((item) => [item.id, item]));
+    return queueReadiness(items, { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() }, (id) => {
+      const hit = queueLimit(byId.get(id)!);
+      return !!hit && limitAhead(hit);
     });
   };
   triggerWatcher = new TriggerWatcher({
