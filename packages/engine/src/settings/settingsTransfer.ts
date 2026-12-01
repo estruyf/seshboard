@@ -1063,6 +1063,10 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       ...(has('pipelines') && stores.pipelines ? file.pipelines!.flatMap((raw) => (typeof (raw as { id?: unknown } | null)?.id === 'string' ? [(raw as { id: string }).id] : [])) : []),
     ]);
     const pipelineHere = (id: string) => isBuiltInPipeline(id) || pipelinesHere.has(id);
+    // A copy keeps its link to its original when the original is here or in the file (ids travel as they are). A file
+    // that is the whole list drops a link to one that is neither; device sync brings one trigger at a time, so the
+    // original may come after its copy and the link stays.
+    const triggersKnown = new Set([...current.keys(), ...file.triggers!.flatMap((raw) => (typeof (raw as { id?: unknown } | null)?.id === 'string' ? [(raw as { id: string }).id] : []))]);
     for (const [index, raw] of file.triggers!.entries()) {
       const from = typeof (raw as { projectRoot?: unknown } | null)?.projectRoot === 'string' ? (raw as { projectRoot: string }).projectRoot : null;
       const root = from === null ? null : locate(from);
@@ -1078,21 +1082,24 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('triggers', label, 'skip', `its pipeline isn’t on ${THIS_COMPUTER}`);
         continue;
       }
-      const incoming = parsed.data;
+      const existing = current.get(parsed.data.id);
+      // A file from before copies keeps the link this one has.
+      const copiedFrom = raw && typeof raw === 'object' && !('copiedFrom' in raw) && existing ? existing.copiedFrom : parsed.data.copiedFrom;
+      const incoming: Trigger = { ...parsed.data, copiedFrom: copiedFrom && !options.keepUnlisted && !triggersKnown.has(copiedFrom.triggerId) ? null : copiedFrom };
       if (seen.has(incoming.id)) continue;
       seen.add(incoming.id);
-      const existing = current.get(incoming.id);
       if (!existing) {
         note('triggers', label, 'add', 'comes in paused');
         writes.push(() => triggerStore.restore(incoming));
       } else if (same(exportedTrigger(existing), exportedTrigger(incoming))) unchanged++;
       else if (replace && same(withoutLabels(existing), withoutLabels(incoming))) {
-        // Only its priority or name changed (on another computer): changed in place, so it keeps running here as it was,
-        // without a pause or a new first look.
+        // Only its priority, name or original changed (on another computer): changed in place, so it keeps running here
+        // as it was, without a pause or a new first look.
         note('triggers', label, 'change', null);
         writes.push(() => {
           triggerStore.rename(existing.id, incoming.name);
           triggerStore.setPriority(existing.id, incoming.priority);
+          triggerStore.setCopiedFrom(existing.id, incoming.copiedFrom);
         });
       } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
@@ -1300,9 +1307,9 @@ const ImportedPrompt = SavedPrompt.extend({ name: SavedPromptInput.shape.name, t
 /** Why an imported trigger is paused. */
 export const IMPORTED_TRIGGER = 'Imported. Check it, then resume.';
 
-/** A trigger's choices without its name and priority, which an import changes in place. */
+/** A trigger's choices without its name, priority and original, which an import changes in place. */
 function withoutLabels(trigger: Trigger) {
-  const { name: _n, priority: _p, ...rest } = exportedTrigger(trigger);
+  const { name: _n, priority: _p, copiedFrom: _c, ...rest } = exportedTrigger(trigger);
   return rest;
 }
 

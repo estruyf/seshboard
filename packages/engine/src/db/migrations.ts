@@ -1142,4 +1142,9 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE trigger_events ADD COLUMN item_at INTEGER;
   `,
+  // v74: Duplicate to… and Sync from…: the trigger a copy was made from and when it was made or last synced from it,
+  // as JSON (`{ triggerId, at }`). Null for a trigger that is no copy, and for every trigger from before.
+  `
+  ALTER TABLE triggers ADD COLUMN copied_from TEXT;
+  `,
 ];
