@@ -103,8 +103,25 @@ export function afterResumeWords(afterPause: Trigger['afterPause'], whenOnAgain:
   return whenOnAgain === 'skip' ? 'What came in while it was paused is marked as seen and doesn’t start, as Triggers settings say.' : 'What came in while it was paused starts, oldest first, as Triggers settings say.';
 }
 
-/** The card for save_trigger. `pipelineName`: the pipeline it starts, by name. `isNew`: it is saved paused unless ticked. */
-export function triggerCard(trigger: TriggerSave, projectName: string, pipelineName: string | null, isNew: boolean): { title: string; description: string; card: ApprovalCard } {
+/** What a trigger's `afterPause` does, in a few words for a card. */
+const AFTER_PAUSE_WORDS: Record<Trigger['afterPause'], string> = {
+  start: 'starts what came in meanwhile',
+  skip: 'skips what came in meanwhile',
+  default: 'does what the turn-on or Triggers settings say',
+};
+
+/**
+ * The card for save_trigger. `pipelineName`: the pipeline it starts, by name. `isNew`: it is saved paused unless
+ * ticked. `afterPauseBefore`: what a changed trigger's `afterPause` is now, so a change of it shows, also back to the
+ * default (left out of the save, it keeps its own).
+ */
+export function triggerCard(
+  trigger: TriggerSave,
+  projectName: string,
+  pipelineName: string | null,
+  isNew: boolean,
+  afterPauseBefore: Trigger['afterPause'] | null = null,
+): { title: string; description: string; card: ApprovalCard } {
   const draft = trigger.draft ?? {};
   const start = trigger.start ?? { kind: 'session' as const };
   const starts =
@@ -118,7 +135,9 @@ export function triggerCard(trigger: TriggerSave, projectName: string, pipelineN
     line('Checks', `every ${trigger.intervalMinutes ?? 5} minutes, ${atOnce} at most at once`),
     line('Project', projectName),
   ];
-  if (trigger.afterPause === 'start' || trigger.afterPause === 'skip') lines.push(line('After a pause', trigger.afterPause === 'start' ? 'starts what came in meanwhile' : 'skips what came in meanwhile'));
+  // A new one's own choice, or a change of a saved one's (back to the default too).
+  const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
+  if (afterPauseBefore === null ? afterPause !== 'default' : afterPause !== afterPauseBefore) lines.push(line('After a pause', AFTER_PAUSE_WORDS[afterPause]));
   const options: Option[] = [];
   if (isNew) options.push(option('watch', 'Start watching now', 'Unticked, it is saved paused. Resume it on the Triggers tab.'));
   if (start.kind === 'pipeline' && start.unattended) options.push(option('unattended', 'Run without stopping for me', 'Plans are approved and questions answered for you.'));

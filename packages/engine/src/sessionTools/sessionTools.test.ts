@@ -280,6 +280,17 @@ describe('the other saves', () => {
     await tools.run('s1', 'save_trigger', { trigger: { name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', afterPause: 'skip' } });
     expect(asks[0]!.card.lines).toContainEqual(expect.objectContaining({ text: 'After a pause', detail: 'skips what came in meanwhile' }));
   });
+
+  it('shows a change of a saved trigger’s choice after a pause, also back to the default, and nothing when it stays', async () => {
+    const { tools, asks, triggers } = setup();
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, afterPause: 'skip' } as unknown as Trigger);
+    const save = (extra: Record<string, unknown>) => tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', ...extra } });
+    const afterPause = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'After a pause')?.detail ?? null;
+    await save({ afterPause: 'default' });
+    await save({ afterPause: 'skip' });
+    await save({});
+    expect([afterPause(0), afterPause(1), afterPause(2)]).toEqual(['does what the turn-on or Triggers settings say', null, null]);
+  });
 });
 
 describe('the helpers', () => {

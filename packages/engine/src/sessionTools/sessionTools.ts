@@ -721,7 +721,7 @@ export class SessionTools {
     const existing = trigger.id ? (await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id) : null;
     if (trigger.id && (!existing || existing.projectRoot !== root)) return fail('No trigger with that id in this project. Leave the id out to save a new one.');
     const isNew = !existing;
-    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew);
+    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew, existing?.afterPause ?? null);
     built.card.draft = plain({ root, isNew, value: Trigger.parse({ ...applyTriggerOptions(trigger, {}, isNew), id: trigger.id ?? 'new', createdAt: 0, updatedAt: 0 }) });
     const answer = await this.ask(sessionId, 'save_trigger', args, built);
     if (!answer.allowed) return DENIED('save the trigger', answer);
