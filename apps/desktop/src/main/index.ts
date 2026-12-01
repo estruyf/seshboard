@@ -13722,7 +13722,8 @@ async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
  * A project's switch off, from its group header in the Triggers view. Turning on one of its paused triggers asks (turn
  * the project's triggers on too, or only this trigger); Only this trigger lets the next trigger of the project be turned
  * on without asking, with a toast saying when it runs instead. "When turned on again" is Skip for the step, so the only
- * question is the project's.
+ * question is the project's. Then, with Ask, a third trigger with "Turn on <project>'s triggers too": the next question is
+ * the project's own (titled for it, not for the trigger), and its answer turns both on.
  */
 async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string> {
   return withSwitchProject(win, async (c) => {
@@ -13753,7 +13754,31 @@ async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string>
     await c.click(`${row(two)} [data-trigger-switch]`);
     if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && document.querySelectorAll('[data-triggers-quiet-toast]').length > ${toasts}`, 5_000))) return 'the second trigger was not turned on with a toast';
     if (await c.has('[data-triggers-project-off-dialog], [data-triggers-turn-on-dialog]')) return 'the second trigger asked again within the ten quiet minutes';
-    return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog`;
+
+    // A third one, with Ask, and "Turn on <project>'s triggers too".
+    await c.client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
+    const three = await c.trigger('Smoke switch: third', true);
+    if (!(await c.wait(`!!document.querySelector('${row(three)}')`, 8_000))) return 'the third trigger is not in the project group';
+    // The quiet ten minutes are the UI's: Turn on now ends them (the project goes on), then off again for the question.
+    await c.click(`${group} [data-triggers-project-turn-on]`);
+    if (await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000)) {
+      await c.click('[data-triggers-on-choice="skip"]');
+      await c.click('[data-triggers-turn-on-confirm]');
+    }
+    if (!(await c.wait(`document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return "the project's Turn on now did not turn it on";
+    await c.click(`${group} [data-off-switch="triggers-project"] [role=switch]`);
+    if (!(await c.wait(`!!document.querySelector('${group} [data-triggers-project-turn-on]')`, 5_000))) return "the project's switch did not go off the second time";
+    await c.click(`${row(three)} [data-trigger-switch]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-project-off-dialog]')", 3_000))) return 'turning on the third trigger did not ask about the project';
+    await c.click('[data-triggers-project-off-turn-on]');
+    if (!(await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000))) return 'Turn on the project too did not ask what to do with what came in';
+    const asked = await c.text('[data-triggers-turn-on-dialog] h2');
+    if (!/^Triggers of .+ were off/.test(asked)) return `after "too", the question is titled "${asked}", not for the project`;
+    await c.click('[data-triggers-on-choice="skip"]');
+    await c.click('[data-triggers-turn-on-confirm]');
+    if (!(await c.wait(`document.querySelector('${row(three)}')?.dataset.triggerState === 'running' && document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return `the project's answer did not turn on both the project and the trigger (state ${await c.js(`document.querySelector('${row(three)}')?.dataset.triggerState`)})`;
+    if (await c.has('[data-triggers-turn-on-dialog]')) return 'a second question came after the project\'s';
+    return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog; with "too", the question was the project's own ("${asked}") and its answer turned both on`;
   });
 }
 
