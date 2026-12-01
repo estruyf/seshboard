@@ -24,6 +24,8 @@ import {
   triggerDue,
   triggerNextDue,
   triggerOrder,
+  capRoom,
+  capReason,
   inActiveHours,
   localDayStart,
   triggerProblem,
@@ -388,6 +390,27 @@ describe('triggerOrder', () => {
     expect([...events].sort(order.events).map((e) => e.id)).toEqual(['z', 'w', 'x', 'y']);
     expect(order.rank(first, second)).toBe(0);
     expect(order.rank(high, first)).toBeLessThan(0);
+  });
+});
+
+describe('capRoom', () => {
+  const limits = { cap: 6, highSlots: 2 };
+  it('keeps slots for High inside the cap: Normal and Low share the rest, High can use them all', () => {
+    expect(capRoom(limits, { all: 0, shared: 0 }, 'high')).toBe(6);
+    expect(capRoom(limits, { all: 0, shared: 0 }, 'normal')).toBe(4);
+    expect(capRoom(limits, { all: 4, shared: 4 }, 'low')).toBe(0);
+    expect(capRoom(limits, { all: 4, shared: 4 }, 'high')).toBe(2);
+    // High busy fills the kept slots first: with 2 High and 3 Normal busy, Normal still has its fourth.
+    expect(capRoom(limits, { all: 5, shared: 3 }, 'normal')).toBe(1);
+    expect(capRoom(limits, { all: 6, shared: 3 }, 'normal')).toBe(0);
+    expect(capReason(limits, { all: 4, shared: 4 })).toBe('waits: 2 of 6 at once kept for High');
+    expect(capReason(limits, { all: 6, shared: 4 })).toBe('waits: 6 at once across all triggers');
+  });
+
+  it('does nothing without a cap, and never keeps more than the cap', () => {
+    expect(capRoom({ cap: null, highSlots: 3 }, { all: 50, shared: 50 }, 'low')).toBe(Infinity);
+    expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'normal')).toBe(0);
+    expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'high')).toBe(2);
   });
 });
 

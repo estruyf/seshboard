@@ -524,6 +524,26 @@ export function replacedFailures<E extends SlotEvent>(line: readonly E[]): { kep
 /** Why a CI failure that waited is replaced. */
 export const replacedReason = (event: Pick<SlotEvent, 'fields'>) => `a newer failure of ${event.fields.workflow || 'the workflow'} took its place`;
 
+/**
+ * Free slots under Triggers settings' cap over all triggers for a start of `priority`. `highSlots` of the cap are kept
+ * for High: Normal and Low share the rest, High can use them all. Kept slots are part of the cap, never on top of it,
+ * and never more than it; without a cap there is nothing to keep. `busy.all` is everything busy against the cap,
+ * `busy.shared` the part Normal and Low keep busy (High fills its kept slots first).
+ */
+export function capRoom(limits: { cap: number | null; highSlots: number }, busy: { all: number; shared: number }, priority: TriggerPriority): number {
+  if (limits.cap === null) return Infinity;
+  const all = Math.max(0, limits.cap - busy.all);
+  if (priority === 'high') return all;
+  const kept = Math.min(Math.max(0, limits.highSlots), limits.cap);
+  return Math.min(all, Math.max(0, limits.cap - kept - busy.shared));
+}
+
+/** Why what waits for a slot under the cap over all triggers waits: the cap, or the slots kept for High. */
+export function capReason(limits: { cap: number | null; highSlots: number }, busy: { all: number; shared: number }): string {
+  const kept = limits.cap === null ? 0 : Math.min(Math.max(0, limits.highSlots), limits.cap);
+  return kept > 0 && limits.cap !== null && busy.all < limits.cap ? `waits: ${kept} of ${limits.cap} at once kept for High` : `waits: ${limits.cap} at once across all triggers`;
+}
+
 /** Why an event past `maxWaiting` is skipped. */
 export const waitingFullReason = (maxWaiting: number) => (maxWaiting === 0 ? 'no slot free, and none may wait' : `${maxWaiting} already waiting`);
 

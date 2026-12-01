@@ -1,6 +1,8 @@
 import {
   assignsOnPickUp,
   blockingStateLabel,
+  capReason,
+  capRoom,
   eventKey,
   changedAt,
   effectiveMaxAtOnce,
@@ -123,8 +125,12 @@ export interface TriggerWatcherDeps {
 interface Budget {
   /** The cap across all triggers; null: none. */
   cap: number | null;
+  /** Slots of the cap kept for High (Triggers settings). */
+  highSlots: number;
   /** What all triggers keep busy now: working, waiting for you, held in the queue. */
   busy: number;
+  /** The part of `busy` that Normal and Low triggers keep busy. */
+  shared: number;
   /** Starts left today. */
   startsLeft: number;
   inHours: boolean;
@@ -575,10 +581,11 @@ export class TriggerWatcher {
   }
 
   /** A start (or a hold in the queue) takes its slot under the limits over all triggers. */
-  private spend(_trigger: Trigger): void {
+  private spend(trigger: Trigger): void {
     const budget = this.budget;
     if (!budget) return;
     budget.busy++;
+    if (trigger.priority !== 'high') budget.shared++;
     budget.startsLeft--;
   }
 
@@ -862,7 +869,14 @@ export class TriggerWatcher {
     const settings = this.settings();
     const { store } = this.deps;
     let busy = 0;
-    if (settings.maxAtOnce !== null) for (const t of store.list()) busy += this.busy(store.eventsOf(t.id).map((s) => s.event));
+    let shared = 0;
+    if (settings.maxAtOnce !== null) {
+      for (const t of store.list()) {
+        const n = this.busy(store.eventsOf(t.id).map((s) => s.event));
+        busy += n;
+        if (t.priority !== 'high') shared += n;
+      }
+    }
     let startsLeft = Infinity;
     if (settings.maxStartsPerDay !== null) {
       // Held in the queue today counts as started: it took its place today. One held since an earlier day counts on
@@ -871,12 +885,13 @@ export class TriggerWatcher {
       const held = store.events().filter((e) => e.status === 'queued' && e.itemId && this.deps.queued(e.itemId) && (this.deps.queuedAt?.(e.itemId) ?? now) >= dayStart).length;
       startsLeft = Math.max(0, settings.maxStartsPerDay - store.startsSince(dayStart) - held);
     }
-    return { cap: settings.maxAtOnce, busy, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
+    return { cap: settings.maxAtOnce, highSlots: settings.highSlots, busy, shared, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
   }
 
   /**
    * How many more a trigger may start in this pass under the limits over all triggers: none outside active hours or
-   * above the usage guard of its account, else what the cap across triggers and the starts per day leave.
+   * above the usage guard of its account, else what the cap across triggers (with the slots kept for High) and the
+   * starts per day leave.
    */
   private async allowance(trigger: Trigger): Promise<{ n: number; reason: string | null }> {
     const budget = this.budget;
@@ -898,9 +913,10 @@ export class TriggerWatcher {
         return { n: 0, reason: `waits: usage above ${budget.usageGuard}%` };
       }
     }
-    const free = budget.cap === null ? Infinity : Math.max(0, budget.cap - budget.busy);
+    const counts = { all: budget.busy, shared: budget.shared };
+    const free = capRoom(budget, counts, trigger.priority);
     if (budget.startsLeft < free) return { n: budget.startsLeft, reason: 'waits: day limit reached' };
-    return { n: free, reason: `waits: ${budget.cap} at once across all triggers` };
+    return { n: free, reason: capReason(budget, counts) };
   }
 
   /**

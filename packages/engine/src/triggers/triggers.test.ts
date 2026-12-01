@@ -1500,6 +1500,34 @@ describe('priority and one line', () => {
     expect(w.store.list().find((t) => t.name === 'High')!.maxAtOnce).toBe(3);
   });
 
+  it('keeps slots of the cap for High: Normal and Low share the rest, High can use them all', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 3, highSlots: 1 });
+    w.save({ ...issues, name: 'Normal' });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    expect(byName(w)).toEqual({
+      Normal: [
+        ['#1', 'started', null],
+        ['#2', 'started', null],
+        ['#3', 'waiting', 'waits: 1 of 3 at once kept for High'],
+      ],
+      High: [],
+    });
+    w.fake.write((s) => s.issues!.push(issue(4, { labels: ['urgent'] })));
+    await w.tick();
+    expect(byName(w)).toEqual({
+      Normal: [
+        ['#1', 'started', null],
+        ['#2', 'started', null],
+        ['#3', 'waiting', 'waits: 3 at once across all triggers'],
+      ],
+      High: [['#4', 'started', null]],
+    });
+  });
+
   it('starts what came in while off in the one order when triggers go on again', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 1 });
