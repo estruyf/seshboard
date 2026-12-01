@@ -360,8 +360,9 @@ export const TriggerSettings = z.object({
   /** No new starts above this share (percent) of the 5-hour or weekly limit of the trigger's account; null: off. */
   usageGuardPercent: z.number().int().min(1).max(100).nullable().default(null),
   /**
-   * Fit with AI's default: the profile (any provider that can answer one question) and model the helper runs on;
-   * null: Claude Code's built-in profile with a small model. The duplicate and sync dialogs can pick another.
+   * Fit with AI's default: the profile and model the helper runs on, a Claude Code profile only (another provider's,
+   * or one that is gone, falls back to the built-in one); null: Claude Code's built-in profile with a small model. The
+   * duplicate and sync dialogs can pick another Claude Code profile.
    */
   fitWithAi: z.object({ profileId: z.string().min(1).max(100).nullable().default(null), model: z.string().max(200).nullable().default(null) }).default({ profileId: null, model: null }),
   /** What a new trigger starts with. */
@@ -459,7 +460,7 @@ export const TriggerFitProposal = z.object({
 });
 export type TriggerFitProposal = z.infer<typeof TriggerFitProposal>;
 
-/** A profile Fit with AI can run on: its provider can answer one question without a session. */
+/** A profile Fit with AI can run on: Claude Code's profiles only, which can answer one question without a session. */
 export const TriggerFitProfile = z.object({
   profileId: z.string(),
   name: z.string(),
