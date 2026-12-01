@@ -5102,6 +5102,11 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
+    // Stand-ins until the engine part of Duplicate to… lands.
+    'triggers.fitProfiles': () => ({ profiles: [] }),
+    'triggers.fit': () => {
+      throw new RpcError('INVALID', 'Not built yet');
+    },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
