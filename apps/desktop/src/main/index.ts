@@ -13745,11 +13745,13 @@ async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string>
     if (!(await c.wait(`!document.querySelector('[data-triggers-project-off-dialog]') && document.querySelector('${row(one)}')?.dataset.triggerState === 'off-project' && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return `Only this trigger did not resume it under the switch that is off with a toast (state ${await c.js(`document.querySelector('${row(one)}')?.dataset.triggerState`)})`;
     const toastText = await c.text('[data-triggers-quiet-toast]');
     if (!/^Runs when .+'s triggers are on/.test(toastText)) return `the toast says "${toastText}"`;
-    const toasts = (await c.js("document.querySelectorAll('[data-triggers-quiet-toast]').length")) as number;
+    // Each resume says so too ("Resumed …", with an Undo), next to the quiet toast.
+    if (!(await c.has('[data-triggers-resumed-toast] [data-toast-undo]'))) return 'resuming one trigger showed no Resumed toast with an Undo';
 
-    // The second one, within the ten quiet minutes: no dialog, a toast.
+    // The second one, within the ten quiet minutes: no dialog, a quiet toast again. The toasts are capped at three, so the
+    // first quiet toast may have made room: the second one is told by its Resumed toast, which comes after it.
     await c.click(`${row(two)} [data-trigger-switch]`);
-    if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && document.querySelectorAll('[data-triggers-quiet-toast]').length > ${toasts}`, 5_000))) return 'the second trigger was not turned on with a toast';
+    if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && [...document.querySelectorAll('[data-triggers-resumed-toast]')].some((t) => t.innerText.includes('Smoke switch: second')) && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return 'the second trigger was not turned on with a toast';
     if (await c.has('[data-triggers-project-off-dialog], [data-triggers-turn-on-dialog]')) return 'the second trigger asked again within the ten quiet minutes';
     return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog`;
   });
@@ -14141,7 +14143,7 @@ async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
     await c.js(`document.querySelector('${dialog} [data-history-list]').focus()`);
     const selected = () => c.js(`document.querySelector('${dialog} [data-history-selected]')?.dataset.historyVersion ?? ''`) as Promise<string>;
     const at = await selected();
-    pressKey(win, 'ArrowDown');
+    pressKey(win, 'Down');
     if (!(await c.wait(`document.querySelector('${dialog} [data-history-selected]')?.dataset.historyVersion !== ${JSON.stringify(at)}`, 2_000))) return 'ArrowDown did not move to another version';
 
     // Pick the version with the first prompt: its diff shows it as the change, and Restore brings it back.
