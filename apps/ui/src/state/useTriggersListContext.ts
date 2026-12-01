@@ -29,6 +29,7 @@ export function useTriggersListContext(now: number): ListContext {
       projectName: (root) => projects.get(root)?.name ?? basename(root),
       repoOf: (root) => repoInfo.get(root)?.repo ?? null,
       login: (root) => repoInfo.get(root)?.login ?? null,
+      projectOrder: settings.projectOrder ?? [],
       profile: (id) => {
         const profile = profiles.find((p) => p.id === (id ?? defaultId));
         return profile ? { id: profile.id, name: profile.name, provider: profile.provider, defaultModel: profile.defaults.model ?? null } : undefined;

@@ -70,7 +70,7 @@ export function TriggersView() {
   const summary = summaryParts(counts, global, now);
   const waitingCount = useMemo(() => events.filter((e) => e.status === 'waiting').length, [events]);
   const { filter, groupBy, sortBy } = view;
-  const shown = useMemo(() => sortTriggers(triggers.filter((t) => matches(t, filter, ctx)), sortBy, statsOf), [triggers, filter, ctx, sortBy, statsById]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => sortTriggers(triggers.filter((t) => matches(t, filter, ctx)), sortBy, statsOf, ctx), [triggers, filter, ctx, sortBy, statsById]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => groupTriggers(shown, groupBy, ctx), [shown, groupBy, ctx]);
   const filtered = isFiltered(filter);
 
