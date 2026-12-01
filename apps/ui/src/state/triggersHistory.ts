@@ -29,7 +29,7 @@ export function fieldsOfSave(save: TriggerSave): TriggerFields {
     draft: { ...DEFAULT_DRAFT, ...save.draft },
     paused: save.paused ?? false,
     priority: save.priority ?? TRIGGER_DEFAULTS.priority,
-    afterPause: save.afterPause ?? 'default',
+    afterPause: save.afterPause ?? TRIGGER_DEFAULTS.afterPause,
     maxAtOnce: save.maxAtOnce ?? TRIGGER_DEFAULTS.maxAtOnce,
     waiting: save.waiting ?? TRIGGER_DEFAULTS.waiting,
     maxWaiting: save.maxWaiting ?? TRIGGER_DEFAULTS.maxWaiting,

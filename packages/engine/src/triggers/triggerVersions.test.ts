@@ -64,6 +64,14 @@ describe('trigger versions', () => {
     for (const keys of stored) expect(keys).not.toEqual(expect.arrayContaining(['priority']));
   });
 
+  it('keeps the choice after a pause in a version, and a change of it alone makes one', () => {
+    const { store, base, tick } = setup();
+    const trigger = store.save(base);
+    tick();
+    store.save({ ...store.get(trigger.id)!, afterPause: 'skip' });
+    expect(store.history(trigger.id).map((v) => v.trigger.afterPause)).toEqual(['skip', 'default']);
+  });
+
   it('gives a trigger that has no history yet its current state as the first version, before the first save changes it', () => {
     const { store, base, tick } = setup();
     // As a trigger from before history, or one brought back after a restart: saved, with no version.

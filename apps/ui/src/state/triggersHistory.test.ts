@@ -39,6 +39,12 @@ describe('Undo', () => {
     expect(save).not.toHaveProperty('copiedFrom');
   });
 
+  it('puts the choice after a pause back, and reads it from a version', () => {
+    expect(undoSaveOf(trigger({ afterPause: 'skip' }), { paused: false }).afterPause).toBe('skip');
+    expect(fieldsOfSave(saveOf(trigger({ afterPause: 'start' }))).afterPause).toBe('start');
+    expect(restoreChanges(trigger({ afterPause: 'skip' }), version('v1', 1, trigger()), ctx).map((c) => c.key)).toEqual(['afterPause']);
+  });
+
   it('puts the copy link back for a sync', () => {
     const link = { triggerId: 'o1', at: 5, fieldsHash: 'a' };
     expect(undoSaveOf(trigger({ copiedFrom: link }), { paused: false }, { copyLink: true }).copiedFrom).toEqual(link);

@@ -84,8 +84,8 @@ interface VersionRow {
 }
 
 /**
- * A trigger as a version keeps it: what you edit, without what Seshboard keeps about its checks, and without its
- * switch (`paused`) and its priority, which change with no version and which a restore leaves as they are. Built field
+ * A trigger as a version keeps it: what you edit (its choice after a pause too, like its waiting list), without what
+ * Seshboard keeps about its checks, and without its switch (`paused`) and its priority, which change with no version and which a restore leaves as they are. Built field
  * by field, so two versions with the same choices compare as the same text.
  */
 export function versionFields(trigger: Trigger): TriggerSave {
@@ -99,6 +99,7 @@ export function versionFields(trigger: Trigger): TriggerSave {
     draft: trigger.draft,
     maxAtOnce: trigger.maxAtOnce,
     waiting: trigger.waiting,
+    afterPause: trigger.afterPause,
     maxWaiting: trigger.maxWaiting,
     intervalMinutes: trigger.intervalMinutes,
     stateLabels: trigger.stateLabels,

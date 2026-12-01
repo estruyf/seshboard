@@ -74,6 +74,7 @@ export const TRIGGER_DEFAULTS = {
   waiting: 'list',
   maxWaiting: 10,
   priority: 'normal',
+  afterPause: 'default',
   intervalMinutes: 5,
   /** A source's own defaults (the schema fills in what each kind leaves out). */
   source: { branch: null, workflows: [], label: null, assignee: null, reviewer: '@me', collaboratorsOnly: true },

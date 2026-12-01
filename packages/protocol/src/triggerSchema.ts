@@ -147,7 +147,7 @@ export const Trigger = z.object({
    * ending by itself) when it runs again. `start`: it starts, oldest first; `skip`: it is marked as seen. Either is
    * followed whatever the turn-on asked. `default`: the turn-on's choice, else Triggers settings' `whenOnAgain`.
    */
-  afterPause: TriggerAfterPause.default('default'),
+  afterPause: TriggerAfterPause.default(TRIGGER_DEFAULTS.afterPause),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
   /** Checks that failed in a row; five pause it. */
