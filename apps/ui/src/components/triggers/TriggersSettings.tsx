@@ -131,8 +131,8 @@ export function TriggersSettings() {
 
       <Card title="Limits" hook="limits">
         <OptionalLimit
-          label="Most at once across all triggers"
-          detail="Each trigger's own limit still holds."
+          label="Most at once across triggers and schedules"
+          detail="Each trigger's own limit still holds. A schedule counts as High and waits in the queue when it's full. Run now still starts it."
           value={settings.maxAtOnce}
           min={1}
           max={50}

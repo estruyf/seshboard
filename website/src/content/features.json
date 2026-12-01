@@ -5758,7 +5758,7 @@
     },
     {
       "id": "settings:triggers",
-      "name": "Settings › Triggers: the switch for all triggers and what happens when it goes on again, limits over all triggers (most at once, starts per day, active hours, usage guard) and what new triggers start with",
+      "name": "Settings › Triggers: the switch for all triggers and what happens when it goes on again, limits over all triggers (most at once across triggers and schedules, starts per day, active hours, usage guard) and what new triggers start with",
       "page": "projects/triggers"
     },
     {
