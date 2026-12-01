@@ -2085,6 +2085,22 @@ describe('priority and one line', () => {
     expect(byName(w).Normal).toContainEqual(['#2', 'started', null]);
   });
 
+  it('drops why an event waits for a limit over all triggers once its trigger is paused or switched off', async () => {
+    for (const how of ['pause', 'off'] as const) {
+      const w = world();
+      w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+      const t = w.save({ ...issues, name: 'Normal' });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      await w.tick();
+      expect(byName(w).Normal).toContainEqual(['#2', 'waiting', 'waits: 1 at once across all triggers']);
+      if (how === 'pause') w.store.setPaused(t.id, true);
+      else w.watcher.setSwitch({ kind: 'project', root: w.dir }, false);
+      await w.tick();
+      expect([how, byName(w).Normal]).toContainEqual(expect.arrayContaining([['#2', 'waiting', null]]));
+    }
+  });
+
   it('stops looking up higher priorities once a look again is rate limited too', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 1 });

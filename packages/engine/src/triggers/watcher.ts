@@ -630,6 +630,14 @@ export class TriggerWatcher {
       await this.checkOne(trigger, found);
     }
     await this.fill(found, checked);
+    // A trigger that doesn't run (paused, switched off) has no part in the line: a limit over all triggers isn't why
+    // what it has waits any more.
+    for (const trigger of this.deps.store.list()) {
+      if (this.runs(trigger)) continue;
+      for (const { event } of this.deps.store.eventsOf(trigger.id)) {
+        if (event.status === 'waiting' && event.reason?.startsWith('waits:')) this.deps.store.setStatus(event.id, 'waiting', { reason: null });
+      }
+    }
     this.budget = null;
     this.passAt = null;
     await this.syncLabels();
