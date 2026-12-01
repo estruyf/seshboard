@@ -1907,6 +1907,66 @@ describe('priority and one line', () => {
     expect(w.watcher.scheduleHold()).not.toBeNull();
   });
 
+  it('lets a queued schedule run use the slots kept for High, where a Normal item waits', async () => {
+    const w = world();
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    // Two Normal busy of a cap of 3 with one kept for High: no room for Normal, one for High.
+    w.automation.saveTriggerSettings({ maxAtOnce: 3, highSlots: 1 });
+    w.scheduleRuns.held = ['schedule-item'];
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(false);
+  });
+
+  it('counts a queued schedule run ahead as High: it doesn\'t take a Normal start\'s share', async () => {
+    const w = world();
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // One Normal busy, a schedule run waits ahead, a cap of 3 with one kept for High: one more Normal fits.
+    w.automation.saveTriggerSettings({ maxAtOnce: 3, highSlots: 1 });
+    w.scheduleRuns.held = ['schedule-item'];
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick();
+    expect(byName(w).Normal).toEqual([
+      ['#1', 'started', null],
+      ['#2', 'started', null],
+    ]);
+  });
+
+  it('leaves a queued item its trigger\'s own settings hold out of the cap', async () => {
+    const w = world();
+    const held = w.save({ ...issues, name: 'Held' });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'Other' });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.holds.next = null;
+    // Its trigger is paused: the queue holds the item, so it takes no slot of the cap of 1.
+    w.store.setPaused(held.id, true);
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.fake.write((s) => s.issues!.push(issue(2, { labels: ['urgent'] })));
+    await w.tick();
+    expect(byName(w).Other).toEqual([['#2', 'started', null]]);
+  });
+
+  it('checks no High trigger before the last shared slot goes to Normal while slots are kept for High', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2, highSlots: 1 });
+    w.save({ ...issues, name: 'Normal' });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    w.fake.clearCalls();
+    await w.tick();
+    expect(byName(w).Normal).toEqual([['#1', 'started', null]]);
+    // High has a slot kept for it anyway: it isn't checked before its time.
+    expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'list' && c.includes('urgent'))).toBe(false);
+  });
+
   it('checks a higher priority not checked in the last minute before the last slot goes to a lower one, and only then', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 2 });
