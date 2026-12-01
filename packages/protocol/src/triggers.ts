@@ -452,6 +452,66 @@ export function slots<E extends SlotEvent>(trigger: AtOnce & Pick<Trigger, 'maxW
   return { start, wait: rest.slice(0, trigger.maxWaiting), skip: rest.slice(trigger.maxWaiting), replaced };
 }
 
+/** High, Normal or Low: which trigger goes first when something is short. */
+export type TriggerPriority = Trigger['priority'];
+
+/** The priorities, first to last. */
+export const TRIGGER_PRIORITIES = ['high', 'normal', 'low'] as const satisfies readonly TriggerPriority[];
+
+/** What the order reads of a trigger. One saved before priorities is Normal. */
+export type RankedTrigger = Pick<Trigger, 'id' | 'projectRoot' | 'createdAt'> & { priority?: TriggerPriority };
+
+/** What the order reads besides the triggers: Triggers settings' project order, and each project's name. */
+export interface TriggerOrderInput {
+  /** Project folders, first to last; projects not listed come after them. */
+  projectOrder: readonly string[];
+  /** The name a project goes by, for the ones not listed. */
+  projectName(root: string): string;
+}
+
+/**
+ * The one order of triggers and their events, wherever something is short: which trigger is checked first (so a rate
+ * limit hits the last ones), who gets a free slot under the cap over all triggers, and which events start first after
+ * turning on again. High, then Normal, then Low; within a priority the project order (projects not listed after it, by
+ * name); then oldest first: the event's creation time (for triggers, when they were made).
+ *
+ * `rank` compares only the first two (priority, then project): what "a higher priority" means when a slot is short.
+ */
+export function triggerOrder(input: TriggerOrderInput): {
+  rank(a: RankedTrigger, b: RankedTrigger): number;
+  triggers(a: RankedTrigger, b: RankedTrigger): number;
+  events(a: { trigger: RankedTrigger; createdAt: number; id: string }, b: { trigger: RankedTrigger; createdAt: number; id: string }): number;
+} {
+  const listed = new Map<string, number>();
+  input.projectOrder.forEach((root, i) => {
+    if (!listed.has(root)) listed.set(root, i);
+  });
+  const names = new Map<string, string>();
+  const name = (root: string) => {
+    let known = names.get(root);
+    if (known === undefined) names.set(root, (known = input.projectName(root)));
+    return known;
+  };
+  const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const project = (a: string, b: string) => {
+    if (a === b) return 0;
+    const at = listed.get(a);
+    const bt = listed.get(b);
+    if (at !== undefined && bt !== undefined) return at - bt;
+    if (at !== undefined) return -1;
+    if (bt !== undefined) return 1;
+    return name(a).localeCompare(name(b), undefined, { sensitivity: 'base' }) || text(a, b);
+  };
+  const level = (t: RankedTrigger) => TRIGGER_PRIORITIES.indexOf(t.priority ?? 'normal');
+  const rank = (a: RankedTrigger, b: RankedTrigger) => level(a) - level(b) || project(a.projectRoot, b.projectRoot);
+  const triggers = (a: RankedTrigger, b: RankedTrigger) => rank(a, b) || a.createdAt - b.createdAt || text(a.id, b.id);
+  return {
+    rank,
+    triggers,
+    events: (a, b) => rank(a.trigger, b.trigger) || a.createdAt - b.createdAt || triggers(a.trigger, b.trigger) || text(a.id, b.id),
+  };
+}
+
 /** Why an event past `maxWaiting` is skipped. */
 export const waitingFullReason = (maxWaiting: number) => (maxWaiting === 0 ? 'no slot free, and none may wait' : `${maxWaiting} already waiting`);
 

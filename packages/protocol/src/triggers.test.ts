@@ -20,6 +20,7 @@ import {
   stateLabelEdit,
   triggerContextBlock,
   triggerDue,
+  triggerOrder,
   inActiveHours,
   localDayStart,
   triggerProblem,
@@ -357,6 +358,33 @@ describe('triggerProblem', () => {
     const save = { projectRoot: process.platform === 'win32' ? 'C:\\dev\\app' : '/dev/app', name: 'x', prompt: 'x', source: { kind: 'ci' }, draft: { permissionMode: 'bypassPermissions' } };
     expect(TriggerSave.safeParse(save).success).toBe(false);
     expect(TriggerSave.safeParse({ ...save, draft: { permissionMode: 'acceptEdits' } }).success).toBe(true);
+  });
+});
+
+describe('triggerOrder', () => {
+  const root = (name: string) => (process.platform === 'win32' ? `C:\\dev\\${name}` : `/dev/${name}`);
+  const names: Record<string, string> = { [root('a')]: 'Zeta', [root('b')]: 'alpha', [root('c')]: 'Beta', [root('d')]: 'Delta' };
+  const order = triggerOrder({ projectOrder: [root('d'), root('c')], projectName: (r) => names[r] ?? r });
+  const t = (id: string, project: string, priority?: 'high' | 'normal' | 'low', createdAt = 0) => ({ id, projectRoot: root(project), createdAt, ...(priority ? { priority } : {}) });
+
+  it('ranks High, Normal, Low, then the project order, then projects not listed by name, then oldest first', () => {
+    const list = [t('low-d', 'd', 'low'), t('a', 'a'), t('b-new', 'b', 'normal', 2), t('b-old', 'b', 'normal', 1), t('c', 'c'), t('d', 'd'), t('high-a', 'a', 'high')];
+    expect([...list].sort(order.triggers).map((x) => x.id)).toEqual(['high-a', 'd', 'c', 'b-old', 'b-new', 'a', 'low-d']);
+  });
+
+  it('lines events up by their trigger\'s priority and project, then oldest first across triggers', () => {
+    const first = t('first', 'b', 'normal', 1);
+    const second = t('second', 'b', 'normal', 2);
+    const high = t('high', 'a', 'high', 3);
+    const events = [
+      { id: 'x', trigger: second, createdAt: 10 },
+      { id: 'y', trigger: first, createdAt: 20 },
+      { id: 'z', trigger: high, createdAt: 30 },
+      { id: 'w', trigger: t('listed', 'c', 'normal', 4), createdAt: 40 },
+    ];
+    expect([...events].sort(order.events).map((e) => e.id)).toEqual(['z', 'w', 'x', 'y']);
+    expect(order.rank(first, second)).toBe(0);
+    expect(order.rank(high, first)).toBeLessThan(0);
   });
 });
 
