@@ -27,6 +27,16 @@ import {
   resumeFor,
   runState,
   schedulesOffTitle,
+  placesTitle,
+  afterPauseDefaultWords,
+  afterPauseDetail,
+  DEFAULT_TRIGGER_SETTINGS,
+  effectiveAfterPause,
+  ownAfterPause,
+  ownChoiceLine,
+  questionDecides,
+  runAfter,
+  resumeToastText,
   splitUndoResume,
   startQuiet,
   turnedElsewhereLine,
@@ -93,17 +103,21 @@ describe('the summary and the rail', () => {
   const list = [trigger({ id: 'a' }), trigger({ id: 'b' }), trigger({ id: 'c', paused: true }), trigger({ id: 'd', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'e', projectRoot: DOCS })];
 
   it('counts what runs, what is paused, what a switch holds and what needs you', () => {
-    expect(countTriggers(list, docsOff, NOW)).toEqual({ total: 5, on: 2, paused: 2, off: 1, needsYou: 1 });
-    expect(countTriggers([], on, NOW)).toEqual({ total: 0, on: 0, paused: 0, off: 0, needsYou: 0 });
+    expect(countTriggers(list, docsOff, NOW)).toEqual({ total: 5, on: 2, paused: 2, pausedByYou: 1, pausedBySeshboard: 1, off: 1, needsYou: 1 });
+    expect(countTriggers([], on, NOW)).toEqual({ total: 0, on: 0, paused: 0, pausedByYou: 0, pausedBySeshboard: 0, off: 0, needsYou: 0 });
+    // An import's pause waits for you, like your own.
+    expect(countTriggers([trigger({ paused: true, pausedReason: 'Imported. Check it, then resume.' })], on, NOW)).toMatchObject({ pausedByYou: 1, pausedBySeshboard: 0 });
   });
 
   it('writes the line under the title', () => {
     const counts = countTriggers(list, on, NOW);
-    expect(summaryText(summaryParts(counts, SWITCH_ON, NOW))).toBe('3 on · 2 paused · 1 needs you');
-    expect(summaryParts(counts, SWITCH_ON, NOW).at(-1)).toEqual({ text: '1 needs you', tone: 'warn' });
-    expect(summaryText(summaryParts(countTriggers(list, docsOff, NOW), SWITCH_ON, NOW))).toBe('2 on · 2 paused · 1 off · 1 needs you');
-    expect(summaryText(summaryParts(counts, off({ offUntil: new Date(2026, 11, 1, 14, 0).getTime() }), NOW))).toBe('All off · back on at 14:00');
-    expect(summaryText(summaryParts(countTriggers([], on, NOW), SWITCH_ON, NOW))).toBe('No triggers yet');
+    expect(summaryText(summaryParts(counts, SWITCH_ON))).toBe('3 on · 2 paused · 1 needs you');
+    expect(summaryParts(counts, SWITCH_ON).at(-1)).toEqual({ text: '1 needs you', tone: 'warn' });
+    expect(summaryText(summaryParts(countTriggers(list, docsOff, NOW), SWITCH_ON))).toBe('2 on · 2 paused · 1 off · 1 needs you');
+    expect(summaryText(summaryParts({ ...counts, needsYou: 3 }, SWITCH_ON))).toBe('3 on · 2 paused · 3 need you');
+    // When they are back on is said once, beside the switch, not here too.
+    expect(summaryText(summaryParts(counts, off({ offUntil: new Date(2026, 11, 1, 14, 0).getTime() })))).toBe('All off');
+    expect(summaryText(summaryParts(countTriggers([], on, NOW), SWITCH_ON))).toBe('No triggers yet');
   });
 
   it('marks the rail off while all triggers are off, and with a dot while one needs you', () => {
@@ -135,7 +149,7 @@ describe('off for a while', () => {
     expect(untilClock(new Date(2026, 11, 2, 8, 0).getTime(), NOW)).toBe('tomorrow 08:00');
     expect(backOnLine(new Date(2026, 11, 1, 14, 0).getTime(), NOW)).toBe('back on at 14:00');
     expect(backOnLine(new Date(2026, 11, 2, 8, 0).getTime(), NOW)).toBe('back on tomorrow 08:00');
-    expect(backOnLine(null, NOW)).toBe('until you turn it on');
+    expect(backOnLine(null, NOW)).toBe('until you turn them on');
   });
 
   it('says how long in words', () => {
@@ -277,7 +291,8 @@ describe('which triggers are under a switch', () => {
 
 describe('undoing a turn-off', () => {
   it('turns it on again when it was on', () => {
-    expect(undoOff(SWITCH_ON)).toEqual({ on: true, onResume: 'start' });
+    // As if it never went off: a trigger's own Skip doesn't overrule the Undo.
+    expect(undoOff(SWITCH_ON)).toEqual({ on: true, onResume: 'start', undo: true });
   });
 
   it('puts back "off until 14:00" when it was off already (Change… to another time)', () => {
@@ -298,22 +313,94 @@ describe('when a schedule came due', () => {
 });
 
 describe('undoing a resume', () => {
-  it('pauses again the triggers you paused, and leaves the ones Seshboard paused resumed', () => {
-    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true })];
+  const imported = trigger({ id: 'd', paused: true, pausedReason: 'Imported. Check it, then resume.' });
+
+  it('pauses again the triggers you paused, and leaves the ones Seshboard or an import paused resumed', () => {
+    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true }), imported];
     const { again, kept } = splitUndoResume(list);
     expect(again.map((t) => t.id)).toEqual(['a', 'c']);
-    expect(kept.map((t) => t.id)).toEqual(['b']);
+    expect(kept.map((t) => t.id)).toEqual(['b', 'd']);
+  });
+
+  it('says in the toast that Undo only pauses again after Skip', () => {
+    expect(resumeToastText([{ name: 'CI on main' }], false)).toBe('Resumed CI on main');
+    expect(resumeToastText([{ name: 'CI on main' }], true)).toBe('Resumed CI on main. Undo pauses it again. What was skipped stays skipped.');
+    expect(resumeToastText([{ name: 'a' }, { name: 'b' }], true)).toBe('Resumed 2 triggers. Undo pauses them again. What was skipped stays skipped.');
   });
 
   it('says so only when something stays on', () => {
-    expect(undoResumeNote(2, 1)).toBe('2 paused again. 1 paused by Seshboard stays on.');
-    expect(undoResumeNote(3, 0)).toBeNull();
+    const seshboard = trigger({ paused: true, pausedReason: 'gh is signed out' });
+    expect(undoResumeNote(2, [seshboard])).toBe('2 paused again. 1 paused by Seshboard stays on.');
+    expect(undoResumeNote(0, [imported])).toBe('1 imported stays on.');
+    expect(undoResumeNote(1, [seshboard, imported])).toBe('1 paused again. 1 paused by Seshboard and 1 imported stay on.');
+    expect(undoResumeNote(3, [])).toBeNull();
+  });
+});
+
+describe("a trigger's own choice after a pause", () => {
+  const own = (afterPause: 'default' | 'start' | 'skip') => ({ afterPause });
+
+  it('wins over the answer and the setting; on the default the answer, else the setting, where Ask starts', () => {
+    expect(ownAfterPause(own('default'))).toBeNull();
+    expect(ownAfterPause({})).toBeNull();
+    expect(effectiveAfterPause(own('skip'), 'start', 'start')).toBe('skip');
+    expect(effectiveAfterPause(own('start'), 'skip', 'skip')).toBe('start');
+    expect(effectiveAfterPause(own('default'), 'skip', 'start')).toBe('skip');
+    expect(effectiveAfterPause(own('default'), undefined, 'ask')).toBe('start');
+    expect(effectiveAfterPause(own('default'), undefined, 'skip')).toBe('skip');
+  });
+
+  it('reaches what runs once the switches are on, by the engine\'s rule', () => {
+    const a = trigger({ id: 'a' });
+    const d = trigger({ id: 'd', projectRoot: DOCS });
+    const p = trigger({ id: 'p', paused: true });
+    const docsOffOnly: SwitchState = { global: SWITCH_ON, projects: [{ root: DOCS, switch: off() }] };
+    const ids = (list: Trigger[]) => list.map((t) => t.id);
+    // All triggers going on: not one under a project that stays off, nor a paused one.
+    expect(ids(runAfter([a, d, p], { global: off(), projects: docsOffOnly.projects }, [{ kind: 'all' }]))).toEqual(['a']);
+    // A project going on while all triggers stay off: nothing runs.
+    expect(ids(runAfter([a, d], { global: off(), projects: docsOffOnly.projects }, [{ kind: 'project', root: DOCS }]))).toEqual([]);
+    expect(ids(runAfter([a, d], docsOffOnly, [{ kind: 'project', root: DOCS }]))).toEqual(['a', 'd']);
+    // A paused trigger being resumed runs too.
+    expect(ids(runAfter([a, p], docsOffOnly, [], new Set(['p'])))).toEqual(['a', 'p']);
+  });
+
+  it('asks only when the answer decides for some trigger', () => {
+    expect(questionDecides([own('skip'), own('start')])).toBe(false);
+    expect(questionDecides([own('skip'), own('default')])).toBe(true);
+    expect(questionDecides([])).toBe(false);
+  });
+
+  it('words it for the dialog, the editor and the card', () => {
+    expect(ownChoiceLine(0)).toBeNull();
+    expect(ownChoiceLine(1)).toBe('1 trigger follows its own choice.');
+    expect(ownChoiceLine(2)).toBe('2 triggers follow their own choice.');
+    expect(afterPauseDefaultWords('start')).toBe('start what came in');
+    expect(afterPauseDefaultWords('skip')).toBe('skip it');
+    expect(afterPauseDefaultWords('ask')).toBe('ask when they go on again (start it when nobody can answer)');
+    expect(afterPauseDetail(own('skip'))).toBe('After a pause: skips');
+    expect(afterPauseDetail(own('start'))).toBe('After a pause: starts what came in');
+    expect(afterPauseDetail(own('default'))).toBeNull();
+  });
+
+  it('starts new settings on Start oldest first', () => {
+    expect(DEFAULT_TRIGGER_SETTINGS.whenOnAgain).toBe('start');
+  });
+});
+
+describe('one question for several switches', () => {
+  it('names them in its title', () => {
+    expect(placesTitle(false, ['acme'])).toBe('Triggers of acme were off');
+    expect(placesTitle(false, ['acme', 'docs', 'web'])).toBe('Triggers of acme, docs and web were off');
+    expect(placesTitle(true, ['acme'])).toBe('All triggers and the triggers of acme were off');
+    expect(placesTitle(true, [])).toBe('Triggers were off');
   });
 });
 
 describe('a switch turned on from another device while its dialog is open', () => {
   it('says what happened with what came in, as Triggers settings decided it', () => {
-    expect(turnedElsewhereLine('ask')).toBe('Turned on from another device. What came in was skipped.');
+    // Ask starts where nobody answered: nothing is skipped unless someone asked.
+    expect(turnedElsewhereLine('ask')).toBe('Turned on from another device. What came in starts, oldest first.');
     expect(turnedElsewhereLine('skip')).toBe('Turned on from another device. What came in was skipped.');
     expect(turnedElsewhereLine('start')).toBe('Turned on from another device. What came in starts, oldest first.');
     expect(SCHEDULES_ELSEWHERE_LINE).toBe('Turned on from another device. Each schedule followed its own Missed setting.');

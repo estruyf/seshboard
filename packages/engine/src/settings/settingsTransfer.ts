@@ -9,6 +9,7 @@ import {
   Trigger,
   TriggerSettings,
   AutomationSwitch,
+  OFF_UNTIL_MAX_MS,
   Pipeline,
   isBuiltInPipeline,
   SavedPrompt,
@@ -1128,6 +1129,13 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
   // it (on, off, or off until a time); when it went off is counted from the import.
   if (stores.automation) {
     const automation = stores.automation;
+    /**
+     * A switch the file has off until a time that already passed, or more than a week ahead (the most a time off may
+     * be), comes in off until you turn it on: an import never turns triggers or schedules on by surprise.
+     */
+    const now = Date.now();
+    const bounded = (value: AutomationSwitch): AutomationSwitch =>
+      value.on || value.offUntil === null || (Number.isFinite(value.offUntil) && value.offUntil > now && value.offUntil <= now + OFF_UNTIL_MAX_MS) ? value : { ...value, offUntil: null };
     /** A switch as it is compared: on, and until when; not since when. */
     const state = (value: AutomationSwitch) => ({ on: value.on, offUntil: value.on ? null : value.offUntil });
     const DEFAULT_SWITCH = AutomationSwitch.parse({});
@@ -1142,6 +1150,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       const parsed = TriggerSettings.safeParse(raw && typeof raw === 'object' && order ? { ...raw, projectOrder: [...new Set(order)] } : raw);
       if (!parsed.success) note('triggers', 'Triggers settings', 'skip', 'not readable');
       else {
+        parsed.data.switch = bounded(parsed.data.switch);
         const mine = automation.triggerSettings();
         const comparable = (settings: TriggerSettings) => ({ ...settings, switch: state(settings.switch) });
         if (same(comparable(mine), comparable(parsed.data))) unchanged++;
@@ -1164,6 +1173,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
           note('triggers', label, 'skip', root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
           continue;
         }
+        parsed.data = bounded(parsed.data);
         listed.add(root);
         const mine = automation.projectSwitch(root);
         if (same(state(mine), state(parsed.data))) unchanged++;
@@ -1183,6 +1193,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     if (want.has('schedules') && file.schedulesSwitch !== undefined) {
       const parsed = AutomationSwitch.safeParse(file.schedulesSwitch);
       const mine = automation.schedulesSwitch();
+      if (parsed.success) parsed.data = bounded(parsed.data);
       if (!parsed.success) note('schedules', 'All schedules', 'skip', 'not readable');
       else if (same(state(mine), state(parsed.data))) unchanged++;
       else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {

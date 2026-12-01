@@ -10,7 +10,7 @@ import { createPatchQueue } from '../../state/patchQueue.ts';
 import { backOnLine, capPatch, clampHighSlots, highSlotsMax } from '../../state/triggerSwitches.ts';
 import { fitSelection } from '../../state/triggersDuplicate.ts';
 import { loadFitProfiles, useTriggersCopy } from '../../state/triggersCopyStore.ts';
-import { turnTriggersOff, turnTriggersOn, saveTriggerSettings } from '../../state/triggersActions.ts';
+import { latestTriggerSettings, queueTriggerSettings, saveTriggerSettings, turnTriggersOff, turnTriggersOn, useTriggerSettingsLocal } from '../../state/triggersActions.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { WAITING_CHOICES, waitingChoice, waitingFields, type WaitingChoice } from '../../state/triggers.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -48,8 +48,6 @@ function Card({ title, children, hook }: { title: string; children: ReactNode; h
   );
 }
 
-const failed = (error: unknown) => void toast(`Couldn't save that: ${error instanceof Error ? error.message : String(error)}`);
-type SettingsPatch = Parameters<typeof saveTriggerSettings>[0];
 
 /** A limit that can be off (no limit) or a number: a switch, and the number while it is on. */
 function OptionalLimit({ label, detail, value, min, max, fallback, unit, hook, onChange }: { label: string; detail: string; value: number | null; min: number; max: number; fallback: number; unit?: string; hook: string; onChange(value: number | null): void }) {
@@ -67,8 +65,8 @@ function OptionalLimit({ label, detail, value, min, max, fallback, unit, hook, o
 }
 
 const WHEN_ON_AGAIN: Array<{ value: TurnOnChoice; label: string }> = [
-  { value: 'ask', label: 'Ask' },
   { value: 'start', label: 'Start oldest first' },
+  { value: 'ask', label: 'Ask' },
   { value: 'skip', label: 'Skip' },
 ];
 
@@ -96,10 +94,10 @@ export function TriggersSettings() {
   const stored = useTriggers((s) => s.settings);
   // A change shows at once and is kept here until its save has answered; the saves go out in order, and a field saved
   // whole (new triggers, active hours) is built from the latest value, so a quick second change keeps the first.
-  const [local, setLocal] = useState<SettingsPatch>({});
-  const queue = useMemo(() => createPatchQueue<SettingsPatch>((patch) => saveTriggerSettings(patch), setLocal, failed), []);
-  const save = (patch: SettingsPatch) => queue.push(patch);
-  const latest = (): TriggerSettings => ({ ...useTriggers.getState().settings, ...queue.local() }) as TriggerSettings;
+  // The queue is shared with the turn-on dialogs' "Don't ask again", so neither overwrites the other.
+  const local = useTriggerSettingsLocal((s) => s.local);
+  const save = queueTriggerSettings;
+  const latest = latestTriggerSettings;
   const settings = { ...stored, ...local } as TriggerSettings;
   const profiles = useProfiles((s) => s.profiles);
   const defaultId = useProfiles((s) => s.defaultId);
@@ -137,7 +135,7 @@ export function TriggersSettings() {
             segments={WHEN_ON_AGAIN.map((c) => ({ ...c, data: { 'data-when-on-again': c.value } }))}
           />
         </Row>
-        <p className="pt-2 text-meta text-muted">When nobody can answer (a timed off ending, the phone, an agent), Ask skips.</p>
+        <p className="pt-2 text-meta text-muted" data-when-on-again-note>A trigger with its own choice (After a pause or time off, in its Limits) follows that. When nobody can answer (a timed off ending, the phone, the menu bar, an agent), Ask starts what came in.</p>
       </Card>
 
       <Card title="Limits" hook="limits">

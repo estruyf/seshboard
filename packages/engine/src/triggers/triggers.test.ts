@@ -1,17 +1,19 @@
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaterDraft, Pipeline, PipelineRunState, PipelineRunStatus, TriggerNotice, TriggerSave } from '@seshboard/protocol';
+import { contract } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { runGh } from '../git/pullRequest.ts';
+import { runGh, type RunResult } from '../git/pullRequest.ts';
 import { builtInPipelines } from '../pipelines/pipelineStore.ts';
 import type { RunHold } from '../schedules/scheduler.ts';
 import { removeDir } from '../util/removeDir.ts';
 import type { GhRun } from './sources/gh.ts';
 import { AutomationSettingsStore } from './automationSettings.ts';
 import { TriggerStore } from './triggerStore.ts';
-import { DONE_QUIET_MS, TriggerWatcher } from './watcher.ts';
+import { DONE_QUIET_MS, TRIGGER_LATER_TO_SKIP, TriggerWatcher } from './watcher.ts';
+import { eventsForUndo, eventsFromUndo } from './engineGlue.ts';
 
 const FAKE_GH = resolve(import.meta.dirname, '../../../../tests/fixtures/fake-gh-triggers.cjs');
 const START = Date.parse('2026-10-20T10:00:00Z');
@@ -99,9 +101,11 @@ function world(initial: FakeState = {}) {
   const automation = new AutomationSettingsStore(db, () => now);
   /** What the test does in the middle of a pass: before each gh call, at each start. */
   const hooks: { gh?: (args: string[]) => void; start?: (id: string) => Promise<void> | void } = {};
-  const gh: GhRun = (args, cwd, timeout) => {
+  /** Answers some gh calls itself (one item offline), before the fake gh sees them; null lets the call through. */
+  const intercept: { answer: ((args: string[]) => RunResult | null) | null } = { answer: null };
+  const gh: GhRun = async (args, cwd, timeout) => {
     hooks.gh?.(args);
-    return runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
+    return intercept.answer?.(args) ?? runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
   };
   const sessions = new Map<string, 'working' | 'waiting' | null>();
   /** Sessions that failed before Claude Code started, with why. */
@@ -115,8 +119,11 @@ function world(initial: FakeState = {}) {
   const queuedTimes = new Map<string, number>();
   const notices: TriggerNotice[] = [];
   const holds: { next: RunHold | null } = { next: null };
-  /** What the usage guard says of every account: above it (with why), or not. */
-  const usage: { above: string | null; asked: number } = { above: null, asked: 0 };
+  /**
+   * What the usage guard says of every account: above it (with why), or not. `byFolder`: what it says of a project's
+   * folder instead, as when the folder has its own profile.
+   */
+  const usage: { above: string | null; asked: number; byFolder: Map<string, string | null> } = { above: null, asked: 0, byFolder: new Map() };
   /** Schedule runs against the cap: busy sessions, and items that wait in the queue. */
   const scheduleRuns: { busy: number; held: string[] } = { busy: 0, held: [] };
   /** Items in the queue the focus limit or a usage limit holds (they don't count against the cap). */
@@ -148,9 +155,9 @@ function world(initial: FakeState = {}) {
     scheduleRuns: () => scheduleRuns,
     queueItems: () => [...queued.map((_, i) => `item-${i + 1}`), ...scheduleRuns.held].map((id) => ({ id, ready: !notReady.has(id) })),
     hold: () => holds.next,
-    usageAbove: async () => {
+    usageAbove: async ({ cwd }) => {
       usage.asked++;
-      return usage.above;
+      return usage.byFolder.has(cwd) ? usage.byFolder.get(cwd)! : usage.above;
     },
     start: async (draft, title) => {
       const id = `session-${started.length + 1}`;
@@ -191,6 +198,8 @@ function world(initial: FakeState = {}) {
   };
   return {
     dir,
+    /** The cache itself, for what no store call does (an event row gone by itself). */
+    db,
     store,
     automation,
     watcher,
@@ -218,6 +227,7 @@ function world(initial: FakeState = {}) {
     /** Moves a run on: its status, a pull request Push opened, a step's session. */
     setRun: (id: string, status: PipelineRunStatus, extra: { pr?: { number: number; url: string }; stepSession?: string } = {}) => runs.set(id, fakeRun(id, status, extra)),
     fake,
+    intercept,
     /** Moves the clock on and runs the tick. */
     tick: async (ms = 5 * MINUTE) => {
       now += ms;
@@ -519,18 +529,19 @@ describe('the watcher', () => {
     expect(edits(w.fake.calls()).some((c) => c.includes('--add-assignee'))).toBe(false);
   });
 
-  it('marks what is there as seen again after a resume', async () => {
+  it('starts what came in while it was paused when resumed without a choice, and keeps what it saw', async () => {
     const w = world();
     const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });
     await w.watcher.check();
+    const seededAt = w.store.get(t.id)!.seededAt;
     w.store.setPaused(t.id, true);
     w.fake.write((s) => s.issues!.push(issue(9)));
     await w.tick();
     expect(w.started).toEqual([]);
     w.store.setPaused(t.id, false);
     await w.tick();
-    expect(w.started).toEqual([]);
-    expect(w.store.get(t.id)!.seededAt).not.toBeNull();
+    expect(w.started.map((s) => s.title)).toEqual(['#9 Issue 9']);
+    expect(w.store.get(t.id)!.seededAt).toBe(seededAt);
   });
 });
 
@@ -1136,12 +1147,13 @@ describe('switches', () => {
     }
   });
 
-  it('goes on by itself when its time off ends, as Triggers settings say (Ask skips)', async () => {
+  it('goes on by itself when its time off ends, as Triggers settings say (Ask starts)', async () => {
     const w = world();
     w.save(issues);
     await w.watcher.check();
+    w.automation.saveTriggerSettings({ whenOnAgain: 'ask' });
     w.watcher.setSwitch({ kind: 'all' }, false, w.now() + 30 * MINUTE);
-    w.fake.write((s) => s.issues!.push(issue(6)));
+    w.fake.write((s) => s.issues!.push(issue(6, { updatedAt: new Date(w.now() + MINUTE).toISOString() })));
     w.fake.clearCalls();
     await w.tick(20 * MINUTE);
     expect(w.fake.calls()).toEqual([]);
@@ -1149,15 +1161,122 @@ describe('switches', () => {
     expect(w.automation.globalSwitch()).toEqual({ on: true, offSince: null, offUntil: null });
     expect(w.fake.calls().length).toBeGreaterThan(0);
     await w.tick();
-    expect(w.started).toEqual([]);
+    expect(w.started.map((s) => s.title)).toEqual(['#6 Issue 6']);
 
-    // With Start in settings, a project's time off ending starts what came in.
-    w.automation.saveTriggerSettings({ whenOnAgain: 'start' });
+    // With Skip in settings, a project's time off ending marks what came in as seen.
+    w.automation.saveTriggerSettings({ whenOnAgain: 'skip' });
     w.watcher.setSwitch({ kind: 'project', root: w.dir }, false, w.now() + 10 * MINUTE);
-    w.fake.write((s) => s.issues!.push(issue(7)));
+    w.fake.write((s) => s.issues!.push(issue(7, { updatedAt: new Date(w.now() + MINUTE).toISOString() })));
     await w.tick(11 * MINUTE);
+    await w.tick();
     expect(w.automation.projectSwitches()).toEqual([]);
-    expect(w.started.map((s) => s.title)).toEqual(['#7 Issue 7']);
+    expect(w.started.map((s) => s.title)).toEqual(['#6 Issue 6']);
+  });
+
+  it('starts nothing once turned off in the middle of a pass, and starts what was found then as it is once on again', async () => {
+    // Without a waiting list: switched off while its check reads gh, what it found isn't started, nor recorded.
+    const w = world();
+    w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    w.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'list') w.automation.setGlobalSwitch(false);
+      return null;
+    };
+    await w.tick();
+    w.intercept.answer = null;
+    expect(w.started).toEqual([]);
+    expect(w.store.events()).toEqual([]);
+    // On again: the next check finds it again, as it is now.
+    w.fake.write((s) => (s.issues![0]!.title = 'Issue 1, renamed'));
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1, renamed']);
+
+    // With a waiting list: switched off while the next in line is looked at again, it keeps waiting.
+    const v = world();
+    v.save({ ...issues, maxAtOnce: 1 });
+    await v.watcher.check();
+    v.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await v.tick();
+    v.sessions.set('session-1', null);
+    v.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'view') v.automation.setProjectSwitch(v.dir, false);
+      return null;
+    };
+    await v.tick(MINUTE);
+    expect(v.started).toHaveLength(1);
+    expect(v.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
+  });
+
+  it('records and labels nothing more for the waiting list of a trigger switched off while it picks them up', async () => {
+    const w = world();
+    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    w.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'edit' && args[2] === '2') w.automation.setGlobalSwitch(false);
+      return null;
+    };
+    await w.tick();
+    expect(edits(w.fake.calls()).map((c) => c[2])).toEqual(['1', '2']);
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'started'],
+      ['#2', 'waiting'],
+    ]);
+  });
+
+  it('records and labels nothing it found once switched off while the line asked the usage guard', async () => {
+    const w = world();
+    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 2 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    // The usage guard is asked before the first start: all triggers go off meanwhile.
+    w.automation.saveTriggerSettings({ usageGuardPercent: 90 });
+    const deps = (w.watcher as unknown as { deps: { usageAbove: NonNullable<ConstructorParameters<typeof TriggerWatcher>[0]['usageAbove']> } }).deps;
+    const usageAbove = deps.usageAbove;
+    deps.usageAbove = async (target, percent) => {
+      w.automation.setGlobalSwitch(false);
+      return usageAbove(target, percent);
+    };
+    await w.tick();
+    expect(edits(w.fake.calls())).toEqual([]);
+    expect(w.store.events()).toEqual([]);
+    expect(w.started).toEqual([]);
+  });
+
+  it('labels and assigns nothing more for a trigger deleted or switched off while it picks issues up', async () => {
+    for (const how of ['delete', 'off'] as const) {
+      const w = world();
+      const t = w.save({ ...issues, stateLabels: { on: true }, assignOnPickUp: true, maxAtOnce: 2 });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      w.intercept.answer = (args) => {
+        if (args[0] === 'issue' && args[1] === 'edit') {
+          if (how === 'delete') w.store.remove(t.id);
+          else w.automation.setGlobalSwitch(false);
+        }
+        return null;
+      };
+      await w.tick();
+      expect([how, edits(w.fake.calls()).map((c) => c[2])]).toEqual([how, ['1']]);
+      expect(w.started).toEqual([]);
+    }
+  });
+
+  it('starts nothing for a trigger deleted in the middle of a pass', async () => {
+    const w = world();
+    const t = w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    w.sessions.set('session-1', null);
+    w.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'view') w.store.remove(t.id);
+      return null;
+    };
+    await w.tick(MINUTE);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1']);
   });
 
   it('resumes one trigger with Start or Skip', async () => {
@@ -1196,7 +1315,7 @@ describe('looking without starting', () => {
     await w.tick(2 * MINUTE);
     const look = await w.watcher.look([w.store.get(issues.id)!, w.store.get(ci.id)!]);
     // The outsider's issue would be skipped, not started.
-    expect(look).toEqual({ issues: 1, prs: 0, runs: 1, waiting: 1, complete: true });
+    expect(look).toEqual({ issues: 1, prs: 0, runs: 1, waiting: 1, ownChoice: 0, complete: true });
     expect(w.store.events()).toHaveLength(2);
     expect(w.store.seen(issues.id)).toEqual(seenBefore);
     expect(w.store.get(issues.id)!.lastCheckedAt).toBe(START + 5 * MINUTE);
@@ -1324,7 +1443,150 @@ describe('looking again before a waiting event starts', () => {
     expect(status(w)['#7']).toEqual(['skipped', 'closed while waiting']);
     const fits = await w.watcher.beforeQueuedStart('item-2');
     expect(fits && 'prompt' in fits && fits.prompt).toMatch(/^Work on Issue 8, now clearer/);
+    // With the prompt it went on the queue with, so an edit made since is kept.
+    expect(fits && 'prompt' in fits && fits.queuedPrompt).toBe(w.queued[1]!.prompt);
     expect(await w.watcher.beforeQueuedStart('not-a-trigger-item')).toBeNull();
+  });
+
+  it('keeps the prompt a queued event was queued with across a delete and its Undo', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(7)));
+    await w.tick();
+    // As triggers.delete and triggers.restore do, through the contract (JSON both ways).
+    const deleted = contract.requests['triggers.delete'].result.parse(JSON.parse(JSON.stringify({ trigger: w.store.get(t.id), ...eventsForUndo(w.store.eventsOf(t.id)) })));
+    w.store.remove(t.id);
+    const params = contract.requests['triggers.restore'].params.parse(JSON.parse(JSON.stringify({ trigger: deleted.trigger, events: deleted.events, queuedPrompts: deleted.queuedPrompts })));
+    w.store.restore(params.trigger, eventsFromUndo(params.events, params.queuedPrompts));
+    const looked = await w.watcher.beforeQueuedStart('item-1');
+    expect(looked && 'queuedPrompt' in looked && looked.queuedPrompt).toBe(w.queued[0]!.prompt);
+  });
+
+  it('skips an issue deleted on GitHub at once, and the next in line takes its slot', async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    w.fake.write((s) => (s.issues = s.issues!.filter((i) => i.number !== 2)));
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['skipped', 'No longer on GitHub']);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#3 Issue 3']);
+  });
+
+  it('starts a CI failure whose workflow was renamed, instead of holding it for good', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix {{event.workflow}}', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 2, workflowName: 'test', headSha: 'bbb', createdAt: new Date(START + 2000).toISOString() }, { databaseId: 1, workflowName: 'lint', headSha: 'aaa', createdAt: new Date(START + 1000).toISOString() }));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // `test` is `unit` now: asked for by its old name, gh fails outright.
+    w.fake.write((s) => (s.runs!.find((r) => r.workflowName === 'test')!.workflowName = 'unit'));
+    const refused: string[][] = [];
+    w.intercept.answer = (args) => (args[0] === 'run' && args[1] === 'list' && args.includes('--workflow') ? (refused.push(args), { code: 1, stdout: '', stderr: 'could not find any workflows named test', missing: false }) : null);
+    w.fake.clearCalls();
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(w.started.map((s) => s.draft.prompt.split('\n')[0])).toEqual(['Fix lint', 'Fix test']);
+    // Asked by its name first; gh said it isn't there, so the branch's runs were read and matched by name.
+    expect(refused).toHaveLength(1);
+    expect(w.fake.calls().filter((c) => c[0] === 'run' && c[1] === 'list' && !c.includes('--status'))).toHaveLength(1);
+  });
+
+  it('finds a later pass of the workflow on a busy branch, past the other workflows’ runs', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix {{event.workflow}}', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 2, workflowName: 'test', headSha: 'bbb', createdAt: new Date(START + 2000).toISOString() }, { databaseId: 1, workflowName: 'lint', headSha: 'aaa', createdAt: new Date(START + 1000).toISOString() }));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // `test` passed later, and 60 runs of another workflow came after that.
+    w.fake.write((s) => {
+      s.runs!.unshift({ databaseId: 3, workflowName: 'test', headSha: 'ccc', conclusion: 'success' });
+      s.runs!.unshift(...Array.from({ length: 60 }, (_, i) => ({ databaseId: 100 + i, workflowName: 'deploy', headSha: `d${i}`, conclusion: 'success' })));
+    });
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(Object.fromEntries(w.store.events().map((e) => [e.fields.workflow, [e.status, e.reason]]))).toMatchObject({ test: ['skipped', 'a later run passed'] });
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('reads gh saying the item or workflow is not there as gone, not as an answer to ask for again', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 2, workflowName: 'test', headSha: 'bbb', createdAt: new Date(START + 2000).toISOString() }, { databaseId: 1, workflowName: 'lint', headSha: 'aaa', createdAt: new Date(START + 1000).toISOString() }));
+    await w.tick();
+    // Only the look again (all of the branch's runs, not just the failed ones) gets gh's answer.
+    w.intercept.answer = (args) => (args[0] === 'run' && args[1] === 'list' && !args.includes('--status') ? { code: 1, stdout: '', stderr: 'could not resolve to a unique workflow; found: test.yml test-2.yml', missing: false } : null);
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(Object.fromEntries(w.store.events().map((e) => [e.fields.workflow, [e.status, e.reason]]))).toMatchObject({ test: ['skipped', 'No longer on GitHub'] });
+  });
+
+  it("gives the slot of one gh can't answer about to the next, and skips it after five answers about it in a row", async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    // GitHub fails to answer about #2 alone.
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '2' ? { code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway (issue 2)', missing: false } : null);
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['waiting', null]);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#3 Issue 3']);
+    // Each pass with a free slot asks once more; #2 keeps waiting until the fifth.
+    w.sessions.set('session-2', null);
+    for (let looks = 2; looks < TRIGGER_LATER_TO_SKIP; looks++) {
+      await w.tick(MINUTE);
+      expect(status(w)['#2']).toEqual(['waiting', null]);
+    }
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['skipped', "couldn't look at it again: HTTP 502: Bad Gateway (issue 2)"]);
+  });
+
+  it('never skips what waits while gh can\'t ask at all, however long: offline, a rate limit, signed out', async () => {
+    for (const [code, stderr] of [
+      [1, 'dial tcp: lookup api.github.com: no such host'],
+      [1, 'API rate limit exceeded for user ID 1.'],
+      [4, 'To get started with GitHub CLI, please run:  gh auth login'],
+    ] as const) {
+      const w = world();
+      w.save({ ...issues, maxAtOnce: 1 });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      await w.tick();
+      w.sessions.set('session-1', null);
+      w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' ? { code, stdout: '', stderr, missing: false } : null);
+      for (let pass = 0; pass < 3 * TRIGGER_LATER_TO_SKIP; pass++) await w.tick(MINUTE);
+      expect([stderr, status(w)['#2']]).toEqual([stderr, ['waiting', null]]);
+      w.intercept.answer = null;
+      await w.tick(MINUTE);
+      expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    }
+  });
+
+  it("without a waiting list, one gh can't answer about leaves room for what is new", async () => {
+    const w = world();
+    w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // #1 waits again (its session failed to start, say), and gh can't answer about it.
+    w.store.setStatus(w.store.events()[0]!.id, 'waiting');
+    w.sessions.clear();
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '1' ? { code: 1, stdout: '', stderr: 'dial tcp: lookup api.github.com: no such host', missing: false } : null);
+    await w.tick();
+    expect(status(w)['#1']).toEqual(['waiting', null]);
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick();
+    expect(status(w)['#2']).toEqual(['started', null]);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
   });
 });
 
@@ -1466,6 +1728,35 @@ describe('limits over all triggers', () => {
     w.usage.above = null;
     await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#1 Issue 1']);
+  });
+
+  it('counts the starts per day of all triggers in one pass together', async () => {
+    const w = world({ runs: [] });
+    w.automation.saveTriggerSettings({ maxStartsPerDay: 2 });
+    w.save(issues);
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it' });
+    await w.watcher.check();
+    w.fake.write((s) => {
+      s.issues!.push(issue(1));
+      s.runs!.unshift({ databaseId: 9, workflowName: 'test', headSha: 'abc' }, { databaseId: 8, workflowName: 'lint', headSha: 'abc' });
+    });
+    await w.tick();
+    expect(w.started).toHaveLength(2);
+    expect(w.store.events().filter((e) => e.status === 'waiting')).toHaveLength(1);
+  });
+
+  it('asks the usage guard per project, as a project may start with its own profile', async () => {
+    const w = world();
+    const other = resolve(w.dir, '..');
+    w.automation.saveTriggerSettings({ usageGuardPercent: 80 });
+    w.usage.byFolder.set(w.dir, 'its 5-hour limit is at 95%');
+    w.usage.byFolder.set(other, null);
+    w.save(issues);
+    w.save({ ...issues, projectRoot: other, name: 'Elsewhere' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.started.map((s) => s.draft.cwd)).toEqual([other]);
   });
 });
 
@@ -1809,6 +2100,20 @@ describe('reading long lists', () => {
     expect(w.started).toHaveLength(1);
     expect(w.store.events().filter((e) => e.status !== 'skipped').map((e) => e.key)).toEqual(['#300']);
   });
+
+  it('an item it saw that dropped into the unread middle of a long list is not new when it is read again', async () => {
+    // 150: both ends of the answer cover all of them, so all are seen.
+    const w = world({ issues: Array.from({ length: 150 }, (_, i) => issue(i + 1)) });
+    w.save(issues);
+    await w.watcher.check();
+    // 100 newer ones (from outsiders, so skipped) push #101 to #150 into the middle no read covers.
+    w.fake.write((s) => s.issues!.push(...Array.from({ length: 100 }, (_, i) => issue(201 + i, { association: 'NONE' }))));
+    await w.tick();
+    // They go again: the middle is read once more, and none of it is new.
+    w.fake.write((s) => s.issues!.forEach((i) => (i.closed = i.number > 200)));
+    await w.tick();
+    expect(w.started).toEqual([]);
+  });
 });
 
 describe('never twice, and Skip from the moment it went on', () => {
@@ -1869,7 +2174,235 @@ describe('never twice, and Skip from the moment it went on', () => {
     w.fake.write((s) => s.issues!.push(issue(2, { updatedAt: new Date(w.now() + MINUTE).toISOString() })));
     await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
-    expect(w.store.skipBefore(t.id)).toBeNull();
+    expect(w.store.skipRange(t.id)).toBeNull();
+  });
+
+  it('without a waiting list, Skip keeps what was there before it went off and never got a slot', async () => {
+    for (const how of ['switch', 'pause'] as const) {
+      const w = world();
+      const t = w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      await w.tick();
+      // #2 found no slot: not recorded, so the next check finds it again.
+      expect(w.store.events().map((e) => e.key)).toEqual(['#1']);
+      if (how === 'switch') w.watcher.setSwitch({ kind: 'all' }, false);
+      else w.store.setPaused(t.id, true);
+      await w.tick();
+      w.fake.write((s) => s.issues!.push(issue(3, { updatedAt: new Date(w.now()).toISOString() })));
+      await w.tick();
+      if (how === 'switch') w.watcher.setSwitch({ kind: 'all' }, true, null, 'skip');
+      else w.store.setPaused(t.id, false, null, 'skip');
+      w.sessions.set('session-1', null);
+      await w.tick();
+      w.sessions.set('session-2', null);
+      await w.tick();
+      expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    }
+  });
+
+  it('resuming a trigger that isn\'t paused changes nothing, and marks nothing as seen', async () => {
+    const w = world();
+    const t = w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    const before = w.store.get(t.id)!;
+    expect(w.store.setPaused(t.id, false, null, 'skip')).toEqual(before);
+    expect(w.store.skipRange(t.id)).toBeNull();
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+  });
+
+  it('a time off that ended while the app was closed skips only up to its end', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ whenOnAgain: 'skip' });
+    w.save({ ...issues, maxAtOnce: 5 });
+    await w.watcher.check();
+    const offAt = w.now();
+    w.watcher.setSwitch({ kind: 'all' }, false, offAt + 10 * MINUTE);
+    // One came in during the time off, one after it ended, while nothing ran.
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(offAt + 5 * MINUTE).toISOString() }), issue(2, { updatedAt: new Date(offAt + 20 * MINUTE).toISOString() })));
+    await w.tick(60 * MINUTE);
+    expect(w.automation.globalSwitch().on).toBe(true);
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
+  });
+
+  it('a project turned on with Skip while all triggers stay off skips nothing; all on with Start then starts it', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, false);
+    await w.tick();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, true, null, 'skip');
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1']);
+  });
+});
+
+describe("a trigger's own choice after a pause", () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+  /** What each trigger started, by its events. */
+  const startedBy = (w: ReturnType<typeof world>, id: string) => w.store.eventsOf(id).filter((s) => s.event.status === 'started').map((s) => s.event.key);
+  /** Three triggers on the same issues: on default, set to start, set to skip. */
+  const three = (w: ReturnType<typeof world>) => ({
+    byDefault: w.save({ ...issues, name: 'Default' }),
+    starts: w.save({ ...issues, name: 'Starts', afterPause: 'start' }),
+    skips: w.save({ ...issues, name: 'Skips', afterPause: 'skip' }),
+  });
+  /** An issue that came in now, while they are off. */
+  const meanwhile = (w: ReturnType<typeof world>, n: number) => w.fake.write((s) => s.issues!.push(issue(n, { updatedAt: new Date(w.now()).toISOString() })));
+
+  it('a new trigger is on default, a changed one keeps its own, and Triggers settings start by default', () => {
+    const w = world();
+    const t = w.save(issues);
+    expect(t.afterPause).toBe('default');
+    const set = w.store.save({ ...t, afterPause: 'skip' });
+    expect(set.afterPause).toBe('skip');
+    const { afterPause: _a, createdAt: _c, updatedAt: _u, ...rest } = set;
+    expect(w.store.save({ ...rest, name: 'Renamed' }).afterPause).toBe('skip');
+    expect(w.store.get(t.id)!.afterPause).toBe('skip');
+    expect(w.automation.triggerSettings().whenOnAgain).toBe('start');
+  });
+
+  it('follows its own choice whatever the turn-on of all triggers sent; on default it follows the turn-on', async () => {
+    for (const sent of ['start', 'skip'] as const) {
+      const w = world();
+      const t = three(w);
+      await w.watcher.check();
+      w.watcher.setSwitch({ kind: 'all' }, false);
+      await w.tick();
+      meanwhile(w, 1);
+      await w.tick();
+      w.watcher.setSwitch({ kind: 'all' }, true, null, sent);
+      await w.tick();
+      expect(startedBy(w, t.byDefault.id)).toEqual(sent === 'start' ? ['#1'] : []);
+      expect(startedBy(w, t.starts.id)).toEqual(['#1']);
+      expect(startedBy(w, t.skips.id)).toEqual([]);
+    }
+  });
+
+  it("its own resume follows its own choice too, and on default the resume's, else Triggers settings (Ask starts)", async () => {
+    for (const [afterPause, sent, settings, starts] of [
+      ['skip', 'start', 'ask', false],
+      ['start', 'skip', 'ask', true],
+      ['default', 'skip', 'start', false],
+      ['default', undefined, 'ask', true],
+      ['default', undefined, 'skip', false],
+    ] as const) {
+      const w = world();
+      w.automation.saveTriggerSettings({ whenOnAgain: settings });
+      const t = w.save({ ...issues, afterPause });
+      await w.watcher.check();
+      w.store.setPaused(t.id, true);
+      meanwhile(w, 1);
+      await w.tick();
+      // As the engine's triggers.setPaused does: the resume's choice, else Triggers settings.
+      w.store.setPaused(t.id, false, null, w.watcher.resumeChoice(sent));
+      await w.tick();
+      expect([afterPause, sent, settings, startedBy(w, t.id)]).toEqual([afterPause, sent, settings, starts ? ['#1'] : []]);
+    }
+  });
+
+  it('resumed by a save, it follows the same rule instead of marking everything as seen', async () => {
+    const w = world();
+    const t = w.save({ ...issues, paused: true });
+    w.store.setPaused(t.id, false);
+    await w.watcher.check();
+    w.store.setPaused(t.id, true);
+    meanwhile(w, 1);
+    await w.tick();
+    const { createdAt: _c, updatedAt: _u, ...saved } = w.store.get(t.id)!;
+    w.store.save({ ...saved, paused: false }, { onResume: w.watcher.resumeChoice() });
+    await w.tick();
+    expect(startedBy(w, t.id)).toEqual(['#1']);
+  });
+
+  it('a time off that ends by itself: each follows its own choice, the rest Triggers settings', async () => {
+    for (const settings of ['ask', 'skip'] as const) {
+      const w = world();
+      w.automation.saveTriggerSettings({ whenOnAgain: settings });
+      const t = three(w);
+      await w.watcher.check();
+      w.watcher.setSwitch({ kind: 'all' }, false, w.now() + 10 * MINUTE);
+      await w.tick(MINUTE);
+      meanwhile(w, 1);
+      await w.tick(10 * MINUTE);
+      expect(w.automation.globalSwitch().on).toBe(true);
+      await w.tick();
+      expect(startedBy(w, t.byDefault.id)).toEqual(settings === 'ask' ? ['#1'] : []);
+      expect(startedBy(w, t.starts.id)).toEqual(['#1']);
+      expect(startedBy(w, t.skips.id)).toEqual([]);
+    }
+  });
+
+  it('an Undo of an off or a pause starts what came in, whatever the trigger\'s own choice', async () => {
+    const w = world();
+    const t = w.save({ ...issues, afterPause: 'skip' });
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    await w.tick();
+    meanwhile(w, 1);
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start', true);
+    await w.tick();
+    expect(startedBy(w, t.id)).toEqual(['#1']);
+    w.store.setPaused(t.id, true);
+    await w.tick();
+    meanwhile(w, 2);
+    await w.tick();
+    w.store.setPaused(t.id, false, null, 'start', { undo: true });
+    await w.tick();
+    expect(startedBy(w, t.id)).toEqual(['#1', '#2']);
+  });
+
+  it('held off by two switches, or a switch and its pause, a Skip covers the time of both', async () => {
+    for (const order of [['all', 'project'], ['project', 'all'], ['all', 'pause']] as const) {
+      const w = world();
+      w.automation.saveTriggerSettings({ whenOnAgain: 'skip' });
+      const t = w.save(issues);
+      await w.watcher.check();
+      const off = (which: string) => (which === 'pause' ? w.store.setPaused(t.id, true) : w.watcher.setSwitch(which === 'all' ? { kind: 'all' } : { kind: 'project', root: w.dir }, false));
+      const on = (which: string) =>
+        which === 'pause' ? w.store.setPaused(t.id, false, null, w.watcher.resumeChoice(), { heldSince: (at) => w.watcher.heldSince(t, at) }) : w.watcher.setSwitch(which === 'all' ? { kind: 'all' } : { kind: 'project', root: w.dir }, true);
+      // The first goes off, one issue comes in, the second goes off, another comes in; then both go on, first first.
+      off(order[0]);
+      await w.tick();
+      meanwhile(w, 1);
+      await w.tick();
+      off(order[1]);
+      await w.tick();
+      meanwhile(w, 2);
+      await w.tick();
+      on(order[0]);
+      await w.tick();
+      on(order[1]);
+      await w.tick();
+      expect([order, startedBy(w, t.id)]).toEqual([order, []]);
+      // What comes in once both are on starts.
+      meanwhile(w, 3);
+      await w.tick();
+      expect([order, startedBy(w, t.id)]).toEqual([order, ['#3']]);
+    }
+  });
+
+  it('the turn-on look counts only triggers on default, and says how many follow their own choice', async () => {
+    const w = world();
+    const t = three(w);
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    // Past gh's answers of the last minute.
+    await w.tick(2 * MINUTE);
+    meanwhile(w, 1);
+    const look = await w.watcher.look([t.byDefault, t.starts, t.skips].map((x) => w.store.get(x.id)!));
+    expect(look).toEqual({ issues: 1, prs: 0, runs: 0, waiting: 0, ownChoice: 2, complete: true });
   });
 });
 
@@ -1924,7 +2457,8 @@ describe('switches reach the windows and the queue', () => {
 
   it('tells the windows when a time off ends by itself', async () => {
     const w = world();
-    w.save(issues);
+    // Not due in the pass that ends it: only the switch going on can tell the windows.
+    w.save({ ...issues, intervalMinutes: 60 });
     await w.watcher.check();
     w.watcher.setSwitch({ kind: 'project', root: w.dir }, false, w.now() + 10 * MINUTE);
     const before = w.changes.n;
@@ -1955,5 +2489,29 @@ describe('switches reach the windows and the queue', () => {
     await w.tick();
     expect(w.watcher.queuedHeld('item-1')).toBe(false);
     expect(w.watcher.queuedHeld('not-a-trigger-item')).toBe(false);
+  });
+
+  it('asks the usage guard again for a held item, and holds it until the guard first answers', async () => {
+    const w = world();
+    // One at a time, and its item is held in the queue: the passes have no slot to give, so they never ask the guard.
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // The guard goes on (as after a restart, nothing is known yet): held until it answers, then by what it says.
+    w.automation.saveTriggerSettings({ usageGuardPercent: 80 });
+    w.usage.above = 'its weekly limit is at 85%';
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    await vi.waitFor(() => expect(w.usage.asked).toBe(1));
+    // Below it now; a minute on, the next look asks again and lets it start.
+    w.usage.above = null;
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    expect(w.usage.asked).toBe(1);
+    await w.tick(MINUTE);
+    expect(w.usage.asked).toBe(1);
+    w.watcher.queuedHeld('item-1');
+    await vi.waitFor(() => expect(w.watcher.queuedHeld('item-1')).toBe(false));
+    expect(w.usage.asked).toBe(2);
   });
 });

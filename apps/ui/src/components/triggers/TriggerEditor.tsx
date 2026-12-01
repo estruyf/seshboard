@@ -12,6 +12,7 @@ import { useProvider, useProviderReadiness, useProviders, useStartableProfiles }
 import { startLabel } from '../providers/startable.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import {
+  AFTER_PAUSE_CHOICES,
   firstCheckLine,
   formPipeline,
   formProblem,
@@ -38,6 +39,7 @@ import {
   type TriggerSection,
 } from '../../state/triggers.ts';
 import { closeTriggerEditor, loadRepoInfo, saveTrigger, useTriggers, type TriggerEditorRequest } from '../../state/triggersStore.ts';
+import { afterPauseDefaultWords } from '../../state/triggerSwitches.ts';
 import { globalMode, layeredDefaults } from '../newSession/choices.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -197,6 +199,8 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   const [renaming, setRenaming] = useState(false);
   const [otherAssignee, setOtherAssignee] = useState(() => form.assignee !== '@me');
   const waiting = waitingChoice(form.waiting, form.maxWaiting);
+  // What Use the default means now, from Triggers settings.
+  const whenOnAgain = useTriggers((s) => s.settings.whenOnAgain);
   const [folded, setFolded] = useState(() => initialFolds(form));
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -732,6 +736,20 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                   <span className="text-meta text-muted">Only what fits right now starts. The rest is marked as seen and doesn't come back. Start anyway is still there.</span>
                 </span>
               </Radio>
+            </RadioGroup>
+          </fieldset>
+          <fieldset className="grid gap-2 border-0 p-0" data-trigger-after-pause>
+            <legend className="mb-1 text-ui font-medium text-text">After a pause or time off</legend>
+            <p className="text-meta text-muted">What came in while it was paused, or while its project's or all triggers were off.</p>
+            <RadioGroup label="After a pause or time off" className="grid gap-2.5">
+              {AFTER_PAUSE_CHOICES.map((choice) => (
+                <Radio key={choice.value} checked={form.afterPause === choice.value} onSelect={() => update({ afterPause: choice.value })} dataAttrs={{ 'data-trigger-after-pause-choice': choice.value }}>
+                  <span className="grid gap-0.5">
+                    <span className="text-ui text-text">{choice.label}</span>
+                    <span className="text-meta text-muted">{choice.value === 'default' ? `Triggers settings decide: now ${afterPauseDefaultWords(whenOnAgain)}.` : choice.detail}</span>
+                  </span>
+                </Radio>
+              ))}
             </RadioGroup>
           </fieldset>
         </Section>

@@ -1453,34 +1453,55 @@ export const contract = {
      * looks at once and marks what is there as seen; only what comes after starts a session.
      */
     'triggers.save': { params: z.object({ trigger: TriggerSave }), result: z.object({ trigger: Trigger }) },
-    /** Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt. */
-    'triggers.delete': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent) }) },
-    /** Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. */
-    'triggers.restore': { params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000) }), result: z.object({ trigger: Trigger }) },
     /**
-     * Pauses or resumes. Resumed, it looks again first. `onResume` says what happens with what came in while it was
-     * paused: `start` keeps its seen list, so the next check finds it (oldest first); `skip` marks it as seen. Left out:
-     * Triggers settings' `whenOnAgain`, where `ask` skips (an agent or the phone can't answer a dialog).
+     * Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt.
+     * `queuedPrompts`: the prompt each of its queued events went on the queue with, by event id, for `triggers.restore`.
      */
+    'triggers.delete': {
+      params: z.object({ id: z.string().min(1).max(100) }),
+      result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent), queuedPrompts: z.record(z.string(), z.string()).optional() }),
+    },
+    /**
+     * Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. `queuedPrompts`, as
+     * `triggers.delete` gave them, keep a queued event's prompt as it was queued, so an edit of its item stays yours.
+     */
+    'triggers.restore': {
+      params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000), queuedPrompts: z.record(z.string(), z.string().max(200_000)).optional() }),
+      result: z.object({ trigger: Trigger }),
+    },
     /**
      * Changes only a trigger's priority (High, Normal, Low): no check, and nothing else about it is reset, unlike a
      * save. The windows hear `triggers.changed`.
      */
     'triggers.setPriority': { params: z.object({ id: z.string().min(1).max(100), priority: Trigger.shape.priority.unwrap() }), result: z.object({ trigger: Trigger }) },
-    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional() }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Pauses or resumes. Resumed, it looks again first. What came in while it was paused: `start` keeps its seen
+     * list, so the next check finds it (oldest first); `skip` marks it as seen. A trigger whose `afterPause` is `start`
+     * or `skip` follows that, whatever `onResume` says. On `default` it follows `onResume`; left out, Triggers settings'
+     * `whenOnAgain`, where `ask` starts (an agent, the phone or the tray can't answer a dialog, and nothing is skipped
+     * unless someone asked). Resuming one that isn't paused changes nothing. `undo`: an Undo of the pause, meant as if
+     * it was never paused: `onResume` then holds whatever the trigger's `afterPause` says.
+     */
+    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }), result: z.object({ trigger: Trigger }) },
     /**
      * Turns all triggers, or one project's, on or off. Off: no checks and no starts; what runs keeps going, waiting
      * events stay. `offUntil` turns it on by itself then (null or left out: until you turn it on). Turned on,
-     * `onResume` says what happens with what came in meanwhile, as for `triggers.setPaused`. Each trigger's own
-     * `paused` is never changed. Kept on this computer, never synced.
+     * `onResume` says what happens with what came in meanwhile, as for `triggers.setPaused`: for the triggers on
+     * `afterPause: 'default'`; the others follow their own. Left out (and when a time off ends by itself), Triggers
+     * settings' `whenOnAgain`, where `ask` starts. `undo`: an Undo of the off, meant as if it never went off:
+     * `onResume` then holds for every trigger, whatever its `afterPause`. A trigger that another switch held off too
+     * goes on with the last of them, and a Skip covers the time of both. Each trigger's own `paused` is never changed.
+     * Kept on this computer, never synced.
      */
     'triggers.setSwitch': {
-      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional() }),
+      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }),
       result: z.object({ switch: AutomationSwitch }),
     },
     /**
      * Looks without starting, for the turn-on dialog: what the triggers behind a switch (or one paused trigger) would
-     * find now. One check per trigger through gh; nothing is recorded or marked as seen.
+     * find now. One check per trigger through gh; nothing is recorded or marked as seen. Only triggers on
+     * `afterPause: 'default'` are counted, since the dialog decides only for them; `ownChoice` says how many follow
+     * their own.
      */
     'triggers.look': {
       params: z.object({ scope: z.union([TriggerSwitchScope, z.object({ kind: z.literal('trigger'), id: z.string().min(1).max(100) })]) }),

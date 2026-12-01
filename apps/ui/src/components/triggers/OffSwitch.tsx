@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { OFF_CHOICES, type OffChoice } from '../../state/triggerSwitches.ts';
 import { Menu } from '../Menu.tsx';
@@ -18,8 +18,9 @@ export function OffSwitch({
   hook,
   framed = false,
   busy = false,
+  offTip,
 }: {
-  /** What it switches, for its name: "All triggers", "acme-store's triggers". */
+  /** What it switches, as it reads inside a sentence ("Turn off all triggers"): "all triggers", "acme-store's triggers". A framed switch shows it with a capital. */
   label: string;
   on: boolean;
   onTurnOn(): void;
@@ -27,12 +28,16 @@ export function OffSwitch({
   hook: string;
   /** A bordered pill with its label (a header's switch), rather than the bare switch (a group header). */
   framed?: boolean;
+  /** Turning it on is under way (asking, then switching): a spinner and "Turning on…", and clicks wait for it. */
   busy?: boolean;
+  /** While off, the switch's tooltip: "Back on at 14:00" (the header hides it in a narrow pane). */
+  offTip?: string;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const control = (
     <>
-      <Switch checked={on} label={on ? `Turn off ${label}` : `Turn on ${label}`} disabled={busy} onChange={(next) => (next ? onTurnOn() : onTurnOff('manual'))} dataAttrs={{ [`data-${hook}-switch`]: true, 'data-switch-on': on }} />
+      {busy && <Loader2 size={13} className="shrink-0 animate-spin text-muted motion-reduce:animate-none" aria-hidden />}
+      <Switch checked={on} label={busy ? `Turning on ${label}…` : on ? `Turn off ${label}` : `Turn on ${label}`} disabled={busy} onChange={(next) => (next ? onTurnOn() : onTurnOff('manual'))} dataAttrs={{ [`data-${hook}-switch`]: true, 'data-switch-on': on, 'data-tooltip': !on ? offTip : undefined }} />
       <Button
         variant="quiet"
         size="sm"
@@ -52,8 +57,8 @@ export function OffSwitch({
     </>
   );
   return (
-    <div className={framed ? 'no-drag flex h-8 items-center gap-2 rounded-md border border-edge pr-1 pl-3' : 'flex items-center gap-1'} data-off-switch={hook}>
-      {framed && <span className="text-ui text-text">{label}</span>}
+    <div className={framed ? 'no-drag flex h-8 items-center gap-2 rounded-md border border-edge pr-1 pl-3' : 'flex items-center gap-1'} aria-busy={busy || undefined} data-off-switch={hook}>
+      {framed && <span className="text-ui text-text">{busy ? 'Turning on…' : `${label.charAt(0).toUpperCase()}${label.slice(1)}`}</span>}
       {control}
       {menu && (
         <Menu

@@ -60,7 +60,7 @@ import { readFailedLog, readFailedRuns, readLatestRun } from './sources/ci.ts';
 import { readLogin, readRepo, type GhRun, type SourceRead } from './sources/gh.ts';
 import { editIssue, ensureStateLabels, readAssociations, readIssue, readIssueNow, readIssues } from './sources/issues.ts';
 import { readPullRequest, readPullRequestNow, readReviewRequests } from './sources/reviews.ts';
-import type { TriggerStore } from './triggerStore.ts';
+import { resumeChoice, type TriggerStore } from './triggerStore.ts';
 
 export interface TriggerWatcherDeps {
   store: TriggerStore;
@@ -197,8 +197,21 @@ type Answer = { items: SourceItem[]; branch: string | null; full: boolean };
  */
 export const DONE_QUIET_MS = 10_000;
 
+/**
+ * How many looks again in a row gh may leave unanswered about the item itself (a server error about it, an answer that
+ * doesn't read; never offline, a rate limit, gh missing or signed out) before a waiting event is skipped
+ * with the last reason. Until then it keeps its place, but never holds the line: the next in line starts meanwhile.
+ */
+export const TRIGGER_LATER_TO_SKIP = 5;
+
 /** Triggers settings when the watcher has none (tests, and before the engine gives them). */
 const TRIGGER_SETTINGS_DEFAULT = TriggerSettings.parse({});
+
+/**
+ * How old the usage guard's answer may be before the queue asks it again for a trigger's held item. The engine's
+ * answer itself is read at most every 10 minutes (`/usage`), so this only bounds how often it is asked for.
+ */
+const USAGE_ASK_MS = 60_000;
 
 /** How long the gh account and a project's default branch are kept. */
 const ACCOUNT_MS = 60 * 60_000;
@@ -221,6 +234,7 @@ export class TriggerWatcher {
   private closed = false;
   /** Checks asked for by hand (Check now), done at the next pass whether due or not. */
   private readonly forced = new Set<string>();
+
   /** How the last turn of each triggered session ended, for its state label. */
   private readonly outcomes = new Map<string, 'clean' | 'error' | 'stopped'>();
   /** Triggers whose state labels the repository has (made this run). */
@@ -237,10 +251,14 @@ export class TriggerWatcher {
   private stamp = 0;
   /** Events being started, so each starts once. */
   private readonly starting = new Set<string>();
+  /** Waiting events whose last looks again gh left unanswered for a reason about the item: how many in a row. */
+  private readonly unanswered = new Map<string, number>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
   private budget: Budget | null = null;
-  /** The last usage guard answer per account (`usageKey`): above it (with why), or null. */
-  private readonly usageAbove = new Map<string, string | null>();
+  /** The last usage guard answer per account (`usageKey`): above it (with why) or null, and when it came. */
+  private readonly usageAbove = new Map<string, { reason: string | null; at: number }>();
+  /** Accounts whose usage guard is being asked for the queue (`queuedHeld`), so it is asked once at a time. */
+  private readonly usageAsking = new Set<string>();
   /** gh's answers to reads, for a minute (Check now asks again). */
   private readonly reads = new Map<string, { at: number; result: Awaited<ReturnType<GhRun>> }>();
   private readonly accounts = new Map<string, { at: number; login: string | null; defaultBranch: string | null }>();
@@ -252,18 +270,45 @@ export class TriggerWatcher {
 
   /**
    * Turns all triggers, or one project's, on or off; a trigger's own pause is never changed. Turned on, `onResume`
-   * says what happens with what came in while it was off (left out: Triggers settings, where Ask skips).
+   * says what happens with what came in while it was off, for triggers on `afterPause: 'default'` (left out: Triggers
+   * settings, where Ask starts); the others follow their own choice, unless it is an Undo (`undo`), where `onResume`
+   * holds for every trigger: as if the switch never went off.
    */
-  setSwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null = null, onResume?: 'start' | 'skip'): AutomationSwitch {
-    const value = this.applySwitch(scope, on, offUntil, onResume);
+  setSwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null = null, onResume?: 'start' | 'skip', undo = false): AutomationSwitch {
+    const value = this.applySwitch(scope, on, offUntil, onResume, null, undo);
     this.deps.changed();
     if (on) void this.check();
     return value;
   }
 
-  /** What `onResume` comes to when nobody chose: Triggers settings' `whenOnAgain`, where Ask skips (nobody answers). */
+  /**
+   * Since when a trigger was held off, given `since`, when the switch going on now (or its own pause) held it: earlier
+   * when another switch held it too and went on meanwhile, its off time reaching `since`. The trigger only runs from
+   * the last of them, so a Skip covers all of that time. Null: from the start.
+   */
+  heldSince(trigger: Pick<Trigger, 'projectRoot'>, since: number | null): number | null {
+    const automation = this.deps.automation;
+    if (!automation || since === null) return since;
+    const periods = [automation.lastOff({ kind: 'all' }), automation.lastOff({ kind: 'project', root: trigger.projectRoot })];
+    let from = since;
+    // Twice: each one's time can reach back to the other's.
+    for (let round = 0; round < 2; round++) {
+      for (const period of periods) {
+        if (!period || period.until < from) continue;
+        if (period.since === null) return null;
+        from = Math.min(from, period.since);
+      }
+    }
+    return from;
+  }
+
+  /**
+   * What `onResume` comes to for a trigger on `afterPause: 'default'` when nobody chose: Triggers settings'
+   * `whenOnAgain`, where Ask starts (nobody answers, and nothing is skipped unless someone asked). A trigger with its
+   * own choice follows that instead (`resumeChoice` in the store).
+   */
   resumeChoice(onResume?: 'start' | 'skip'): 'start' | 'skip' {
-    return onResume ?? (this.settings().whenOnAgain === 'start' ? 'start' : 'skip');
+    return onResume ?? (this.settings().whenOnAgain === 'skip' ? 'skip' : 'start');
   }
 
   /** Whether a trigger runs now: it isn't paused, and neither all triggers nor its project's are off. */
@@ -417,17 +462,38 @@ export class TriggerWatcher {
     return ids.flatMap((id) => of(id, true));
   }
 
-  /** Whether triggers' own settings hold a trigger's queued item: a switch is off, it is outside active hours, or its account is above the usage guard. */
+  /**
+   * Whether triggers' own settings hold a trigger's queued item: a switch is off, it is outside active hours, or its
+   * account is above the usage guard. The guard's answer is asked again once it is older than a minute; until there is
+   * one (after a restart), the item stays held rather than start on a guess.
+   */
   private heldByTriggers(trigger: Trigger): boolean {
     if (!this.runs(trigger)) return true;
     const settings = this.settings();
     if (!inActiveHours(settings.activeHours, this.now())) return true;
-    return settings.usageGuardPercent !== null && !!this.usageAbove.get(usageKey(trigger));
+    if (settings.usageGuardPercent === null || !this.deps.usageAbove) return false;
+    const known = this.usageAbove.get(usageKey(trigger));
+    if (!known || this.now() - known.at >= USAGE_ASK_MS) this.askUsage(trigger, settings.usageGuardPercent);
+    return known ? known.reason !== null : true;
+  }
+
+  /** Asks the usage guard for a trigger's account in the background, for `queuedHeld`; one question at a time. */
+  private askUsage(trigger: Trigger, percent: number): void {
+    const key = usageKey(trigger);
+    if (!this.deps.usageAbove || this.usageAsking.has(key)) return;
+    this.usageAsking.add(key);
+    // The answer is as of when it was asked.
+    const at = this.now();
+    void this.deps
+      .usageAbove({ profileId: trigger.draft.profileId, cwd: trigger.projectRoot }, percent)
+      .catch(() => null)
+      .then((reason) => this.usageAbove.set(key, { reason, at }))
+      .finally(() => this.usageAsking.delete(key));
   }
 
   /**
    * Whether an item held in the queue must stay held. A trigger's: its trigger is off (any switch), it is outside active
-   * hours, or its account was above the usage guard at the last look. A trigger's or a schedule run's: the cap over all
+   * hours, or its account is above the usage guard (`heldByTriggers`). A trigger's or a schedule run's: the cap over all
    * triggers has no slot for it, counting what works and the items ahead of it that may start. It starts by itself
    * once it may; Start by hand still starts it. False for an item that is neither.
    */
@@ -446,9 +512,11 @@ export class TriggerWatcher {
    * Looks again at a trigger's event that waited in the queue (the focus or usage limit held it), just before the
    * queue starts it, since that can be hours later. One that no longer fits is skipped with why (`skip`: the queue
    * drops the item instead of starting it). One that fits starts with what the item says now: the prompt and the
-   * pull request to check out. Null for an item that isn't a trigger's, or when gh couldn't answer (it starts as it is).
+   * pull request to check out. `queuedPrompt` is the prompt it went on the queue with (null when not known): an item
+   * whose prompt differs from it was edited, and keeps its own. Null for an item that isn't a trigger's, or when gh
+   * couldn't answer (it starts as it is).
    */
-  async beforeQueuedStart(itemId: string): Promise<{ skip: string } | { prompt: string; pullRequest: LaterDraft['pullRequest'] } | null> {
+  async beforeQueuedStart(itemId: string): Promise<{ skip: string } | { prompt: string; queuedPrompt: string | null; pullRequest: LaterDraft['pullRequest'] } | null> {
     const stored = this.deps.store.eventOfItem(itemId);
     const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
     if (!stored || !trigger || stored.event.status !== 'queued' || trigger.start.kind === 'pipeline') return null;
@@ -462,7 +530,7 @@ export class TriggerWatcher {
       this.deps.changed();
       return { skip: looked.reason };
     }
-    return { prompt: triggerPrompt(trigger.prompt, looked.event, await this.context(trigger, looked.event)), pullRequest: eventPullRequest(looked.event) };
+    return { prompt: triggerPrompt(trigger.prompt, looked.event, await this.context(trigger, looked.event)), queuedPrompt: stored.queuedPrompt ?? null, pullRequest: eventPullRequest(looked.event) };
   }
 
   /**
@@ -686,7 +754,13 @@ export class TriggerWatcher {
    */
   private async startPlace(place: Place): Promise<Awaited<ReturnType<TriggerWatcher['startOne']>>> {
     const { trigger } = place;
-    if (place.waiting) return this.startOne(trigger, this.deps.store.event(place.id)?.event ?? place.waiting, { lookAgain: true });
+    if (place.waiting) {
+      // Gone meanwhile (its trigger deleted): nothing starts, not even from what it said before.
+      const current = this.deps.store.event(place.id)?.event;
+      return current ? this.startOne(trigger, current, { lookAgain: true }) : undefined;
+    }
+    // The allowance and look-ups before it awaited: switched off or deleted meanwhile, nothing is recorded or picked up.
+    if (!this.mayStart(trigger, false)) return;
     const event = this.record(place, 'waiting');
     await this.pickUp(trigger, event);
     // Found by this check: what gh said a moment ago, so no need to ask again before it starts.
@@ -724,6 +798,8 @@ export class TriggerWatcher {
       }
       if (trigger.waiting === 'none') continue;
       if (taken < trigger.maxWaiting) {
+        // Each pick up awaits gh: switched off or deleted meanwhile, nothing more is recorded, labelled or assigned.
+        if (!this.mayStart(trigger, false)) return;
         taken++;
         await this.pickUp(trigger, this.record(place, 'waiting', why));
       } else if (!heldBack) this.record(place, 'skipped', waitingFullReason(trigger.maxWaiting));
@@ -739,14 +815,16 @@ export class TriggerWatcher {
     const automation = this.deps.automation;
     if (!automation) return;
     let ended = false;
-    if (switchEnded(automation.globalSwitch(), now)) {
-      this.applySwitch({ kind: 'all' }, true, null);
+    // What came in after the time off ended (the app was closed, or the computer asleep) is new, not skipped.
+    const global = automation.globalSwitch();
+    if (switchEnded(global, now)) {
+      this.applySwitch({ kind: 'all' }, true, null, undefined, global.offUntil);
       this.deps.log('info', 'Triggers: all triggers are on again (their time off ended)');
       ended = true;
     }
     for (const { root, switch: value } of automation.projectSwitches()) {
       if (!switchEnded(value, now)) continue;
-      this.applySwitch({ kind: 'project', root }, true, null);
+      this.applySwitch({ kind: 'project', root }, true, null, undefined, value.offUntil);
       this.deps.log('info', `Triggers: the triggers of ${this.deps.projectName(root)} are on again (their time off ended)`);
       ended = true;
     }
@@ -756,21 +834,26 @@ export class TriggerWatcher {
 
   /**
    * Flips a switch. Turned on, the triggers it lets run again keep what they saw before: with `start` the next check
-   * finds what came in meanwhile, oldest first; with `skip` it marks what changed before this moment as seen.
-   * A trigger another switch still keeps off is left for that switch's turn-on.
+   * finds what came in meanwhile, oldest first; with `skip` it marks what changed while the switch was off as seen
+   * (`onResume` for triggers on `afterPause: 'default'`, each other trigger's own choice),
+   * from when it went off to now (or to `endedAt`, when a time off ended by itself earlier). What was there before it
+   * went off and never recorded still starts. A trigger another switch still keeps off is left for that switch's turn-on,
+   * which then covers this switch's time too (`heldSince`). An Undo (`undo`) holds `onResume` for every trigger.
    */
-  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip'): AutomationSwitch {
+  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip', endedAt: number | null = null, undo = false): AutomationSwitch {
     const automation = this.deps.automation;
     if (!automation) throw new Error('Triggers settings are not available');
     const before = scope.kind === 'all' ? automation.globalSwitch() : automation.projectSwitch(scope.root);
     const after = scope.kind === 'all' ? automation.setGlobalSwitch(on, offUntil) : automation.setProjectSwitch(scope.root, on, offUntil);
     if (!on || before.on) return after;
-    if (this.resumeChoice(onResume) === 'skip') {
-      const now = this.now();
-      for (const trigger of this.deps.store.list()) {
-        if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
-        if (this.runs(trigger)) this.deps.store.skipFrom(trigger.id, now);
-      }
+    const choice = this.resumeChoice(onResume);
+    const until = endedAt ?? this.now();
+    automation.recordOff(scope, { since: before.offSince, until });
+    for (const trigger of this.deps.store.list()) {
+      if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
+      // Each trigger with its own choice follows it, whatever the turn-on asked; an Undo means as if it never went off.
+      const skips = (undo ? choice : resumeChoice(trigger, choice)) === 'skip';
+      if (this.runs(trigger) && skips) this.deps.store.skip(trigger.id, this.heldSince(trigger, before.offSince), until);
     }
     return after;
   }
@@ -890,11 +973,15 @@ export class TriggerWatcher {
    */
   private async findNew(trigger: Trigger, items: SourceItem[], branch: string | null): Promise<SourceRead<NewEvents>> {
     const seen = this.deps.store.seen(trigger.id);
-    // Turned on again with Skip: what changed before that moment is seen, what changed after is new.
-    const skipBefore = this.deps.store.skipBefore(trigger.id);
-    if (skipBefore !== null) {
-      const before = seedSeen(trigger, items.filter((item) => changedAt(item) < skipBefore), branch);
-      for (const [key, state] of Object.entries(before)) if (!(key in seen)) seen[key] = state;
+    // Turned on again with Skip: what changed while it was off is seen; what changed before (never recorded, for want
+    // of a slot) and after is new.
+    const skip = this.deps.store.skipRange(trigger.id);
+    if (skip) {
+      const meanwhile = items.filter((item) => {
+        const at = changedAt(item);
+        return at < skip.until && (skip.since === null || at >= skip.since);
+      });
+      for (const [key, state] of Object.entries(seedSeen(trigger, meanwhile, branch))) if (!(key in seen)) seen[key] = state;
     }
     let list = items;
     if ((trigger.source.kind === 'issues' || trigger.source.kind === 'reviews') && trigger.source.collaboratorsOnly) {
@@ -914,12 +1001,17 @@ export class TriggerWatcher {
    * Looks without starting, for the turn-on dialog: what each trigger's next check would find, by kind, and how many
    * of their events wait already. One read per trigger (gh's answers of the last minute count); nothing is recorded or
    * marked as seen. A trigger that never looked yet would mark what is there as seen, so it adds nothing. `complete`
-   * is false when a read failed or a rate limit stopped one: the counts are then a floor.
+   * is false when a read failed or a rate limit stopped one: the counts are then a floor. A trigger with its own
+   * `afterPause` is only counted in `ownChoice`: the dialog's answer doesn't reach it.
    */
-  async look(triggers: readonly Trigger[]): Promise<{ issues: number; prs: number; runs: number; waiting: number; complete: boolean }> {
-    const result = { issues: 0, prs: 0, runs: 0, waiting: 0, complete: true };
+  async look(triggers: readonly Trigger[]): Promise<{ issues: number; prs: number; runs: number; waiting: number; ownChoice: number; complete: boolean }> {
+    const result = { issues: 0, prs: 0, runs: 0, waiting: 0, ownChoice: 0, complete: true };
     const now = this.now();
     for (const trigger of triggers) {
+      if (trigger.afterPause !== 'default') {
+        result.ownChoice++;
+        continue;
+      }
       result.waiting += this.deps.store.eventsOf(trigger.id).filter((s) => s.event.status === 'waiting').length;
       if (trigger.seededAt === null) continue;
       if ((trigger.blockedUntil !== null && now < trigger.blockedUntil) || !this.deps.folderExists(trigger.projectRoot)) {
@@ -1040,7 +1132,7 @@ export class TriggerWatcher {
       }
       const reason = await above;
       // Kept past the pass: the queue asks whether a trigger's held item may start (`queuedHeld`).
-      this.usageAbove.set(key, reason);
+      this.usageAbove.set(key, { reason, at: this.now() });
       if (reason) {
         if (!budget.told.has(key)) this.deps.log('info', `Triggers: “${trigger.name}” starts nothing new: ${reason} (usage guard ${budget.usageGuard}%)`);
         budget.told.add(key);
@@ -1130,7 +1222,7 @@ export class TriggerWatcher {
    * it starts as it is).
    */
   private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
-    if (this.starting.has(waiting.id) || waiting.status !== 'waiting') return;
+    if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(trigger, !!options.byHand)) return;
     const { store } = this.deps;
     this.starting.add(waiting.id);
     let event = waiting;
@@ -1138,17 +1230,34 @@ export class TriggerWatcher {
       if (options.lookAgain) {
         const looked = await this.lookAgain(trigger, event);
         if (looked.kind === 'gone') {
+          this.answered(event.id);
           await this.skipGone(trigger, event, looked.reason);
           return 'gone';
         }
         if (looked.kind === 'later') {
-          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again: ${looked.reason}${options.byHand ? '; starting it as it is' : '; it keeps waiting'}`);
-          if (!options.byHand) return 'later';
+          // Only answers about the item count; offline or a rate limit leaves the count as it is.
+          const times = (this.unanswered.get(event.id) ?? 0) + (looked.aboutItem ? 1 : 0);
+          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again (${times} in a row about it): ${looked.reason}${options.byHand ? '; starting it as it is' : times >= TRIGGER_LATER_TO_SKIP ? '; skipping it' : '; it keeps waiting'}`);
+          if (!options.byHand) {
+            if (times < TRIGGER_LATER_TO_SKIP) {
+              if (times > 0) this.unanswered.set(event.id, times);
+              return 'later';
+            }
+            this.answered(event.id);
+            await this.skipGone(trigger, event, `couldn't look at it again: ${looked.reason}`);
+            return 'gone';
+          }
         } else event = looked.event;
+        this.answered(event.id);
       }
-      if (trigger.start.kind === 'pipeline') return (await this.startRun(trigger, trigger.start, event)) ? 'started' : 'later';
+      if (trigger.start.kind === 'pipeline') {
+        const run = await this.startRun(trigger, trigger.start, event, !!options.byHand);
+        return run === null ? undefined : run ? 'started' : 'later';
+      }
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
       const prompt = triggerPrompt(trigger.prompt, event, await this.context(trigger, event));
+      // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone).
+      if (!this.mayStart(trigger, !!options.byHand)) return;
       const draft: LaterDraft = {
         cwd: trigger.projectRoot,
         prompt,
@@ -1166,6 +1275,7 @@ export class TriggerWatcher {
       if (hold) {
         const itemId = this.deps.queue(draft);
         store.setStatus(event.id, 'queued', { itemId, reason: hold.reason });
+        store.setQueuedPrompt(event.id, prompt);
         this.deps.log('info', `Triggers: queued ${eventRef(event)} of “${trigger.name}”: ${hold.reason}`);
         return 'queued';
       }
@@ -1187,30 +1297,48 @@ export class TriggerWatcher {
     }
   }
 
+  /** gh answered about an event (it fits, or is gone): its unanswered looks start over. */
+  private answered(eventId: string): void {
+    this.unanswered.delete(eventId);
+  }
+
+  /**
+   * Whether an event of the trigger may start now: the trigger is still there and runs (no switch off, not paused).
+   * Started by hand, it only has to be there. Read from the store, since a switch or a delete may have come meanwhile.
+   */
+  private mayStart(trigger: Pick<Trigger, 'id'>, byHand: boolean): boolean {
+    const current = this.deps.store.get(trigger.id);
+    return !!current && (byHand || this.runs(current));
+  }
+
   /**
    * Reads an event's item again: whether it still fits the trigger (`fits`, with the event as it is now), no longer
-   * does (`gone`, with why), or gh couldn't say (`later`).
+   * does (`gone`, with why: also when gh says it isn't there any more), or gh couldn't say (`later`).
    */
-  private async lookAgain(trigger: Trigger, event: TriggerEvent): Promise<{ kind: 'fits'; event: TriggerEvent } | { kind: 'gone'; reason: string } | { kind: 'later'; reason: string }> {
+  private async lookAgain(trigger: Trigger, event: TriggerEvent): Promise<{ kind: 'fits'; event: TriggerEvent } | { kind: 'gone'; reason: string } | { kind: 'later'; reason: string; aboutItem: boolean }> {
     const { store } = this.deps;
     const root = trigger.projectRoot;
     const login = async (who: string | null) => (who === '@me' ? await this.account(root).then((a) => (a.ok ? a.value.login : null)) : null);
     const fits = (found: ReturnType<typeof toEvent>) => ({ kind: 'fits' as const, event: store.refreshEvent(event.id, found) ?? event });
+    // Deleted, transferred or renamed: asking again won't bring it back.
+    // Offline, gh missing or signed out, or a rate limit says nothing about the item: it never counts towards skipping it.
+    const unanswered = (failure: { message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean }) =>
+      failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message, aboutItem: !failure.rateLimited && !failure.unreachable };
     if (event.kind === 'issue' && trigger.source.kind === 'issues') {
       const issue = await readIssueNow(this.deps.gh, root, Number(event.fields.number));
-      if (!issue.ok) return { kind: 'later', reason: issue.message };
+      if (!issue.ok) return unanswered(issue);
       const reason = issueGone(trigger, event, issue.value, await login(trigger.source.assignee));
       return reason ? { kind: 'gone', reason } : fits(toEvent(trigger, issue.value));
     }
     if (event.kind === 'pr' && trigger.source.kind === 'reviews') {
       const pr = await readPullRequestNow(this.deps.gh, root, Number(event.fields.number));
-      if (!pr.ok) return { kind: 'later', reason: pr.message };
+      if (!pr.ok) return unanswered(pr);
       const reason = prGone(trigger, event, pr.value, await login(trigger.source.reviewer));
       return reason ? { kind: 'gone', reason } : fits(toEvent(trigger, pr.value));
     }
     if (event.kind === 'ci' && event.fields.branch && event.fields.workflow) {
       const latest = await readLatestRun(this.deps.gh, root, event.fields.branch, event.fields.workflow);
-      if (!latest.ok) return { kind: 'later', reason: latest.message };
+      if (!latest.ok) return unanswered(latest);
       const reason = runGone(event, latest.value);
       if (reason) return { kind: 'gone', reason };
       // The same failure (or a re-run that failed again): its run as it is now, for the log.
@@ -1250,14 +1378,16 @@ export class TriggerWatcher {
   /**
    * Starts a pipeline run for an event: the trigger's prompt, filled in, is its task, and what it read about the event
    * goes to the first step as context. A pipeline that no longer fits pauses the trigger; the event keeps waiting.
+   * Null when the trigger was switched off or deleted while the context was read: nothing started.
    */
-  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent): Promise<boolean> {
+  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent, byHand: boolean): Promise<boolean | null> {
     if (this.pipelineGone(trigger)) {
       this.deps.changed();
       return false;
     }
     const task = fillTriggerPrompt(trigger.prompt, event).trim();
     const context = triggerContextBlock(event, await this.context(trigger, event));
+    if (!this.mayStart(trigger, byHand)) return null;
     const title = triggerSessionTitle(event);
     const runId = await this.deps.startRun({ pipelineId: start.pipelineId, projectRoot: trigger.projectRoot, profileId: trigger.draft.profileId, task, title, context, unattended: start.unattended, autoPush: start.autoPush });
     const started = this.deps.store.setStatus(event.id, 'started', { runId, startedAt: this.now() });

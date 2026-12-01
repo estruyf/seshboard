@@ -810,8 +810,8 @@ export const remoteContract = {
     /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
     'automation.get': { params: z.object({}), result: RemoteAutomation },
     /**
-     * Pauses or resumes one trigger. Resuming sends no answer for what came in meanwhile: Triggers settings decide there
-     * (Ask skips, since nobody can answer a dialog from here). With `REMOTE_FEATURE_AUTOMATION`.
+     * Pauses or resumes one trigger. Resuming sends no answer for what came in meanwhile: the trigger's own choice, else
+     * Triggers settings decide there (Ask starts, since nobody can answer a dialog from here). With `REMOTE_FEATURE_AUTOMATION`.
      */
     'automation.setTriggerPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
     /**

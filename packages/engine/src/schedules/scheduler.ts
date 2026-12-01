@@ -217,7 +217,6 @@ export class Scheduler {
     return run;
   }
 
-  /** Deals with every run that is due, then arms the timer for the next one. Calls made meanwhile fold into one more. */
   /** Runs `work` while no pass runs, and holds passes off until it is done; a check asked for meanwhile follows. */
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {
     while (this.running) await this.running.catch(() => {});
@@ -237,6 +236,7 @@ export class Scheduler {
     }
   }
 
+  /** Deals with every run that is due, then arms the timer for the next one. Calls made meanwhile fold into one more. */
   check(): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.running) {

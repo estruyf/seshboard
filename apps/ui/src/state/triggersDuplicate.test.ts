@@ -52,6 +52,7 @@ const trigger = (over: Partial<Trigger> = {}): Trigger => ({
   doneWhenFinished: false,
   copiedFrom: null,
   paused: false,
+  afterPause: 'default',
   pausedReason: null,
   failures: 0,
   lastError: null,

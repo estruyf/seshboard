@@ -43,9 +43,9 @@ export function untilClock(at: number, now: number): string {
   return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
 }
 
-/** "back on at 14:00", "back on tomorrow 08:00" or, with nobody to turn it on by itself, "until you turn it on". */
+/** "back on at 14:00", "back on tomorrow 08:00" or, with nobody to turn them on by themselves, "until you turn them on". */
 export function backOnLine(offUntil: number | null, now: number): string {
-  if (offUntil === null) return 'until you turn it on';
+  if (offUntil === null) return 'until you turn them on';
   const when = untilClock(offUntil, now);
   return /^\d/.test(when) ? `back on at ${when}` : `back on ${when}`;
 }

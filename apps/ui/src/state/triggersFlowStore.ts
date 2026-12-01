@@ -6,7 +6,7 @@ import { endQuiet, startQuiet, type QuietWindows } from './triggerSwitches.ts';
 // (`triggersActions.ts`) wait on these answers; `TriggersDialogs` shows them.
 
 /** What a turn-on dialog is about: all triggers, one project's, or the triggers being resumed. */
-export type TurnOnSubject = { kind: 'all' } | { kind: 'project'; root: string; name: string } | { kind: 'places'; names: string[] } | { kind: 'triggers'; triggers: Trigger[] };
+export type TurnOnSubject = { kind: 'all' } | { kind: 'project'; root: string; name: string } | { kind: 'places'; all: boolean; names: string[] } | { kind: 'triggers'; triggers: Trigger[] };
 
 /** The answer of a turn-on dialog: what happens with what came in, and whether to stop asking. */
 export interface TurnOnAnswer {
@@ -18,6 +18,8 @@ export interface TurnOnRequest {
   subject: TurnOnSubject;
   /** How long it was off, from the switch; null for paused triggers. */
   offForMs: number | null;
+  /** How many of the triggers it reaches follow their own choice (`afterPause`), so the answer doesn't change them. */
+  ownChoice: number;
   /** What a look found; null until it answers, and for good when it failed. */
   look: TriggerLookResult | null;
   resolve(answer: TurnOnAnswer | null): void;
@@ -54,15 +56,18 @@ interface FlowState {
   turnOn: TurnOnRequest | null;
   projectOff: ProjectOffRequest | null;
   schedules: SchedulesRequest | null;
+  /** Turning schedules on is under way (asking the engine what came due, or switching): the switch shows it and waits. */
+  schedulesBusy: boolean;
   /** Places that got "Only this trigger" a moment ago (`QUIET_MS`), so they are not asked again. UI memory only. */
   quiet: QuietWindows;
 }
 
-export const useTriggersFlow = create<FlowState>()(() => ({ turnOn: null, projectOff: null, schedules: null, quiet: new Map() }));
+export const useTriggersFlow = create<FlowState>()(() => ({ turnOn: null, projectOff: null, schedules: null, schedulesBusy: false, quiet: new Map() }));
 
 export const setTurnOn = (turnOn: TurnOnRequest | null) => useTriggersFlow.setState({ turnOn });
 export const setProjectOff = (projectOff: ProjectOffRequest | null) => useTriggersFlow.setState({ projectOff });
 export const setSchedulesRequest = (schedules: SchedulesRequest | null) => useTriggersFlow.setState({ schedules });
+export const setSchedulesBusy = (schedulesBusy: boolean) => useTriggersFlow.setState({ schedulesBusy });
 
 /** Fills in what a look found, once it answers (only while that dialog is still the one open). */
 export function fillLook(request: TurnOnRequest, look: TriggerLookResult | null): void {
