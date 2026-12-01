@@ -63,6 +63,8 @@ export interface FitCheck {
   initial: string;
   /** `initial` was chosen for you (a pipeline's same-named one, or a session): it still needs a look. */
   autoPicked: boolean;
+  /** GitHub's list couldn't be read, so nothing is known to pick from: the check only says so. */
+  unread?: boolean;
 }
 
 /** Why the target's repository can't be read, in words; null when it can. */
@@ -99,12 +101,20 @@ export function checkAgainstTarget(
   const checks: FitCheck[] = [];
   const { source, start } = fields;
   if (info && !repoProblem(info)) {
+    // An engine from before these fields read every list in full, as far as it said: no field means read and complete.
+    const labelsRead = info.labelsRead ?? true;
+    const labelsComplete = info.labelsComplete ?? true;
+    const workflowsRead = info.workflowsRead ?? true;
+    const workflowsComplete = info.workflowsComplete ?? true;
     const label = source.kind === 'ci' ? null : source.label;
-    if (label && !info.labels.some((l) => lower(l) === lower(label))) {
+    if (label && !labelsRead) {
+      checks.push({ id: 'label', kind: 'label', message: `Couldn't check the labels in ${targetName}. Check that ${label} exists there.`, value: label, choices: [], initial: label, autoPicked: false, unread: true });
+    } else if (label && !info.labels.some((l) => lower(l) === lower(label))) {
       checks.push({
         id: 'label',
         kind: 'label',
-        message: `The label ${label} doesn't exist in ${targetName}.`,
+        // A list cut at its limit may not hold it: that is no proof it doesn't exist.
+        message: labelsComplete ? `The label ${label} doesn't exist in ${targetName}.` : `Couldn't check the label ${label} in ${targetName}: it has more labels than Seshboard reads.`,
         value: label,
         choices: info.labels.map((l) => ({ value: l, label: l })),
         initial: label,
@@ -112,12 +122,15 @@ export function checkAgainstTarget(
       });
     }
     if (source.kind === 'ci') {
-      for (const workflow of source.workflows) {
+      if (!workflowsRead && source.workflows.length > 0) {
+        checks.push({ id: 'workflows', kind: 'workflow', message: `Couldn't check the workflows in ${targetName}. Check that ${source.workflows.join(', ')} ${source.workflows.length === 1 ? 'exists' : 'exist'} there.`, value: source.workflows.join(', '), choices: [], initial: source.workflows.join(', '), autoPicked: false, unread: true });
+      }
+      for (const workflow of workflowsRead ? source.workflows : []) {
         if (info.workflows.some((w) => lower(w) === lower(workflow))) continue;
         checks.push({
           id: `workflow:${workflow}`,
           kind: 'workflow',
-          message: `No workflow called ${workflow} in ${targetName}.`,
+          message: workflowsComplete ? `No workflow called ${workflow} in ${targetName}.` : `Couldn't check the workflow ${workflow} in ${targetName}: it has more workflows than Seshboard reads.`,
           value: workflow,
           choices: info.workflows.map((w) => ({ value: w, label: w })),
           initial: workflow,
@@ -183,7 +196,8 @@ export const isUnresolved = (check: FitCheck, picks: Record<string, string>): bo
 export function applyPicks(fields: TriggerFields, checks: readonly FitCheck[], picks: Record<string, string>, only?: ReadonlySet<string>): TriggerFields {
   let { source, start, draft } = fields;
   for (const check of checks) {
-    if (only && !only.has(check.id)) continue;
+    // Nothing to pick from where the list couldn't be read: the trigger stays as it is.
+    if ((only && !only.has(check.id)) || check.unread) continue;
     const pick = picks[check.id] ?? check.initial;
     if (check.kind === 'label' && source.kind !== 'ci') source = { ...source, label: pick };
     else if (check.kind === 'branch' && source.kind === 'ci') source = { ...source, branch: pick };

@@ -345,6 +345,39 @@ describe('when a copy counts as made', () => {
   });
 });
 
+describe('lists GitHub could not read, or not in full', () => {
+  const labelled = trigger({ source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: true } });
+  const ci = trigger({ source: { kind: 'ci', branch: 'main', workflows: ['Deploy', 'Build'] } });
+
+  it('says it could not check a list it could not read, with nothing to pick and nothing changed', () => {
+    const [label] = checkAgainstTarget(labelled, info({ labels: [], labelsRead: false }), 'hunkdory', noPipelines);
+    expect(label).toMatchObject({ kind: 'label', message: "Couldn't check the labels in hunkdory. Check that seshboard exists there.", choices: [], unread: true });
+    const [workflows, ...rest] = checkAgainstTarget(ci, info({ workflows: [], workflowsRead: false }), 'hunkdory', noPipelines);
+    expect(workflows).toMatchObject({ kind: 'workflow', message: "Couldn't check the workflows in hunkdory. Check that Deploy, Build exist there.", choices: [], unread: true });
+    expect(rest).toEqual([]);
+    // Nothing is applied from them.
+    expect(applyPicks(fieldsOf(labelled), [label!], initialPicks([label!])).source).toEqual(labelled.source);
+    expect(applyPicks(fieldsOf(ci), [workflows!], { workflows: 'x' }, new Set(['workflows'])).source).toEqual(ci.source);
+  });
+
+  it('never says a name does not exist when the list was cut, and offers the names it has', () => {
+    const [label] = checkAgainstTarget(labelled, info({ labels: ['bug'], labelsComplete: false }), 'hunkdory', noPipelines);
+    expect(label).toMatchObject({ message: "Couldn't check the label seshboard in hunkdory: it has more labels than Seshboard reads.", choices: [{ value: 'bug', label: 'bug' }] });
+    expect(label!.unread).toBeUndefined();
+    const checks = checkAgainstTarget(ci, info({ workflows: ['Build'], workflowsComplete: false }), 'hunkdory', noPipelines).filter((c) => c.kind === 'workflow');
+    expect(checks.map((c) => c.message)).toEqual(["Couldn't check the workflow Deploy in hunkdory: it has more workflows than Seshboard reads."]);
+    expect(checks[0]!.choices).toEqual([{ value: 'Build', label: 'Build' }]);
+  });
+
+  it('behaves as before for an answer without the fields (an older engine)', () => {
+    const [label] = checkAgainstTarget(labelled, info({ labels: ['bug'] }), 'hunkdory', noPipelines);
+    expect(label!.message).toBe("The label seshboard doesn't exist in hunkdory.");
+    expect(checkAgainstTarget(ci, info({ workflows: ['Build'] }), 'hunkdory', noPipelines).filter((c) => c.kind === 'workflow').map((c) => c.message)).toEqual(['No workflow called Deploy in hunkdory.']);
+    // Read and complete says the same.
+    expect(checkAgainstTarget(labelled, info({ labels: ['bug'], labelsRead: true, labelsComplete: true }), 'hunkdory', noPipelines)[0]!.message).toBe("The label seshboard doesn't exist in hunkdory.");
+  });
+});
+
 describe('what Fit with AI wrote', () => {
   const original = trigger({ id: 'o', prompt: 'New' });
   const copy = trigger({ id: 'c', projectRoot: '/dev/hunkdory', paused: false, copiedFrom: { triggerId: 'o', at: 1 } });
