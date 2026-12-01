@@ -52,7 +52,7 @@ import { readFailedLog, readFailedRuns, readLatestRun } from './sources/ci.ts';
 import { readLogin, readRepo, type GhRun, type SourceRead } from './sources/gh.ts';
 import { editIssue, ensureStateLabels, readAssociations, readIssue, readIssueNow, readIssues } from './sources/issues.ts';
 import { readPullRequest, readPullRequestNow, readReviewRequests } from './sources/reviews.ts';
-import type { TriggerStore } from './triggerStore.ts';
+import { resumeChoice, type TriggerStore } from './triggerStore.ts';
 
 export interface TriggerWatcherDeps {
   store: TriggerStore;
@@ -216,7 +216,8 @@ export class TriggerWatcher {
 
   /**
    * Turns all triggers, or one project's, on or off; a trigger's own pause is never changed. Turned on, `onResume`
-   * says what happens with what came in while it was off (left out: Triggers settings, where Ask skips).
+   * says what happens with what came in while it was off, for triggers on `afterPause: 'default'` (left out: Triggers
+   * settings, where Ask starts); the others follow their own choice.
    */
   setSwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null = null, onResume?: 'start' | 'skip'): AutomationSwitch {
     const value = this.applySwitch(scope, on, offUntil, onResume);
@@ -225,9 +226,13 @@ export class TriggerWatcher {
     return value;
   }
 
-  /** What `onResume` comes to when nobody chose: Triggers settings' `whenOnAgain`, where Ask skips (nobody answers). */
+  /**
+   * What `onResume` comes to for a trigger on `afterPause: 'default'` when nobody chose: Triggers settings'
+   * `whenOnAgain`, where Ask starts (nobody answers, and nothing is skipped unless someone asked). A trigger with its
+   * own choice follows that instead (`resumeChoice` in the store).
+   */
   resumeChoice(onResume?: 'start' | 'skip'): 'start' | 'skip' {
-    return onResume ?? (this.settings().whenOnAgain === 'start' ? 'start' : 'skip');
+    return onResume ?? (this.settings().whenOnAgain === 'skip' ? 'skip' : 'start');
   }
 
   /** Whether a trigger runs now: it isn't paused, and neither all triggers nor its project's are off. */
@@ -481,7 +486,8 @@ export class TriggerWatcher {
 
   /**
    * Flips a switch. Turned on, the triggers it lets run again keep what they saw before: with `start` the next check
-   * finds what came in meanwhile, oldest first; with `skip` it marks what changed while the switch was off as seen,
+   * finds what came in meanwhile, oldest first; with `skip` it marks what changed while the switch was off as seen
+   * (`onResume` for triggers on `afterPause: 'default'`, each other trigger's own choice),
    * from when it went off to now (or to `endedAt`, when a time off ended by itself earlier). What was there before it
    * went off and never recorded still starts. A trigger another switch still keeps off is left for that switch's turn-on.
    */
@@ -491,12 +497,12 @@ export class TriggerWatcher {
     const before = scope.kind === 'all' ? automation.globalSwitch() : automation.projectSwitch(scope.root);
     const after = scope.kind === 'all' ? automation.setGlobalSwitch(on, offUntil) : automation.setProjectSwitch(scope.root, on, offUntil);
     if (!on || before.on) return after;
-    if (this.resumeChoice(onResume) === 'skip') {
-      const until = endedAt ?? this.now();
-      for (const trigger of this.deps.store.list()) {
-        if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
-        if (this.runs(trigger)) this.deps.store.skip(trigger.id, before.offSince, until);
-      }
+    const choice = this.resumeChoice(onResume);
+    const until = endedAt ?? this.now();
+    for (const trigger of this.deps.store.list()) {
+      if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
+      // Each trigger with its own choice follows it, whatever the turn-on asked.
+      if (this.runs(trigger) && resumeChoice(trigger, choice) === 'skip') this.deps.store.skip(trigger.id, before.offSince, until);
     }
     return after;
   }
@@ -648,12 +654,17 @@ export class TriggerWatcher {
    * Looks without starting, for the turn-on dialog: what each trigger's next check would find, by kind, and how many
    * of their events wait already. One read per trigger (gh's answers of the last minute count); nothing is recorded or
    * marked as seen. A trigger that never looked yet would mark what is there as seen, so it adds nothing. `complete`
-   * is false when a read failed or a rate limit stopped one: the counts are then a floor.
+   * is false when a read failed or a rate limit stopped one: the counts are then a floor. A trigger with its own
+   * `afterPause` is only counted in `ownChoice`: the dialog's answer doesn't reach it.
    */
-  async look(triggers: readonly Trigger[]): Promise<{ issues: number; prs: number; runs: number; waiting: number; complete: boolean }> {
-    const result = { issues: 0, prs: 0, runs: 0, waiting: 0, complete: true };
+  async look(triggers: readonly Trigger[]): Promise<{ issues: number; prs: number; runs: number; waiting: number; ownChoice: number; complete: boolean }> {
+    const result = { issues: 0, prs: 0, runs: 0, waiting: 0, ownChoice: 0, complete: true };
     const now = this.now();
     for (const trigger of triggers) {
+      if (trigger.afterPause !== 'default') {
+        result.ownChoice++;
+        continue;
+      }
       result.waiting += this.deps.store.eventsOf(trigger.id).filter((s) => s.event.status === 'waiting').length;
       if (trigger.seededAt === null) continue;
       if ((trigger.blockedUntil !== null && now < trigger.blockedUntil) || !this.deps.folderExists(trigger.projectRoot)) {

@@ -590,7 +590,7 @@ describe('projects in sync', () => {
     a.folders.push(appA);
     b.folders.push(appB);
     a.stores.projects.add(appA);
-    a.stores.triggers.save({ projectRoot: appA, name: 'CI fails', prompt: 'Fix it', source: { kind: 'ci' }, paused: false });
+    a.stores.triggers.save({ projectRoot: appA, name: 'CI fails', prompt: 'Fix it', source: { kind: 'ci' }, paused: false, afterPause: 'start' });
     // Everything off on A, for a while and for good, with its own limits.
     a.stores.automation.setGlobalSwitch(false, Date.now() + 3_600_000);
     a.stores.automation.setProjectSwitch(appA, false);
@@ -601,7 +601,7 @@ describe('projects in sync', () => {
     await a.service.syncNow();
     await b.service.syncNow();
     // The trigger came over: sync ran.
-    expect(b.stores.triggers.list().map((t) => [t.name, t.projectRoot])).toEqual([['CI fails', appB]]);
+    expect(b.stores.triggers.list().map((t) => [t.name, t.projectRoot, t.afterPause])).toEqual([['CI fails', appB, 'start']]);
     expect(b.stores.automation.triggerSettings()).toEqual(TriggerSettings.parse({}));
     expect(b.stores.automation.projectSwitches()).toEqual([]);
     expect(b.stores.automation.schedulesSwitch().on).toBe(true);

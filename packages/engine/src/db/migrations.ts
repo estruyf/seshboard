@@ -1144,4 +1144,10 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE trigger_events ADD COLUMN queued_prompt TEXT;
   `,
+
+  // v74: `after_pause`: a trigger's own choice for what came in while it was off ('start' or 'skip'), followed
+  // whatever the turn-on asks; 'default' follows the turn-on, else Triggers settings.
+  `
+  ALTER TABLE triggers ADD COLUMN after_pause TEXT NOT NULL DEFAULT 'default';
+  `,
 ];

@@ -92,6 +92,10 @@ export const StateLabels = z.object({
 export type StateLabels = z.infer<typeof StateLabels>;
 
 /** A trigger: starts a session in its project when its source has a new event. */
+/** A trigger's own choice for what came in while it was off (`Trigger.afterPause`). */
+export const TriggerAfterPause = z.enum(['default', 'start', 'skip']);
+export type TriggerAfterPause = z.infer<typeof TriggerAfterPause>;
+
 export const Trigger = z.object({
   id: z.string().min(1).max(100),
   /** The project it belongs to: its folder, where sessions start (or the worktrees they get). */
@@ -125,6 +129,12 @@ export const Trigger = z.object({
    */
   doneWhenFinished: z.boolean().default(false),
   paused: z.boolean().default(false),
+  /**
+   * What happens with what came in while it was off (its own pause, its project's or all triggers' switch, a time off
+   * ending by itself) when it runs again. `start`: it starts, oldest first; `skip`: it is marked as seen. Either is
+   * followed whatever the turn-on asked. `default`: the turn-on's choice, else Triggers settings' `whenOnAgain`.
+   */
+  afterPause: TriggerAfterPause.default('default'),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
   /** Checks that failed in a row; five pause it. */
@@ -156,6 +166,10 @@ export const TriggerSave = Trigger.omit({
   id: z.string().min(1).max(100).optional(),
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
+  /** Left out: a new trigger gets `default`, a changed one keeps its own. */
+  afterPause: TriggerAfterPause.optional().describe(
+    'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
+  ),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 
@@ -274,9 +288,10 @@ export const AutomationSwitch = z.object({
 export type AutomationSwitch = z.infer<typeof AutomationSwitch>;
 
 /**
- * What happens with what came in while triggers were off (or one trigger was paused), when they go on again.
- * `start`: oldest first, within each trigger's limits, each item looked at again first. `skip`: marked as seen.
- * `ask`: the UI asks; where nobody can answer (a timed off ending, the phone, an agent) it skips.
+ * What happens with what came in while triggers were off (or one trigger was paused), when they go on again, for the
+ * triggers whose `afterPause` is `default` (the others follow their own). `start`: oldest first, within each trigger's
+ * limits, each item looked at again first. `skip`: marked as seen. `ask`: the UI asks; where nobody can answer (a
+ * timed off ending, the phone, the tray, an agent, an import) it starts: nothing is skipped unless someone asked.
  */
 export const TurnOnChoice = z.enum(['ask', 'start', 'skip']);
 export type TurnOnChoice = z.infer<typeof TurnOnChoice>;
@@ -298,7 +313,7 @@ export const TriggerSettings = z.object({
   /** All triggers. */
   switch: AutomationSwitch.default(AutomationSwitch.parse({})),
   /** When triggers go on again (the global or a project switch, or one trigger's Resume). */
-  whenOnAgain: TurnOnChoice.default('ask'),
+  whenOnAgain: TurnOnChoice.default('start'),
   /** Most sessions or runs all triggers may have busy at once; null: no cap. Each trigger's own `maxAtOnce` still holds. */
   maxAtOnce: z.number().int().min(1).max(50).nullable().default(null),
   /** Most starts per day over all triggers (local day); null: no cap. */
@@ -365,6 +380,11 @@ export const TriggerLookResult = z.object({
   runs: z.number().int().min(0),
   /** Events that were already waiting before it went off. */
   waiting: z.number().int().min(0),
+  /**
+   * Triggers among those that would run whose `afterPause` is `start` or `skip`: they follow their own choice, so the
+   * counts above leave them out and the dialog's answer doesn't reach them. Always given by this engine.
+   */
+  ownChoice: z.number().int().min(0).optional(),
   /** False when a check failed or was rate limited, so the counts are a floor. */
   complete: z.boolean(),
 });

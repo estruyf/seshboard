@@ -42,6 +42,7 @@ interface Row {
   skip_before: number | null;
   skip_since: number | null;
   paused_at: number | null;
+  after_pause: string;
   created_at: number;
   updated_at: number;
 }
@@ -107,14 +108,14 @@ export class TriggerStore {
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
         INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, interval_min, state_labels_json,
-          assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
           prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting,
           interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
-          seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
+          seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at, after_pause = excluded.after_pause`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
       skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
       setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
@@ -189,20 +190,26 @@ export class TriggerStore {
   /**
    * Creates a trigger or changes one. Bypassing permissions is refused (the schema has no such mode). In the project's
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
-   * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for. A save
-   * without `waiting` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers settings), else a list.
+   * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for, and
+   * deals with what came in while it was paused as `setPaused` does (`defaults.onResume` for a trigger on `default`).
+   * A save without `waiting` or `afterPause` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers
+   * settings), else a list, and `default`.
    */
-  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting'] } = {}): Trigger {
+  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}): Trigger {
     const parsed = TriggerSave.parse(input);
     const before = parsed.id ? this.get(parsed.id) : null;
     const now = this.now();
     const sourceChanged = !before || JSON.stringify(before.source) !== JSON.stringify(parsed.source);
     const resumed = !!before?.paused && !parsed.paused;
-    const fresh = sourceChanged || resumed;
+    // Resumed with its source as it was and seen before: it keeps what it saw, as a resume does.
+    const keepsSeen = resumed && !sourceChanged && before?.seededAt !== null;
+    const fresh = sourceChanged || (resumed && !keepsSeen);
+    const pausedSince = before ? this.pausedAt(before.id) : null;
     const trigger = Trigger.parse({
       ...parsed,
       id: parsed.id ?? randomUUID(),
       waiting: parsed.waiting ?? before?.waiting ?? defaults.waiting ?? 'list',
+      afterPause: parsed.afterPause ?? before?.afterPause ?? 'default',
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       failures: parsed.paused || resumed ? 0 : (before?.failures ?? 0),
@@ -215,6 +222,7 @@ export class TriggerStore {
     });
     this.write(trigger, fresh ? null : this.seen(trigger.id));
     if (trigger.paused !== !!before?.paused) this.statements.setPausedAt.run(trigger.paused ? now : null, trigger.id);
+    if (keepsSeen && resumeChoice(trigger, defaults.onResume) === 'skip') this.skip(trigger.id, pausedSince, now);
     return trigger;
   }
 
@@ -234,11 +242,12 @@ export class TriggerStore {
 
   /**
    * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed, it keeps what it saw before the
-   * pause. With `start` its next check finds what came in meanwhile; with `skip` (the default) that check marks what
+   * pause. With `start` (the default) its next check finds what came in meanwhile; with `skip` that check marks what
    * changed while it was paused as seen (`skip`), so what was there before and never recorded, and what comes in from
-   * now on, starts. Resuming one that isn't paused changes nothing. Null when it is gone.
+   * now on, starts. A trigger whose `afterPause` is `start` or `skip` follows that instead of `onResume`. Resuming one
+   * that isn't paused changes nothing. Null when it is gone.
    */
-  setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'skip'): Trigger | null {
+  setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'start'): Trigger | null {
     const before = this.get(id);
     if (!before) return null;
     if (!paused && !before.paused) return before;
@@ -252,7 +261,7 @@ export class TriggerStore {
     const since = this.pausedAt(id);
     if (before.seededAt !== null) {
       this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-      if (onResume === 'skip') this.skip(id, since, now);
+      if (resumeChoice(before, onResume) === 'skip') this.skip(id, since, now);
     } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
     this.statements.setPausedAt.run(null, id);
     return this.get(id);
@@ -438,8 +447,17 @@ export class TriggerStore {
       seen ? JSON.stringify(seen) : null,
       trigger.createdAt,
       trigger.updatedAt,
+      trigger.afterPause,
     );
   }
+}
+
+/**
+ * What a trigger does with what came in while it was off: its own `afterPause` when it has one, else `onResume` (the
+ * turn-on's choice, or Triggers settings'), else start.
+ */
+export function resumeChoice(trigger: Pick<Trigger, 'afterPause'>, onResume: 'start' | 'skip' | undefined): 'start' | 'skip' {
+  return trigger.afterPause === 'default' ? (onResume ?? 'start') : trigger.afterPause;
 }
 
 /** Fields as stored: each value within what the schema takes. */
@@ -465,6 +483,7 @@ function toTrigger(row: Row): Trigger | null {
     maxAtOnce: row.max_at_once,
     maxWaiting: row.max_waiting,
     waiting: row.waiting === 'none' ? 'none' : 'list',
+    afterPause: row.after_pause === 'start' || row.after_pause === 'skip' ? row.after_pause : 'default',
     intervalMinutes: row.interval_min,
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
     assignOnPickUp: row.assign_on_pickup === 1,

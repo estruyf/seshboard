@@ -266,7 +266,7 @@ describe('settings export and import', () => {
     automation.setGlobalSwitch(false, inAnHour);
     automation.setProjectSwitch(web, false);
     automation.setSchedulesSwitch(false);
-    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none' });
+    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', afterPause: 'skip' });
     const file = roundTrip(before.stores);
     expect(file.triggerSwitches).toEqual([{ path: web, switch: expect.objectContaining({ on: false }) }]);
     expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none' }]);
@@ -283,7 +283,7 @@ describe('settings export and import', () => {
     expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: inAnHour } });
     expect(mine.projectSwitch(web).on).toBe(false);
     expect(mine.schedulesSwitch().on).toBe(false);
-    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none' }]);
+    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', afterPause: 'skip' }]);
 
     // Merge keeps settings of yours that differ.
     mine.saveTriggerSettings({ maxAtOnce: 9 });

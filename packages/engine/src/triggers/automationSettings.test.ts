@@ -25,7 +25,7 @@ describe('Triggers settings and switches', () => {
     dirs.push(dir);
     let now = 1_000;
     const { cache, store } = open(dir, () => now);
-    expect(store.triggerSettings()).toMatchObject({ switch: { on: true, offSince: null, offUntil: null }, whenOnAgain: 'ask', maxAtOnce: null, newTriggers: { waiting: 'none' } });
+    expect(store.triggerSettings()).toMatchObject({ switch: { on: true, offSince: null, offUntil: null }, whenOnAgain: 'start', maxAtOnce: null, newTriggers: { waiting: 'none' } });
     expect(store.schedulesSwitch()).toEqual({ on: true, offSince: null, offUntil: null });
     expect(store.projectSwitches()).toEqual([]);
 

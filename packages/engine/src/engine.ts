@@ -4967,7 +4967,8 @@ export function createEngine(options: EngineOptions): Engine {
       // New session on any folder) becomes one.
       if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
       // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
-      const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting });
+      // Resumed by the save: what came in while it was paused is dealt with as on Resume without a choice.
+      const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting, onResume: triggerWatcher?.resumeChoice() });
       triggersBroadcast();
       // Its first look marks what is there as seen: at once, so new events count from now.
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
@@ -4987,8 +4988,9 @@ export function createEngine(options: EngineOptions): Engine {
       return { trigger };
     },
     'triggers.setPaused': ({ id, paused, onResume }) => {
-      // Resumed without a choice (an agent, the phone): Triggers settings say, where Ask skips.
-      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'skip');
+      // Resumed without a choice (an agent, the phone, the tray): Triggers settings say, where Ask starts. A trigger with
+      // its own `afterPause` follows that (the store).
+      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'start');
       if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggersBroadcast();
       if (!paused) void triggerWatcher?.checkNow(id);
