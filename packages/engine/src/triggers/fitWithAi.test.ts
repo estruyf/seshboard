@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -144,6 +144,26 @@ describe('Fit with AI', () => {
     writeFileSync(join(root, 'AGENTS.md'), 'Agents read this.');
     expect(readProjectDocs(root).instructions).toEqual({ file: 'AGENTS.md', text: 'Agents read this.' });
     expect(readProjectDocs(tempDir())).toEqual({ readme: null, instructions: null });
+  });
+
+  it('reads only regular files inside the project, never a link that leads out of it', () => {
+    const outside = tempDir();
+    writeFileSync(join(outside, 'secret.txt'), 'A secret.');
+    mkdirSync(join(outside, 'docs'));
+    const root = tempDir();
+    symlinkSync(join(outside, 'secret.txt'), join(root, 'README.md'));
+    // A folder named like the file is skipped too.
+    mkdirSync(join(root, 'AGENTS.md'));
+    mkdirSync(join(root, '.claude'));
+    symlinkSync(join(outside, 'docs'), join(root, '.claude', 'docs'));
+    writeFileSync(join(outside, 'docs', 'CLAUDE.md'), 'Outside.');
+    symlinkSync(join(root, '.claude', 'docs', 'CLAUDE.md'), join(root, 'CLAUDE.md'));
+    expect(readProjectDocs(root)).toEqual({ readme: null, instructions: null });
+    // A link that stays inside the project is read.
+    writeFileSync(join(root, 'docs.md'), 'The real readme.');
+    rmSync(join(root, 'README.md'));
+    symlinkSync(join(root, 'docs.md'), join(root, 'README.md'));
+    expect(readProjectDocs(root).readme).toEqual({ file: 'README.md', text: 'The real readme.' });
   });
 
   it('answers from the stub in smoke runs, through the same checks, without asking', async () => {

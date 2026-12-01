@@ -1,7 +1,7 @@
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { fenceFor, TriggerFitProposal, TriggerSave, type LogLevel, type TriggerRepoInfo } from '@seshboard/protocol';
+import { fenceFor, isSameOrInside, TriggerFitProposal, TriggerSave, type LogLevel, type TriggerRepoInfo } from '@seshboard/protocol';
 import type { AskResult, AskUsage } from '../host/sideQuestions.ts';
 
 /*
@@ -49,15 +49,21 @@ export interface FitResult {
 /** An answer that can't be used, with a message for people. */
 export class FitError extends Error {}
 
-/** The first `max` characters of a file, without reading all of a large one; null when it isn't there or is empty. */
-function readStart(path: string, max: number): string | null {
+/**
+ * The first `max` characters of a file in the project, without reading all of a large one; null when it isn't there, is
+ * empty, isn't a regular file, or is a link that leads out of the project (`realRoot`, the project's real path).
+ */
+function readStart(path: string, realRoot: string, max: number): string | null {
   let fd: number;
   try {
+    // The real path, links resolved: a README that links to ~/.ssh/config is not the project's.
+    if (!isSameOrInside(realpathSync(path), realRoot)) return null;
     fd = openSync(path, 'r');
   } catch {
     return null;
   }
   try {
+    if (!fstatSync(fd).isFile()) return null;
     // UTF-8 takes up to 4 bytes a character.
     const buffer = Buffer.alloc(max * 4);
     const read = readSync(fd, buffer, 0, buffer.length, 0);
@@ -72,9 +78,9 @@ function readStart(path: string, max: number): string | null {
 }
 
 /** The first of these files in `root` that has text, capped. */
-function firstDoc(root: string, names: readonly string[]): { file: string; text: string } | null {
+function firstDoc(root: string, realRoot: string, names: readonly string[]): { file: string; text: string } | null {
   for (const file of names) {
-    const text = readStart(join(root, file), FIT_DOC_MAX);
+    const text = readStart(join(root, file), realRoot, FIT_DOC_MAX);
     if (text) return { file, text };
   }
   return null;
@@ -82,9 +88,15 @@ function firstDoc(root: string, names: readonly string[]): { file: string; text:
 
 /** A project's README and its instructions for agents (AGENTS.md, else CLAUDE.md), each capped at `FIT_DOC_MAX`. */
 export function readProjectDocs(root: string): Pick<FitTarget, 'readme' | 'instructions'> {
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(root);
+  } catch {
+    return { readme: null, instructions: null };
+  }
   return {
-    readme: firstDoc(root, ['README.md', 'readme.md', 'Readme.md', 'README.markdown', 'README.txt', 'README']),
-    instructions: firstDoc(root, ['AGENTS.md', 'CLAUDE.md', join('.claude', 'CLAUDE.md')]),
+    readme: firstDoc(root, realRoot, ['README.md', 'readme.md', 'Readme.md', 'README.markdown', 'README.txt', 'README']),
+    instructions: firstDoc(root, realRoot, ['AGENTS.md', 'CLAUDE.md', join('.claude', 'CLAUDE.md')]),
   };
 }
 
