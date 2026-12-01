@@ -110,18 +110,24 @@ const AFTER_PAUSE_WORDS: Record<Trigger['afterPause'], string> = {
   default: 'does what the turn-on or Triggers settings say',
 };
 
+/** The risky parts of a trigger a card asks about, and whether the trigger has each on. */
+function riskyParts(trigger: Pick<TriggerSave, 'start' | 'stateLabels' | 'assignOnPickUp' | 'source'> | null): Record<'unattended' | 'autoPush' | 'stateLabels' | 'assign' | 'anyone', boolean> {
+  const start = trigger?.start;
+  return {
+    unattended: start?.kind === 'pipeline' && start.unattended === true,
+    autoPush: start?.kind === 'pipeline' && start.autoPush === true,
+    stateLabels: trigger?.stateLabels?.on === true,
+    assign: trigger?.assignOnPickUp === true,
+    anyone: !!trigger && trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false,
+  };
+}
+
 /**
  * The card for save_trigger. `pipelineName`: the pipeline it starts, by name. `isNew`: it is saved paused unless
- * ticked. `afterPauseBefore`: what a changed trigger's `afterPause` is now, so a change of it shows, also back to the
- * default (left out of the save, it keeps its own).
+ * ticked. `before`: the trigger as it is saved now, for a change: a change of its `afterPause` shows (also back to the
+ * default), and a risky part it already has on isn't asked about again.
  */
-export function triggerCard(
-  trigger: TriggerSave,
-  projectName: string,
-  pipelineName: string | null,
-  isNew: boolean,
-  afterPauseBefore: Trigger['afterPause'] | null = null,
-): { title: string; description: string; card: ApprovalCard } {
+export function triggerCard(trigger: TriggerSave, projectName: string, pipelineName: string | null, isNew: boolean, before: Trigger | null = null): { title: string; description: string; card: ApprovalCard } {
   const draft = trigger.draft ?? {};
   const start = trigger.start ?? { kind: 'session' as const };
   const starts =
@@ -136,15 +142,19 @@ export function triggerCard(
     line('Project', projectName),
   ];
   // A new one's own choice, or a change of a saved one's (back to the default too).
+  const afterPauseBefore = before?.afterPause ?? null;
   const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
   if (afterPauseBefore === null ? afterPause !== 'default' : afterPause !== afterPauseBefore) lines.push(line('After a pause', AFTER_PAUSE_WORDS[afterPause]));
+  const wants = riskyParts(trigger);
+  const had = riskyParts(before);
+  const ask = (key: keyof typeof wants) => wants[key] && !had[key];
   const options: Option[] = [];
   if (isNew) options.push(option('watch', 'Start watching now', 'Unticked, it is saved paused. Resume it on the Triggers tab.'));
-  if (start.kind === 'pipeline' && start.unattended) options.push(option('unattended', 'Run without stopping for me', 'Plans are approved and questions answered for you.'));
-  if (start.kind === 'pipeline' && start.autoPush) options.push(option('autoPush', 'Open the pull request without me'));
-  if (trigger.stateLabels?.on) options.push(option('stateLabels', 'Keep state labels on GitHub', 'It adds and changes labels on the issue or pull request.'));
-  if (trigger.assignOnPickUp) options.push(option('assign', 'Assign the issue to me when it starts'));
-  if (trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false) options.push(option('anyone', 'Take issues and pull requests from anyone', 'Unticked, only from the repository’s collaborators.'));
+  if (ask('unattended')) options.push(option('unattended', 'Run without stopping for me', 'Plans are approved and questions answered for you.'));
+  if (ask('autoPush')) options.push(option('autoPush', 'Open the pull request without me'));
+  if (ask('stateLabels')) options.push(option('stateLabels', 'Keep state labels on GitHub', 'It adds and changes labels on the issue or pull request.'));
+  if (ask('assign')) options.push(option('assign', 'Assign the issue to me when it starts'));
+  if (ask('anyone')) options.push(option('anyone', 'Take issues and pull requests from anyone', 'Unticked, only from the repository’s collaborators.'));
   return {
     title: `wants to ${isNew ? 'save' : 'change'} a trigger: "${trigger.name}"`,
     description: isNew ? 'A new trigger is saved paused unless you tick Start watching now.' : 'It keeps whether it is paused.',
@@ -152,16 +162,18 @@ export function triggerCard(
   };
 }
 
-/** Applies the ticks of a trigger card. */
-export function applyTriggerOptions(trigger: TriggerSave, options: Record<string, boolean>, isNew: boolean): TriggerSave {
-  const start = trigger.start?.kind === 'pipeline' ? { ...trigger.start, unattended: trigger.start.unattended === true && options.unattended === true, autoPush: trigger.start.autoPush === true && options.autoPush === true } : trigger.start;
-  const source = trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false ? { ...trigger.source, collaboratorsOnly: options.anyone !== true } : trigger.source;
+/** Applies the ticks of a trigger card. A risky part the trigger already had on (`before`) stays on without one. */
+export function applyTriggerOptions(trigger: TriggerSave, options: Record<string, boolean>, isNew: boolean, before: Trigger | null = null): TriggerSave {
+  const had = riskyParts(before);
+  const on = (key: keyof typeof had) => had[key] || options[key] === true;
+  const start = trigger.start?.kind === 'pipeline' ? { ...trigger.start, unattended: trigger.start.unattended === true && on('unattended'), autoPush: trigger.start.autoPush === true && on('autoPush') } : trigger.start;
+  const source = trigger.source.kind !== 'ci' && trigger.source.collaboratorsOnly === false ? { ...trigger.source, collaboratorsOnly: !on('anyone') } : trigger.source;
   return {
     ...trigger,
     ...(start ? { start } : {}),
     source,
-    stateLabels: trigger.stateLabels ? { ...trigger.stateLabels, on: trigger.stateLabels.on === true && options.stateLabels === true } : trigger.stateLabels,
-    assignOnPickUp: trigger.assignOnPickUp === true && options.assign === true,
+    stateLabels: trigger.stateLabels ? { ...trigger.stateLabels, on: trigger.stateLabels.on === true && on('stateLabels') } : trigger.stateLabels,
+    assignOnPickUp: trigger.assignOnPickUp === true && on('assign'),
     ...(isNew ? { paused: options.watch !== true } : {}),
   } as TriggerSave;
 }

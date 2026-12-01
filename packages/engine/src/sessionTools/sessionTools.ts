@@ -688,10 +688,13 @@ export class SessionTools {
     return { text: json({ ...info, labels }) };
   }
 
-  /** A trigger draft for this project, checked as `triggers.save` and the editor check it. */
-  private async readTrigger(sessionId: string, raw: unknown): Promise<{ ok: true; trigger: TriggerSave; pipelineName: string | null; root: string } | { ok: false; text: string }> {
+  /**
+   * A trigger draft for this project, checked as `triggers.save` and the editor check it. For a change (`base`, the
+   * trigger as it is saved), what the draft leaves out keeps the trigger's own, never the schema's default.
+   */
+  private async readTrigger(sessionId: string, raw: unknown, base: Trigger | null = null): Promise<{ ok: true; trigger: TriggerSave; pipelineName: string | null; root: string } | { ok: false; text: string }> {
     const project = this.project(sessionId, {});
-    const draft = raw && typeof raw === 'object' ? { ...(raw as Record<string, unknown>), projectRoot: project.root } : raw;
+    const draft = raw && typeof raw === 'object' ? { ...(base ?? {}), ...(raw as Record<string, unknown>), projectRoot: project.root } : raw;
     const parsed = TriggerSave.safeParse(draft);
     if (!parsed.success) return { ok: false, text: `The trigger has problems:\n${issuesText(parsed.error)}` };
     const trigger = parsed.data as TriggerSave;
@@ -715,18 +718,22 @@ export class SessionTools {
   }
 
   private async saveTrigger(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const read = await this.readTrigger(sessionId, args.trigger);
+    // A change keeps what the agent leaves out (its waiting list, After a pause, limits) as the trigger has it.
+    const id = (args.trigger as { id?: unknown } | null)?.id;
+    const existing = typeof id === 'string' && id ? ((await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === id) ?? null) : null;
+    const read = await this.readTrigger(sessionId, args.trigger, existing && existing.projectRoot === this.project(sessionId, {}).root ? existing : null);
     if (!read.ok) return fail(read.text);
     const { trigger, pipelineName, root } = read;
-    const existing = trigger.id ? (await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id) : null;
     if (trigger.id && (!existing || existing.projectRoot !== root)) return fail('No trigger with that id in this project. Leave the id out to save a new one.');
     const isNew = !existing;
-    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew, existing?.afterPause ?? null);
-    built.card.draft = plain({ root, isNew, value: Trigger.parse({ ...applyTriggerOptions(trigger, {}, isNew), id: trigger.id ?? 'new', createdAt: 0, updatedAt: 0 }) });
+    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew, existing);
+    // The editor opened from the card starts from the trigger as it is, with the agent's changes on top.
+    const value = Trigger.parse({ ...(existing ?? {}), ...applyTriggerOptions(trigger, {}, isNew, existing), id: trigger.id ?? 'new', createdAt: existing?.createdAt ?? 0, updatedAt: existing?.updatedAt ?? 0 });
+    built.card.draft = plain({ root, isNew, value });
     const answer = await this.ask(sessionId, 'save_trigger', args, built);
     if (!answer.allowed) return DENIED('save the trigger', answer);
     if (answer.reply.saved) return { text: `The user changed it in the editor and saved it as "${answer.reply.saved.name}" (${answer.reply.saved.id}).` };
-    const ticked = applyTriggerOptions(trigger, answer.reply.options ?? {}, isNew);
+    const ticked = applyTriggerOptions(trigger, answer.reply.options ?? {}, isNew, existing);
     const { trigger: saved } = await this.deps.call('triggers.save', { trigger: existing ? { ...ticked, paused: existing.paused } : ticked });
     return { text: `Saved "${saved.name}" (${saved.id}), ${saved.paused ? 'paused: the user resumes it on the Triggers tab, or set_paused asks to' : 'watching now'}.` };
   }

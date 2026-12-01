@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule, Trigger } from '@seshboard/protocol';
-import { CanvasSettings, TriggerSettings } from '@seshboard/protocol';
+import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule } from '@seshboard/protocol';
+import { CanvasSettings, Trigger, TriggerSettings } from '@seshboard/protocol';
 import { canvasTryCommand, NOTIFY_PER_HOUR, SessionTools, type SessionToolsDeps } from './sessionTools.ts';
 
 // The tools check paths with this platform's AbsolutePath, which takes only a drive path on Windows.
@@ -279,6 +279,34 @@ describe('the other saves', () => {
     const { tools, asks } = setup();
     await tools.run('s1', 'save_trigger', { trigger: { name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', afterPause: 'skip' } });
     expect(asks[0]!.card.lines).toContainEqual(expect.objectContaining({ text: 'After a pause', detail: 'skips what came in meanwhile' }));
+  });
+
+  it('a change keeps what the agent leaves out, in the save and in the editor the card opens, and asks nothing it already allowed', async () => {
+    const { tools, asks, triggers, calls } = setup();
+    const saved = Trigger.parse({
+      id: 't1',
+      projectRoot: ROOT,
+      name: 'Bugs',
+      source: { kind: 'issues', label: 'bug', collaboratorsOnly: false },
+      prompt: 'Fix {{event.title}}',
+      waiting: 'none',
+      afterPause: 'skip',
+      maxAtOnce: 5,
+      maxWaiting: 4,
+      intervalMinutes: 15,
+      stateLabels: { on: true },
+      assignOnPickUp: true,
+      doneWhenFinished: true,
+      paused: true,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    triggers.push(saved);
+    await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, source: { collaboratorsOnly: false } };
+    expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
+    expect(asks[0]!.card.options).toEqual([]);
+    expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });
   });
 
   it('shows a change of a saved trigger’s choice after a pause, also back to the default, and nothing when it stays', async () => {
