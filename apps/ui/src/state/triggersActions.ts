@@ -38,8 +38,8 @@ import {
   type TurnOnAnswer,
   type TurnOnSubject,
 } from './triggersFlowStore.ts';
-import { checkedNowLine } from './triggers.ts';
-import { setTriggerPaused, useTriggers } from './triggersStore.ts';
+import { checkedNowLine, priorityOf, PRIORITIES } from './triggers.ts';
+import { setTriggerPaused, setTriggerPriority, useTriggers } from './triggersStore.ts';
 
 // What the Triggers view, the rail, the palette and Upcoming do with the switches: turning them off (with Undo), turning
 // them on (asking what happens with what came in meanwhile), and resuming triggers that sit under a switch that is off.
@@ -359,6 +359,15 @@ export async function pauseTriggers(triggers: readonly Trigger[], options: BulkO
   if (failures.length > 0) failed(running.length === 1 ? 'pause it' : `pause ${failures.length} of ${running.length}`)(failures[0]);
   const done = running.filter((_, i) => results[i]!.status === 'fulfilled');
   if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start'))), data: { 'data-triggers-paused-toast': true } });
+}
+
+/** Changes a trigger's priority (the ⋯ menu's Priority ›), with an Undo that puts the old one back. */
+export async function changePriority(trigger: Trigger, priority: Trigger['priority']): Promise<void> {
+  const was = priorityOf(trigger);
+  if (was === priority) return;
+  await setTriggerPriority(trigger, priority);
+  const label = (p: Trigger['priority']) => PRIORITIES.find((x) => x.value === p)?.label ?? p;
+  toast(`${trigger.name} is now ${label(priority).toLowerCase()} priority`, { undo: () => void setTriggerPriority({ ...trigger, priority }, was).catch(failed('put it back')), data: { 'data-trigger-priority-toast': true } });
 }
 
 /** Checks the selected triggers now: one toast for all of them, saying what the checks found. */

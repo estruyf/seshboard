@@ -1,8 +1,8 @@
 import { Copy, Flag, Pause, Pencil, Play, RefreshCw, Trash2, Waypoints } from 'lucide-react';
 import type { Trigger } from '@seshboard/protocol/client';
 import { PRIORITIES, priorityOf } from '../../state/triggers.ts';
-import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
-import { checkTriggerNow, deleteTrigger, openTriggerEditor, setTriggerPriority, useTriggers } from '../../state/triggersStore.ts';
+import { changePriority, pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { checkTriggerNow, deleteTrigger, openTriggerEditor, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { openDuplicate, openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
 import { copiesOf, originOf } from '../../state/triggersDuplicate.ts';
@@ -29,8 +29,8 @@ export function triggerEntries(trigger: Trigger): MenuEntry[] {
       onSelect: () => void checkTriggerNow(trigger),
     },
     trigger.paused
-      ? { label: 'Resume', icon: <Play size={14} />, data: { 'data-trigger-menu-pause': 'resume' }, onSelect: () => quietly('resume it', resumeTriggers([trigger])) }
-      : { label: 'Pause', icon: <Pause size={14} />, data: { 'data-trigger-menu-pause': 'pause' }, onSelect: () => quietly('pause it', pauseTriggers([trigger])) },
+      ? { label: 'Resume', icon: <Play size={14} />, data: { 'data-trigger-menu-pause': 'resume' }, onSelect: () => quietly('resume it', resumeTriggers([trigger], { announce: true })) }
+      : { label: 'Pause', icon: <Pause size={14} />, data: { 'data-trigger-menu-pause': 'pause' }, onSelect: () => quietly('pause it', pauseTriggers([trigger], { announce: true })) },
     {
       label: 'Priority',
       icon: <Flag size={14} />,
@@ -39,7 +39,7 @@ export function triggerEntries(trigger: Trigger): MenuEntry[] {
         label: p.label,
         checked: priorityOf(trigger) === p.value,
         data: { 'data-trigger-menu-priority-choice': p.value },
-        onSelect: () => quietly('change its priority', setTriggerPriority(trigger, p.value)),
+        onSelect: () => quietly('change its priority', changePriority(trigger, p.value)),
       })),
     },
     'separator',
