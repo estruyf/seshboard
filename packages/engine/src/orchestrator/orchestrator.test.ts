@@ -101,6 +101,17 @@ describe('Orchestrator: start_session', () => {
     expect(started[2]!.draft).toMatchObject({ permissionMode: 'acceptEdits', baseRef: 'fresh' });
   });
 
+  it('starts in the global permission mode where the project and profile set none', async () => {
+    let globalMode: 'auto' | 'default' = 'auto';
+    const { orchestrator, started } = setup({ globals: () => ({ model: null, effort: null, permissionMode: globalMode }) });
+    await orchestrator.run('orc', 'start_session', { title: 'A', prompt: 'a' });
+    expect(started[0]!.draft.permissionMode).toBe('auto');
+    // Ask before edits would stall a session nobody watches, so it lets edits through instead.
+    globalMode = 'default';
+    await orchestrator.run('orc', 'start_session', { title: 'B', prompt: 'b' });
+    expect(started[1]!.draft.permissionMode).toBe('acceptEdits');
+  });
+
   it('starts with the orchestrator’s own profile, not the project’s, when no agent is asked for', async () => {
     const { orchestrator, started } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: id === 'orc' ? 'copilot-1' : 'default' }) });
     const result = await orchestrator.run('orc', 'start_session', { title: 'A', prompt: 'a' });
