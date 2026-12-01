@@ -1157,8 +1157,8 @@ describe('switches', () => {
     expect(w.started.map((s) => s.title)).toEqual(['#6 Issue 6']);
   });
 
-  it('starts nothing once turned off in the middle of a pass, and looks again at what was found before it starts later', async () => {
-    // Without a waiting list: switched off while its check reads gh, what got a slot isn't started after the check.
+  it('starts nothing once turned off in the middle of a pass, and starts what was found then as it is once on again', async () => {
+    // Without a waiting list: switched off while its check reads gh, what it found isn't started, nor recorded.
     const w = world();
     w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
     await w.watcher.check();
@@ -1170,13 +1170,11 @@ describe('switches', () => {
     await w.tick();
     w.intercept.answer = null;
     expect(w.started).toEqual([]);
-    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([['#1', 'waiting']]);
-    // On again: what was found then is looked at again before it starts, since it waited.
+    expect(w.store.events()).toEqual([]);
+    // On again: the next check finds it again, as it is now.
     w.fake.write((s) => (s.issues![0]!.title = 'Issue 1, renamed'));
-    w.fake.clearCalls();
     w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
-    await w.tick(MINUTE);
-    expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'view' && c[2] === '1')).toBe(true);
+    await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1, renamed']);
 
     // With a waiting list: switched off while the next in line is looked at again, it keeps waiting.
@@ -1195,17 +1193,40 @@ describe('switches', () => {
     expect(v.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
   });
 
-  it('goes on picking issues up when one event is gone by itself meanwhile', async () => {
+  it('records and labels nothing more for the waiting list of a trigger switched off while it picks them up', async () => {
     const w = world();
-    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 3 });
+    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 1 });
     await w.watcher.check();
     w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
     w.intercept.answer = (args) => {
-      if (args[0] === 'issue' && args[1] === 'edit' && args[2] === '1') w.db.prepare("DELETE FROM trigger_events WHERE key = '#2'").run();
+      if (args[0] === 'issue' && args[1] === 'edit' && args[2] === '2') w.automation.setGlobalSwitch(false);
       return null;
     };
     await w.tick();
-    expect(edits(w.fake.calls()).map((c) => c[2])).toEqual(['1', '3']);
+    expect(edits(w.fake.calls()).map((c) => c[2])).toEqual(['1', '2']);
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'started'],
+      ['#2', 'waiting'],
+    ]);
+  });
+
+  it('records and labels nothing it found once switched off while the line asked the usage guard', async () => {
+    const w = world();
+    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 2 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    // The usage guard is asked before the first start: all triggers go off meanwhile.
+    w.automation.saveTriggerSettings({ usageGuardPercent: 90 });
+    const deps = (w.watcher as unknown as { deps: { usageAbove: NonNullable<ConstructorParameters<typeof TriggerWatcher>[0]['usageAbove']> } }).deps;
+    const usageAbove = deps.usageAbove;
+    deps.usageAbove = async (target, percent) => {
+      w.automation.setGlobalSwitch(false);
+      return usageAbove(target, percent);
+    };
+    await w.tick();
+    expect(edits(w.fake.calls())).toEqual([]);
+    expect(w.store.events()).toEqual([]);
+    expect(w.started).toEqual([]);
   });
 
   it('labels and assigns nothing more for a trigger deleted or switched off while it picks issues up', async () => {

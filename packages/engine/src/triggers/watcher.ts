@@ -462,7 +462,11 @@ export class TriggerWatcher {
     return ids.flatMap((id) => of(id, true));
   }
 
-  /** Whether triggers' own settings hold a trigger's queued item: a switch is off, it is outside active hours, or its account is above the usage guard. */
+  /**
+   * Whether triggers' own settings hold a trigger's queued item: a switch is off, it is outside active hours, or its
+   * account is above the usage guard. The guard's answer is asked again once it is older than a minute; until there is
+   * one (after a restart), the item stays held rather than start on a guess.
+   */
   private heldByTriggers(trigger: Trigger): boolean {
     if (!this.runs(trigger)) return true;
     const settings = this.settings();
@@ -489,7 +493,7 @@ export class TriggerWatcher {
 
   /**
    * Whether an item held in the queue must stay held. A trigger's: its trigger is off (any switch), it is outside active
-   * hours, or its account was above the usage guard at the last look. A trigger's or a schedule run's: the cap over all
+   * hours, or its account is above the usage guard (`heldByTriggers`). A trigger's or a schedule run's: the cap over all
    * triggers has no slot for it, counting what works and the items ahead of it that may start. It starts by itself
    * once it may; Start by hand still starts it. False for an item that is neither.
    */
@@ -750,7 +754,13 @@ export class TriggerWatcher {
    */
   private async startPlace(place: Place): Promise<Awaited<ReturnType<TriggerWatcher['startOne']>>> {
     const { trigger } = place;
-    if (place.waiting) return this.startOne(trigger, this.deps.store.event(place.id)?.event ?? place.waiting, { lookAgain: true });
+    if (place.waiting) {
+      // Gone meanwhile (its trigger deleted): nothing starts, not even from what it said before.
+      const current = this.deps.store.event(place.id)?.event;
+      return current ? this.startOne(trigger, current, { lookAgain: true }) : undefined;
+    }
+    // The allowance and look-ups before it awaited: switched off or deleted meanwhile, nothing is recorded or picked up.
+    if (!this.mayStart(trigger, false)) return;
     const event = this.record(place, 'waiting');
     await this.pickUp(trigger, event);
     // Found by this check: what gh said a moment ago, so no need to ask again before it starts.
@@ -788,6 +798,8 @@ export class TriggerWatcher {
       }
       if (trigger.waiting === 'none') continue;
       if (taken < trigger.maxWaiting) {
+        // Each pick up awaits gh: switched off or deleted meanwhile, nothing more is recorded, labelled or assigned.
+        if (!this.mayStart(trigger, false)) return;
         taken++;
         await this.pickUp(trigger, this.record(place, 'waiting', why));
       } else if (!heldBack) this.record(place, 'skipped', waitingFullReason(trigger.maxWaiting));
