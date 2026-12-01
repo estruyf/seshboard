@@ -1838,6 +1838,20 @@ describe('priority and one line', () => {
     });
   });
 
+  it('counts a start of the line once against the cap while its session is made', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2 });
+    w.save(issues);
+    await w.watcher.check();
+    const holds: Array<unknown> = [];
+    w.hooks.start = () => void holds.push(w.watcher.scheduleHold());
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // One start on its way of a cap of 2: a schedule's run may still start.
+    expect(holds).toEqual([null]);
+  });
+
   it('says which queued items the cap holds: a trigger\'s queued event and a schedule\'s run, nothing else', async () => {
     const w = world();
     w.save(issues);

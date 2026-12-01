@@ -251,6 +251,8 @@ export class TriggerWatcher {
   private stamp = 0;
   /** Events being started, so each starts once. */
   private readonly starting = new Set<string>();
+  /** Those of them the line starts: the cap counts them through `reserving` already. */
+  private readonly lineStarting = new Set<string>();
   /** Waiting events whose last looks again gh left unanswered for a reason about the item: how many in a row. */
   private readonly unanswered = new Map<string, number>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
@@ -431,7 +433,8 @@ export class TriggerWatcher {
     let all = this.reserving.all + (this.deps.scheduleRuns?.().busy ?? 0);
     let shared = this.reserving.shared;
     for (const trigger of store.list()) {
-      const n = store.eventsOf(trigger.id).filter(({ event }) => this.eventBusy(event) || this.starting.has(event.id)).length;
+      // A start of the line counts once, through `reserving`, not again through `starting`.
+      const n = store.eventsOf(trigger.id).filter(({ event }) => this.eventBusy(event) || (this.starting.has(event.id) && !this.lineStarting.has(event.id))).length;
       all += n;
       if (trigger.priority !== 'high') shared += n;
     }
@@ -770,14 +773,14 @@ export class TriggerWatcher {
     if (place.waiting) {
       // Gone meanwhile (its trigger deleted): nothing starts, not even from what it said before.
       const current = this.deps.store.event(place.id)?.event;
-      return current ? this.startOne(trigger, current, { lookAgain: true }) : undefined;
+      return current ? this.startOne(trigger, current, { lookAgain: true, line: true }) : undefined;
     }
     // The allowance and look-ups before it awaited: switched off or deleted meanwhile, nothing is recorded or picked up.
     if (!this.mayStart(trigger, false)) return;
     const event = this.record(place, 'waiting');
     await this.pickUp(trigger, event);
     // Found by this check: what gh said a moment ago, so no need to ask again before it starts.
-    return this.startOne(trigger, this.deps.store.event(event.id)?.event ?? event, { lookAgain: false });
+    return this.startOne(trigger, this.deps.store.event(event.id)?.event ?? event, { lookAgain: false, line: true });
   }
 
   /**
@@ -1234,10 +1237,11 @@ export class TriggerWatcher {
    * starts with what the item says now, and one gh couldn't answer about waits for the next pass (started by hand,
    * it starts as it is).
    */
-  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
+  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean; line?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
     if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(trigger, !!options.byHand)) return;
     const { store } = this.deps;
     this.starting.add(waiting.id);
+    if (options.line) this.lineStarting.add(waiting.id);
     let event = waiting;
     try {
       if (options.lookAgain) {
@@ -1307,6 +1311,7 @@ export class TriggerWatcher {
       return 'failed';
     } finally {
       this.starting.delete(event.id);
+      this.lineStarting.delete(event.id);
     }
   }
 
