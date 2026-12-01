@@ -348,9 +348,11 @@ export class TriggerWatcher {
    * Looks again at a trigger's event that waited in the queue (the focus or usage limit held it), just before the
    * queue starts it, since that can be hours later. One that no longer fits is skipped with why (`skip`: the queue
    * drops the item instead of starting it). One that fits starts with what the item says now: the prompt and the
-   * pull request to check out. Null for an item that isn't a trigger's, or when gh couldn't answer (it starts as it is).
+   * pull request to check out. `queuedPrompt` is the prompt it went on the queue with (null when not known): an item
+   * whose prompt differs from it was edited, and keeps its own. Null for an item that isn't a trigger's, or when gh
+   * couldn't answer (it starts as it is).
    */
-  async beforeQueuedStart(itemId: string): Promise<{ skip: string } | { prompt: string; pullRequest: LaterDraft['pullRequest'] } | null> {
+  async beforeQueuedStart(itemId: string): Promise<{ skip: string } | { prompt: string; queuedPrompt: string | null; pullRequest: LaterDraft['pullRequest'] } | null> {
     const stored = this.deps.store.eventOfItem(itemId);
     const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
     if (!stored || !trigger || stored.event.status !== 'queued' || trigger.start.kind === 'pipeline') return null;
@@ -364,7 +366,7 @@ export class TriggerWatcher {
       this.deps.changed();
       return { skip: looked.reason };
     }
-    return { prompt: triggerPrompt(trigger.prompt, looked.event, await this.context(trigger, looked.event)), pullRequest: eventPullRequest(looked.event) };
+    return { prompt: triggerPrompt(trigger.prompt, looked.event, await this.context(trigger, looked.event)), queuedPrompt: stored.queuedPrompt ?? null, pullRequest: eventPullRequest(looked.event) };
   }
 
   /**
@@ -1003,6 +1005,7 @@ export class TriggerWatcher {
       if (hold) {
         const itemId = this.deps.queue(draft);
         store.setStatus(event.id, 'queued', { itemId, reason: hold.reason });
+        store.setQueuedPrompt(event.id, prompt);
         this.deps.log('info', `Triggers: queued ${eventRef(event)} of “${trigger.name}”: ${hold.reason}`);
         return 'queued';
       }

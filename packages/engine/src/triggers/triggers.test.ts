@@ -1323,6 +1323,8 @@ describe('looking again before a waiting event starts', () => {
     expect(status(w)['#7']).toEqual(['skipped', 'closed while waiting']);
     const fits = await w.watcher.beforeQueuedStart('item-2');
     expect(fits && 'prompt' in fits && fits.prompt).toMatch(/^Work on Issue 8, now clearer/);
+    // With the prompt it went on the queue with, so an edit made since is kept.
+    expect(fits && 'prompt' in fits && fits.queuedPrompt).toBe(w.queued[1]!.prompt);
     expect(await w.watcher.beforeQueuedStart('not-a-trigger-item')).toBeNull();
   });
 

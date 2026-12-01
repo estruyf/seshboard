@@ -65,12 +65,15 @@ interface EventRow {
   done_at: number | null;
   created_at: number;
   started_at: number | null;
+  queued_prompt: string | null;
 }
 
 /** An event with what Claude gets to read about it, which the windows don't need. */
 export interface StoredEvent {
   event: TriggerEvent;
   context: string | null;
+  /** The filled prompt it went on the queue with, while it is queued; null when not known. */
+  queuedPrompt?: string | null;
 }
 
 /** What a check changes on its trigger. */
@@ -135,10 +138,12 @@ export class TriggerStore {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL)
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
-          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL
+          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL,
+          queued_prompt = NULL
         WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
       setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
       setLabel: db.prepare('UPDATE trigger_events SET label = ? WHERE id = ?'),
+      setQueuedPrompt: db.prepare('UPDATE trigger_events SET queued_prompt = ? WHERE id = ?'),
       setDone: db.prepare('UPDATE trigger_events SET done_at = ? WHERE id = ?'),
       setReassigned: db.prepare('UPDATE trigger_events SET reassigned_to = ? WHERE id = ?'),
       setFields: db.prepare('UPDATE trigger_events SET fields_json = ? WHERE id = ?'),
@@ -362,6 +367,11 @@ export class TriggerStore {
     return this.event(id)?.event ?? null;
   }
 
+  /** The filled prompt the event went on the queue with, to tell later whether the item's prompt was edited. */
+  setQueuedPrompt(id: string, prompt: string): void {
+    this.statements.setQueuedPrompt.run(prompt, id);
+  }
+
   /** The state label Seshboard put on the event's issue last. */
   setLabel(id: string, label: string | null): void {
     this.statements.setLabel.run(label, id);
@@ -493,7 +503,7 @@ function toEvent(row: EventRow): StoredEvent | null {
     createdAt: row.created_at,
     startedAt: row.started_at,
   });
-  return event.success ? { event: event.data, context: row.context } : null;
+  return event.success ? { event: event.data, context: row.context, queuedPrompt: row.queued_prompt ?? null } : null;
 }
 
 function safeJson(text: string): unknown {

@@ -1,0 +1,85 @@
+import { RpcError, type AutomationSwitch, type LaterItem, type Trigger } from '@seshboard/protocol';
+import type { TriggerStore } from './triggerStore.ts';
+import type { TriggerWatcher } from './watcher.ts';
+
+// What the engine's calls do between triggers, the queue and the switches, apart from `engine.ts` so it is tested
+// with real stores and without the whole engine.
+
+/** What looking again before a queued item starts needs: the trigger's look, and the queue. */
+export interface QueuedLookDeps {
+  /** The trigger's look again (`TriggerWatcher.beforeQueuedStart`); null for an item that isn't a trigger's. */
+  look(itemId: string): ReturnType<TriggerWatcher['beforeQueuedStart']>;
+  /** The item as the queue has it now; null once it left the queue. */
+  get(id: string): LaterItem | null;
+  remove(id: string): void;
+  changed(): void;
+}
+
+/**
+ * A trigger's event that waited in the queue is looked at again first, since that can be hours later: one that no
+ * longer fits leaves the queue without starting (its event says why), one that fits starts with what its item says
+ * now. A prompt you edited on the item after it was queued stays yours; the rest (the pull request to check out) is
+ * what the look found. Removed (or started another way) while gh was asked: it doesn't start.
+ */
+export async function lookAgainQueued(item: LaterItem, deps: QueuedLookDeps): Promise<LaterItem> {
+  const looked = await deps.look(item.id);
+  const still = deps.get(item.id);
+  if (!still) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
+  if (!looked) return still;
+  if ('skip' in looked) {
+    deps.remove(item.id);
+    deps.changed();
+    throw new RpcError('INVALID', `Not started: it ${looked.skip}`);
+  }
+  const edited = looked.queuedPrompt !== null && still.prompt !== looked.queuedPrompt;
+  return { ...still, prompt: edited ? still.prompt : looked.prompt, pullRequest: looked.pullRequest ? { ...looked.pullRequest, fork: looked.pullRequest.fork ?? false } : null };
+}
+
+/**
+ * Starts each queued item once at a time. The queue's own start (an item that starts by itself) and Start by hand
+ * both look at a trigger's item again first, which asks gh for seconds: without this, both would start it.
+ */
+export function oncePerItem<T>(start: (item: LaterItem) => Promise<T>): (item: LaterItem) => Promise<T> {
+  const starting = new Set<string>();
+  return async (item) => {
+    if (starting.has(item.id)) throw new RpcError('INVALID', 'It is starting already');
+    starting.add(item.id);
+    try {
+      return await start(item);
+    } finally {
+      starting.delete(item.id);
+    }
+  };
+}
+
+/** Which switch the turn-on dialog looks for: all triggers, a project's, or one trigger's own. */
+export type LookScope = { kind: 'all' } | { kind: 'project'; root: string } | { kind: 'trigger'; id: string };
+
+/**
+ * The triggers a switch would let run when it goes on, for the turn-on dialog's look, and since when it was off:
+ * all triggers whose own switch and project's are on, a project's that aren't paused, or one paused trigger. Null for
+ * a trigger that was deleted.
+ */
+export function lookTargets(
+  scope: LookScope,
+  stores: { triggers: Pick<TriggerStore, 'get' | 'inProject' | 'list' | 'pausedAt'>; automation: { globalSwitch(): AutomationSwitch; projectSwitch(root: string): AutomationSwitch } },
+): { list: Trigger[]; offSince: number | null } | null {
+  const { triggers, automation } = stores;
+  if (scope.kind === 'trigger') {
+    const trigger = triggers.get(scope.id);
+    if (!trigger) return null;
+    // Paused before its pause was timed: its last change is the closest there is.
+    return { list: [trigger], offSince: trigger.paused ? (triggers.pausedAt(trigger.id) ?? trigger.updatedAt) : null };
+  }
+  if (scope.kind === 'project') return { list: triggers.inProject(scope.root).filter((t) => !t.paused), offSince: automation.projectSwitch(scope.root).offSince };
+  // A project that is off keeps its triggers off when all go on: its own turn-on asks about them.
+  return { list: triggers.list().filter((t) => !t.paused && automation.projectSwitch(t.projectRoot).on), offSince: automation.globalSwitch().offSince };
+}
+
+/**
+ * Why a switch can't go off until `offUntil`, or null. The contract checks the time against the clock when the call
+ * comes in; this checks it against the engine's (the smoke test moves it on), so a time that passed is refused.
+ */
+export function offUntilProblem(on: boolean, offUntil: number | null | undefined, now: number): string | null {
+  return !on && offUntil !== undefined && offUntil !== null && offUntil <= now ? 'Pick a time still to come' : null;
+}

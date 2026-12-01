@@ -1138,4 +1138,10 @@ export const migrations: readonly string[] = [
   ALTER TABLE triggers ADD COLUMN skip_since INTEGER;
   ALTER TABLE triggers ADD COLUMN paused_at INTEGER;
   `,
+
+  // v73: `queued_prompt`: the filled prompt a trigger's event went on the queue with, so a look again before it
+  // starts can tell whether you edited the item's prompt since (it keeps yours) or not (it gets the new one).
+  `
+  ALTER TABLE trigger_events ADD COLUMN queued_prompt TEXT;
+  `,
 ];

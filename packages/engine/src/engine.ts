@@ -150,6 +150,7 @@ import { readCollaborators } from './triggers/sources/issues.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
+import { lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
@@ -2284,26 +2285,15 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** The usage limit a queued item's profile is at: its own profile, else its project's. */
   const queueLimit = (item: LaterItem) => limits.of(item.profileId && profiles.has(item.profileId) ? item.profileId : folderProfile(item.cwd));
-  /**
-   * A trigger's event that waited in the queue is looked at again first, since that can be hours later: one that no
-   * longer fits leaves the queue without starting (its event says why), one that fits starts with what its item says now.
-   */
-  const lookAgainQueued = async (item: LaterItem): Promise<LaterItem> => {
-    const looked = await triggerWatcher?.beforeQueuedStart(item.id);
-    // Removed (or started another way) while gh was asked: it doesn't start.
-    const still = later.get(item.id);
-    if (!still) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
-    if (!looked) return still;
-    if ('skip' in looked) {
-      later.remove(item.id);
-      laterChanged();
-      throw new RpcError('INVALID', `Not started: it ${looked.skip}`);
-    }
-    return { ...still, prompt: looked.prompt, pullRequest: looked.pullRequest ? { ...looked.pullRequest, fork: looked.pullRequest.fork ?? false } : null };
-  };
   /** Starts a queued item, as Start does and as an item that starts by itself does. */
   const startQueued = async (queued: LaterItem) => {
-    const item = await lookAgainQueued(queued);
+    // A trigger's event that waited in the queue is looked at again first (`engineGlue.ts`).
+    const item = await lookAgainQueued(queued, {
+      look: async (id) => (await triggerWatcher?.beforeQueuedStart(id)) ?? null,
+      get: (id) => later.get(id),
+      remove: (id) => later.remove(id),
+      changed: laterChanged,
+    });
     // The same path as New session: its folder, choices and route, and a worktree with a made-up name.
     const { sessionId } = await createSession(
       {
@@ -2332,17 +2322,22 @@ export function createEngine(options: EngineOptions): Engine {
     return sessionId;
   };
   /** Queued items that start by themselves (#172): the engine decides, so they start once, with or without a window. */
-  /** The smoke test must never send a prompt to Claude: there an item leaves the queue as if it had started. */
-  const startQueuedOrStub = options.stubQueueStarts
-    ? async (item: LaterItem) => {
-        const sessionId = `smoke-started-${randomUUID()}`;
-        later.started(item.id, sessionId);
-        laterChanged();
-        triggerWatcher?.queuedStarted(item.id, sessionId);
-        orchestrator.itemStarted(item.id, sessionId);
-        return sessionId;
-      }
-    : startQueued;
+  /**
+   * The smoke test must never send a prompt to Claude: there an item leaves the queue as if it had started. Either way
+   * one item starts once at a time: Start by hand and the auto-starter both wait for gh's look again first.
+   */
+  const startQueuedOrStub = oncePerItem(
+    options.stubQueueStarts
+      ? async (item: LaterItem) => {
+          const sessionId = `smoke-started-${randomUUID()}`;
+          later.started(item.id, sessionId);
+          laterChanged();
+          triggerWatcher?.queuedStarted(item.id, sessionId);
+          orchestrator.itemStarted(item.id, sessionId);
+          return sessionId;
+        }
+      : startQueued,
+  );
   autoStarter = new QueueAutoStarter({
     store: later,
     sessions: queueSessions,
@@ -4997,7 +4992,8 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.setSwitch': ({ scope, on, offUntil, onResume }) => {
       if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
-      if (!on && offUntil !== undefined && offUntil !== null && offUntil <= scheduleNow()) throw new RpcError('INVALID', 'Pick a time still to come');
+      const problem = offUntilProblem(on, offUntil, scheduleNow());
+      if (problem) throw new RpcError('INVALID', problem);
       const value = triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume);
       // A trigger's item held in the queue may start now.
       if (on) void autoStarter?.check();
@@ -5007,21 +5003,9 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
       const now = scheduleNow();
       // The triggers the switch would let run: all of them with a project that is on, a project's, or one paused one.
-      let list: Trigger[];
-      let offSince: number | null;
-      if (scope.kind === 'trigger') {
-        const trigger = triggers.get(scope.id);
-        if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
-        list = [trigger];
-        // Paused before its pause was timed: its last change is the closest there is.
-        offSince = trigger.paused ? (triggers.pausedAt(trigger.id) ?? trigger.updatedAt) : null;
-      } else if (scope.kind === 'project') {
-        list = triggers.inProject(scope.root).filter((t) => !t.paused);
-        offSince = automation.projectSwitch(scope.root).offSince;
-      } else {
-        list = triggers.list().filter((t) => !t.paused && automation.projectSwitch(t.projectRoot).on);
-        offSince = automation.globalSwitch().offSince;
-      }
+      const targets = lookTargets(scope, { triggers, automation });
+      if (!targets) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const { list, offSince } = targets;
       const found = await triggerWatcher.look(list);
       return { offForMs: offSince === null ? null : Math.max(0, now - offSince), ...found };
     },
@@ -5034,7 +5018,8 @@ export function createEngine(options: EngineOptions): Engine {
       return { settings };
     },
     'schedules.setSwitch': async ({ on, offUntil, run }) => {
-      if (!on && offUntil !== undefined && offUntil !== null && offUntil <= scheduleNow()) throw new RpcError('INVALID', 'Pick a time still to come');
+      const problem = offUntilProblem(on, offUntil, scheduleNow());
+      if (problem) throw new RpcError('INVALID', problem);
       return { switch: await scheduler.setSwitch(on, offUntil ?? null, run) };
     },
     'schedules.dueWhileOff': () => ({ offSince: automation.schedulesSwitch().offSince, due: scheduler.dueWhileOff() }),
