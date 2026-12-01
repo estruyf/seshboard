@@ -505,6 +505,13 @@ export class TriggerWatcher {
       .finally(() => this.usageAsking.delete(key));
   }
 
+  /** Whether a trigger's own settings hold its queued item (a switch, active hours, the usage guard); false for any other item. */
+  heldByOwnSettings(itemId: string): boolean {
+    const stored = this.deps.store.eventOfItem(itemId);
+    const trigger = stored?.event.status === 'queued' ? this.deps.store.get(stored.event.triggerId) : null;
+    return !!trigger && this.heldByTriggers(trigger);
+  }
+
   /**
    * Whether the cap over all triggers holds a queued item: a schedule's run, or a trigger's event, that waits in the
    * queue. After a restart the queue arms these again (`QueueAutoStarter`): nothing else would start them.

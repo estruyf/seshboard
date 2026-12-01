@@ -43,17 +43,19 @@ export function scheduleRunsOf(input: {
 
 /**
  * The queue's items for the cap, in its order: each may start now when auto start is on, its account's usage limit
- * doesn't hold it, and the focus limit has a slot left for it. The focus limit lets through only as many as it has free
- * slots, in the queue's order, not every item while one slot is free.
+ * doesn't hold it, nothing else does (`blocked`: it waits on a session still working, or its trigger's own settings
+ * hold it), and the focus limit has a slot left for it. The focus limit lets through only as many as it has free slots,
+ * in the queue's order; an item that can't start anyway takes none of them.
  */
 export function queueReadiness(
   items: ReadonlyArray<{ id: string; autoStart: boolean }>,
   focus: { limit: number | null; count: number },
   limitHolds: (id: string) => boolean,
+  blocked: (id: string) => boolean = () => false,
 ): Array<{ id: string; ready: boolean }> {
   let free = focus.limit === null ? Infinity : Math.max(0, focus.limit - focus.count);
   return items.map((item) => {
-    if (!item.autoStart || limitHolds(item.id) || free <= 0) return { id: item.id, ready: false };
+    if (!item.autoStart || limitHolds(item.id) || blocked(item.id) || free <= 0) return { id: item.id, ready: false };
     free--;
     return { id: item.id, ready: true };
   });

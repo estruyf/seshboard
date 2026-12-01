@@ -1870,6 +1870,18 @@ describe('priority and one line', () => {
     expect(holds).toEqual([null]);
   });
 
+  it('says when a trigger\'s own settings hold its queued item, for the queue\'s count of what may start', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect([w.watcher.heldByOwnSettings('item-1'), w.watcher.heldByOwnSettings('yours')]).toEqual([false, false]);
+    w.store.setPaused(t.id, true);
+    expect(w.watcher.heldByOwnSettings('item-1')).toBe(true);
+  });
+
   it('says which queued items the cap holds: a trigger\'s queued event and a schedule\'s run, nothing else', async () => {
     const w = world();
     w.save(issues);

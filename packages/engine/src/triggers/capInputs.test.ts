@@ -40,4 +40,15 @@ describe('the queue’s items against the cap', () => {
     expect(ready(4, 2)).toEqual(['a', 'b']);
     expect(ready(3, 3)).toEqual([]);
   });
+
+  it('gives no focus slot to an item that can\'t start anyway: one that waits on a session, or one its trigger holds', () => {
+    // A focus limit of 3 with 2 busy: one slot. Your prompt waits for S to finish; T, a High trigger's item, comes next.
+    const items = [
+      { id: 'after-s', autoStart: true },
+      { id: 'paused', autoStart: true },
+      { id: 't', autoStart: true },
+    ];
+    const result = queueReadiness(items, { limit: 3, count: 2 }, () => false, (id) => id === 'after-s' || id === 'paused');
+    expect(result.filter((i) => i.ready).map((i) => i.id)).toEqual(['t']);
+  });
 });

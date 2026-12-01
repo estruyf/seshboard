@@ -2575,10 +2575,17 @@ export function createEngine(options: EngineOptions): Engine {
   const queueItems = () => {
     const items = later.list();
     const byId = new Map(items.map((item) => [item.id, item]));
-    return queueReadiness(items, { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() }, (id) => {
-      const hit = queueLimit(byId.get(id)!);
-      return !!hit && limitAhead(hit);
-    });
+    // What the queue's starter would start but for the focus limit; one that waits on a session takes no focus slot.
+    const ready = autoStarter?.readyButForFocus() ?? new Set(items.map((item) => item.id));
+    return queueReadiness(
+      items,
+      { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() },
+      (id) => {
+        const hit = queueLimit(byId.get(id)!);
+        return !!hit && limitAhead(hit);
+      },
+      (id) => !ready.has(id) || (triggerWatcher?.heldByOwnSettings(id) ?? false),
+    );
   };
   triggerWatcher = new TriggerWatcher({
     store: triggers,

@@ -110,6 +110,23 @@ export class QueueAutoStarter {
     return { outcomes: [...this.outcomes].map(([sessionId, outcome]) => ({ sessionId, outcome })), focusHeld: [...this.focusHeld] };
   }
 
+  /**
+   * The items that would be ready to start but for the focus limit: nothing they wait on still works. For the cap over
+   * all triggers, which counts the queue's items that may start (`queueReadiness`).
+   */
+  readyButForFocus(): Set<string> {
+    const summary = queueStates({
+      items: this.deps.store.list(),
+      started: this.deps.store.startedLinks(),
+      sessions: this.deps.sessions(),
+      projectName: (root) => this.deps.projectName(root),
+      now: this.now(),
+      outcomeOf: (id) => this.outcomeOf(id),
+      focusFull: false,
+    });
+    return new Set(summary.entries.flatMap((entry) => (entry.baseState === 'ready' ? [entry.item.id] : [])));
+  }
+
   /** Arms an item that waits only for a limit: it starts by itself once nothing holds it (#173's scheduled runs). */
   armForLimit(itemId: string): void {
     this.heldByLimit.add(itemId);

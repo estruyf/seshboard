@@ -301,6 +301,17 @@ describe('starting queued items by themselves', () => {
     expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
   });
 
+  it('says which items would start but for the focus limit: not one that waits on a session still working', async () => {
+    const w = world({ focusLimit: 3 });
+    w.run('fix-login', 'Fix login');
+    w.focus.count = 3;
+    const after = w.queue('After Fix login', { kind: 'session', sessionId: 'fix-login' });
+    const slot = w.queue('When a slot is free', { kind: 'slot' });
+    expect([...w.starter.readyButForFocus()]).toEqual([slot.id]);
+    await w.finish('fix-login');
+    expect([...w.starter.readyButForFocus()].sort()).toEqual([after.id, slot.id].sort());
+  });
+
   it('does not start an item that waits for a free slot at launch, before it was seen waiting', async () => {
     const w = world({ focusLimit: 3 });
     w.focus.count = 1;
