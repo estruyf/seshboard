@@ -37,18 +37,25 @@ export interface LatestRun extends CiRunItem {
   conclusion: string;
 }
 
-/** How many of a branch's latest runs (all workflows) are read to find a workflow's latest finished one. */
+/** How many runs are read to find a workflow's latest finished one: its own, or (by name) the branch's of all workflows. */
 const LATEST_RUNS = 50;
 
 /**
  * The latest finished run of a workflow on a branch, read again before a waiting failure starts: still that failure,
- * passed on a re-run, or a later run (that passed, or failed again). Null when none of the branch's latest runs is
- * one of it. The branch's runs are read and matched by `workflowName`, as `readFailedRuns` does: `--workflow` fails
- * outright for a workflow that was renamed or deleted, and would hold the failure for good.
+ * passed on a re-run, or a later run (that passed, or failed again). Null when none of the runs read is one of it.
+ * Asked with `--workflow`, so a busy branch's other workflows can't push its runs out of the answer. Only when gh says
+ * the workflow isn't there or isn't unique (renamed, deleted, two of the name) are the branch's runs read and matched
+ * by `workflowName`, as `readFailedRuns` does: otherwise that failure would wait for good.
  */
 export async function readLatestRun(gh: GhRun, root: string, branch: string, workflow: string): Promise<SourceRead<LatestRun | null>> {
-  const result = await gh(['run', 'list', '--branch', branch, '--json', `${RUN_FIELDS},status,conclusion`, '--limit', String(LATEST_RUNS)], root, 20_000);
-  if (result.code !== 0 || result.missing) return readFailure(result);
+  const fields = ['--json', `${RUN_FIELDS},status,conclusion`, '--limit', String(LATEST_RUNS)];
+  let result = await gh(['run', 'list', '--branch', branch, '--workflow', workflow, ...fields], root, 20_000);
+  if (result.code !== 0 || result.missing) {
+    const failure = readFailure(result);
+    if (!failure.notFound) return failure;
+    result = await gh(['run', 'list', '--branch', branch, ...fields], root, 20_000);
+    if (result.code !== 0 || result.missing) return readFailure(result);
+  }
   const raw = json(result.stdout);
   if (!Array.isArray(raw)) return { ok: false, message: "gh's answer didn't read", rateLimited: false };
   const wanted = workflow.toLowerCase();

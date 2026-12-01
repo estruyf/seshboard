@@ -1356,13 +1356,33 @@ describe('looking again before a waiting event starts', () => {
     expect(w.started).toHaveLength(1);
     // `test` is `unit` now: asked for by its old name, gh fails outright.
     w.fake.write((s) => (s.runs!.find((r) => r.workflowName === 'test')!.workflowName = 'unit'));
-    w.intercept.answer = (args) => (args[0] === 'run' && args[1] === 'list' && args.includes('--workflow') ? { code: 1, stdout: '', stderr: 'could not find any workflows named test', missing: false } : null);
+    const refused: string[][] = [];
+    w.intercept.answer = (args) => (args[0] === 'run' && args[1] === 'list' && args.includes('--workflow') ? (refused.push(args), { code: 1, stdout: '', stderr: 'could not find any workflows named test', missing: false }) : null);
     w.fake.clearCalls();
     w.sessions.set('session-1', null);
     await w.tick(MINUTE);
     expect(w.started.map((s) => s.draft.prompt.split('\n')[0])).toEqual(['Fix lint', 'Fix test']);
-    // The branch's runs are read and matched by name, never with --workflow.
-    expect(w.fake.calls().filter((c) => c[0] === 'run' && c[1] === 'list').every((c) => !c.includes('--workflow'))).toBe(true);
+    // Asked by its name first; gh said it isn't there, so the branch's runs were read and matched by name.
+    expect(refused).toHaveLength(1);
+    expect(w.fake.calls().filter((c) => c[0] === 'run' && c[1] === 'list' && !c.includes('--status'))).toHaveLength(1);
+  });
+
+  it('finds a later pass of the workflow on a busy branch, past the other workflows’ runs', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix {{event.workflow}}', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 2, workflowName: 'test', headSha: 'bbb', createdAt: new Date(START + 2000).toISOString() }, { databaseId: 1, workflowName: 'lint', headSha: 'aaa', createdAt: new Date(START + 1000).toISOString() }));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // `test` passed later, and 60 runs of another workflow came after that.
+    w.fake.write((s) => {
+      s.runs!.unshift({ databaseId: 3, workflowName: 'test', headSha: 'ccc', conclusion: 'success' });
+      s.runs!.unshift(...Array.from({ length: 60 }, (_, i) => ({ databaseId: 100 + i, workflowName: 'deploy', headSha: `d${i}`, conclusion: 'success' })));
+    });
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(Object.fromEntries(w.store.events().map((e) => [e.fields.workflow, [e.status, e.reason]]))).toMatchObject({ test: ['skipped', 'a later run passed'] });
+    expect(w.started).toHaveLength(1);
   });
 
   it('reads gh saying the item or workflow is not there as gone, not as an answer to ask for again', async () => {
