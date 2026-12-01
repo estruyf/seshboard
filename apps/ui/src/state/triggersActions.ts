@@ -448,10 +448,21 @@ export async function pauseTriggers(triggers: readonly Trigger[], options: BulkO
   if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start'))), data: { 'data-triggers-paused-toast': true } });
 }
 
-/** Checks the selected triggers now: one toast for all of them, saying what the checks found. */
+/**
+ * Checks the selected triggers now: one toast for all of them, saying what the checks found. Of several, the ones a switch
+ * above holds off are left out (the engine would refuse them), and the toast says so; one alone goes to the engine, which
+ * says why it can't.
+ */
 export async function checkTriggersNow(triggers: readonly Trigger[]): Promise<void> {
-  const list = triggers.filter((t) => !t.paused && !useTriggers.getState().checking.has(t.id));
-  if (list.length === 0) return;
+  const candidates = triggers.filter((t) => !t.paused && !useTriggers.getState().checking.has(t.id));
+  const state = switchState();
+  const held = candidates.length > 1 ? candidates.filter((t) => heldBy(state, t.projectRoot) !== null) : [];
+  const list = candidates.filter((t) => !held.includes(t));
+  const leftOut = held.length ? ` ${held.length} left out: their triggers are off.` : '';
+  if (list.length === 0) {
+    if (held.length) toast(`Nothing checked. ${held.length === 1 ? 'Its' : 'Their'} triggers are off.`, { data: { 'data-trigger-checked-toast': true } });
+    return;
+  }
   const mark = (on: boolean) =>
     useTriggers.setState((s) => {
       const checking = new Set(s.checking);
@@ -466,14 +477,14 @@ export async function checkTriggersNow(triggers: readonly Trigger[]): Promise<vo
       const r = results[0]!;
       if (r.status === 'fulfilled') {
         const line = checkedNowLine(r.value.trigger, r.value.found, Date.now());
-        toast(line.text, { tone: line.ok ? 'ok' : undefined, data: { 'data-trigger-checked-toast': true } });
+        toast(`${line.text}${leftOut}`, { tone: line.ok && !leftOut ? 'ok' : undefined, data: { 'data-trigger-checked-toast': true } });
       } else failed(`check ${list[0]!.name}`)(r.reason);
       return;
     }
     const ok = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
     const found = ok.reduce((n, r) => n + r.found, 0);
     const bad = list.length - ok.length;
-    toast(`Checked ${ok.length} triggers. ${found === 0 ? 'Nothing new.' : `${found} new ${found === 1 ? 'event' : 'events'}.`}${bad ? ` ${bad} failed.` : ''}`, { tone: bad ? undefined : 'ok', data: { 'data-trigger-checked-toast': true } });
+    toast(`Checked ${ok.length} ${ok.length === 1 ? 'trigger' : 'triggers'}. ${found === 0 ? 'Nothing new.' : `${found} new ${found === 1 ? 'event' : 'events'}.`}${bad ? ` ${bad} failed.` : ''}${leftOut}`, { tone: bad || leftOut ? undefined : 'ok', data: { 'data-trigger-checked-toast': true } });
   } finally {
     mark(false);
   }
