@@ -2348,6 +2348,8 @@ export function createEngine(options: EngineOptions): Engine {
     start: startQueuedOrStub,
     // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
     held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
+    // After a restart, a schedule's run or a trigger's event the cap held starts again once a slot frees.
+    capHeld: (item) => (triggerWatcher ? triggerWatcher.capsItem(item.id) : null),
     changed: laterBroadcast,
     started: (event) => broadcast('later.autoStarted', event),
     skipped: (event) => broadcast('later.autoSkipped', event),

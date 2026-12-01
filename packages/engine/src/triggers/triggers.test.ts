@@ -1838,6 +1838,17 @@ describe('priority and one line', () => {
     });
   });
 
+  it('says which queued items the cap holds: a trigger\'s queued event and a schedule\'s run, nothing else', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.scheduleRuns.held = ['schedule-item'];
+    expect([w.watcher.capsItem('item-1'), w.watcher.capsItem('schedule-item'), w.watcher.capsItem('yours')]).toEqual([true, true, false]);
+  });
+
   it('keeps the slots for High when a Normal item waits in the queue: the cap holds it, so it takes no slot', async () => {
     const w = world();
     w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });

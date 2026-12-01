@@ -496,6 +496,15 @@ export class TriggerWatcher {
   }
 
   /**
+   * Whether the cap over all triggers holds a queued item: a schedule's run, or a trigger's event, that waits in the
+   * queue. After a restart the queue arms these again (`QueueAutoStarter`): nothing else would start them.
+   */
+  capsItem(itemId: string): boolean {
+    if ((this.deps.scheduleRuns?.().held ?? []).includes(itemId)) return true;
+    return this.deps.store.eventOfItem(itemId)?.event.status === 'queued';
+  }
+
+  /**
    * Whether an item held in the queue must stay held. A trigger's: its trigger is off (any switch), it is outside active
    * hours, or its account is above the usage guard (`heldByTriggers`). A trigger's or a schedule run's: the cap over all
    * triggers has no slot for it, counting what works and the items ahead of it that may start. It starts by itself
