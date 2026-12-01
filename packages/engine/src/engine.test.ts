@@ -953,6 +953,46 @@ describe('engine over a MessagePort', () => {
     await expect(client.call('session.ask', { sessionId: SESSION_ID, question: '   ' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
   });
 
+  it('keeps a trigger\'s history: who saved each version, none for a switch, restore keeps its pause and copy link, and Undo of a delete brings it back', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'By an agent' }, by: 'agent' });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'By an agent' } });
+    await client.call('triggers.setPriority', { id: trigger.id, priority: 'high' });
+    await client.call('triggers.setPaused', { id: trigger.id, paused: true });
+    const { versions } = await client.call('triggers.history', { id: trigger.id });
+    // The same save again made nothing; the switch and the priority made nothing.
+    expect(versions.map((v) => [v.by, v.trigger.name])).toEqual([['agent', 'By an agent'], ['you', 'Issues']]);
+
+    // A restore puts its fields back, as a new version, and leaves the pause and the copy link as they are now.
+    const copied = { triggerId: 'original', at: 5 };
+    const { trigger: copy } = await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'A copy', paused: false, copiedFrom: copied } });
+    await client.call('triggers.setPaused', { id: copy.id, paused: true });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'Not a copy', paused: true, copiedFrom: null } });
+    const asCopy = (await client.call('triggers.history', { id: trigger.id })).versions.find((v) => v.trigger.name === 'A copy')!;
+    expect(asCopy.trigger).toMatchObject({ paused: false, copiedFrom: copied });
+    const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: asCopy.id });
+    expect(restored).toMatchObject({ name: 'A copy', paused: true, copiedFrom: null });
+    const after = (await client.call('triggers.history', { id: trigger.id })).versions;
+    expect(after[0]).toMatchObject({ by: 'restore', trigger: { name: 'A copy', paused: true, copiedFrom: null } });
+    expect(after).toHaveLength(5);
+    // Restoring what is already there makes nothing; a version that is gone, or another trigger's, is refused.
+    await client.call('triggers.restoreVersion', { id: trigger.id, versionId: after[0]!.id });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toHaveLength(5);
+    await expect(client.call('triggers.restoreVersion', { id: trigger.id, versionId: 'gone' })).rejects.toThrow(/gone/);
+    const { trigger: other } = await client.call('triggers.save', { trigger: { ...draft, name: 'Other' } });
+    await expect(client.call('triggers.restoreVersion', { id: other.id, versionId: after[0]!.id })).rejects.toThrow(/another trigger/);
+    await expect(client.call('triggers.restoreVersion', { id: 'gone', versionId: after[0]!.id })).rejects.toThrow(/deleted/);
+
+    // Deleted, its history goes; Undo brings it back with it.
+    const deleted = await client.call('triggers.delete', { id: trigger.id });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual([]);
+    await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(after.map((v) => v.id));
+    expect((await client.call('triggers.history', { id: other.id })).versions).toHaveLength(1);
+  });
+
   it('fits a trigger to another project with a helper on a Claude Code profile, and keeps its tokens', async () => {
     const created: Array<{ cwd?: string; model?: string }> = [];
     const { client, dataDir } = connect({ sdk: fakeSdk(created) });

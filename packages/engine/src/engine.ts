@@ -100,6 +100,7 @@ import {
   Trigger,
   TriggerEvent,
   TriggerSession,
+  type TriggerVersion,
   isBuiltInPipeline,
   parseRunBriefs,
   writeRunBrief,
@@ -2534,6 +2535,31 @@ export function createEngine(options: EngineOptions): Engine {
   const triggers = new TriggerStore(cache.db, scheduleNow);
   const triggersState = () => ({ settings: automation.triggerSettings(), projectSwitches: automation.projectSwitches(), triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
+  /** Triggers deleted a moment ago, with their history, for Undo (`triggers.restore`); kept in memory only. */
+  const deletedTriggerVersions = new Map<string, TriggerVersion[]>();
+  /**
+   * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
+   * history (`by`), and a first look when it is new or its source changed.
+   */
+  const saveTrigger = (raw: TriggerSave, by: 'you' | 'agent' | 'restore'): { trigger: Trigger } => {
+    const input = TriggerSave.parse(raw);
+    if (input.id && !triggers.get(input.id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+    const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
+    if (problem) throw new RpcError('INVALID', problem);
+    if (input.start?.kind === 'pipeline') {
+      const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
+      if (unfit) throw new RpcError('INVALID', `${unfit}.`);
+    }
+    // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
+    // New session on any folder) becomes one.
+    if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
+    // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
+    const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting }, by);
+    triggersBroadcast();
+    // Its first look marks what is there as seen: at once, so new events count from now.
+    if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
+    return { trigger };
+  };
   /**
    * What the smoke test's stand-in starts got (`stubQueueStarts` only), a JSON line each in the data folder, since it
    * never sends a prompt to Claude: the step reads the filled prompt there.
@@ -5056,33 +5082,25 @@ export function createEngine(options: EngineOptions): Engine {
       return { run };
     },
     'triggers.list': () => triggersState(),
-    'triggers.save': ({ trigger: input }) => {
-      if (input.id && !triggers.get(input.id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
-      const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
-      if (problem) throw new RpcError('INVALID', problem);
-      if (input.start?.kind === 'pipeline') {
-        const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
-        if (unfit) throw new RpcError('INVALID', `${unfit}.`);
-      }
-      // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
-      // New session on any folder) becomes one.
-      if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
-      // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
-      const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting });
-      triggersBroadcast();
-      // Its first look marks what is there as seen: at once, so new events count from now.
-      if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
-      return { trigger };
-    },
+    'triggers.save': ({ trigger: input, by }) => saveTrigger(input, by ?? 'you'),
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
       const events = triggers.eventsOf(id).map((s) => s.event);
+      // Its history goes with it; Undo brings it back from here (the last few deletes, until the engine restarts).
+      const versions = triggers.history(id);
       triggers.remove(id);
+      if (trigger && versions.length > 0) {
+        deletedTriggerVersions.set(id, versions);
+        for (const old of [...deletedTriggerVersions.keys()].slice(0, -20)) deletedTriggerVersions.delete(old);
+      }
       triggersBroadcast();
       return { trigger, events };
     },
     'triggers.restore': ({ trigger: input, events }) => {
       const trigger = triggers.restore(input, events.map((event) => ({ event, context: null })));
+      const versions = deletedTriggerVersions.get(trigger.id);
+      deletedTriggerVersions.delete(trigger.id);
+      if (versions && triggers.history(trigger.id).length === 0) triggers.addVersions(versions);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
@@ -5161,10 +5179,16 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
-    // Stand-ins until the engine part of trigger history lands.
-    'triggers.history': () => ({ versions: [] }),
-    'triggers.restoreVersion': () => {
-      throw new RpcError('INVALID', 'Not built yet');
+    'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.restoreVersion': ({ id, versionId }) => {
+      const current = triggers.get(id);
+      if (!current) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const version = triggers.version(versionId);
+      if (!version) throw new RpcError('NOT_FOUND', 'That version is gone');
+      if (version.triggerId !== id) throw new RpcError('INVALID', 'That version belongs to another trigger');
+      // Its fields come back, through the same checks as a save. Its switch and its copy link stay as they are now, so
+      // a restore never resumes a paused trigger.
+      return saveTrigger({ ...version.trigger, id, paused: current.paused, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------

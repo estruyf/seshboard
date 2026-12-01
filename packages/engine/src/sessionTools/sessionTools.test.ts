@@ -212,6 +212,12 @@ describe('save_trigger', () => {
     expect(triggers[0]).toMatchObject({ projectRoot: ROOT, paused: true, assignOnPickUp: false, stateLabels: { on: false }, source: { collaboratorsOnly: true } });
   });
 
+  it('saves as the agent, so the trigger\'s history says so', async () => {
+    const { tools, calls } = setup();
+    await tools.run('s1', 'save_trigger', { trigger: TRIGGER });
+    expect(calls.find((c) => c.method === 'triggers.save')!.params).toMatchObject({ by: 'agent' });
+  });
+
   it('watches at once when you tick it', async () => {
     const { tools, triggers, answer } = setup();
     answer({ reply: { options: { watch: true, anyone: true } } });

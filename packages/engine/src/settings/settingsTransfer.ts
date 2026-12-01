@@ -418,6 +418,8 @@ export interface ImportOptions {
    * brings one entry at a time (docs/device-sync.md), and a file of one schedule must not remove the others.
    */
   keepUnlisted?: boolean;
+  /** Who a trigger's new version is credited to in its history: `import` (the default), or `sync` for device sync. */
+  versionBy?: 'import' | 'sync';
 }
 
 export interface ImportPlan {
@@ -1055,6 +1057,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
   // at it and resumed it; resumed, its first check marks what is there as seen.
   if (has('triggers') && stores.triggers) {
     const triggerStore = stores.triggers;
+    const versionBy = options.versionBy ?? 'import';
     const current = new Map(triggerStore.list().map((t) => [t.id, t]));
     const seen = new Set<string>();
     // A trigger that starts a pipeline needs it here: one of yours, a built-in, or one this file brings.
@@ -1098,7 +1101,10 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       seen.add(incoming.id);
       if (!existing) {
         note('triggers', label, 'add', 'comes in paused');
-        writes.push(() => triggerStore.restore(incoming));
+        writes.push(() => {
+          triggerStore.restore(incoming);
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else if (same(exportedTrigger(existing), exportedTrigger(incoming))) unchanged++;
       else if (replace && same(withoutLabels(existing), withoutLabels(incoming))) {
         // Only its priority, name or original changed (on another computer): changed in place, so it keeps running here
@@ -1108,10 +1114,14 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
           triggerStore.rename(existing.id, incoming.name);
           triggerStore.setPriority(existing.id, incoming.priority);
           triggerStore.setCopiedFrom(existing.id, incoming.copiedFrom);
+          triggerStore.recordVersion(existing.id, versionBy);
         });
       } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
-        writes.push(() => triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id)));
+        writes.push(() => {
+          triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id));
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else note('triggers', label, 'keep', 'yours differs');
     }
     if (removeUnlisted) {

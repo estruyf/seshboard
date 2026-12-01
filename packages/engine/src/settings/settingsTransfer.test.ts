@@ -236,6 +236,33 @@ describe('settings export and import', () => {
     expect(planImport(after.stores, file, { ...ALL, mode: 'replace' }).preview.changes).toContainEqual({ section: 'schedules', label: 'Extra', change: 'remove', detail: null });
   });
 
+  it('credits an imported trigger\'s version to the import, and one from device sync to sync', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    const file = roundTrip(before.stores);
+
+    const imported = mac();
+    planImport(imported.stores, file, ALL).apply();
+    expect(imported.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['import']);
+    // The same file again, or a change that touches nothing the trigger keeps, adds nothing.
+    planImport(imported.stores, file, ALL).apply();
+    expect(imported.stores.triggers!.history(saved.id)).toHaveLength(1);
+
+    // Changed on the other computer: Replace puts it in as a new version.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, prompt: 'Fix it properly' });
+    planImport(imported.stores, roundTrip(before.stores), { ...ALL, mode: 'replace' }).apply();
+    expect(imported.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt])).toEqual([['import', 'Fix it properly'], ['import', 'Fix it']]);
+
+    const synced = mac();
+    planImport(synced.stores, file, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    expect(synced.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['sync']);
+    // Only its name changes: in place, and still a version.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, name: 'CI, renamed' });
+    planImport(synced.stores, roundTrip(before.stores), { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    expect(synced.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.name])).toEqual([['sync', 'CI, renamed'], ['sync', 'CI']]);
+  });
+
   it('carries triggers without what their checks found, and imports them paused', () => {
     const before = mac();
     const web = tempDir();
