@@ -243,8 +243,9 @@ function lookUp(list: RepoList | null, name: string): Found {
  * the trigger with them parsed as `TriggerSave`. The trigger as it would be is checked against the target, also what the
  * answer left alone: a label, workflow, branch or pipeline the target doesn't have is named in the notes (one the answer
  * proposed is dropped, and the trigger keeps its own). A filter the trigger has (its label, its workflows) is never taken
- * off, so a copy never starts more than the original. Throws `FitError` for an answer that can't be used, never a half
- * one.
+ * off. A change that may start a copy on other items than the original (more workflows than its own, another label) is
+ * kept, as the target may need it, and named in the notes to check. Throws `FitError` for an answer that can't be used,
+ * never a half one.
  */
 export async function checkFitAnswer(text: string | null, input: FitInput): Promise<FitResult> {
   if (!text?.trim()) throw new FitError('Claude had nothing to answer. Try again, or pick another model.');
@@ -330,6 +331,8 @@ export async function checkFitAnswer(text: string | null, input: FitInput): Prom
         if (kept.length) {
           flows = [...new Set(kept)];
           checked = true;
+          // More workflows than its own: the copy may start for runs the original never would.
+          if (ownFlows.length && flows.length > ownFlows.length) note(`Fit with AI widened the workflows from ${ownFlows.join(', ')} to ${flows.join(', ')}. Check it.`);
         }
       }
     }
@@ -361,6 +364,8 @@ export async function checkFitAnswer(text: string | null, input: FitInput): Prom
           label = found.found === 'yes' ? found.name : wanted;
           checked = true;
           if (found.found === 'unknown') unchecked('label', wanted);
+          // Another label: the copy starts on other issues or pull requests than the original.
+          if (own !== null && label.toLowerCase() !== own.toLowerCase()) note(`Fit with AI changed the label from ${own} to ${label}. Check it.`);
         }
       }
     }
