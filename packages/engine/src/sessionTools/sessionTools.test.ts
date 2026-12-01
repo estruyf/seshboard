@@ -348,6 +348,27 @@ describe('the other saves', () => {
     await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: null } });
     expect([copyLine(0), copyLine(1)]).toEqual([null, 'no longer a copy of another trigger']);
   });
+
+  it('names the original of a new copy link by its name and project, and refuses one that names no trigger', async () => {
+    const { tools, asks, calls, triggers } = setup();
+    triggers.push({ id: 'orig', projectRoot: OTHER, name: 'Site CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false } as unknown as Trigger);
+    triggers.push({ id: 'copy', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false } as unknown as Trigger);
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: { triggerId: 'orig', at: 7 } } });
+    expect(asks[0]!.card.lines.find((l) => l.text === 'Copy of')?.detail).toBe('“Site CI” in site');
+    const saves = calls.filter((c) => c.method === 'triggers.save').length;
+    const refused = await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: { triggerId: 'nowhere', at: 7 } } });
+    expect(refused.text).toContain('copiedFrom names no trigger there is');
+    expect(asks).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'triggers.save')).toHaveLength(saves);
+  });
+
+  it('keeps a copy’s stored link when the agent sends the same original with another time and fingerprint', async () => {
+    const { tools, asks, calls, triggers } = setup();
+    triggers.push({ id: 'copy', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, copiedFrom: { triggerId: 'gone', at: 5, fieldsHash: 'old' } } as unknown as Trigger);
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', prompt: 'Fix it now', copiedFrom: { triggerId: 'gone', at: 99, fieldsHash: 'fresh' } } });
+    expect(asks[0]!.card.lines.find((l) => l.text === 'Copy of')).toBeUndefined();
+    expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { copiedFrom: { triggerId: 'gone', at: 5, fieldsHash: 'old' } } } });
+  });
 });
 
 describe('the helpers', () => {
