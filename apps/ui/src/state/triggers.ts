@@ -339,12 +339,6 @@ export function formToSave(form: TriggerForm): TriggerSave {
   };
 }
 
-/** What `triggers.save` gets to change one field of a stored trigger and nothing else (the ⋯ menu's Priority). */
-export function saveWith(trigger: Trigger, patch: Partial<TriggerSave>): TriggerSave {
-  const { createdAt: _created, updatedAt: _updated, pausedReason: _reason, failures: _failures, lastError: _error, blockedUntil: _blocked, lastCheckedAt: _checked, seededAt: _seeded, ...kept } = trigger;
-  return { ...kept, ...patch };
-}
-
 const clamp = (n: number, limit: { min: number; max: number }) => Math.min(limit.max, Math.max(limit.min, Math.round(n)));
 
 /**

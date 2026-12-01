@@ -19,7 +19,6 @@ import {
   pausedLine,
   problemSection,
   runEventState,
-  saveWith,
   sectionNumber,
   sharedRepoWarning,
   speakEvent,
@@ -110,12 +109,6 @@ describe('priority', () => {
     expect(triggerForm(stored).priority).toBe('normal');
     expect(triggerForm({ ...stored, priority: 'high' }).priority).toBe('high');
     expect(formToSave(form({ priority: 'low' })).priority).toBe('low');
-  });
-
-  it('is saved on its own without what the engine keeps about the checks', () => {
-    const save = saveWith(stored, { priority: 'high' });
-    expect(save).toMatchObject({ id: 't1', name: 'Mine', priority: 'high', paused: false, maxAtOnce: 3 });
-    for (const key of ['createdAt', 'updatedAt', 'pausedReason', 'failures', 'lastError', 'blockedUntil', 'lastCheckedAt', 'seededAt']) expect(save).not.toHaveProperty(key);
   });
 });
 
