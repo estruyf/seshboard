@@ -5,7 +5,8 @@
  * `<file>.calls` as a JSON line, for the test to look at.
  *
  * The file: { repo, login, defaultBranch, fail: null | 'signed-out' | 'rate-limit' | 'not-found' | 'offline',
- *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, updatedAt, comments: [{ author, body }] }],
+ *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, createdAt, updatedAt, comments: [{ author, body }] }]
+ *     (listed oldest first, or newest first with sort:created-desc in --search),
  *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion }] (newest
  *     first; a run is a finished failure unless it says otherwise), logs: { [runId]: text },
  *   labels: [name], collaborators, workflows: [name],
@@ -47,6 +48,7 @@ const issueJson = (issue) => ({
   assignees: (issue.assignees || []).map((login) => ({ login })),
   author: { login: issue.author || state.login },
   body: issue.body || '',
+  createdAt: issue.createdAt || issue.updatedAt || new Date().toISOString(),
   updatedAt: issue.updatedAt || new Date().toISOString(),
   comments: (issue.comments || []).map((c) => ({ author: { login: c.author }, body: c.body })),
   state: issue.closed ? 'CLOSED' : 'OPEN',
@@ -58,6 +60,7 @@ const prJson = (pr) => ({
   labels: (pr.labels || []).map((name) => ({ name, color: 'ededed' })),
   author: { login: pr.author || 'mara-k' },
   body: pr.body || '',
+  createdAt: pr.createdAt || pr.updatedAt || new Date().toISOString(),
   updatedAt: pr.updatedAt || new Date().toISOString(),
   headRefName: pr.headRefName || `feat/${pr.number}`,
   baseRefName: pr.baseRefName || 'main',
@@ -94,6 +97,7 @@ else if (a === 'api' && b === 'graphql') {
   const list = (state.prs || []).filter(
     (p) => !p.closed && !(p.draft && /draft:false/.test(search)) && (!reviewer || (p.reviewers || []).includes(reviewer === '@me' ? me : reviewer)) && (!label || (p.labels || []).includes(label)),
   );
+  if (/sort:created-desc/.test(search)) list.reverse();
   out(list.slice(0, Number(flag('--limit') || 30)).map(prJson).map(pick));
 } else if (a === 'pr' && b === 'view') {
   const pr = (state.prs || []).find((p) => p.number === Number(argv[2])) || fail(`no pull requests found for branch "${argv[2]}"`);
@@ -114,6 +118,7 @@ else if (a === 'api' && b === 'graphql') {
   const assignee = flag('--assignee');
   const me = state.login || 'estruyf';
   const list = (state.issues || []).filter((i) => !i.closed && (!label || (i.labels || []).includes(label)) && (!assignee || (i.assignees || []).includes(assignee === '@me' ? me : assignee)));
+  if (/sort:created-desc/.test(flag('--search') || '')) list.reverse();
   out(list.slice(0, Number(flag('--limit') || 30)).map(issueJson).map(pick));
 } else if (a === 'issue' && b === 'view') out(pick(issueJson(findIssue(argv[2]))));
 else if (a === 'issue' && b === 'edit') {

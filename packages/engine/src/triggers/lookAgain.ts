@@ -54,6 +54,8 @@ export function prGone(
   if (pr.isDraft) return 'became a draft while waiting';
   const { label, reviewer } = trigger.source;
   if (label && !hasLabel(pr.labels, label)) return `lost the ${label} label while waiting`;
+  // Any team request keeps it: the search counts a request to one of the reviewer's teams, and telling whose team it is
+  // would take a call per team. A pull request that asks only another team's review may start; the check found it anyway.
   if (reviewer && pr.requested.teams === 0 && !isWho(reviewer, login, pr.requested.logins)) return 'no longer asks for the review';
   const other = stateLabelFromElsewhere(trigger, event, pr.labels);
   return other ? `got the ${other} label while waiting` : null;

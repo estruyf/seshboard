@@ -1,13 +1,17 @@
-import { issueQuery, STATE_LABEL_COLORS, STATE_LABEL_DESCRIPTIONS, type IssueItem, type StateLabelKey, type TriggerSource } from '@seshboard/protocol';
-import { json, readFailure, type GhRun, type SourceRead } from './gh.ts';
+import { issueQuery, STATE_LABEL_COLORS, STATE_LABEL_DESCRIPTIONS, TRIGGER_ISSUE_LIMIT, type IssueItem, type StateLabelKey, type TriggerSource } from '@seshboard/protocol';
+import { bothEnds, json, readFailure, type GhRun, type ListRead, type SourceRead } from './gh.ts';
 
 /**
  * Issues for you: the open issues that match the trigger's label, assignee or both, as `gh issue list` gives them
  * (GitHub does the filtering). `gh issue list` can't say who an issue's author is to the repository, so
  * `readAssociations` asks GraphQL for that, only for the issues a check might start.
  */
-export async function readIssues(gh: GhRun, root: string, source: TriggerSource): Promise<SourceRead<IssueItem[]>> {
-  const result = await gh(issueQuery({ source }), root, 20_000);
+export function readIssues(gh: GhRun, root: string, source: TriggerSource): Promise<SourceRead<ListRead<IssueItem>>> {
+  return bothEnds((order) => readIssuesIn(gh, root, source, order), (issue) => String(issue.number), TRIGGER_ISSUE_LIMIT);
+}
+
+async function readIssuesIn(gh: GhRun, root: string, source: TriggerSource, order: 'oldest' | 'newest'): Promise<SourceRead<IssueItem[]>> {
+  const result = await gh(issueQuery({ source }, order), root, 20_000);
   if (result.code !== 0 || result.missing) return readFailure(result);
   const raw = json(result.stdout);
   if (!Array.isArray(raw)) return { ok: false, message: "gh's answer didn't read", rateLimited: false };
@@ -24,6 +28,7 @@ export async function readIssues(gh: GhRun, root: string, source: TriggerSource)
         assignees: names(issue.assignees, 'login') as Array<{ login: string }>,
         author: issue.author && typeof issue.author.login === 'string' ? { login: issue.author.login } : null,
         body: typeof issue.body === 'string' ? issue.body : null,
+        createdAt: typeof issue.createdAt === 'string' ? issue.createdAt : undefined,
         updatedAt: typeof issue.updatedAt === 'string' ? issue.updatedAt : undefined,
       },
     ];
@@ -79,7 +84,7 @@ export async function readIssue(gh: GhRun, root: string, number: number): Promis
  * closed, its labels and assignees, and what a session gets to read.
  */
 export async function readIssueNow(gh: GhRun, root: string, number: number): Promise<SourceRead<IssueItem & { state: string }>> {
-  const result = await gh(['issue', 'view', String(number), '--json', 'number,title,url,labels,assignees,author,body,updatedAt,state'], root, 20_000);
+  const result = await gh(['issue', 'view', String(number), '--json', 'number,title,url,labels,assignees,author,body,createdAt,updatedAt,state'], root, 20_000);
   if (result.code !== 0 || result.missing) return readFailure(result);
   const raw = json(result.stdout) as Record<string, unknown> | null;
   if (!raw || typeof raw.title !== 'string' || typeof raw.url !== 'string') return { ok: false, message: "gh's answer didn't read", rateLimited: false };
@@ -95,6 +100,7 @@ export async function readIssueNow(gh: GhRun, root: string, number: number): Pro
       assignees: list(raw.assignees).flatMap((a) => (typeof a.login === 'string' ? [{ login: a.login }] : [])),
       author: typeof author?.login === 'string' ? { login: author.login } : null,
       body: typeof raw.body === 'string' ? raw.body : null,
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : undefined,
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
       state: typeof raw.state === 'string' ? raw.state.toLowerCase() : 'open',
     },

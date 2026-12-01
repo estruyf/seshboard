@@ -19,6 +19,26 @@ export function readFailure(result: RunResult): { ok: false; message: string; ra
   return { ok: false, message: failure.message.replace(/\.$/, ''), rateLimited: false };
 }
 
+/** A list answer: what it found, and whether it was cut off at the limit (so items missing from it may still match). */
+export interface ListRead<T> {
+  items: T[];
+  full: boolean;
+}
+
+/**
+ * Reads a list oldest first and, when that answer is full (`limit`), newest first as well, merged by `key`: the oldest
+ * aren't cut off, and neither is what just came in. Only the middle of a very long list is left out.
+ */
+export async function bothEnds<T>(read: (order: 'oldest' | 'newest') => Promise<SourceRead<T[]>>, key: (item: T) => string, limit: number): Promise<SourceRead<ListRead<T>>> {
+  const oldest = await read('oldest');
+  if (!oldest.ok) return oldest;
+  if (oldest.value.length < limit) return { ok: true, value: { items: oldest.value, full: false } };
+  const newest = await read('newest');
+  if (!newest.ok) return newest;
+  const seen = new Set(oldest.value.map(key));
+  return { ok: true, value: { items: [...oldest.value, ...newest.value.filter((item) => !seen.has(key(item)))], full: true } };
+}
+
 /** gh's JSON; null when it doesn't read. */
 export function json(stdout: string): unknown {
   try {

@@ -51,9 +51,9 @@ export const TRIGGER_RUN_LIMIT = 20;
 /** Failed runs a CI trigger remembers as seen, the ones in the last answer first: a re-run drops out while it runs. */
 export const TRIGGER_RUNS_REMEMBERED = 100;
 /** The fields of `gh issue list --json` a check reads. */
-export const ISSUE_FIELDS = 'number,title,url,labels,assignees,author,body,updatedAt';
+export const ISSUE_FIELDS = 'number,title,url,labels,assignees,author,body,createdAt,updatedAt';
 /** The fields of `gh pr list --json` a reviews check reads. */
-export const PR_FIELDS = 'number,title,url,labels,author,body,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner';
+export const PR_FIELDS = 'number,title,url,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner';
 /** The fields of `gh run list --json` a check reads. */
 export const RUN_FIELDS = 'databaseId,number,workflowName,headSha,headBranch,url,createdAt,displayTitle';
 /** Who counts as a collaborator: GitHub's `authorAssociation` for the repository's owners, members and collaborators. */
@@ -82,6 +82,9 @@ export interface IssueItem {
   /** `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …; undefined when it wasn't read. */
   authorAssociation?: string | null;
   body?: string | null;
+  /** When it was opened: the order of a check's events. */
+  createdAt?: string;
+  /** When it last changed (a label added, a comment): when it may have started to match. */
   updatedAt?: string;
 }
 
@@ -94,6 +97,7 @@ export interface PrItem {
   author?: { login: string } | null;
   authorAssociation?: string | null;
   body?: string | null;
+  createdAt?: string;
   updatedAt?: string;
   headRefName: string;
   baseRefName?: string;
@@ -110,12 +114,14 @@ const isPr = (item: SourceItem): item is PrItem => 'headRefName' in item && !('d
 
 /** GitHub's search term for oldest first: with more matches than a check reads, the oldest are the ones it sees. */
 export const OLDEST_FIRST = 'sort:created-asc';
+/** Newest first: asked as well when the oldest first answer is full, so what is new is never cut off either. */
+export const NEWEST_FIRST = 'sort:created-desc';
 
 /**
  * The arguments of `gh issue list` for an issues trigger: open issues with its label, assigned to its assignee
- * (`@me` is gh's own account), oldest first, as JSON. GitHub does the filtering.
+ * (`@me` is gh's own account), oldest first (or newest first), as JSON. GitHub does the filtering.
  */
-export function issueQuery(trigger: { source: TriggerSource }): string[] {
+export function issueQuery(trigger: { source: TriggerSource }, order: 'oldest' | 'newest' = 'oldest'): string[] {
   const source = trigger.source;
   if (source.kind !== 'issues') throw new Error('Not an issues trigger');
   return [
@@ -126,7 +132,7 @@ export function issueQuery(trigger: { source: TriggerSource }): string[] {
     ...(source.label ? ['--label', source.label] : []),
     ...(source.assignee ? ['--assignee', source.assignee] : []),
     '--search',
-    OLDEST_FIRST,
+    order === 'oldest' ? OLDEST_FIRST : NEWEST_FIRST,
     '--json',
     ISSUE_FIELDS,
     '--limit',
@@ -143,10 +149,10 @@ const quoted = (value: string) => `"${value.replace(/"/g, '')}"`;
  * GitHub does the filtering, oldest first. A review takes the request off, so a pull request leaves the answer until it
  * asks again.
  */
-export function reviewQuery(trigger: { source: TriggerSource }): string[] {
+export function reviewQuery(trigger: { source: TriggerSource }, order: 'oldest' | 'newest' = 'oldest'): string[] {
   const source = trigger.source;
   if (source.kind !== 'reviews') throw new Error('Not a reviews trigger');
-  const terms = ['draft:false', ...(source.reviewer ? [`review-requested:${source.reviewer}`] : []), ...(source.label ? [`label:${quoted(source.label)}`] : []), OLDEST_FIRST];
+  const terms = ['draft:false', ...(source.reviewer ? [`review-requested:${source.reviewer}`] : []), ...(source.label ? [`label:${quoted(source.label)}`] : []), order === 'oldest' ? OLDEST_FIRST : NEWEST_FIRST];
   return ['pr', 'list', '--state', 'open', '--search', terms.join(' '), '--json', PR_FIELDS, '--limit', String(TRIGGER_ISSUE_LIMIT)];
 }
 
@@ -185,7 +191,7 @@ export interface FoundEvent {
   title: string;
   url: string;
   fields: Record<string, string>;
-  /** When it happened on GitHub (the run, the issue's last update), for the order of a batch. */
+  /** When it happened on GitHub (the run, the issue or pull request was opened), for the order of a batch. */
   at: number;
   /** What Claude gets to read: the issue's or pull request's text. A run's log is read when it starts. */
   context: string | null;
@@ -253,7 +259,7 @@ export function toEvent(trigger: Pick<Trigger, 'source'>, item: SourceItem, bran
       kind: 'pr',
       title: item.title,
       url: item.url,
-      at: timeOf(item.updatedAt),
+      at: timeOf(item.createdAt ?? item.updatedAt),
       context: item.body ?? null,
       fields: {
         number: String(item.number),
@@ -299,7 +305,7 @@ export function toEvent(trigger: Pick<Trigger, 'source'>, item: SourceItem, bran
     kind: 'issue',
     title: issue.title,
     url: issue.url,
-    at: timeOf(issue.updatedAt),
+    at: timeOf(issue.createdAt ?? issue.updatedAt),
     context: issue.body ?? null,
     fields: {
       number: String(issue.number),
@@ -379,6 +385,16 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
   }
   const byTime = (a: FoundEvent, b: FoundEvent) => a.at - b.at || a.key.localeCompare(b.key);
   return { events: events.sort(byTime), skipped: skipped.sort(byTime), seen: next };
+}
+
+/**
+ * When an item last changed on GitHub, the closest there is to when it started to match (a label added, a review
+ * asked for): an issue's or pull request's last update, a run's start. Skip, when triggers go on again, marks what
+ * changed before that moment as seen.
+ */
+export function changedAt(item: SourceItem): number {
+  if (isIssue(item) || isPr(item)) return timeOf(item.updatedAt ?? item.createdAt);
+  return timeOf(item.createdAt);
 }
 
 /** The keys of every item in an answer, as matched: the first check marks what is there as seen, and starts nothing. */

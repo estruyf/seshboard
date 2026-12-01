@@ -125,8 +125,11 @@ interface Budget {
   told: Set<string>;
 }
 
-/** What a check read from its source. */
-type Answer = { items: SourceItem[]; branch: string | null };
+/**
+ * What a check read from its source. `full`: the list was longer than a check reads (both ends were read), so an item
+ * missing from it may still match.
+ */
+type Answer = { items: SourceItem[]; branch: string | null; full: boolean };
 
 /**
  * How long a finished session's transcript must be quiet before it moves to Done. Done lasts until new activity, so a
@@ -479,7 +482,7 @@ export class TriggerWatcher {
       this.failed(trigger, answer, at);
       return;
     }
-    const { items, branch } = answer.value;
+    const { items, branch, full } = answer.value;
     if (trigger.seededAt === null) {
       store.checked(trigger.id, { at, seen: seedSeen(trigger, items, branch), seeded: true });
       this.deps.log('info', `Triggers: “${trigger.name}” looked for the first time; ${items.length} there now, marked as seen`);
@@ -491,6 +494,10 @@ export class TriggerWatcher {
       return;
     }
     const found = read.value;
+    if (full) {
+      // Only both ends of a long list were read: what is in its middle stays seen, so it isn't new when it shows again.
+      for (const [key, state] of Object.entries(store.seen(trigger.id))) if (!(key in found.seen)) found.seen[key] = state;
+    }
     if (trigger.waiting === 'none') {
       // No waiting list: only what gets a slot now is recorded (as seen, and waiting for the start that follows in this
       // pass). The rest isn't marked as seen, so the next check finds it again if it still matches, oldest first.
@@ -570,14 +577,14 @@ export class TriggerWatcher {
         if (!branch) return { ok: false, message: 'The repository has no default branch', rateLimited: false };
       }
       const runs = await readFailedRuns(this.reads_gh, root, branch, trigger.source.workflows);
-      return runs.ok ? { ok: true, value: { items: runs.value, branch } } : runs;
+      return runs.ok ? { ok: true, value: { items: runs.value, branch, full: false } } : runs;
     }
     if (trigger.source.kind === 'reviews') {
       const prs = await readReviewRequests(this.reads_gh, root, trigger.source);
-      return prs.ok ? { ok: true, value: { items: prs.value, branch: null } } : prs;
+      return prs.ok ? { ok: true, value: { items: prs.value.items, branch: null, full: prs.value.full } } : prs;
     }
     const issues = await readIssues(this.reads_gh, root, trigger.source);
-    return issues.ok ? { ok: true, value: { items: issues.value, branch: null } } : issues;
+    return issues.ok ? { ok: true, value: { items: issues.value.items, branch: null, full: issues.value.full } } : issues;
   }
 
   /** gh for reads: the same answer for a minute, so a window's Check now and the tick don't ask twice. */

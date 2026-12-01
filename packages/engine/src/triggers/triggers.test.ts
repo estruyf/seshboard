@@ -26,6 +26,7 @@ afterEach(async () => {
 
 interface FakeIssue {
   number: number;
+  createdAt?: string;
   closed?: boolean;
   title: string;
   body?: string;
@@ -1401,5 +1402,37 @@ describe('limits over all triggers', () => {
     w.usage.above = null;
     await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#1 Issue 1']);
+  });
+});
+
+describe('reading long lists', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+
+  it('lines events up by when they were opened, not when they last changed', async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    // #8 was opened first but changed last.
+    w.fake.write((s) => s.issues!.push(issue(7, { createdAt: new Date(START + 2000).toISOString(), updatedAt: new Date(START + 1000).toISOString() }), issue(8, { createdAt: new Date(START + 1000).toISOString(), updatedAt: new Date(START + 3000).toISOString() })));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#8 Issue 8']);
+  });
+
+  it('asks newest first too when the oldest first answer is full, so a new item is found, and keeps what it read seen', async () => {
+    const many = Array.from({ length: 250 }, (_, i) => issue(i + 1));
+    const w = world({ issues: many });
+    w.save(issues);
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(300)));
+    w.fake.clearCalls();
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#300 Issue 300']);
+    const lists = w.fake.calls().filter((c) => c[0] === 'issue' && c[1] === 'list').map((c) => c[c.indexOf('--search') + 1]);
+    expect(lists).toEqual(['sort:created-asc', 'sort:created-desc']);
+    // What was read before stays seen, also once it is in the middle of the list (more came in since).
+    w.fake.write((s) => s.issues!.push(...Array.from({ length: 30 }, (_, i) => issue(400 + i, { association: 'NONE' }))));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events().filter((e) => e.status !== 'skipped').map((e) => e.key)).toEqual(['#300']);
   });
 });

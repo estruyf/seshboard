@@ -62,7 +62,7 @@ const run = (id: number, workflow: string, sha: string, extra: Partial<CiRunItem
 
 describe('issueQuery', () => {
   it('asks for open issues with the label only', () => {
-    expect(issueQuery(trigger({ kind: 'issues', label: 'seshboard' }))).toEqual(['issue', 'list', '--state', 'open', '--label', 'seshboard', '--search', 'sort:created-asc', '--json', 'number,title,url,labels,assignees,author,body,updatedAt', '--limit', '100']);
+    expect(issueQuery(trigger({ kind: 'issues', label: 'seshboard' }))).toEqual(['issue', 'list', '--state', 'open', '--label', 'seshboard', '--search', 'sort:created-asc', '--json', 'number,title,url,labels,assignees,author,body,createdAt,updatedAt', '--limit', '100']);
   });
 
   it('asks for issues assigned to the gh account only', () => {
