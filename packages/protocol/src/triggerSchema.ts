@@ -262,6 +262,14 @@ export const TriggerRepoInfo = z.object({
   workflows: z.array(z.string()),
   /** The repository's labels, for Duplicate to… (a label the trigger uses may not exist there). */
   labels: z.array(z.string()).default([]),
+  /** Whether gh read the workflows: false when it couldn't (an empty list then says nothing). Left out by older engines. */
+  workflowsRead: z.boolean().optional(),
+  /** Whether the workflows are all of them: false when the list reached its limit, so a name not in it may still exist. */
+  workflowsComplete: z.boolean().optional(),
+  /** Whether gh read the labels: false when it couldn't, or timed out (an empty list then says nothing). */
+  labelsRead: z.boolean().optional(),
+  /** Whether the labels are all of them: false when the list reached its limit, so a label not in it may still exist. */
+  labelsComplete: z.boolean().optional(),
   /** People who can push; null when gh can't tell (you can't see them). */
   collaborators: z.number().int().nullable(),
   /** Why the rest is missing, in words; null when gh answered. */

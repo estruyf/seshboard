@@ -1,5 +1,4 @@
 import type { TriggerRepoInfo } from '@seshboard/protocol';
-import { readWorkflows } from './sources/ci.ts';
 import { json, readLogin, readRepo, type GhRun } from './sources/gh.ts';
 import { readCollaborators } from './sources/issues.ts';
 
@@ -45,27 +44,29 @@ export async function branchExists(gh: GhRun, root: string, branch: string): Pro
   return /HTTP 404|Branch not found/i.test(`${result.stderr}\n${result.stdout}`) ? false : null;
 }
 
-/** The repository's label names (the first `REPO_LABELS_MAX`); empty when gh can't tell. */
-export async function readLabels(gh: GhRun, root: string): Promise<string[]> {
-  return (await readLabelList(gh, root, REPO_LABELS_MAX))?.names ?? [];
-}
-
 /**
  * What the trigger editor (and Duplicate to…) shows about a project's repository; each part that gh can't answer is
- * left empty, with the reason in `problem` when it's the repository or the login.
+ * left empty, with the reason in `problem` when it's the repository or the login. Whether each list was read and is
+ * complete is said apart (`workflowsRead`, `workflowsComplete`, `labelsRead`, `labelsComplete`): an empty list that
+ * wasn't read, or one cut off at its limit, says nothing about a name missing from it. Workflows are read as Fit with
+ * AI reads them (`--all`, up to `FIT_LIST_MAX`); labels up to `REPO_LABELS_MAX`.
  */
 export async function readRepoInfo(gh: GhRun, root: string): Promise<TriggerRepoInfo> {
   const repo = await readRepo(gh, root);
-  if (!repo.ok) return { repo: null, login: null, defaultBranch: null, workflows: [], labels: [], collaborators: null, problem: repo.message };
-  const [login, workflows, labels, collaborators] = await Promise.all([readLogin(gh, root), readWorkflows(gh, root), readLabels(gh, root), readCollaborators(gh, root)]);
+  if (!repo.ok) return { repo: null, login: null, defaultBranch: null, workflows: [], labels: [], collaborators: null, problem: repo.message, workflowsRead: false, workflowsComplete: false, labelsRead: false, labelsComplete: false };
+  const [login, workflows, labels, collaborators] = await Promise.all([readLogin(gh, root), readWorkflowList(gh, root, FIT_LIST_MAX), readLabelList(gh, root, REPO_LABELS_MAX), readCollaborators(gh, root)]);
   return {
     repo: repo.value.repo,
     login: login.ok ? login.value : null,
     defaultBranch: repo.value.defaultBranch,
-    workflows: workflows.ok ? workflows.value : [],
-    labels,
+    workflows: workflows?.names ?? [],
+    labels: labels?.names ?? [],
     collaborators,
     problem: login.ok ? null : login.message,
+    workflowsRead: workflows !== null,
+    workflowsComplete: workflows?.complete ?? false,
+    labelsRead: labels !== null,
+    labelsComplete: labels?.complete ?? false,
   };
 }
 

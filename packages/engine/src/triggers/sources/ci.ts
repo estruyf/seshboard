@@ -88,13 +88,3 @@ export async function readFailedLog(gh: GhRun, root: string, runId: string): Pro
   const log = tail(cleanLog(result.stdout), TRIGGER_LOG_LINES);
   return log.trim() ? log : null;
 }
-
-/** The workflows of the project's repository, for the editor's chips. */
-export async function readWorkflows(gh: GhRun, root: string): Promise<SourceRead<string[]>> {
-  const result = await gh(['workflow', 'list', '--json', 'name', '--limit', '50'], root, 15_000);
-  if (result.code !== 0 || result.missing) return readFailure(result);
-  const raw = json(result.stdout);
-  if (!Array.isArray(raw)) return { ok: false, message: "gh's answer didn't read", rateLimited: false };
-  const names = raw.flatMap((w) => (typeof (w as { name?: unknown })?.name === 'string' ? [(w as { name: string }).name] : []));
-  return { ok: true, value: [...new Set(names)] };
-}
