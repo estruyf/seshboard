@@ -31,17 +31,28 @@ const idPart = (part: string) => part.replace(/:/g, '_');
 export const vibeItemId = (turnId: string, itemId: string) => `${idPart(turnId)}${ID_JOIN}${idPart(itemId)}`;
 
 /**
- * Vibe's shell tool as Claude Code's Bash. Its input carries the command (`{ command: 'ls' }`); the file system
- * namespace reads a path from `path` or `file_path`.
+ * A Vibe tool as Claude Code's, by its exact name: what follows the namespace's last dot (`file_system.bash` is
+ * `bash`). Anything else keeps Vibe's own name, as the generic tool card.
  */
 function vibeTool(name: string, input: Loose): { name: string; input: Loose } {
-  const lower = name.toLowerCase();
+  const base = name.split('.').at(-1) ?? name;
   const path = str(input.file_path) ?? str(input.path) ?? str(input.filePath) ?? '';
-  if (lower === 'file_system.bash' || lower.endsWith('.bash') || lower.endsWith('.shell')) return { name: 'Bash', input: { command: str(input.command) ?? '' } };
-  if (lower.includes('read')) return { name: 'Read', input: { file_path: path } };
-  if (lower.includes('edit')) return { name: 'Edit', input: { file_path: path, old_string: str(input.old_string) ?? str(input.oldString) ?? '', new_string: str(input.new_string) ?? str(input.newString) ?? '' } };
-  // Everything else keeps Vibe's own name, as the generic tool card.
-  return { name, input };
+  switch (base) {
+    case 'bash':
+    case 'git_bash':
+    case 'powershell':
+      return { name: 'Bash', input: { command: str(input.command) ?? '' } };
+    case 'read_file':
+      return { name: 'Read', input: { file_path: path } };
+    case 'edit':
+      return { name: 'Edit', input: { file_path: path, old_string: str(input.old_string) ?? str(input.oldString) ?? '', new_string: str(input.new_string) ?? str(input.newString) ?? '' } };
+    case 'write_file':
+      return { name: 'Write', input: { file_path: path, content: str(input.content) ?? '' } };
+    case 'grep':
+      return { name: 'Grep', input: { pattern: str(input.pattern) ?? '', path: str(input.path) ?? '' } };
+    default:
+      return { name, input };
+  }
 }
 
 const iso = (ms: number | null) => (ms !== null && Number.isFinite(ms) ? new Date(ms).toISOString() : undefined);
@@ -55,8 +66,8 @@ function textBlocks(content: unknown): Array<{ type: 'text'; text: string }> {
     .filter((block) => block.text.trim().length > 0);
 }
 
-/** One `effect` entry as a tool call and its result. */
-function effectMessages(item: Loose, id: string, model: string | null, at: number): RawSessionMessage[] {
+/** One `effect` entry as a tool call and its result. `at` null (no time on the entry): no timestamp, never `0`. */
+function effectMessages(item: Loose, id: string, model: string | null, at: number | null): RawSessionMessage[] {
   const detail = obj(item.detail);
   const state = obj(item.state);
   const name = str(detail.toolName)?.trim();
@@ -119,7 +130,7 @@ export function vibeMessages(items: readonly HistoryItem[], model: string | null
         message: { role, ...(role === 'assistant' && model ? { model } : {}), content: blocks },
       });
     } else if (item.type === 'effect') {
-      out.push(...effectMessages(item, id, model, at ?? 0));
+      out.push(...effectMessages(item, id, model, at));
     }
   }
   return out;

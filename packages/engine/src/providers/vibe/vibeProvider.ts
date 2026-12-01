@@ -21,8 +21,8 @@ export function vibeHome(env: Record<string, string | undefined>, home: string):
 const INSTALL = 'Install Mistral Vibe to see its sessions here (`uv tool install mistral-vibe`).';
 const NO_APP_SERVER = 'Vibe is installed, but its `vibe-app-server` is missing, so its sessions cannot be read here.';
 
-/** Signed in with Mistral, or run `vibe` once and sign in; Seshboard never sees the key. */
-const SIGN_IN = 'Not signed in to Mistral Vibe. Run `vibe` in a terminal and sign in; Seshboard uses that login.';
+/** Signed in with Mistral, or sign in with `vibe --setup`; Seshboard never sees the key. */
+const SIGN_IN = 'Not signed in to Mistral Vibe. Use Sign in on this profile (it runs `vibe --setup`); Seshboard uses that login.';
 
 export interface VibeProviderOptions {
   /** The Vibe profile this is (Settings › Profiles). */
@@ -136,6 +136,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     files,
     source,
     resumeCommand: VIBE_RESUME,
+    signInCommand: 'vibe --setup',
     status,
     dispose: () => server.dispose(),
   };

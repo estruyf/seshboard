@@ -24,17 +24,39 @@ describe('vibeMessages', () => {
     expect(out[0]!.message).toMatchObject({ content: [{ type: 'text', text: 'One' }, { type: 'text', text: 'Two' }] });
   });
 
-  it('maps the shell tool to Bash, a file read to Read and an edit to Edit', () => {
+  it('maps the shell tools to Bash, a file read to Read, an edit to Edit, a write to Write and grep to Grep, by exact name', () => {
     const out = messages(
       effect('c1', 't1', 'file_system.bash', { command: 'ls -la' }, 'completed', 'total 0'),
-      effect('c2', 't2', 'file_system.read', { path: '/work/app/index.ts' }, 'completed', 'export {}'),
-      effect('c3', 't3', 'file_system.edit', { path: '/work/app/index.ts', old_string: 'a', new_string: 'b' }, 'completed', 'Updated /work/app/index.ts'),
+      effect('c2', 't2', 'read_file', { file_path: '/work/app/index.ts' }, 'completed', 'export {}'),
+      effect('c3', 't3', 'edit', { file_path: '/work/app/index.ts', old_string: 'a', new_string: 'b' }, 'completed', 'Updated /work/app/index.ts'),
+      effect('c4', 't4', 'git_bash', { command: 'git status' }, 'completed', 'clean'),
+      effect('c5', 't5', 'powershell', { command: 'dir' }, 'completed', 'ok'),
+      effect('c6', 't6', 'file_system.write_file', { file_path: '/work/app/new.ts', content: 'export {}' }, 'completed', 'Wrote /work/app/new.ts'),
+      effect('c7', 't7', 'file_system.grep', { pattern: 'total', path: 'src' }, 'completed', 'src/total.ts:1'),
     );
-    expect(out).toHaveLength(6);
-    expect(out[0]!.message).toMatchObject({ content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls -la' } }] });
-    expect(out[1]!.message).toMatchObject({ content: [{ type: 'tool_result', is_error: false, content: 'total 0' }] });
-    expect(out[2]!.message).toMatchObject({ content: [{ type: 'tool_use', name: 'Read', input: { file_path: '/work/app/index.ts' } }] });
-    expect(out[4]!.message).toMatchObject({ content: [{ type: 'tool_use', name: 'Edit', input: { file_path: '/work/app/index.ts', old_string: 'a', new_string: 'b' } }] });
+    expect(firstBlock(out[0]!)).toMatchObject({ type: 'tool_use', name: 'Bash', input: { command: 'ls -la' } });
+    expect(firstBlock(out[2]!)).toMatchObject({ type: 'tool_use', name: 'Read', input: { file_path: '/work/app/index.ts' } });
+    expect(firstBlock(out[4]!)).toMatchObject({ type: 'tool_use', name: 'Edit', input: { file_path: '/work/app/index.ts', old_string: 'a', new_string: 'b' } });
+    expect(firstBlock(out[6]!)).toMatchObject({ type: 'tool_use', name: 'Bash', input: { command: 'git status' } });
+    expect(firstBlock(out[8]!)).toMatchObject({ type: 'tool_use', name: 'Bash', input: { command: 'dir' } });
+    expect(firstBlock(out[10]!)).toMatchObject({ type: 'tool_use', name: 'Write', input: { file_path: '/work/app/new.ts', content: 'export {}' } });
+    expect(firstBlock(out[12]!)).toMatchObject({ type: 'tool_use', name: 'Grep', input: { pattern: 'total', path: 'src' } });
+  });
+
+  it('maps nothing by substring: a name that only contains a word keeps Vibe\'s generic card', () => {
+    const out = messages(effect('c1', 't1', 'file_system.read_thread', { path: '/work/threads/1' }, 'completed', 'ok'), effect('c2', 't2', 'file_system.editor', { path: '/work/app' }, 'completed', 'ok'));
+    expect(firstBlock(out[0]!)).toMatchObject({ type: 'tool_use', name: 'file_system.read_thread' });
+    expect(firstBlock(out[2]!)).toMatchObject({ type: 'tool_use', name: 'file_system.editor' });
+  });
+
+  it('leaves an effect without a time without a timestamp, and never stamps it 0', () => {
+    const out = messages(
+      { id: 'c1', turnId: 't1', type: 'effect', detail: { toolName: 'file_system.bash', input: { command: 'ls' } }, state: { status: 'completed', outputText: 'ok' } } as HistoryItem,
+      effect('c2', 't2', 'file_system.bash', { command: 'ls' }, 'completed', 'ok', 1_762_400_000_000),
+    );
+    expect(out[0]!.timestamp).toBeUndefined();
+    expect(out[2]!.timestamp).toBe(new Date(1_762_400_000_000).toISOString());
+    expect(out.filter((m) => m.timestamp === '1970-01-01T00:00:00.000Z')).toEqual([]);
   });
 
   it('leaves a running call without its result, and marks a failed one', () => {

@@ -54,6 +54,8 @@ describe('vibeProvider', () => {
       expect(provider.home).toBe(home);
       expect(provider.folder).toBe(vibeSessionsDir(home));
       expect(provider.resumeCommand).toBe(VIBE_RESUME);
+      // Settings › Profiles' Sign in button runs this in the profile's terminal.
+      expect(provider.signInCommand).toBe('vibe --setup');
       expect(provider.driver).toBeUndefined();
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -115,7 +117,7 @@ describe('vibeProvider', () => {
       });
       const out = await signedOut.status!();
       expect(out.signedIn).toBe(false);
-      expect(out.problem).toContain('sign in');
+      expect(out.problem).toMatch(/sign in/i);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

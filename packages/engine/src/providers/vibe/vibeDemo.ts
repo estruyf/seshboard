@@ -38,8 +38,8 @@ export const VIBE_DEMO_SESSIONS: readonly DemoVibeSession[] = [
     history: (cwd) => [
       message('h1', 't1', 1, 'user', 'Break the checkout total down into a line per item'),
       message('h2', 't1', 2, 'assistant', "I'll look at how the total is computed first."),
-      effect('h3', 't1', 3, 'file_system.read', { path: join(cwd, 'src', 'checkout', 'total.ts') }, 'completed', 'export function total(items) {\n  return items.reduce((sum, i) => sum + i.price, 0);\n}\n'),
-      effect('h4', 't1', 5, 'file_system.edit', { path: join(cwd, 'src', 'checkout', 'total.ts'), old_string: 'return items.reduce((sum, i) => sum + i.price, 0);', new_string: 'return items.map((i) => ({ label: i.name, amount: i.price }));' }, 'completed', `Updated ${join(cwd, 'src', 'checkout', 'total.ts')}`),
+      effect('h3', 't1', 3, 'read_file', { path: join(cwd, 'src', 'checkout', 'total.ts') }, 'completed', 'export function total(items) {\n  return items.reduce((sum, i) => sum + i.price, 0);\n}\n'),
+      effect('h4', 't1', 5, 'edit', { path: join(cwd, 'src', 'checkout', 'total.ts'), old_string: 'return items.reduce((sum, i) => sum + i.price, 0);', new_string: 'return items.map((i) => ({ label: i.name, amount: i.price }));' }, 'completed', `Updated ${join(cwd, 'src', 'checkout', 'total.ts')}`),
       message('h5', 't1', 7, 'assistant', 'The total now comes back as one line per item, with its label and amount.'),
     ],
   },
@@ -51,7 +51,7 @@ export const VIBE_DEMO_SESSIONS: readonly DemoVibeSession[] = [
     minutes: 4,
     history: (cwd) => [
       message('h1', 't1', 1, 'user', 'Why does the cart test time out?'),
-      effect('h2', 't1', 2, 'file_system.bash', { command: 'npx vitest run src/cart' }, 'completed', 'FAIL src/cart/cart.test.ts > keeps the cart\nTest timed out in 5000ms.\n'),
+      effect('h2', 't1', 2, 'bash', { command: 'npx vitest run src/cart' }, 'completed', 'FAIL src/cart/cart.test.ts > keeps the cart\nTest timed out in 5000ms.\n'),
       message('h3', 't1', 4, 'assistant', 'The test waits on a cart update that only fires after the debounce; fake the timers and it passes at once.'),
     ],
   },
