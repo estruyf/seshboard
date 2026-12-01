@@ -74,6 +74,8 @@ interface FakeState {
   login?: string;
   defaultBranch?: string;
   fail?: string | null;
+  /** A rate limit after this many calls since the last `clearCalls`. */
+  rateLimitAfter?: number;
   issues?: FakeIssue[];
   runs?: FakeRun[];
   logs?: Record<string, string>;
@@ -1455,6 +1457,63 @@ describe('checks on the clock', () => {
     expect(w.watcher.nextDue()).toBe(START + 30 * MINUTE);
     await w.tick(MINUTE);
     expect(checked()).toEqual([START + 30 * MINUTE, START + 30 * MINUTE]);
+  });
+});
+
+describe('priority and one line', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+  /** Each trigger's events by its name, with their status and why. */
+  const byName = (w: ReturnType<typeof world>) => Object.fromEntries(w.store.list().map((t) => [t.name, w.store.eventsOf(t.id).map((s) => [s.event.key, s.event.status, s.event.reason])]));
+
+  it('checks High first, so a rate limit hits the Low ones', async () => {
+    const w = world();
+    // Another label, so the two don't share one gh answer.
+    const low = w.save({ source: { kind: 'issues', label: 'later' }, name: 'Low', priority: 'low' });
+    const high = w.save({ ...issues, name: 'High', priority: 'high' });
+    await w.watcher.check();
+    w.fake.clearCalls();
+    w.fake.write((s) => (s.rateLimitAfter = 1));
+    await w.tick();
+    expect(w.store.get(high.id)).toMatchObject({ blockedUntil: null, lastCheckedAt: START + 5 * MINUTE });
+    expect(w.store.get(low.id)!.blockedUntil).toBe(START + 65 * MINUTE);
+  });
+
+  it('gives free slots from one line across triggers: High, then the project order, then oldest first', async () => {
+    const w = world();
+    const other = resolve(w.dir, '..');
+    w.automation.saveTriggerSettings({ maxAtOnce: 3, projectOrder: [other] });
+    w.save({ ...issues, name: 'Low', priority: 'low' });
+    w.save({ ...issues, name: 'Here' });
+    w.store.save({ ...issues, projectRoot: other, name: 'There', prompt: 'Work on {{event.title}}.', paused: false });
+    w.save({ ...issues, name: 'High', priority: 'high' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(byName(w)).toEqual({
+      Low: [['#1', 'waiting', 'waits: 3 at once across all triggers']],
+      Here: [['#1', 'started', null]],
+      There: [['#1', 'started', null]],
+      High: [['#1', 'started', null]],
+    });
+    expect(w.started.map((s) => s.draft.cwd)).toEqual([w.dir, other, w.dir]);
+    // Each trigger's own maxAtOnce still holds, under the cap.
+    expect(w.store.list().find((t) => t.name === 'High')!.maxAtOnce).toBe(3);
+  });
+
+  it('starts what came in while off in the one order when triggers go on again', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    const low = w.save({ ...issues, name: 'Low', priority: 'low', waiting: 'none' });
+    w.save({ ...issues, name: 'High', priority: 'high', waiting: 'none' });
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
+    await w.tick();
+    expect(byName(w)).toEqual({ Low: [], High: [['#1', 'started', null]] });
+    // Low's aren't recorded (no waiting list): its next check finds them again, once a slot is free.
+    expect(w.store.seen(low.id)).toEqual({});
   });
 });
 

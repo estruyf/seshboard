@@ -440,12 +440,7 @@ export interface Slots<E> {
  * `maxWaiting` wait, and the newest beyond that are skipped.
  */
 export function slots<E extends SlotEvent>(trigger: AtOnce & Pick<Trigger, 'maxWaiting'>, busy: number, line: readonly E[]): Slots<E> {
-  const sorted = [...line].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  const workflowOf = (e: E) => `${e.fields.branch ?? ''}\u0000${e.fields.workflow ?? ''}`;
-  const newest = new Map<string, E>();
-  for (const e of sorted) if (e.kind === 'ci') newest.set(workflowOf(e), e);
-  const replaced = sorted.filter((e) => e.kind === 'ci' && newest.get(workflowOf(e)) !== e);
-  const kept = sorted.filter((e) => !replaced.includes(e));
+  const { kept, replaced } = replacedFailures(line);
   const free = Math.max(0, effectiveMaxAtOnce(trigger) - busy);
   const start = kept.slice(0, free);
   const rest = kept.slice(free);
@@ -473,7 +468,8 @@ export interface TriggerOrderInput {
  * The one order of triggers and their events, wherever something is short: which trigger is checked first (so a rate
  * limit hits the last ones), who gets a free slot under the cap over all triggers, and which events start first after
  * turning on again. High, then Normal, then Low; within a priority the project order (projects not listed after it, by
- * name); then oldest first: the event's creation time (for triggers, when they were made).
+ * name); then oldest first: the event's creation time (for triggers, when they were made). Ties keep the order they
+ * come in (a stable sort).
  *
  * `rank` compares only the first two (priority, then project): what "a higher priority" means when a slot is short.
  */
@@ -504,13 +500,29 @@ export function triggerOrder(input: TriggerOrderInput): {
   };
   const level = (t: RankedTrigger) => TRIGGER_PRIORITIES.indexOf(t.priority ?? 'normal');
   const rank = (a: RankedTrigger, b: RankedTrigger) => level(a) - level(b) || project(a.projectRoot, b.projectRoot);
-  const triggers = (a: RankedTrigger, b: RankedTrigger) => rank(a, b) || a.createdAt - b.createdAt || text(a.id, b.id);
+  const triggers = (a: RankedTrigger, b: RankedTrigger) => rank(a, b) || a.createdAt - b.createdAt;
   return {
     rank,
     triggers,
-    events: (a, b) => rank(a.trigger, b.trigger) || a.createdAt - b.createdAt || triggers(a.trigger, b.trigger) || text(a.id, b.id),
+    events: (a, b) => rank(a.trigger, b.trigger) || a.createdAt - b.createdAt || triggers(a.trigger, b.trigger),
   };
 }
+
+/**
+ * A trigger's line, oldest first, without the CI failures a newer failure of the same workflow (on the same branch)
+ * replaces (`replaced`).
+ */
+export function replacedFailures<E extends SlotEvent>(line: readonly E[]): { kept: E[]; replaced: E[] } {
+  const sorted = [...line].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const workflowOf = (e: E) => `${e.fields.branch ?? ''}\u0000${e.fields.workflow ?? ''}`;
+  const newest = new Map<string, E>();
+  for (const e of sorted) if (e.kind === 'ci') newest.set(workflowOf(e), e);
+  const replaced = sorted.filter((e) => e.kind === 'ci' && newest.get(workflowOf(e)) !== e);
+  return { kept: sorted.filter((e) => !replaced.includes(e)), replaced };
+}
+
+/** Why a CI failure that waited is replaced. */
+export const replacedReason = (event: Pick<SlotEvent, 'fields'>) => `a newer failure of ${event.fields.workflow || 'the workflow'} took its place`;
 
 /** Why an event past `maxWaiting` is skipped. */
 export const waitingFullReason = (maxWaiting: number) => (maxWaiting === 0 ? 'no slot free, and none may wait' : `${maxWaiting} already waiting`);
