@@ -1,7 +1,7 @@
 import type { Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { SKIM_MARKS_PROMPT, RpcError, type ModelOption, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type StreamDelta } from '@seshboard/protocol';
@@ -90,6 +90,11 @@ class FakeQuery {
       this.received.push({ text, ...(message.priority ? { priority: message.priority } : {}) });
       this.out.push({ type: 'system', subtype: 'init', session_id: sessionId, cwd: this.shellCwd ?? this.options.cwd, model: this.model, permissionMode: this.mode });
       state('running');
+      if (this.options.maxTurns === 1 && Array.isArray(this.options.tools) && !this.options.tools.length) {
+        await this.answerOnce(sessionId, text);
+        state('idle');
+        continue;
+      }
       if (text.startsWith('<side-question>')) {
         await this.answerSideQuestion(sessionId, text);
         state('idle');
@@ -247,6 +252,23 @@ class FakeQuery {
     for (const chunk of ['Answer to ', question]) delta(chunk!);
     this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: 'msg-2', model: 'fake', usage, content: [{ type: 'text', text: `Answer to ${question}` }] } });
     this.out.push({ type: 'result', subtype: 'success', is_error: false, result: `Answer to ${question}`, session_id: sessionId });
+  }
+  /**
+   * A question without a session (`answerOnce`): tries a tool (the hook refuses it), then answers with the prompt
+   * echoed. `hang` never answers; `fail` ends as an error.
+   */
+  private async answerOnce(sessionId: string, text: string) {
+    const hook = this.options.hooks?.PreToolUse?.[0]?.hooks[0];
+    const out = (await hook?.({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/etc/hosts' } } as never, undefined, { signal: new AbortController().signal })) as { hookSpecificOutput?: { permissionDecision?: string } } | undefined;
+    this.hookDecisions.push({ tool: 'Read', decision: out?.hookSpecificOutput?.permissionDecision ?? 'none' });
+    if (text === 'hang') return new Promise<void>(() => {});
+    if (text === 'fail') {
+      this.out.push({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Overloaded'], session_id: sessionId });
+      return;
+    }
+    const usage = { input_tokens: 900, output_tokens: 60, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    this.out.push({ type: 'assistant', parent_tool_use_id: null, session_id: sessionId, message: { id: 'msg-once', model: 'claude-haiku-fake', usage, content: [{ type: 'text', text: `Answer: ${text}` }] } });
+    this.out.push({ type: 'result', subtype: 'success', is_error: false, result: `Answer: ${text}`, session_id: sessionId });
   }
   close() {
     this.closed = true;
@@ -954,6 +976,26 @@ describe('HostManager', () => {
       await expect(q.options.canUseTool!('Bash', { command: 'git diff HEAD~1' }, {} as never)).resolves.toMatchObject({ behavior: 'allow' });
       expect(q.closed).toBe(true);
       expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
+      t.manager.closeAll();
+    });
+
+    it('answers one question without a session: no tools, no settings, nothing kept, in the home folder', async () => {
+      const t = setup();
+      const result = await t.manager.answerOnce({ profileId: 'work', model: 'haiku', system: 'Be brief.', prompt: 'Fit this', timeoutMs: 2_000 });
+      expect(result).toEqual({ answer: 'Answer: Fit this', usage: [{ model: 'claude-haiku-fake', tokens: { input: 900, output: 60, cacheRead: 0, cacheWrite: 0 } }] });
+      const q = t.queries[0]!;
+      expect(q.options).toMatchObject({ persistSession: false, tools: [], mcpServers: {}, strictMcpConfig: true, settingSources: [], maxTurns: 1, model: 'haiku', systemPrompt: 'Be brief.', cwd: homedir() });
+      expect(q.options.resume).toBeUndefined();
+      expect(q.options.env).toMatchObject({ CLAUDE_CONFIG_DIR: '/config/work' });
+      expect(q.hookDecisions).toEqual([{ tool: 'Read', decision: 'deny' }]);
+      await expect(q.options.canUseTool!('Read', {}, {} as never)).resolves.toMatchObject({ behavior: 'deny' });
+      expect(q.closed).toBe(true);
+      expect(t.ephemeral.has(q.options.sessionId!)).toBe(true);
+      // An error, and one that takes too long: stopped, with a reason.
+      await expect(t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'fail', timeoutMs: 2_000 })).resolves.toEqual({ answer: null, error: 'Overloaded', usage: [] });
+      await expect(t.manager.answerOnce({ profileId: 'default', model: null, system: '', prompt: 'hang', timeoutMs: 50 })).resolves.toEqual({ answer: null, error: 'Claude took too long to answer.', usage: [] });
+      expect(t.queries[2]!.closed).toBe(true);
+      expect(t.queries[2]!.options.model).toBeUndefined();
       t.manager.closeAll();
     });
 

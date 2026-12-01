@@ -10,6 +10,7 @@ import {
   BACKUP_SECTIONS,
   BUILTIN_PROFILE_ID,
   PROVIDER_NAMES,
+  TriggerSave,
   RemotePermissionMode,
   type OptionalProvider,
   type ProviderFeature,
@@ -145,6 +146,7 @@ import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
 import { readRepoInfo } from './triggers/repoInfo.ts';
+import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
@@ -354,6 +356,11 @@ export interface EngineOptions {
    * must never call a model. Never set in normal use.
    */
   stubCatchUp?: boolean;
+  /**
+   * Fit with AI (Duplicate to…, Sync from…) answered with a made-up fit instead of asking Claude Code: the smoke test and
+   * the screenshots, which must never call a model. Never set in normal use.
+   */
+  stubFit?: boolean;
   /**
    * Clone from GitHub clones from this folder (`<folder>/<owner>/<name>.git`) instead of GitHub, never with gh: the
    * smoke test and the screenshots, which must never clone from the network. Never set in normal use.
@@ -3953,6 +3960,61 @@ export function createEngine(options: EngineOptions): Engine {
     stub: options.stubSideQuestions,
     log,
   });
+  // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
+  /**
+   * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
+   * (their driver's `ask`), not one question without a session, so they are left out until they can.
+   */
+  const fitProfiles = () => {
+    const models = [...new Set([FIT_SMALL_MODEL, ...hosts.listModels().map((m) => m.value)])];
+    return profiles
+      .snapshot()
+      .profiles.filter((p) => p.provider === 'claude')
+      .map((p) => ({ profileId: p.id, name: p.name, provider: p.provider, defaultModel: FIT_SMALL_MODEL, models }));
+  };
+  /** Rewrites a trigger for another project with a short helper; nothing is saved. */
+  const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
+    const defaults = automation.triggerSettings().fitWithAi;
+    const usable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+    if (profileId && !usable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    // A default profile that is gone (or now another provider's) falls back to the built-in one.
+    const runOn = profileId ?? (defaults.profileId && usable(defaults.profileId) ? defaults.profileId : BUILTIN_PROFILE_ID);
+    if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
+    const { projectRoot: fromRoot, start } = TriggerSave.parse(trigger);
+    const projectName = (root: string) => listProjects().find((p) => p.root === root)?.name ?? basename(root);
+    const input = {
+      trigger,
+      from: { name: projectName(fromRoot), pipelineName: start.kind === 'pipeline' ? (pipelineStore.get(start.pipelineId)?.name ?? null) : null },
+      target: {
+        name: projectName(targetRoot),
+        ...readProjectDocs(targetRoot),
+        repo: await triggerRepoInfo(targetRoot),
+        pipelines: pipelineStore.forProject(targetRoot).map((p) => ({ id: p.id, name: p.name })),
+      },
+    };
+    try {
+      return await fitTrigger(
+        {
+          ask: (params) => hosts.answerOnce(params),
+          // Kept as Ask about this session's are, on the profile's usage scope: the helper leaves no transcript.
+          record: (usedProfile, usage) => {
+            askStore.recordUsage(scopeOf(profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
+          },
+          stub: options.stubFit,
+          log,
+        },
+        input,
+        { profileId: runOn, model: model ?? defaults.model ?? FIT_SMALL_MODEL },
+      );
+    } catch (error) {
+      if (error instanceof FitError) {
+        log('warn', `Fit with AI for ${input.target.name} failed: ${error.message}`);
+        throw new RpcError('FIT_FAILED', error.message);
+      }
+      throw error;
+    }
+  };
   /** Moves one session's transcript and subagent transcripts (another provider's: its folder) to the Trash and forgets it. */
   const deleteSession = async (sessionId: string) => {
     assertClaudeSession(sessionId, 'Deleting', 'delete');
@@ -5083,11 +5145,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
-    // Stand-ins until the engine part of Duplicate to… lands.
-    'triggers.fitProfiles': () => ({ profiles: [] }),
-    'triggers.fit': () => {
-      throw new RpcError('INVALID', 'Not built yet');
-    },
+    'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
+    'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),

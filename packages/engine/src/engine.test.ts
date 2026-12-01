@@ -57,9 +57,19 @@ function fakeSdk(created: Array<{ cwd?: string; model?: string; permissionMode?:
     },
     close: () => {},
   });
+  /** One question without a session (Fit with AI): a fit that renames the project in the prompt. */
+  const once = (system: unknown) => ({
+    async *[Symbol.asyncIterator]() {
+      const reply = typeof system === 'string' && system.includes('You adapt a trigger') ? JSON.stringify({ prompt: 'Fix {{event.title}} in api.' }) : '';
+      yield { type: 'assistant', parent_tool_use_id: null, message: { id: 'once-1', model: 'claude-haiku-5', usage: { input_tokens: 700, output_tokens: 30, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: reply }] } };
+      yield { type: 'result', subtype: 'success', is_error: false, result: reply };
+    },
+    close: () => {},
+  });
   return {
     query: ({ prompt, options }) => {
       created.push({ cwd: options.cwd, model: options.model, permissionMode: options.permissionMode, worktree: options.extraArgs?.worktree, ...(options.fallbackModel ? { fallbackModel: options.fallbackModel } : {}), ...(options.planModeInstructions ? { planModeInstructions: options.planModeInstructions } : {}) });
+      if (options.maxTurns === 1 && Array.isArray(options.tools) && !options.tools.length) return once(options.systemPrompt) as never;
       return (options.forkSession && options.persistSession === false ? answer(prompt) : quiet()) as never;
     },
     startup: async ({ options }) => ({ query: () => (created.push({ cwd: options.cwd, model: options.model, permissionMode: options.permissionMode }), quiet()), close: () => {} }) as never,
@@ -941,6 +951,34 @@ describe('engine over a MessagePort', () => {
     expect(messages.map((m) => m.uuid)).toEqual(['u1', 'a1']);
     expect(readFileSync(file, 'utf8')).toBe(before);
     await expect(client.call('session.ask', { sessionId: SESSION_ID, question: '   ' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+  });
+
+  it('fits a trigger to another project with a helper on a Claude Code profile, and keeps its tokens', async () => {
+    const created: Array<{ cwd?: string; model?: string }> = [];
+    const { client, dataDir } = connect({ sdk: fakeSdk(created) });
+    const target = join(dataDir, 'api');
+    mkdirSync(target);
+    writeFileSync(join(target, 'README.md'), 'The api.');
+    const tokens: string[][] = [];
+    client.on('usage.tokens', (event) => tokens.push(event.profileIds));
+
+    const { profiles } = await client.call('triggers.fitProfiles', {});
+    expect(profiles).toEqual([{ profileId: 'default', name: 'Personal', provider: 'claude', defaultModel: 'haiku', models: expect.arrayContaining(['haiku']) }]);
+
+    const trigger = { projectRoot: join(dataDir, 'web'), name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}} in web.', paused: false };
+    const fit = await client.call('triggers.fit', { trigger, targetRoot: target });
+    expect(fit).toEqual({ proposal: { prompt: 'Fix {{event.title}} in api.' }, notes: [], inputTokens: 700, outputTokens: 30 });
+    // In the home folder, on the small model; no session started or kept.
+    expect(created).toEqual([{ cwd: homedir(), model: 'haiku', permissionMode: 'default' }]);
+    expect((await client.call('hosts.list', {})).hosts).toEqual([]);
+    expect(tokens).toContainEqual(['default']);
+    // Triggers settings pick the model; the dialog's pick wins.
+    await client.call('triggers.saveSettings', { settings: { fitWithAi: { profileId: null, model: 'sonnet' } } });
+    await client.call('triggers.fit', { trigger, targetRoot: target });
+    await client.call('triggers.fit', { trigger, targetRoot: target, model: 'opus' });
+    expect(created.map((c) => c.model)).toEqual(['haiku', 'sonnet', 'opus']);
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('renames a session through Claude Code and sends the new title at once', async () => {

@@ -121,6 +121,8 @@ if (scripted) {
   process.env.SESHBOARD_STUB_BTW = '1';
   // Catch-up cards are written from the tool calls, never by a model.
   process.env.SESHBOARD_STUB_CATCHUP = '1';
+  // Fit with AI (Duplicate to…, Sync from…) gets a made-up fit, never a model's.
+  process.env.SESHBOARD_STUB_FIT = '1';
   // Queued items that start by themselves leave the queue without sending their prompt to Claude.
   process.env.SESHBOARD_STUB_QUEUE = '1';
   // Clone from GitHub clones from local bare repositories in the throwaway profile, never from the network.

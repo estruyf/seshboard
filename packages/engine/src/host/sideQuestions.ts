@@ -190,9 +190,9 @@ export class AskStore {
   /**
    * Keeps what an answer used, on the usage scope of the session's profile: the fork that answers leaves no
    * transcript, so the Usage scanner never sees these tokens, and Usage shows them as their own row. Kept after the
-   * session is deleted, like any tokens already used.
+   * session is deleted, like any tokens already used. Fit with AI keeps its tokens here too, without a session.
    */
-  recordUsage(scope: string, sessionId: string, id: string, at: number, usage: readonly AskUsage[]): void {
+  recordUsage(scope: string, sessionId: string | null, id: string, at: number, usage: readonly AskUsage[]): void {
     for (const { model, tokens } of usage) this.statements.usage.run(`${id}:${model}`, scope, sessionId, at, model, tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite);
   }
 
