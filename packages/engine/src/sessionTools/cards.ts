@@ -1,4 +1,4 @@
-import { describe as describeRule, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type TriggerSave } from '@seshboard/protocol';
+import { describe as describeRule, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type Trigger, type TriggerSave, type TriggerSettings } from '@seshboard/protocol';
 
 /*
  * What an approval card shows for each kind of save or start (docs/seshboard-tools.md): a short preview, every prompt
@@ -93,6 +93,16 @@ export function sourceWords(source: TriggerSave['source']): string {
   return parts.join(' ');
 }
 
+/**
+ * What a resumed trigger does with what came in while it was paused, for set_paused's card: its own `afterPause`, else
+ * Triggers settings' `whenOnAgain` (Ask starts: nobody answers a dialog here).
+ */
+export function afterResumeWords(afterPause: Trigger['afterPause'], whenOnAgain: TriggerSettings['whenOnAgain']): string {
+  if (afterPause === 'start') return 'What came in while it was paused starts, oldest first: the trigger is set to start it.';
+  if (afterPause === 'skip') return 'What came in while it was paused is marked as seen and doesn’t start: the trigger is set to skip it.';
+  return whenOnAgain === 'skip' ? 'What came in while it was paused is marked as seen and doesn’t start, as Triggers settings say.' : 'What came in while it was paused starts, oldest first, as Triggers settings say.';
+}
+
 /** The card for save_trigger. `pipelineName`: the pipeline it starts, by name. `isNew`: it is saved paused unless ticked. */
 export function triggerCard(trigger: TriggerSave, projectName: string, pipelineName: string | null, isNew: boolean): { title: string; description: string; card: ApprovalCard } {
   const draft = trigger.draft ?? {};
@@ -108,6 +118,7 @@ export function triggerCard(trigger: TriggerSave, projectName: string, pipelineN
     line('Checks', `every ${trigger.intervalMinutes ?? 5} minutes, ${atOnce} at most at once`),
     line('Project', projectName),
   ];
+  if (trigger.afterPause === 'start' || trigger.afterPause === 'skip') lines.push(line('After a pause', trigger.afterPause === 'start' ? 'starts what came in meanwhile' : 'skips what came in meanwhile'));
   const options: Option[] = [];
   if (isNew) options.push(option('watch', 'Start watching now', 'Unticked, it is saved paused. Resume it on the Triggers tab.'));
   if (start.kind === 'pipeline' && start.unattended) options.push(option('unattended', 'Run without stopping for me', 'Plans are approved and questions answered for you.'));

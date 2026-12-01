@@ -35,7 +35,7 @@ import { CANVAS_GUIDE,
   type SeshboardTool,
   type StartSessionArgs,
 } from '@seshboard/protocol';
-import { actionCard, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -777,9 +777,10 @@ export class SessionTools {
     const paused = args.paused === true;
     const verb = paused ? 'pause' : 'resume';
     if (args.kind === 'trigger') {
-      const trigger = (await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === id && t.projectRoot === project.root);
+      const state = await this.deps.call('triggers.list', {});
+      const trigger = state.triggers.find((t) => t.id === id && t.projectRoot === project.root);
       if (!trigger) return fail('No trigger with that id in this project. list_triggers has them.');
-      const answer = await this.ask(sessionId, 'set_paused', args, { title: `wants to ${verb} the trigger "${trigger.name}"`, description: paused ? 'It stops watching until you resume it.' : 'What came in while it was paused starts or is marked as seen, as Triggers settings say.', card: simpleCard('pause', paused ? 'Pause' : 'Resume', [['Watches', sourceWords(trigger.source)]]) });
+      const answer = await this.ask(sessionId, 'set_paused', args, { title: `wants to ${verb} the trigger "${trigger.name}"`, description: paused ? 'It stops watching until you resume it.' : afterResumeWords(trigger.afterPause, state.settings.whenOnAgain), card: simpleCard('pause', paused ? 'Pause' : 'Resume', [['Watches', sourceWords(trigger.source)]]) });
       if (!answer.allowed) return DENIED(`${verb} it`, answer);
       await this.deps.call('triggers.setPaused', { id, paused });
       return { text: `"${trigger.name}" is ${paused ? 'paused' : 'watching again'}.` };
