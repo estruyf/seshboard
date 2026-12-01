@@ -2551,9 +2551,30 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', `Triggers: let ${result.released} go in ${folder}`);
     } else if (result.skipped !== 'MAIN' && result.skipped !== 'DETACHED') log('info', `Triggers: kept the branch in ${folder}: ${result.reason}`);
   };
+  /**
+   * Schedule runs against Triggers settings' cap: the sessions they started that are busy (the last run of each, also
+   * one the queue started), and the items of runs that wait in the queue, in its order.
+   */
+  const scheduleRuns = () => {
+    const started = new Map(later.startedLinks().map((s) => [s.itemId, s.sessionId]));
+    const place = new Map(later.list().map((item, i) => [item.id, i]));
+    const held: string[] = [];
+    const busy = new Set<string>();
+    for (const { lastRun } of schedules.list()) {
+      if (!lastRun) continue;
+      if (lastRun.itemId && place.has(lastRun.itemId)) {
+        held.push(lastRun.itemId);
+        continue;
+      }
+      const sessionId = lastRun.sessionId ?? (lastRun.itemId ? started.get(lastRun.itemId) : undefined);
+      if (sessionId && scheduledState(sessionId)) busy.add(sessionId);
+    }
+    return { busy: busy.size, held: [...new Set(held)].sort((a, b) => place.get(a)! - place.get(b)!) };
+  };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
     automation,
+    scheduleRuns,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -2678,6 +2699,8 @@ export function createEngine(options: EngineOptions): Engine {
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    // A run counts as High against Triggers settings' cap: at a full cap it waits in the queue for a slot.
+    capHold: () => triggerWatcher?.scheduleHold() ?? null,
     start: startScheduled,
     // At a limit it goes to the queue as an item that starts by itself (#172), once the slot frees or the limit resets.
     queue: queueHeld,

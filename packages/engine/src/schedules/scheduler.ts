@@ -20,6 +20,11 @@ export interface SchedulerDeps {
   queued(itemId: string): boolean;
   /** Why a run can't start now (the focus limit, or its profile's usage limit), or null when it can. */
   hold(draft: LaterDraft): RunHold | null;
+  /**
+   * Why a run at its time can't start now: Triggers settings' cap over all triggers is full (a run counts as High
+   * there). Run now goes past it, as Start now does for a trigger's event. Null when it can.
+   */
+  capHold?(): RunHold | null;
   /** Starts a new session from the draft, titled `title`, the way `later.start` does. */
   start(draft: LaterDraft, title: string, scheduleId: string): Promise<string>;
   /** Puts the draft on the queue, as an item that starts by itself when the slot frees or the limit resets. */
@@ -199,7 +204,7 @@ export class Scheduler {
   async runNow(id: string): Promise<ScheduleRunEvent | null> {
     const schedule = this.deps.store.get(id);
     if (!schedule) return null;
-    const run = await this.run(schedule, this.now(), false);
+    const run = await this.run(schedule, this.now(), false, true);
     this.deps.changed();
     this.deps.ran([run]);
     return run;
@@ -303,7 +308,7 @@ export class Scheduler {
   }
 
   /** One run: skipped, queued, failed or started, recorded as the schedule's last run. */
-  private async run(schedule: Schedule, at: number, missed: boolean): Promise<ScheduleRunEvent> {
+  private async run(schedule: Schedule, at: number, missed: boolean, byHand = false): Promise<ScheduleRunEvent> {
     const { store } = this.deps;
     /** Kept as the last run; the notification may say more than the row (`detail`). */
     const record = (result: ScheduleRunEvent['result'], extra: { sessionId?: string | null; itemId?: string | null; reason?: string | null; detail?: string; title?: string | null } = {}) => {
@@ -329,7 +334,7 @@ export class Scheduler {
         return record('skipped', { itemId: last.itemId, reason: 'the last run was still in the queue' });
       }
       const draft = { ...schedule.draft, autoStart: false };
-      const hold = this.deps.hold(draft);
+      const hold = this.deps.hold(draft) ?? (byHand ? null : (this.deps.capHold?.() ?? null));
       if (hold) {
         const itemId = this.deps.queue(draft);
         this.deps.log('info', `Schedules: queued “${schedule.name}”: ${hold.reason}`);

@@ -99,6 +99,11 @@ export interface TriggerWatcherDeps {
    * limit (a few words), or null when it isn't or nobody knows.
    */
   usageAbove?(target: { profileId: string | null; cwd: string }, percent: number): Promise<string | null>;
+  /**
+   * Schedule runs against the cap over all triggers, where they count as High: how many sessions they started are busy,
+   * and the queued items of runs that wait in the queue, in the queue's order. Without it, schedules don't count.
+   */
+  scheduleRuns?(): { busy: number; held: string[] };
   /** Starts a new session from the draft, titled `title`, the way a schedule run does. */
   start(draft: LaterDraft, title: string): Promise<string>;
   /** Puts the draft on the queue, as an item that starts by itself when the slot frees or the limit resets. */
@@ -347,11 +352,40 @@ export class TriggerWatcher {
   }
 
   /**
+   * Why a schedule's run can't start now: the cap over all triggers is full, where a run counts as High (it may use the
+   * slots kept for High). It goes to the queue as other held starts do, and starts once a slot is free (`queuedHeld`).
+   * Null without a cap, or with a slot free.
+   */
+  scheduleHold(): RunHold | null {
+    const settings = this.settings();
+    if (settings.maxAtOnce === null) return null;
+    const runs = this.deps.scheduleRuns?.() ?? { busy: 0, held: [] };
+    const busy = this.triggersBusy() + runs.busy + runs.held.length;
+    if (capRoom({ cap: settings.maxAtOnce, highSlots: settings.highSlots }, { all: busy, shared: 0 }, 'high') > 0) return null;
+    const cap = settings.maxAtOnce;
+    return { reason: `at ${cap} at once across triggers and schedules`, detail: `${cap} sessions from triggers and schedules are busy, the most Triggers settings allow at once. It starts when one is free.` };
+  }
+
+  /** What all triggers keep busy against the cap over all triggers (also a paused one's). */
+  private triggersBusy(): number {
+    const { store } = this.deps;
+    return store.list().reduce((sum, t) => sum + this.busy(store.eventsOf(t.id).map((s) => s.event)), 0);
+  }
+
+  /**
    * Whether a trigger's item held in the queue must stay held: its trigger is off (any switch), it is outside active
    * hours, or its account was above the usage guard at the last look. It starts by itself once it may; Start by hand
-   * still starts it. False for an item that isn't a trigger's.
+   * still starts it. A schedule run's item stays held while the cap over all triggers has no slot for it (the runs
+   * ahead of it in the queue count). False for an item that is neither.
    */
   queuedHeld(itemId: string): boolean {
+    const runs = this.deps.scheduleRuns?.();
+    const place = runs ? runs.held.indexOf(itemId) : -1;
+    if (runs && place >= 0) {
+      const settings = this.settings();
+      if (settings.maxAtOnce === null) return false;
+      return capRoom({ cap: settings.maxAtOnce, highSlots: settings.highSlots }, { all: this.triggersBusy() + runs.busy + place, shared: 0 }, 'high') <= 0;
+    }
     const stored = this.deps.store.eventOfItem(itemId);
     const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
     if (!stored || !trigger || stored.event.status !== 'queued') return false;
@@ -905,8 +939,8 @@ export class TriggerWatcher {
   }
 
   /**
-   * What the limits over all triggers leave at the start of a pass: what all triggers keep busy against the cap across
-   * them (also a paused one's), starts left today, and whether it is inside active hours.
+   * What the limits over all triggers leave at the start of a pass: what all triggers (also a paused one's) and
+   * schedule runs keep busy against the cap across them, starts left today, and whether it is inside active hours.
    */
   private makeBudget(now: number): Budget {
     const settings = this.settings();
@@ -919,6 +953,10 @@ export class TriggerWatcher {
         busy += n;
         if (t.priority !== 'high') shared += n;
       }
+      // Schedule runs count as High: what they keep busy, and the runs that wait in the queue for a slot (ahead of
+      // any trigger's event, so a trigger never takes the slot they wait for).
+      const runs = this.deps.scheduleRuns?.();
+      if (runs) busy += runs.busy + runs.held.length;
     }
     let startsLeft = Infinity;
     if (settings.maxStartsPerDay !== null) {

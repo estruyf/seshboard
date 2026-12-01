@@ -110,6 +110,8 @@ function world(initial: FakeState = {}) {
   const holds: { next: RunHold | null } = { next: null };
   /** What the usage guard says of every account: above it (with why), or not. */
   const usage: { above: string | null; asked: number } = { above: null, asked: 0 };
+  /** Schedule runs against the cap: busy sessions, and items that wait in the queue. */
+  const scheduleRuns: { busy: number; held: string[] } = { busy: 0, held: [] };
   const pipelines = new Map<string, Pipeline>(builtInPipelines().map((p) => [p.id, p]));
   const runs = new Map<string, PipelineRunState>();
   const runStarts: Array<{ pipelineId: string; projectRoot: string; profileId: string | null; task: string; title: string; context: string | null; id: string }> = [];
@@ -134,6 +136,7 @@ function world(initial: FakeState = {}) {
     sessionPr: (id) => prs.get(id) ?? null,
     queued: () => true,
     queuedAt: (id) => queuedTimes.get(id) ?? null,
+    scheduleRuns: () => scheduleRuns,
     hold: () => holds.next,
     usageAbove: async () => {
       usage.asked++;
@@ -189,6 +192,7 @@ function world(initial: FakeState = {}) {
     holds,
     changes,
     usage,
+    scheduleRuns,
     pipelines,
     runs,
     runStarts,
@@ -1552,6 +1556,38 @@ describe('priority and one line', () => {
       ],
       High: [['#3', 'started', null]],
     });
+  });
+
+  it('counts schedule runs as High against the cap: one due at a full cap waits in the queue, ahead of triggers, for a slot', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2, highSlots: 1 });
+    w.save({ ...issues, name: 'Normal' });
+    await w.watcher.check();
+    expect(w.watcher.scheduleHold()).toBeNull();
+    // A schedule run works: it takes the kept slot, so Normal still has its one.
+    w.scheduleRuns.busy = 1;
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(byName(w)).toEqual({
+      Normal: [
+        ['#1', 'started', null],
+        ['#2', 'waiting', 'waits: 2 at once across all triggers'],
+      ],
+    });
+    // The cap is full when the next schedule is due: its run goes to the queue, and stays held there.
+    expect(w.watcher.scheduleHold()).toMatchObject({ reason: 'at 2 at once across triggers and schedules' });
+    w.scheduleRuns.held = ['schedule-item'];
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(true);
+    // A trigger's session ends: the slot is the waiting run's, not the trigger's next event.
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(byName(w).Normal).toContainEqual(['#2', 'waiting', 'waits: 2 at once across all triggers']);
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(false);
+    // Without a cap, nothing holds it.
+    w.sessions.set('session-1', 'working');
+    w.automation.saveTriggerSettings({ maxAtOnce: null });
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(false);
+    expect(w.watcher.scheduleHold()).toBeNull();
   });
 
   it('starts what came in while off in the one order when triggers go on again', async () => {

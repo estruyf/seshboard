@@ -103,7 +103,7 @@ describe('schedule store', () => {
 });
 
 /** A store on a real SQLite file, a fake clock and a scheduler whose sessions and limits the test drives. */
-function world(options: { at: number; nextWake?: () => number | null; tick?: () => void }) {
+function world(options: { at: number; nextWake?: () => number | null; tick?: () => void; capHold?: () => RunHold | null }) {
   vi.useFakeTimers({ now: options.at });
   const db = openDb(cachePath());
   const store = new ScheduleStore(db);
@@ -141,6 +141,7 @@ function world(options: { at: number; nextWake?: () => number | null; tick?: () 
     log: (_level, message) => logs.push(message),
     ...(options.nextWake ? { nextWake: options.nextWake } : {}),
     ...(options.tick ? { tick: options.tick } : {}),
+    ...(options.capHold ? { capHold: options.capHold } : {}),
   });
   return {
     store,
@@ -328,6 +329,20 @@ describe('scheduler', () => {
     await w.advanceTo(local(10, 21, 8, 1));
     expect(w.queued).toHaveLength(2);
     expect(w.store.get(saved.id)!.lastRun).toMatchObject({ result: 'queued', reason: 'at the usage limit until 15:16' });
+    w.scheduler.close();
+  });
+
+  it('goes to the queue when the cap over all triggers is full at its time, and Run now goes past it', async () => {
+    const full = { reason: 'at 2 at once across triggers and schedules', detail: 'It starts when one is free.' };
+    const w = world({ at: local(10, 19, 7), capHold: () => full });
+    const saved = w.store.save(schedule());
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 8, 1));
+    expect(w.started).toEqual([]);
+    expect(w.store.get(saved.id)!.lastRun).toMatchObject({ result: 'queued', itemId: 'item-1', reason: full.reason });
+    w.queue.clear();
+    await w.scheduler.runNow(saved.id);
+    expect(w.started).toHaveLength(1);
     w.scheduler.close();
   });
 
