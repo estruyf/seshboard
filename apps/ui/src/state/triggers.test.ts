@@ -28,6 +28,7 @@ import {
   triggerSections,
   triggerSummary,
   updateForm,
+  formFromDraft,
   waitingChoice,
   waitingFields,
   NEW_TRIGGER_DEFAULTS,
@@ -345,5 +346,17 @@ describe('what a new trigger starts with', () => {
   it('lets New session and the project win where the settings say nothing', () => {
     expect(newTriggerForm(ROOT, { model: 'sonnet', effort: null, permissionMode: null, workspace: 'current', baseRef: null, branch: null, defaultBranch: null }).workspace).toBe('current');
     expect(newTriggerForm(ROOT, null, { model: 'opus' }, { ...NEW_TRIGGER_DEFAULTS, model: 'haiku' }).model).toBe('opus');
+  });
+});
+
+describe('a trigger an agent drafted', () => {
+  const draft = { id: 'd1', projectRoot: ROOT, name: 'Drafted', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix', draft: { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' }, maxAtOnce: 3, waiting: 'list', maxWaiting: 7, intervalMinutes: 5, stateLabels: { on: false }, assignOnPickUp: false, paused: false } as unknown as Trigger;
+
+  it('starts a new trigger with the default waiting list of Triggers settings, whatever the draft says', () => {
+    expect(formFromDraft(draft, null, { ...NEW_TRIGGER_DEFAULTS, waiting: 'none', maxWaiting: 4 })).toMatchObject({ id: null, waiting: 'none', maxWaiting: 4, name: 'Drafted' });
+  });
+
+  it('keeps its own waiting list for a trigger that is changed', () => {
+    expect(formFromDraft(draft, 't9', { ...NEW_TRIGGER_DEFAULTS, waiting: 'none', maxWaiting: 4 })).toMatchObject({ id: 't9', waiting: 'list', maxWaiting: 7 });
   });
 });

@@ -237,6 +237,15 @@ export function triggerForm(trigger: Trigger): TriggerForm {
   };
 }
 
+/**
+ * The form for a whole trigger an agent drafted (or Open in editor): its fields, as `id` says (null: a new trigger). A new
+ * trigger always starts with Triggers settings' waiting list, whatever the draft says; a changed one keeps its own.
+ */
+export function formFromDraft(draft: Trigger, id: string | null, fresh: TriggerSettings['newTriggers'] = NEW_TRIGGER_DEFAULTS): TriggerForm {
+  const form = { ...triggerForm(draft), id };
+  return id === null ? { ...form, waiting: fresh.waiting, maxWaiting: fresh.maxWaiting } : form;
+}
+
 /** The source a form describes. */
 export function formSource(form: TriggerForm): TriggerSource {
   if (form.kind === 'ci') return { kind: 'ci', branch: form.branch.trim() || null, workflows: form.workflows };

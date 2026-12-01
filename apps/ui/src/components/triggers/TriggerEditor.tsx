@@ -15,6 +15,7 @@ import {
   firstCheckLine,
   formPipeline,
   formProblem,
+  formFromDraft,
   formToSave,
   initialFolds,
   keptFolds,
@@ -175,7 +176,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
     return { effort: null, workspace: null, baseRef: null, branch: null, defaultBranch: null, ...layered, model, permissionMode };
   }, [project?.defaults, profileDefaults, globalSetting, globalModel]);
   const models = useHosts((s) => s.models);
-  const [form, setForm] = useState<TriggerForm>(() => (request.draft ? { ...triggerForm(request.draft), id: request.trigger?.id ?? null } : request.trigger ? triggerForm(request.trigger) : newTriggerForm(request.root, defaults, request.from, useTriggers.getState().settings.newTriggers)));
+  const [form, setForm] = useState<TriggerForm>(() => (request.draft ? formFromDraft(request.draft, request.trigger?.id ?? null, useTriggers.getState().settings.newTriggers) : request.trigger ? triggerForm(request.trigger) : newTriggerForm(request.root, defaults, request.from, useTriggers.getState().settings.newTriggers)));
   // A profile of another provider (GitHub Copilot) starts it: its models and modes, and none of what it can't do yet.
   const providerOf = (profile: string) => profiles.find((p) => p.id === profile)?.provider ?? 'claude';
   const runsWith = providerOf(form.profileId ?? project?.profileId ?? defaultProfile);
@@ -692,24 +693,25 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
                   <span className="text-meta text-muted">What doesn't fit isn't remembered. If it still matches at the next check, it starts then, oldest first. Nothing goes stale.</span>
                 </span>
               </Radio>
-              <Radio checked={waiting === 'list'} onSelect={() => update(waitingFields('list', form.maxWaiting))} dataAttrs={{ 'data-trigger-waiting-choice': 'list' }}>
-                <span className="grid gap-0.5">
-                  <span className="flex flex-wrap items-center gap-2 text-ui text-text">
-                    Keep a waiting list of up to
-                    <Stepper
-                      value={Math.max(1, form.maxWaiting)}
-                      min={1}
-                      max={TRIGGER_LIMITS.waiting.max}
-                      onChange={(maxWaiting) => update({ waiting: 'list', maxWaiting })}
-                      label="Events that may wait"
-                      less="Fewer waiting"
-                      more="More waiting"
-                      hook="trigger-waiting"
-                    />
-                  </span>
-                  <span className="text-meta text-muted">Items wait in order and start as slots free up. Each is looked at again before it starts: one that was closed or no longer matches is skipped.</span>
-                </span>
-              </Radio>
+              {/* The stepper sits beside the radio, not in it: a click on it must not select the choice again. */}
+              <div className="grid gap-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio checked={waiting === 'list'} onSelect={() => update(waitingFields('list', form.maxWaiting))} dataAttrs={{ 'data-trigger-waiting-choice': 'list' }}>
+                    <span className="text-ui text-text">Keep a waiting list of up to</span>
+                  </Radio>
+                  <Stepper
+                    value={Math.max(1, form.maxWaiting)}
+                    min={1}
+                    max={TRIGGER_LIMITS.waiting.max}
+                    onChange={(maxWaiting) => update({ waiting: 'list', maxWaiting })}
+                    label="Events that may wait"
+                    less="Fewer waiting"
+                    more="More waiting"
+                    hook="trigger-waiting"
+                  />
+                </div>
+                <span className="pl-5.5 text-meta text-muted">Items wait in order and start as slots free up. Each is looked at again before it starts: one that was closed or no longer matches is skipped.</span>
+              </div>
               <Radio checked={waiting === 'skip'} onSelect={() => update(waitingFields('skip', form.maxWaiting))} dataAttrs={{ 'data-trigger-waiting-choice': 'skip' }}>
                 <span className="grid gap-0.5">
                   <span className="text-ui text-text">Skip what doesn't fit</span>
