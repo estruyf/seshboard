@@ -895,10 +895,12 @@ export class TriggerWatcher {
     const justFound = new Set(plan.start.filter((e) => this.foundNow.has(e.id)).map((e) => e.id));
     for (const event of [...plan.start, ...plan.wait]) {
       if (!this.fresh.has(event.id)) continue;
-      // Each pick up awaits gh: deleted or switched off meanwhile, nothing more is labelled or assigned.
+      // Each pick up awaits gh: the trigger deleted or switched off meanwhile, nothing more is labelled or assigned; an
+      // event gone by itself leaves the rest to go on.
+      if (!this.mayStart(trigger, false)) break;
       const current = store.event(event.id)?.event;
-      if (!current || !this.mayStart(trigger, false)) break;
       this.fresh.delete(event.id);
+      if (!current) continue;
       await this.pickUp(trigger, current);
     }
     let gone = false;

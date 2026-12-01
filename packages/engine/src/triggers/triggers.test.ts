@@ -182,6 +182,8 @@ function world(initial: FakeState = {}) {
   };
   return {
     dir,
+    /** The cache itself, for what no store call does (an event row gone by itself). */
+    db,
     store,
     automation,
     watcher,
@@ -1150,6 +1152,19 @@ describe('switches', () => {
     await v.tick(MINUTE);
     expect(v.started).toHaveLength(1);
     expect(v.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
+  });
+
+  it('goes on picking issues up when one event is gone by itself meanwhile', async () => {
+    const w = world();
+    w.save({ ...issues, stateLabels: { on: true }, maxAtOnce: 3 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    w.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'edit' && args[2] === '1') w.db.prepare("DELETE FROM trigger_events WHERE key = '#2'").run();
+      return null;
+    };
+    await w.tick();
+    expect(edits(w.fake.calls()).map((c) => c[2])).toEqual(['1', '3']);
   });
 
   it('labels and assigns nothing more for a trigger deleted or switched off while it picks issues up', async () => {
