@@ -27,6 +27,7 @@ import {
   triggerCounts,
   triggerForm,
   triggerSections,
+  waitReason,
   triggerSummary,
   updateForm,
   formFromDraft,
@@ -289,6 +290,12 @@ describe('the Triggers tab', () => {
   it('reads an event out as one line', () => {
     expect(speakEvent(event({}), null, { position: 1, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting for a slot, 1 of 10');
     expect(eventDetail(event({}), 1, { position: 1, of: 10 })).toBe('issue · waiting for a slot · 1 of 10');
+    const held = event({ reason: 'waits: usage above 80%' });
+    expect(waitReason(held)).toBe('waits: usage above 80%');
+    expect(waitReason(event({ reason: 'waits: day limit reached', status: 'queued' }))).toBeNull();
+    expect(eventDetail(held, 1, { position: 2, of: 10 })).toBe('issue · waits: usage above 80% · 2 of 10');
+    expect(eventDetail(held, 1)).toBe('issue · waits: usage above 80%');
+    expect(speakEvent(held, null, { position: 2, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting, usage above 80%, 2 of 10');
     expect(eventDetail(event({ status: 'skipped', reason: "opened by someone outside the repository's collaborators" }), 1)).toBe("skipped: opened by someone outside the repository's collaborators");
   });
 

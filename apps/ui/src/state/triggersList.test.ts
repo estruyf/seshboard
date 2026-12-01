@@ -67,7 +67,7 @@ const trigger = (over: Record<string, unknown> = {}): Trigger =>
     ...over,
   }) as unknown as Trigger;
 const event = (over: Partial<TriggerEvent>): TriggerEvent => ({ id: 'e', triggerId: 't1', status: 'started', createdAt: NOW - 1000, startedAt: NOW - 500, ...over }) as TriggerEvent;
-const stats = (over: Partial<RowStats> = {}): RowStats => ({ lastStartedAt: null, events7d: 0, busy: 0, max: 3, waiting: 0, queued: 0, ...over });
+const stats = (over: Partial<RowStats> = {}): RowStats => ({ lastStartedAt: null, events7d: 0, busy: 0, max: 3, waiting: 0, queued: 0, waitReason: null, ...over });
 
 describe('what a row says', () => {
   it('says what it watches', () => {
@@ -96,9 +96,21 @@ describe('what a row says', () => {
       event({ id: 'c', status: 'queued', startedAt: null }),
       event({ id: 'd', createdAt: NOW - 8 * 86_400_000, startedAt: NOW - 8 * 86_400_000 }),
     ];
-    expect(rowStats(trigger(), events, (e) => e.id === 'a', NOW)).toEqual({ lastStartedAt: NOW - 500, events7d: 3, busy: 1, max: 3, waiting: 1, queued: 1 });
+    expect(rowStats(trigger(), events, (e) => e.id === 'a', NOW)).toEqual({ lastStartedAt: NOW - 500, events7d: 3, busy: 1, max: 3, waiting: 1, queued: 1, waitReason: null });
     expect(rowStats(trigger(), [], () => false, NOW).lastStartedAt).toBeNull();
   });
+
+  it('keeps the reason the oldest waiting event waits for when a limit over all triggers holds it', () => {
+    const events = [
+      event({ id: 'new', status: 'waiting', createdAt: 20, startedAt: null, reason: 'waits: day limit reached' }),
+      event({ id: 'old', status: 'waiting', createdAt: 10, startedAt: null, reason: 'waits: 6 at once across all triggers' }),
+      event({ id: 'own', status: 'waiting', createdAt: 5, startedAt: null, reason: null }),
+      event({ id: 'skip', status: 'skipped', createdAt: 1, startedAt: null, reason: 'waits: nothing' }),
+    ];
+    const held = rowStats(trigger(), events, () => false, NOW);
+    expect(held.waitReason).toBe('waits: 6 at once across all triggers');
+    expect(statusParts(trigger(), { ...stats(), waiting: 3, waitReason: held.waitReason }, switches, NOW).map((p) => p.text)).toEqual(['checked 2m ago', 'idle', '3 waiting', 'waits: 6 at once across all triggers']);
+    expect(rowStats(trigger(), [events[2]!], () => false, NOW).waitReason).toBeNull();  });
 
   it('writes the status: checked, busy, waiting', () => {
     expect(statusParts(trigger(), stats({ busy: 1, waiting: 2 }), switches, NOW)).toEqual([{ text: 'checked 2m ago' }, { text: '1 of 3 busy' }, { text: '2 waiting', link: 'waiting' }]);

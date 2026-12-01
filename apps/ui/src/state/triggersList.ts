@@ -1,5 +1,5 @@
 import { effectiveMaxAtOnce, PROVIDER_NAMES, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
-import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank } from './triggers.ts';
+import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank, waitReason } from './triggers.ts';
 import { heldBy, needsYouReason, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
 
 // The Triggers view's list: what a row says, and how rows are filtered, grouped and sorted. Without React or the stores.
@@ -198,6 +198,8 @@ export interface RowStats {
   waiting: number;
   /** Events held in Upcoming's queue by the focus or usage limit. */
   queued: number;
+  /** Why the oldest waiting event waits when a limit over all triggers holds it ("waits: day limit reached"). */
+  waitReason: string | null;
 }
 
 const WEEK = 7 * 86_400_000;
@@ -207,16 +209,21 @@ export function rowStats(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, events: 
   let events7d = 0;
   let waiting = 0;
   let queued = 0;
+  let held: { at: number; text: string } | null = null;
   for (const event of events) {
     if (event.status === 'started') {
       const at = event.startedAt ?? event.createdAt;
       if (lastStartedAt === null || at > lastStartedAt) lastStartedAt = at;
     }
     if (event.createdAt >= now - WEEK) events7d++;
-    if (event.status === 'waiting') waiting++;
+    if (event.status === 'waiting') {
+      waiting++;
+      const reason = waitReason(event);
+      if (reason && (held === null || event.createdAt < held.at)) held = { at: event.createdAt, text: reason };
+    }
     if (event.status === 'queued') queued++;
   }
-  return { lastStartedAt, events7d, busy: events.filter(busy).length, max: effectiveMaxAtOnce(trigger), waiting, queued };
+  return { lastStartedAt, events7d, busy: events.filter(busy).length, max: effectiveMaxAtOnce(trigger), waiting, queued, waitReason: held?.text ?? null };
 }
 
 /** A part of a row's status: text, in the needs-you colour, or a link to where the events wait. */
@@ -231,7 +238,7 @@ export interface StatusPart {
  * needs you says what is wrong.
  */
 export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchState, now: number): StatusPart[] {
-  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
+  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
   const why = whyNotRunning(trigger, state);
   const needs = needsYouReason(trigger, now);
   if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];

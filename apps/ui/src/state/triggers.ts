@@ -533,13 +533,19 @@ export function pausedLine(trigger: Pick<Trigger, 'paused' | 'pausedReason' | 'f
   return trigger.failures >= 5 ? `Paused after ${trigger.failures} failed checks: ${reason}.` : /^imported/i.test(reason) ? `${reason}.` : `Paused: ${reason}.`;
 }
 
+/**
+ * Why a waiting event waits when a limit over all triggers holds it ("waits: 6 at once across all triggers", "waits: day
+ * limit reached", "waits: usage above 80%", "waits: outside active hours"); null when it only waits for its own trigger's slot.
+ */
+export const waitReason = (event: Pick<TriggerEvent, 'status' | 'reason'>): string | null => (event.status === 'waiting' && event.reason?.startsWith('waits:') ? event.reason.trim() : null);
+
 /** The second line of an event row: what it is, and where it stands. */
 export function eventDetail(event: TriggerEvent, now: number, extra: { position?: number; of?: number } = {}): string {
   const at = clock(event.startedAt ?? event.createdAt, now);
   const what = event.kind === 'ci' ? [eventRef(event), event.fields.commit ? `commit ${event.fields.commit}` : null, at] : [event.kind === 'pr' ? 'review' : 'issue'];
   switch (event.status) {
     case 'waiting':
-      return [...what.slice(0, event.kind === 'ci' ? 2 : 1), `waiting for a slot${extra.position ? ` · ${extra.position} of ${extra.of}` : ''}`].filter(Boolean).join(' · ');
+      return [...what.slice(0, event.kind === 'ci' ? 2 : 1), waitReason(event) ?? 'waiting for a slot', extra.position ? `${extra.position} of ${extra.of}` : null].filter(Boolean).join(' · ');
     case 'queued':
       return [...what, `in the queue: ${event.reason ?? 'a limit holds it'}`].filter(Boolean).join(' · ');
     case 'skipped':
@@ -564,7 +570,7 @@ export function speakEvent(event: TriggerEvent, state: EventSessionState | null,
         : `${event.fields.workflow || 'CI'} failed on ${event.fields.branch || 'the branch'}, run ${event.fields.number || event.fields.run || ''}`;
   const where =
     event.status === 'waiting'
-      ? `waiting for a slot${extra.position ? `, ${extra.position} of ${extra.of}` : ''}`
+      ? `${waitReason(event)?.replace(/^waits: /, 'waiting, ') ?? 'waiting for a slot'}${extra.position ? `, ${extra.position} of ${extra.of}` : ''}`
       : event.status === 'started'
         ? state === 'working'
           ? 'working'
