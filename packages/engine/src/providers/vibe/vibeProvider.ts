@@ -5,6 +5,7 @@ import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.t
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
 import { vibeSessionFiles, vibeSessionsDir } from './vibeFiles.ts';
+import { vibeDriver } from './vibeDriver.ts';
 import { vibeSessionSource } from './vibeSource.ts';
 
 /** Continues a session in Vibe's own CLI. */
@@ -80,9 +81,6 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   const own = isDefaultHome(env);
   const homeEnv: Record<string, string> | undefined = own ? undefined : { VIBE_HOME: home };
   const folder = vibeSessionsDir(home);
-  // Made on the first request: a profile whose sessions are never read starts nothing.
-  let made: VibeAppServer | undefined;
-  let disposed = false;
   const serverOptions: VibeAppServerOptions = {
     binary: async () => {
       const vibe = await findBinary();
@@ -93,25 +91,22 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
       return { ...shell, ...(isDefaultHome(shell) ? {} : { VIBE_HOME: home }) };
     },
   };
-  const real = () => (made ??= create(serverOptions));
+  // The reading server (no callback kinds: it only reads) and the running sessions' one, separate so a read never
+  // blocks a turn. Made here: no process starts until its first request, and a profile whose sessions are never read
+  // starts nothing. Both reset `found` when Vibe isn't there, so installing it works without restarting Seshboard.
+  const readingApp = create(serverOptions);
   const server: VibeAppServer = {
-    async request(method, params) {
-      // Gone with its profile (or the app quits): nothing starts a server again that nobody would stop.
-      if (disposed) throw new VibeServerError('Vibe app-server was disposed.', 'disposed');
-      try {
-        return await real().request(method, params);
-      } catch (error) {
+    request: (method, params) =>
+      readingApp.request(method, params).catch((error: unknown) => {
         if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
         throw error;
-      }
-    },
-    pid: () => (disposed ? null : (made?.pid() ?? null)),
-    dispose: async () => {
-      disposed = true;
-      const running = made;
-      made = undefined;
-      await running?.dispose();
-    },
+      }),
+    pid: () => readingApp.pid(),
+    onNotification: (listener) => readingApp.onNotification(listener),
+    handleRequests: (handler) => readingApp.handleRequests(handler),
+    onExit: (listener) => readingApp.onExit(listener),
+    hold: () => readingApp.hold(),
+    dispose: () => readingApp.dispose(),
   };
   /** Whether `vibe` is there, and whether it is signed in (`setup/status`, which needs no open session). */
   const status = async (): Promise<DriverStatus> => {
@@ -127,6 +122,23 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   };
   const files = vibeSessionFiles(folder);
   const source = vibeSessionSource(server, { log, changes: () => journalChanges(files) });
+  // The running sessions' own app-server, separate from the reading one so a read never blocks a turn. It declares
+  // both callback kinds: without them Vibe refuses to deliver its approval and question cards. Made here (no process
+  // until its first request); its requests reset `found` too, so an uninstalled Vibe is looked up again.
+  const driverApp = create({ ...serverOptions, capabilities: { callbackKinds: ['approval', 'user_input'] } });
+  const driverServer: VibeAppServer = {
+    request: (method, params) =>
+      driverApp.request(method, params).catch((error: unknown) => {
+        if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
+        throw error;
+      }),
+    pid: () => driverApp.pid(),
+    onNotification: (listener) => driverApp.onNotification(listener),
+    handleRequests: (handler) => driverApp.handleRequests(handler),
+    onExit: (listener) => driverApp.onExit(listener),
+    hold: () => driverApp.hold(),
+    dispose: () => driverApp.dispose(),
+  };
   return {
     id: 'vibe',
     profileId,
@@ -135,9 +147,12 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     folder,
     files,
     source,
+    driver: vibeDriver({ server: driverServer, status, log }),
     resumeCommand: VIBE_RESUME,
     signInCommand: 'vibe --setup',
     status,
-    dispose: () => server.dispose(),
+    dispose: async () => {
+      await Promise.all([server.dispose(), driverApp.dispose()]);
+    },
   };
 }

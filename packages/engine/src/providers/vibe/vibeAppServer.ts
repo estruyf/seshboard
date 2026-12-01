@@ -15,6 +15,11 @@ export interface VibeAppServerOptions {
   binary: () => Promise<VibeBinary | null>;
   /** The environment `vibe-app-server` runs with, `VIBE_HOME` set to the profile's folder (unset for the default one). */
   env: () => Promise<Record<string, string | undefined>>;
+  /**
+   * What this client takes part in, sent with `initialize` (`callbackKinds`: without it Vibe refuses to deliver its
+   * approval and question callbacks). The reading server declares none; the driver's declares both kinds.
+   */
+  capabilities?: { callbackKinds: Array<'approval' | 'user_input'> };
   /** Stops the process after this long without a request (it is started again on the next one). */
   idleMs?: number;
   /** How long one request may take before it fails. */
@@ -25,6 +30,21 @@ export interface VibeAppServerOptions {
   killGraceMs?: number;
 }
 
+/** A request the app-server sent (a `callback/call`): answered with the handler's value, or an error when it throws. */
+export interface VibeServerRequest {
+  id: number | string;
+  method: string;
+  params?: unknown;
+}
+
+/** A notification the app-server sent (a turn's events), by session. */
+export interface VibeNotification {
+  method: string;
+  params?: unknown;
+}
+
+type RequestHandler = (request: VibeServerRequest, signal: AbortSignal) => Promise<unknown>;
+
 /**
  * One `vibe-app-server` for one profile, spoken to over JSON-RPC 2.0 on stdio (one JSON object per line). Started on
  * the first request, with `initialize` (`clientInfo.name: 'seshboard'`) and the `initialized` notification, and
@@ -32,6 +52,14 @@ export interface VibeAppServerOptions {
  */
 export interface VibeAppServer {
   request<M extends keyof Methods>(method: M, params: Methods[M]['params']): Promise<Methods[M]['result']>;
+  /** The process's notifications (a running session's events), until the listener is removed. */
+  onNotification(listener: (notification: VibeNotification) => void): () => void;
+  /** The process's requests (a card to show), answered by the handler; null lets the requests go. */
+  handleRequests(handler: RequestHandler | null): void;
+  /** The process ended (a crash, or Vibe closed itself): the sessions it ran must be resumed in the next one. */
+  onExit(listener: () => void): () => void;
+  /** Keeps the process from stopping for being idle (a session runs there), until the function it returns is called. */
+  hold(): () => void;
   /** The process's pid while it runs. */
   pid(): number | null;
   dispose(): Promise<void>;
@@ -78,6 +106,8 @@ interface Running {
   timeouts: number;
   killTimer: NodeJS.Timeout | null;
   done: Promise<void>;
+  /** The server's own request ids we have answered (its requests and our responses share one stdio). */
+  answer: (id: number | string, message: object) => void;
 }
 
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, '');
@@ -94,7 +124,13 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
   let latest: Running | null = null;
   /** Requests waiting for the process or its answer: the idle timer only runs at zero. */
   let inFlight = 0;
+  /** How many callers keep the process from stopping for being idle (a session runs there). */
+  let holds = 0;
   let idleTimer: NodeJS.Timeout | null = null;
+  /** The notifications' listeners, and who answers the process's requests. */
+  const notificationListeners = new Set<(notification: VibeNotification) => void>();
+  let requestHandler: RequestHandler | null = null;
+  const exitListeners = new Set<() => void>();
 
   const clearIdle = () => {
     if (idleTimer) clearTimeout(idleTimer);
@@ -103,12 +139,13 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
 
   const scheduleIdle = () => {
     clearIdle();
-    // Past setTimeout's limit (about 24 days) it would fire at once: that long means never.
-    if (disposed || !latest || latest.pending.size > 0 || !(idleMs <= 0x7fffffff)) return;
+    // A held process runs a session: it must not stop for being idle. Past setTimeout's limit (about 24 days) it would
+    // fire at once: that long means never.
+    if (disposed || !latest || holds > 0 || latest.pending.size > 0 || !(idleMs <= 0x7fffffff)) return;
     const running = latest;
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (latest === running && running.pending.size === 0) stop(running);
+      if (latest === running && running.pending.size === 0 && holds === 0) stop(running);
     }, idleMs);
     idleTimer.unref();
   };
@@ -179,7 +216,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     });
 
   const onMessage = (running: Running, line: string) => {
-    let message: { id?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
+    let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
     try {
       message = JSON.parse(line);
     } catch {
@@ -188,6 +225,31 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     if (!message || typeof message !== 'object') return;
     // Any word from it means it isn't stuck.
     running.timeouts = 0;
+    // The process asks (a card to show): the handler's answer goes back, an error when it refuses.
+    if (typeof message.method === 'string' && message.id !== undefined && message.id !== null) {
+      const request: VibeServerRequest = { id: message.id as number | string, method: message.method, params: message.params };
+      const handler = requestHandler;
+      if (!handler) {
+        running.answer(request.id, { jsonrpc: '2.0', id: request.id, error: { code: -32601, message: `Seshboard has no handler for ${request.method}` } });
+        return;
+      }
+      const signal = new AbortController().signal;
+      handler(request, signal).then(
+        (result) => running.answer(request.id, { jsonrpc: '2.0', id: request.id, result: result ?? {} }),
+        (error: unknown) => running.answer(request.id, { jsonrpc: '2.0', id: request.id, error: { code: -32000, message: error instanceof Error ? error.message : String(error) } }),
+      );
+      return;
+    }
+    // The process tells (a running session's events): the listeners read it.
+    if (typeof message.method === 'string') {
+      const notification: VibeNotification = { method: message.method, params: message.params };
+      for (const listener of notificationListeners) {
+        try {
+          listener(notification);
+        } catch {}
+      }
+      return;
+    }
     if (typeof message.id !== 'number') return;
     const entry = running.pending.get(message.id);
     if (!entry) return;
@@ -228,6 +290,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
       timeouts: 0,
       killTimer: null,
       done: new Promise((resolve) => (markDone = resolve)),
+      answer: (id, message) => write(running, message),
     };
     latest = running;
 
@@ -247,6 +310,11 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
         clearIdle();
       }
       failAll(running, () => spawnError ?? (disposed ? disposedError() : exitError(running)));
+      for (const listener of exitListeners) {
+        try {
+          listener();
+        } catch {}
+      }
       markDone();
     };
     child.on('close', finish);
@@ -278,7 +346,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     });
 
     try {
-      const init: InitializeParams = { clientInfo: { name: 'seshboard', version: options.clientVersion ?? '0' } };
+      const init: InitializeParams = { clientInfo: { name: 'seshboard', version: options.clientVersion ?? '0' }, ...(options.capabilities ? { capabilities: options.capabilities } : {}) };
       await send(running, 'initialize', init);
       write(running, { jsonrpc: '2.0', method: 'initialized', params: {} });
     } catch (error) {
@@ -324,9 +392,34 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     pid() {
       return latest && !latest.exited ? (latest.child.pid ?? null) : null;
     },
+    onNotification(listener) {
+      notificationListeners.add(listener);
+      return () => notificationListeners.delete(listener);
+    },
+    handleRequests(handler) {
+      requestHandler = handler;
+    },
+    onExit(listener) {
+      exitListeners.add(listener);
+      return () => exitListeners.delete(listener);
+    },
+    hold() {
+      holds++;
+      clearIdle();
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        holds--;
+        scheduleIdle();
+      };
+    },
     async dispose() {
       disposed = true;
       clearIdle();
+      notificationListeners.clear();
+      exitListeners.clear();
+      requestHandler = null;
       const starting = ready;
       ready = null;
       // A start still under way is waited for, so its process is ended too.

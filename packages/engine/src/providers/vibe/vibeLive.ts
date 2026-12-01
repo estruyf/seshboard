@@ -1,0 +1,227 @@
+import type { RawSessionMessage } from '../../claude/transcript.ts';
+import type { DriverEvents } from '../provider.ts';
+import { vibeMessages } from './vibeEvents.ts';
+import type { HistoryItem } from './vibeProtocol.ts';
+
+type Loose = Record<string, unknown>;
+
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const obj = (v: unknown): Loose => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Loose) : {});
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** What one running session's notifications report (`DriverEvents` without the cards, which the driver asks for). */
+export type VibeLiveEvents = Pick<DriverEvents, 'stream' | 'messages' | 'state' | 'usage' | 'model'>;
+
+/** A JSON Patch token's target: the key of an object, or the index of an array (`-`: the end). */
+function stepOf(value: unknown, token: string): { parent: unknown; key: string | number } | null {
+  if (Array.isArray(value)) {
+    if (token === '-') return { parent: value, key: value.length };
+    const index = Number(token);
+    return Number.isInteger(index) ? { parent: value, key: index } : null;
+  }
+  if (value && typeof value === 'object') return { parent: value, key: token };
+  return null;
+}
+
+/**
+ * Vibe's JSON Patch (`history/entryUpdated`'s `patch`) onto an entry in place: `add`, `append` (a string's text
+ * grows, an array gains at the end), `replace`, `remove` and `test` (checked, never fatal). A path through what isn't
+ * there yet creates the objects on the way, so a patch sent before its neighbour's arrives still applies.
+ */
+export function applyPatch(value: Loose, patch: unknown): Loose {
+  for (const raw of arr(patch)) {
+    const op = obj(raw);
+    const path = str(op.path);
+    const kind = str(op.op);
+    // An empty path is a real one (the whole entry): only a missing path or op is skipped.
+    if (path === null || !kind) continue;
+    const tokens = path
+      .split('/')
+      .slice(1)
+      .map((token) => token.replace(/~1/g, '/').replace(/~0/g, '~'));
+    // The empty path replaces the whole entry: kept, as whatever the next patch says stands until Vibe says more.
+    if (path === '') {
+      if ((kind === 'replace' || kind === 'add') && op.value && typeof op.value === 'object' && !Array.isArray(op.value)) Object.assign(value, op.value as Loose);
+      continue;
+    }
+    let current: unknown = value;
+    let target: { parent: unknown; key: string | number } | null = null;
+    for (let i = 0; i < tokens.length; i++) {
+      const step = stepOf(current, tokens[i]!);
+      if (!step) break;
+      // The last token names what changes; the ones before it are walked through (created when missing).
+      if (i === tokens.length - 1) {
+        target = step;
+        break;
+      }
+      let next = Array.isArray(step.parent) || (step.parent && typeof step.parent === 'object') ? (step.parent as Loose)[step.key as never] : undefined;
+      if (next === null || next === undefined) {
+        next = {};
+        (step.parent as Loose)[step.key as never] = next;
+      }
+      current = next;
+    }
+    if (!target) continue;
+    const { parent, key } = target;
+    if (kind === 'remove') {
+      if (Array.isArray(parent) && typeof key === 'number') parent.splice(key, 1);
+      else delete (parent as Loose)[key as never];
+      continue;
+    }
+    if (kind === 'test') continue;
+    const existing = (parent as Loose)[key as never];
+    // `append` grows what is there: a string's text (a reply being written), an array gains at the end.
+    if (kind === 'append') {
+      if (typeof existing === 'string' && typeof op.value === 'string') (parent as Loose)[key as never] = existing + op.value;
+      else if (Array.isArray(existing)) existing.push(op.value);
+      else (parent as Loose)[key as never] = op.value;
+      continue;
+    }
+    (parent as Loose)[key as never] = op.value;
+  }
+  return value;
+}
+
+/**
+ * One running Vibe session's notifications as the events a Claude Code session reports: complete messages as entries
+ * are added or patched (built by `vibeMessages`, with the same ids, so the live transcript and the one read through
+ * `session/history/list` later agree), the reply's text as it grows, the turn's state, the context meter and the
+ * model. Kept by entry id, with Vibe's JSON Patches applied, so what went out is what a later read gives.
+ */
+export class VibeLive {
+  /** The newest of each entry, by its id, in the order they were added. */
+  private readonly entries = new Map<string, Loose>();
+  /** How much of each reply's text has streamed, by entry id. */
+  private readonly texts = new Map<string, string>();
+  /** The session as `session/updated`'s patches last left it (its model is the one reported). */
+  private session: Loose | null = null;
+  private streaming = false;
+
+  constructor(
+    private readonly events: VibeLiveEvents,
+    private model: string | null = null,
+  ) {}
+
+  /** The session as `session/start` or `session/resume` answered it: its model is what the replies carry. */
+  setSession(session: unknown): void {
+    this.session = obj(session);
+    const model = str(this.session.model);
+    if (model && model !== this.model) {
+      this.model = model;
+      this.events.model(model);
+    }
+  }
+
+  /** One notification about this session; those about others never reach it. Never throws: a broken Vibe can't stop the session. */
+  handle(notification: { method: string; params?: unknown }): void {
+    try {
+      this.dispatch(notification.method, obj(notification.params));
+    } catch {
+      // Data of a shape not handled: the read transcript shows it when the session is read again.
+    }
+  }
+
+  private dispatch(method: string, params: Loose): void {
+    switch (method) {
+      case 'history/entryAdded': {
+        const entry = obj(params.entry);
+        const id = str(entry.id);
+        if (!id) return;
+        this.entries.set(id, entry);
+        this.changed(id);
+        return;
+      }
+      case 'history/entryUpdated': {
+        const id = str(params.entryId);
+        if (!id) return;
+        const entry = applyPatch(this.entries.get(id) ?? { id }, params.patch);
+        this.entries.set(id, entry);
+        this.changed(id);
+        return;
+      }
+      case 'turn/started':
+        this.events.state('running');
+        return;
+      case 'turn/completed': {
+        const turn = obj(params.turn);
+        const turnId = str(turn.id);
+        // The turn's whole conversation goes out once more, in order: what a later read gives, however the patches
+        // arrived. The transcript replaces by id, so the messages it already has stay as they are.
+        if (turnId) {
+          const messages = [...this.entries.values()].filter((entry) => str(entry.turnId) === turnId).flatMap((entry) => vibeMessages([entry as unknown as HistoryItem], this.model));
+          this.emit(messages);
+        }
+        if (turn.status === 'failed') this.events.state('error', str(obj(turn.error).message) ?? 'Vibe stopped with an error');
+        else this.events.state('idle');
+        return;
+      }
+      case 'session/statsUpdated': {
+        const tokens = num(obj(params.stats).contextTokens);
+        const max = num(params.contextWindow);
+        if (tokens !== null && max !== null && max > 0) this.events.usage({ contextTokens: tokens, contextMax: max });
+        return;
+      }
+      case 'session/updated': {
+        const session = this.session ? applyPatch(this.session, params.patch) : null;
+        if (session) {
+          this.session = session;
+          const model = str(session.model);
+          if (model && model !== this.model) {
+            this.model = model;
+            this.events.model(model);
+          }
+        }
+        return;
+      }
+      default:
+        // `session/snapshot` (the whole state, already known on a resume) and the rest of Vibe's events: nothing here.
+        return;
+    }
+  }
+
+  /** An entry changed: a reply still being written streams, everything else goes out complete. */
+  private changed(id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    const writing = str(entry.type) === 'message' && str(entry.role) === 'assistant' && str(entry.generationStatus) === 'in_progress';
+    if (!writing) {
+      this.texts.delete(id);
+      this.emit(vibeMessages([entry as unknown as HistoryItem], this.model));
+      return;
+    }
+    const text = arr(entry.content)
+      .map(obj)
+      .filter((block) => str(block.type) === 'text')
+      .map((block) => str(block.text) ?? '')
+      .join('\n\n');
+    const before = this.texts.get(id) ?? '';
+    this.texts.set(id, text);
+    if (text === before) return;
+    if (text.startsWith(before)) this.delta('text', text.slice(before.length));
+    else {
+      // Text replaced from the start (a retry): the next complete message takes the streamed one's place.
+      this.clear();
+      this.delta('text', text);
+    }
+  }
+
+  private emit(messages: RawSessionMessage[]): void {
+    if (!messages.length) return;
+    // The complete message takes the place of what streamed.
+    this.clear();
+    this.events.messages(messages);
+  }
+
+  private delta(kind: 'text', text: string): void {
+    if (!text) return;
+    this.streaming = true;
+    this.events.stream({ kind, text });
+  }
+
+  private clear(): void {
+    if (!this.streaming) return;
+    this.streaming = false;
+    this.events.stream({ kind: 'clear', text: '' });
+  }
+}

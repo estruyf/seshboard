@@ -45,7 +45,7 @@ describe('vibeHome', () => {
 });
 
 describe('vibeProvider', () => {
-  it('is read-only: no driver, the resume command, and its sessions watched in logs/session/unified', () => {
+  it('has the resume command, the Sign in command, a driver, and its sessions watched in logs/session/unified', () => {
     const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
     try {
       const provider = ownProvider(home);
@@ -56,7 +56,8 @@ describe('vibeProvider', () => {
       expect(provider.resumeCommand).toBe(VIBE_RESUME);
       // Settings › Profiles' Sign in button runs this in the profile's terminal.
       expect(provider.signInCommand).toBe('vibe --setup');
-      expect(provider.driver).toBeUndefined();
+      // Sessions start and continue here (vibeDriver.ts); the reading server and the driver's are separate.
+      expect(provider.driver).toBeDefined();
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

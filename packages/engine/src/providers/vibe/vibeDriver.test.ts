@@ -1,0 +1,221 @@
+import { describe, expect, it } from 'vitest';
+import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
+import type { DriverEvents, DriverStatus } from '../provider.ts';
+import { fakeVibeServer } from './vibeFakes.ts';
+import { vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
+
+const S = 's-1';
+const OTHER = 's-2';
+const CWD = '/work/app';
+
+const state = (id: string, model = 'mistral-large-latest') => ({ state: { session: { id, title: null, preview: null, cwd: CWD, createdAt: 1, updatedAt: 2, model, parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } });
+
+const turn = (id: string, inputEntryId = 'e-in') => ({ turn: { id, sessionId: S, status: 'in_progress', inputEntryId, startedAt: 3, completedAt: null, error: null } });
+
+const callbackRequest = (callbackId: string) => ({ id: 11, method: 'callback/call', params: { callback: { callbackId, sessionId: S, detail: { kind: 'approval', effect: { toolName: 'bash', input: { command: 'ls' } } } } } });
+
+function recorder() {
+  const states: string[] = [];
+  const permissions: Array<Omit<PermissionRequest, 'sessionId'>> = [];
+  const done: string[] = [];
+  const models: string[] = [];
+  const events: DriverEvents = {
+    stream: () => {},
+    messages: () => {},
+    state: (state, error) => void states.push(error ? `${state}: ${error}` : state),
+    permission: (request) => void permissions.push(request),
+    permissionDone: (requestId) => void done.push(requestId),
+    usage: () => {},
+    model: (model) => void models.push(model),
+  };
+  return { events, states, permissions, done, models };
+}
+
+/** A driver over a fake app-server, with cards and notifications that only record what they get. */
+function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {}) {
+  const server = fakeVibeServer({
+    'session/start': () => (extra.failStart ? Promise.reject(extra.failStart) : (extra.start as never) ?? state(S)),
+    'session/resume': ({ sessionId }) => state(sessionId),
+    'turn/start': ({ message }) => ({ turn: { id: `t-${(message as unknown[]).length}`, sessionId: S, status: 'in_progress', inputEntryId: `e-${(message as unknown[]).length}`, startedAt: 3, completedAt: null, error: null } }),
+    'turn/steer': () => ({ accepted: true }),
+    'turn/interrupt': () => ({ accepted: true }),
+    'session/stop': () => ({ closed: true }),
+    'session/approvalPolicy/update': () => ({}),
+    'config/model/write': () => ({}),
+    'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high', 'max'] }, { name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] }], activeModel: null } }),
+    'callback/result': () => ({}),
+  });
+  const status: DriverStatus = { binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null };
+  const answers: Array<{ request: unknown; decision: PermissionDecision }> = [];
+  const driver = vibeDriver({
+    server,
+    status: async () => status,
+    permissions: {
+      request: (requestId, request) => (request.method === 'callback/call' ? { requestId, toolName: 'Bash', toolUseId: null, input: { command: 'ls' }, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 } : null),
+      answer: (request, decision) => (answers.push({ request, decision }), { type: 'approval', decision: { type: decision.behavior === 'allow' ? 'approve' : 'deny' } }),
+    },
+  });
+  const calls = (method: string) => server.calls.filter((c) => c.method === method).map((c) => c.params as Record<string, unknown>);
+  return { server, driver, answers, calls };
+}
+
+describe('vibeInput', () => {
+  it('is the text, with pasted images as inline data', () => {
+    expect(vibeInput('hi', [{ type: 'image', name: 'shot.png', mediaType: 'image/png', data: 'AAAA' }])).toEqual([
+      { type: 'text', text: 'hi' },
+      { type: 'image', attachment: { source: { kind: 'inline', data: 'AAAA' }, alias: 'shot.png', mimeType: 'image/png' } },
+    ]);
+  });
+});
+
+describe('vibeModelOption', () => {
+  it('takes the levels Seshboard has a name for, and says when a model takes none', () => {
+    expect(vibeModelOption({ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'max', 'xhigh'] })).toEqual({
+      value: 'mistral-large-latest',
+      displayName: 'Large',
+      description: '',
+      supportsEffort: true,
+      efforts: ['low', 'medium', 'max', 'xhigh'],
+    });
+    expect(vibeModelOption({ name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] })).toEqual({ value: 'quick', displayName: 'Quick', description: '', supportsEffort: false });
+  });
+});
+
+describe('vibeDriver', () => {
+  it('starts a session with the folder, the mode\'s policy, the model, the effort, and sessionOnly, and holds the server', async () => {
+    const { server, driver } = setup();
+    const { events } = recorder();
+    const session = await driver.start({ cwd: CWD, model: 'quick', effort: 'high', permissionMode: 'acceptEdits', instructions: 'Be brief.' }, events);
+    expect(session.sessionId).toBe(S);
+    expect(server.calls[0]).toEqual({ method: 'session/start', params: { agentConfig: { cwd: CWD, approvalPolicy: 'accept-edits', instructions: 'Be brief.' }, model: 'quick', reasoningEffort: 'high', sessionOnly: true } });
+    expect(server.holds()).toBe(1);
+    await session.close();
+    expect(server.holds()).toBe(0);
+  });
+
+  it('resumes the session named, with the folder and the policy', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions', resume: OTHER }, recorder().events);
+    expect(session.sessionId).toBe(OTHER);
+    expect(server.calls[0]).toEqual({ method: 'session/resume', params: { sessionId: OTHER, agentConfig: { cwd: CWD, approvalPolicy: 'auto-approve' } } });
+    await session.close();
+  });
+
+  it('sends a message as a turn, and answers with the id the transcript will give the entry', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const id = await session.send('hello', []);
+    expect(id).toBe('t-1~e-1');
+    expect(server.calls.find((c) => c.method === 'turn/start')?.params).toMatchObject({ sessionId: S, message: [{ type: 'text', text: 'hello' }] });
+    await session.close();
+  });
+
+  it('steers into the turn under way, and starts the next one when the steer comes too late', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('first', []);
+    // The turn under way (turn/started named it): the message goes into it.
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    await session.send('quick one', [], true);
+    expect(server.calls.at(-1)).toMatchObject({ method: 'turn/steer', params: { expectedTurnId: 't-1' } });
+    // The turn is over: a steer would be refused, so it starts the next turn instead.
+    server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } });
+    await session.send('after', [], true);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
+  it('acknowledges a callback at once, shows the card, and answers it with callback/result', async () => {
+    const { server, driver, answers } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    // The server asks; the answer goes out before the person has picked.
+    await expect(server.ask(callbackRequest('cb-9') as never)).resolves.toEqual({ callbackId: 'cb-9', accepted: true });
+    expect(rec.permissions).toHaveLength(1);
+    expect(rec.permissions[0]).toMatchObject({ requestId: vibeCardId(S, 'cb-9'), toolName: 'Bash' });
+    session.respond(vibeCardId(S, 'cb-9'), { behavior: 'allow', always: true });
+    await Promise.resolve();
+    expect(answers).toHaveLength(1);
+    expect(server.calls.at(-1)).toMatchObject({ method: 'callback/result', params: { sessionId: S, result: { callbackId: 'cb-9' } } });
+    expect(rec.done).toEqual([vibeCardId(S, 'cb-9')]);
+    await session.close();
+  });
+
+  it('interrupts the turn when a denial says to', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('go', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    server.ask(callbackRequest('cb-1') as never);
+    session.respond(vibeCardId(S, 'cb-1'), { behavior: 'deny', interrupt: true });
+    await Promise.resolve();
+    expect(server.calls.at(-1)).toMatchObject({ method: 'turn/interrupt', params: { expectedTurnId: 't-1' } });
+    await session.close();
+  });
+
+  it('refuses a callback about a session Seshboard does not run', async () => {
+    const { server, driver } = setup();
+    const driverSession = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await expect(server.ask({ id: 12, method: 'callback/call', params: { callback: { callbackId: 'cb-x', sessionId: 'unknown', detail: { kind: 'approval' } } } } as never)).rejects.toThrow('No session in Seshboard');
+    await driverSession.close();
+  });
+
+  it('changes the mode mid-session, and the model and effort through config/model/write', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: 'quick', permissionMode: 'default' }, recorder().events);
+    await session.setMode('acceptEdits');
+    expect(server.calls.at(-1)).toEqual({ method: 'session/approvalPolicy/update', params: { sessionId: S, approvalPolicy: 'accept-edits' } });
+    await session.setModel('mistral-large-latest');
+    expect(server.calls.at(-1)).toEqual({ method: 'config/model/write', params: { sessionId: S, modelAlias: 'mistral-large-latest', sessionOnly: true } });
+    await session.setEffort?.('low');
+    // The effort goes with the model the session itself runs on (the answer's `model`), not the picker's.
+    expect(server.calls.at(-1)).toEqual({ method: 'config/model/write', params: { sessionId: S, modelAlias: 'mistral-large-latest', reasoningEffort: 'low', sessionOnly: true } });
+    await session.close();
+  });
+
+  it('lists the models from the catalogue, and no commands', async () => {
+    const { driver } = setup();
+    const models = await driver.models();
+    expect(models.map((m) => m.value)).toEqual(['mistral-large-latest', 'quick']);
+    expect(await driver.commands()).toEqual([]);
+  });
+
+  it('stops the turn and the session on close, and session/stop only when it is the last one running here', async () => {
+    const { server, driver } = setup();
+    const first = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await first.send('go', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
+    await first.close();
+    expect(server.calls.filter((c) => c.method === 'session/stop')).toHaveLength(0);
+    expect(server.calls.filter((c) => c.method === 'turn/interrupt')).toHaveLength(1);
+    await second.close();
+    expect(server.calls.at(-1)).toEqual({ method: 'session/stop', params: { sessionId: OTHER } });
+  });
+
+  it('keeps the last list and says so when the process goes, and resumes it on the next message', async () => {
+    const { server, driver } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    server.exit();
+    expect(rec.states).toEqual(['error: Vibe stopped. Send a message to continue the session.']);
+    // The next message opens it again, in the fresh process.
+    await session.send('again', []);
+    expect(server.calls.filter((c) => c.method === 'session/resume')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('surfaces a failed start as the error it is, with nothing left held', async () => {
+    const { server, driver } = setup({ failStart: new Error('No API key found. Run `vibe --setup`.') });
+    await expect(driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events)).rejects.toThrow('No API key found');
+    expect(server.holds()).toBe(0);
+  });
+
+  it('lets go of every session on dispose', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await driver.dispose();
+    expect(server.holds()).toBe(0);
+    expect(session).toBeDefined();
+  });
+});

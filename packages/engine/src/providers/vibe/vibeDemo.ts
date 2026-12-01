@@ -143,6 +143,10 @@ function demoAppServer(options: VibeAppServerOptions): VibeAppServer {
   };
   return {
     request: (method, params) => answer(method, params as Record<string, unknown>) as never,
+    onNotification: () => () => {},
+    handleRequests: () => {},
+    onExit: () => () => {},
+    hold: () => () => {},
     pid: () => null,
     dispose: async () => {},
   };

@@ -32,9 +32,10 @@ export const vibeItemId = (turnId: string, itemId: string) => `${idPart(turnId)}
 
 /**
  * A Vibe tool as Claude Code's, by its exact name: what follows the namespace's last dot (`file_system.bash` is
- * `bash`). Anything else keeps Vibe's own name, as the generic tool card.
+ * `bash`). Anything else keeps Vibe's own name, as the generic tool card. Shared by the transcript (`vibeMessages`)
+ * and the permission card (`vibePermissions.ts`).
  */
-function vibeTool(name: string, input: Loose): { name: string; input: Loose } {
+export function vibeToolCard(name: string, input: Loose): { name: string; input: Loose } {
   const base = name.split('.').at(-1) ?? name;
   const path = str(input.file_path) ?? str(input.path) ?? str(input.filePath) ?? '';
   switch (base) {
@@ -74,7 +75,7 @@ function effectMessages(item: Loose, id: string, model: string | null, at: numbe
   // Without a tool name the entry says nothing the transcript could show.
   if (!name) return [];
   const input = obj(detail.input);
-  const { name: tool, input: toolInput } = vibeTool(name, input);
+  const { name: tool, input: toolInput } = vibeToolCard(name, input);
   const status = str(state.status);
   const output = str(state.outputText) ?? '';
   const result =

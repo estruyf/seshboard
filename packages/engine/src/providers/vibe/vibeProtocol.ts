@@ -3,6 +3,11 @@
 /** `initialize`: who is asking. Every other request before the `initialized` notification fails with `not_initialized`. */
 export interface InitializeParams {
   clientInfo: { name: string; version: string };
+  /**
+   * What this client takes part in. Vibe delivers nothing it wasn't told the client can take: without
+   * `callbackKinds` it refuses its approval and question callbacks outright (a turn then goes on without them).
+   */
+  capabilities?: { callbackKinds?: Array<'approval' | 'user_input'> };
 }
 
 /** `setup/status`: whether Vibe is signed in. Needs no open session. Never hands over the key itself. */
@@ -67,4 +72,74 @@ export interface Methods {
   'setup/status': { params: Record<string, never>; result: SetupStatus };
   'session/list': { params: { cursor?: string | null; limit?: number; cwd?: string; includeArchived?: boolean }; result: { items: VibeSessionItem[]; nextCursor: string | null } };
   'session/history/list': { params: { sessionId: string; page?: HistoryPage }; result: { items: HistoryItem[]; nextCursor: string | null } };
+  /** Starts a new session. `sessionOnly: true` keeps Seshboard from changing the user's default model. */
+  'session/start': { params: SessionStartParams; result: { state: SessionState } };
+  /** Opens an existing session (to continue it, or again after the server was stopped). */
+  'session/resume': { params: SessionResumeParams; result: { state: SessionState } };
+  'turn/start': { params: { sessionId: string; message: ContentBlock[]; clientUserMessageId?: string }; result: { turn: VibeTurn } };
+  'turn/steer': { params: { sessionId: string; expectedTurnId: string; message: ContentBlock[]; clientUserMessageId?: string }; result: { accepted: true } };
+  'turn/interrupt': { params: { sessionId: string; expectedTurnId: string }; result: { accepted: true } };
+  /** Ends the session in the app-server: it closes the connection, so the process goes with it. */
+  'session/stop': { params: { sessionId: string }; result: { closed: boolean } };
+  /** A mode change mid-session. */
+  'session/approvalPolicy/update': { params: { sessionId: string; approvalPolicy: string }; result: Record<string, unknown> };
+  /** The model or the effort of a session. `sessionOnly: true` never writes the user's default. */
+  'config/model/write': { params: { sessionId: string; modelAlias: string | null; reasoningEffort?: string | null; sessionOnly?: boolean }; result: Record<string, unknown> };
+  /** The model catalogue (without a session: the default config's). */
+  'config/read': { params: { cwd?: string }; result: { config: { models: ModelConfigView[]; activeModel: ModelConfigView | null } } };
+  /** A card's answer, after `callback/call` was acknowledged. */
+  'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }
+
+/** One block of a turn's message: its text, or a pasted image as inline data (Vibe's `ImageContentBlock`). */
+export type ContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'image'; attachment: { source: { kind: 'inline'; data: string } | { kind: 'file'; path: string }; alias: string; mimeType: string } };
+
+/** `session/start`'s params: the folder, the policy, the model of this session alone. */
+export interface SessionStartParams {
+  agentConfig: { cwd: string; approvalPolicy?: string };
+  model?: string;
+  reasoningEffort?: string;
+  /** Always true from Seshboard: a model picked here never becomes the user's default. */
+  sessionOnly?: boolean;
+}
+
+/** `session/resume`'s params. */
+export interface SessionResumeParams {
+  sessionId: string;
+  agentConfig?: { cwd?: string; approvalPolicy?: string };
+}
+
+/** A turn as the notifications carry it. */
+export interface VibeTurn {
+  id: string;
+  sessionId: string;
+  status: 'in_progress' | 'completed' | 'failed' | 'interrupted';
+  /** The history entry that holds the message the turn started with (its id in the transcript). */
+  inputEntryId: string | null;
+  startedAt: number;
+  completedAt: number | null;
+  error: { message: string; code?: string | null } | null;
+}
+
+/** One of Vibe's models, from `config/read`'s catalogue. */
+export interface ModelConfigView {
+  name: string;
+  alias: string;
+  displayName: string;
+  /** The levels this model takes (`off` never offered). */
+  thinkingLevels: string[];
+}
+
+/** What a session's entries and turns are at one moment. */
+export interface SessionState {
+  session: VibeSessionItem;
+  history?: HistoryItem[];
+  turns?: VibeTurn[];
+}
+
+/** The output of an answered callback, sent with `callback/result`. */
+export type CallbackOutput =
+  | { type: 'approval'; decision: { type: 'approve' | 'approve_for_session' | 'approve_permanently' | 'deny' | 'cancel_turn' } }
+  | { type: 'user_input'; result: { answers: Array<{ question: string; answer: string; isOther?: boolean }>; cancelled?: boolean } };

@@ -89,4 +89,55 @@ describe('createVibeAppServer', () => {
     const again = await server.request('setup/status', {});
     expect((again as unknown as { seen: unknown }).seen).toEqual(expect.anything());
   });
+
+  it('declares its capabilities with initialize, and leaves them out when it has none', async () => {
+    const withCallbacks = fakeServer({ capabilities: { callbackKinds: ['approval', 'user_input'] } });
+    expect(((await seen(withCallbacks)).initialize as { capabilities?: unknown }).capabilities).toEqual({ callbackKinds: ['approval', 'user_input'] });
+    const plain = fakeServer();
+    expect((await seen(plain)).initialize).toEqual({ clientInfo: { name: 'seshboard', version: '0' } });
+  });
+
+  it('keeps the process from stopping for being idle while it is held', async () => {
+    const server = fakeServer({ idleMs: 50, killGraceMs: 200 });
+    await server.request('setup/status', {});
+    const release = server.hold();
+    const pid = server.pid()!;
+    await sleep(200);
+    expect(server.pid()).toBe(pid);
+    release();
+    await until(() => server.pid() === null, 3000);
+    expect(server.pid()).toBeNull();
+  });
+
+  it('delivers the process\'s notifications, and answers its requests with the handler', async () => {
+    const server = fakeServer({ capabilities: { callbackKinds: ['approval'] } });
+    const notifications: Array<{ method: string; params?: unknown }> = [];
+    const stop = server.onNotification((notification) => void notifications.push(notification));
+    server.handleRequests(async (request) => ({ callbackId: (request.params as { callback: { callbackId: string } }).callback.callbackId, accepted: true }));
+    try {
+      const { turn } = await server.request('turn/start', { sessionId: 's-new', message: [{ type: 'text', text: 'hi' }] });
+      expect(turn).toMatchObject({ id: 't-1', inputEntryId: 'e-in' });
+      await until(() => notifications.some((n) => n.method === 'callback/answered'), 5000);
+      const answered = notifications.find((n) => n.method === 'callback/answered')!.params as { answer: { result?: { callbackId: string; accepted: boolean } } };
+      expect(answered.answer.result).toEqual({ callbackId: 'cb-1', accepted: true });
+      expect(notifications.some((n) => n.method === 'history/entryAdded')).toBe(true);
+    } finally {
+      stop();
+      server.handleRequests(null);
+    }
+  });
+
+  it('refuses the process\'s requests when there is no handler', async () => {
+    const server = fakeServer();
+    const notifications: Array<{ method: string; params?: unknown }> = [];
+    const stop = server.onNotification((notification) => void notifications.push(notification));
+    try {
+      await server.request('turn/start', { sessionId: 's-new', message: [{ type: 'text', text: 'hi' }] });
+      await until(() => notifications.some((n) => n.method === 'callback/answered'), 5000);
+      const answered = notifications.find((n) => n.method === 'callback/answered')!.params as { answer: { error?: { code: number } } };
+      expect(answered.answer.error?.code).toBe(-32601);
+    } finally {
+      stop();
+    }
+  });
 });

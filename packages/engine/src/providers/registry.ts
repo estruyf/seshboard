@@ -19,6 +19,7 @@ import { findAgy, type AgyBinary } from './antigravity/agyBinary.ts';
 import { agyUpdater, type AgyLatestVersion } from './antigravity/agyUpdate.ts';
 import type { AcpConnection, AcpConnectionOptions } from './acp/acpConnection.ts';
 import { VIBE_INSTALL, VIBE_RESUME, vibeHome, vibeProvider } from './vibe/vibeProvider.ts';
+import { VIBE_MODES } from './vibe/vibeModes.ts';
 import type { VibeAppServer, VibeAppServerOptions } from './vibe/vibeAppServer.ts';
 import type { VibeBinary } from './vibe/vibeBinary.ts';
 import type { ForkRecord } from './providerForks.ts';
@@ -134,10 +135,10 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       defaultFolder: vibeHome(env, home),
       resumeCommand: VIBE_RESUME,
       installCommand: VIBE_INSTALL,
-      // Read in phase 1 of Mistral Vibe: its sessions are listed and read through `vibe-app-server`, and continued in
-      // its own CLI with `vibe --resume <id>`. Nothing starts a session here yet (`canStart: false`, no driver).
-      canStart: false,
-      modes: [],
+      // Read and run through the profile's `vibe-app-server` (`vibeDriver.ts`): sessions start and continue there, its
+      // approval and question callbacks as Seshboard's cards. Session actions (fork, rename, rewind, …) come later.
+      canStart: true,
+      modes: VIBE_MODES,
       supports: [],
     },
   ];
