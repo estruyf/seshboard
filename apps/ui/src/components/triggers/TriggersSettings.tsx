@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { TRIGGER_LIMITS, type ActiveHours, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -6,6 +6,7 @@ import { useProfiles } from '../../state/profilesStore.ts';
 import { useStartableProfiles } from '../../state/providersStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import { createPatchQueue } from '../../state/patchQueue.ts';
 import { backOnLine } from '../../state/triggerSwitches.ts';
 import { turnTriggersOff, turnTriggersOn, saveTriggerSettings } from '../../state/triggersActions.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -44,8 +45,8 @@ function Card({ title, children, hook }: { title: string; children: ReactNode; h
   );
 }
 
-const quiet = (what: string) => (error: unknown) => void toast(`Couldn't ${what}: ${error instanceof Error ? error.message : String(error)}`);
-const save = (patch: Parameters<typeof saveTriggerSettings>[0]) => void saveTriggerSettings(patch).catch(quiet('save that'));
+const failed = (error: unknown) => void toast(`Couldn't save that: ${error instanceof Error ? error.message : String(error)}`);
+type SettingsPatch = Parameters<typeof saveTriggerSettings>[0];
 
 /** A limit that can be off (no limit) or a number: a switch, and the number while it is on. */
 function OptionalLimit({ label, detail, value, min, max, fallback, unit, hook, onChange }: { label: string; detail: string; value: number | null; min: number; max: number; fallback: number; unit?: string; hook: string; onChange(value: number | null): void }) {
@@ -89,7 +90,14 @@ const intervalLabel = (minutes: number) => (minutes === 1 ? '1 minute' : minutes
  * over all triggers, and what a new trigger starts with. Notifications are in Settings › Notifications.
  */
 export function TriggersSettings() {
-  const settings = useTriggers((s) => s.settings);
+  const stored = useTriggers((s) => s.settings);
+  // A change shows at once and is kept here until its save has answered; the saves go out in order, and a field saved
+  // whole (new triggers, active hours) is built from the latest value, so a quick second change keeps the first.
+  const [local, setLocal] = useState<SettingsPatch>({});
+  const queue = useMemo(() => createPatchQueue<SettingsPatch>((patch) => saveTriggerSettings(patch), setLocal, failed), []);
+  const save = (patch: SettingsPatch) => queue.push(patch);
+  const latest = (): TriggerSettings => ({ ...useTriggers.getState().settings, ...queue.local() }) as TriggerSettings;
+  const settings = { ...stored, ...local } as TriggerSettings;
   const profiles = useProfiles((s) => s.profiles);
   const defaultId = useProfiles((s) => s.defaultId);
   const models = useHosts((s) => s.models);
@@ -100,7 +108,7 @@ export function TriggersSettings() {
   const startable = useStartableProfiles(newProfile);
   const claude = (profiles.find((p) => p.id === newProfile)?.provider ?? 'claude') === 'claude';
   const choice = waitingChoice(n.waiting, n.maxWaiting);
-  const setNew = (patch: Partial<TriggerSettings['newTriggers']>) => save({ newTriggers: { ...n, ...patch } });
+  const setNew = (patch: Partial<TriggerSettings['newTriggers']>) => save({ newTriggers: { ...latest().newTriggers, ...patch } });
   const intervals = INTERVALS.includes(n.intervalMinutes) ? INTERVALS : [...INTERVALS, n.intervalMinutes].sort((a, b) => a - b);
   const now = Date.now();
 
@@ -143,14 +151,15 @@ export function TriggersSettings() {
                 size="sm"
                 pressed={hours.days.map(String)}
                 onToggle={(day) => {
-                  const days = hours.days.includes(Number(day)) ? hours.days.filter((d) => d !== Number(day)) : [...hours.days, Number(day)];
-                  if (days.length > 0) save({ activeHours: { ...hours, days: days.sort((a, b) => a - b) } });
+                  const now = latest().activeHours ?? hours;
+                  const days = now.days.includes(Number(day)) ? now.days.filter((d) => d !== Number(day)) : [...now.days, Number(day)];
+                  if (days.length > 0) save({ activeHours: { ...now, days: days.sort((a, b) => a - b) } });
                 }}
                 segments={DAYS.map((d) => ({ value: d.value, label: d.short, ariaLabel: d.label, data: { 'data-active-day': d.value } }))}
               />
-              <input type="time" aria-label="From" value={hours.from} onChange={(e) => e.target.value && save({ activeHours: { ...hours, from: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-active-from />
+              <input type="time" aria-label="From" value={hours.from} onChange={(e) => e.target.value && save({ activeHours: { ...(latest().activeHours ?? hours), from: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-active-from />
               <span className="text-ui text-muted">to</span>
-              <input type="time" aria-label="To" value={hours.to} onChange={(e) => e.target.value && save({ activeHours: { ...hours, to: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-active-to />
+              <input type="time" aria-label="To" value={hours.to} onChange={(e) => e.target.value && save({ activeHours: { ...(latest().activeHours ?? hours), to: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-active-to />
             </>
           )}
           <Switch checked={hours !== null} label="Limit to active hours" onChange={(on) => save({ activeHours: on ? DEFAULT_HOURS : null })} dataAttrs={{ 'data-active-hours': true }} />
