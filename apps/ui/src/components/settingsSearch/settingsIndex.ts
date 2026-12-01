@@ -608,6 +608,20 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'pipelines-auto-push', page: 'pipelines', label: 'Push without asking', detail: 'Push commits, pushes and opens the pull request by itself. Only for your own pipelines.', keywords: 'pipeline push commit pull request pr auto', target: '[data-pipeline-auto-push]', fallback: '[data-pipeline-steps]' },
     { id: 'pipelines-tree', page: 'pipelines', label: 'The tree it makes', detail: 'Each step is a sub-session under the session you run it from.', keywords: 'pipeline tree sub-sessions parent preview', target: '[data-pipeline-tree]', fallback: '[data-pipelines-settings]' },
 
+    // Triggers
+    { id: 'triggers-switch', page: 'triggers', label: 'All triggers', detail: 'Off stops every check and start, for a while or until you turn it on. Sessions that already run keep going.', keywords: 'triggers switch off pause stop automation hour tomorrow turn on', target: '[data-off-switch="triggers-settings"]' },
+    { id: 'triggers-when-on-again', page: 'triggers', label: 'When turned on again', detail: 'What happens with what came in while triggers were off: ask, start it oldest first, or skip it. Also when you resume one trigger.', keywords: 'triggers resume on again meanwhile missed skip start oldest ask dialog', target: '[data-when-on-again]' },
+    { id: 'triggers-max-at-once', page: 'triggers', label: 'Most at once across all triggers', detail: "Each trigger's own limit still holds.", keywords: 'triggers limit concurrent parallel cap sessions', target: '[data-triggers-max-at-once]' },
+    { id: 'triggers-max-per-day', page: 'triggers', label: 'Most starts per day', detail: 'All triggers together, by the local day.', keywords: 'triggers limit daily cap starts', target: '[data-triggers-max-per-day]' },
+    { id: 'triggers-active-hours', page: 'triggers', label: 'Active hours', detail: 'Only check and start in this window.', keywords: 'triggers working hours schedule days weekdays night quiet window', target: '[data-active-hours]' },
+    { id: 'triggers-usage-guard', page: 'triggers', label: 'Usage guard', detail: "No new work above this share of the 5-hour or weekly limit of the trigger's account.", keywords: 'triggers usage limit percent plan budget tokens', target: '[data-triggers-usage-guard]' },
+    { id: 'triggers-new-waiting', page: 'triggers', label: 'Waiting list for new triggers', detail: "No list: what doesn't fit is found again at the next check.", keywords: 'triggers new default waiting list queue skip', target: '[data-new-waiting]' },
+    { id: 'triggers-new-interval', page: 'triggers', label: 'Check every', detail: 'How often a new trigger looks for new events.', keywords: 'triggers new default interval minutes poll', target: '[data-new-interval]' },
+    { id: 'triggers-new-account', page: 'triggers', label: 'Account and model', detail: 'What a new trigger starts its sessions with.', keywords: 'triggers new default profile account model opus sonnet haiku', target: '[data-new-model]', fallback: '[data-new-profile]' },
+    { id: 'triggers-new-workspace', page: 'triggers', label: 'Workspace', detail: 'A new worktree lets several sessions run at once.', keywords: 'triggers new default worktree folder project', target: '[data-new-workspace]' },
+    { id: 'triggers-new-state-labels', page: 'triggers', label: 'State labels', detail: 'Put a label on the issue or pull request while it works.', keywords: 'triggers new default labels working needs input', target: '[data-new-state-labels]' },
+    { id: 'triggers-new-done', page: 'triggers', label: 'Done when finished', detail: 'What a trigger started goes to Done instead of To review.', keywords: 'triggers new default done review finish archive', target: '[data-new-done-when-finished]' },
+
     // VS Code
     {
       id: 'companion',

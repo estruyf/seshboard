@@ -5532,6 +5532,46 @@
       "page": "projects/triggers"
     },
     {
+      "id": "palette:triggers-view",
+      "name": "Open Triggers: every trigger in one view",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "shortcut:triggers",
+      "name": "Triggers: every trigger and its switches",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-off",
+      "name": "Turn all triggers off",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-off-hour",
+      "name": "Turn all triggers off for 1 hour",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-on",
+      "name": "Turn all triggers on",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:schedules-all-off",
+      "name": "Turn all schedules off",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:schedules-all-on",
+      "name": "Turn all schedules on",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:automation-all-off",
+      "name": "Turn all automation off: triggers and schedules",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-editor",
       "name": "Trigger editor: a sentence that says what it does, then five numbered sections: when it starts, which issues or runs, what happens on GitHub, what it starts, and limits",
       "page": "projects/triggers"
@@ -5667,6 +5707,46 @@
       "page": "sessions/pipelines"
     },
     {
+      "id": "feature:triggers-view",
+      "name": "Triggers view: every trigger across projects as rows, grouped by project (with its switch), repository, source, account, provider, model, starts or status, with search, filter chips, sort and a sidebar of status and projects",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-switches",
+      "name": "Three switches over a trigger: all triggers, its project's and its own; off for 1 hour, until tomorrow morning or until you turn it on, with what each row says when it does not run",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-turn-on",
+      "name": "Turning triggers on again asks what happens with what came in meanwhile (start it oldest first, skip it, Don't ask again), counts what a look found, and Only this trigger stays quiet for 10 minutes",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-bulk",
+      "name": "Select triggers to Pause, Resume, Check now or Delete several at once; Pause all and Resume all in a group, with Undo",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-waiting-list",
+      "name": "Waiting list in the trigger editor: no waiting list (look again at the next check), keep a list of up to N, or skip what doesn't fit",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:schedules-switch",
+      "name": "Schedules switch in Upcoming: off for a while, and a dialog of what came due when it goes on again (Run selected, Skip all)",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "feature:upcoming-triggers-card",
+      "name": "Upcoming's Triggers card shows only what needs you, what waits for a slot and which triggers are off, with See all in Triggers",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "settings:triggers",
+      "name": "Settings › Triggers: the switch for all triggers and what happens when it goes on again, limits over all triggers (most at once, starts per day, active hours, usage guard) and what new triggers start with",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:pipeline-builtins-switch",
       "name": "Settings › Pipelines: the Built-in pipelines switch, to see only your own",
       "page": "sessions/pipelines"
@@ -5735,6 +5815,11 @@
       "id": "feature:pipelines-backup",
       "name": "Pipelines in the settings file",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "palette:settings-triggers",
+      "name": "Settings › Triggers",
+      "page": "projects/triggers"
     },
     {
       "id": "palette:settings-pipelines",

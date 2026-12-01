@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings } from 'lucide-react';
-import { checkRemoteSessions, REMOTE_FEATURE_ARCHIVED, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
+import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings, Zap } from 'lucide-react';
+import { checkRemoteSessions, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_AUTOMATION, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
 import { keepDisconnected, nameOf, needsYouOf, pushComputers, type Computer } from '../lib/computers.ts';
 import { fromKey, listKey, mergeSessions, mergeUsage, runOnDefault } from '../lib/everywhere.ts';
 import { setFaviconDot } from '../lib/favicon.ts';
@@ -27,6 +27,7 @@ import { SessionView } from './SessionView.tsx';
 import { ComputerChip, ComputerRow, ComputerTitle, ConnectionBanner, OfflineHelp, UnpairedBanner, UnreadableBanner, type ComputerProps } from './ConnectionStatus.tsx';
 import { connectionOf } from './connectionOf.ts';
 import { afterOverlays } from './overlayHistory.ts';
+import { AutomationView, type AutomationComputer } from './AutomationView.tsx';
 import { DoneView, type DoneComputer } from './DoneView.tsx';
 import { DrawerButton, SessionsDrawer, useEdgeSwipe } from './SessionsDrawer.tsx';
 import { AnchoredMenu, type MenuItem } from './Menu.tsx';
@@ -46,7 +47,7 @@ import { Button, Message, RoundButton } from './ui.tsx';
  * screen (the sessions, where the app opens), and a `home` entry shows it too. `settings` is the Settings page, `done`
  * the sessions in Done.
  */
-export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string } | { kind: 'settings' } | { kind: 'done' };
+export type Route = { kind: 'home' } | { kind: 'list' } | { kind: 'session'; sessionId: string; changes?: boolean; computer?: string } | { kind: 'new'; projectId?: string; computer?: string } | { kind: 'settings' } | { kind: 'done' } | { kind: 'automation' };
 
 /** An answer from a notification's Deny or Allow (public/sw.js), sent once connected if the prompt is still open. */
 export interface NotificationAnswer {
@@ -295,6 +296,14 @@ export function Connected({
     if (wide) swap({ kind: 'done' });
     else go({ kind: 'done' });
   };
+  /** The Triggers page, as Done: a step of its own on a phone, in the main view's place on a wide screen. */
+  const openAutomation = () => {
+    if (route.kind === 'automation') return;
+    if (wide) swap({ kind: 'automation' });
+    else go({ kind: 'automation' });
+  };
+  /** Some connected computer lists its triggers and flips their switches (`REMOTE_FEATURE_AUTOMATION`). */
+  const automationHere = computers.some((c) => clientOf(c) && featuresOf(c).includes(REMOTE_FEATURE_AUTOMATION));
   /** Some connected computer can list its sessions in Done (`REMOTE_FEATURE_ARCHIVED`). */
   const doneHere = computers.some((c) => clientOf(c) && featuresOf(c).includes(REMOTE_FEATURE_ARCHIVED));
   /** Another computer is the one on screen: what is open on this one goes, back to Home. */
@@ -302,7 +311,7 @@ export function Connected({
     onFocus(target);
     if (routeComputer && routeComputer !== target) goHome();
   };
-  const doneItem: MenuItem[] = doneHere ? [{ label: 'Done sessions', onSelect: openDone, hook: 'done' }] : [];
+  const doneItem: MenuItem[] = [...(doneHere ? [{ label: 'Done sessions', onSelect: openDone, hook: 'done' }] : []), ...(automationHere ? [{ label: 'Triggers and schedules', onSelect: openAutomation, hook: 'automation' }] : [])];
   /** The wide sidebar's `⋯`: the sheets, Settings and pairing. A phone has Home's `⋯` and the Settings page instead. */
   const menu: MenuItem[] = multi
     ? [{ label: 'Notifications', onSelect: () => setNotifications(true) }, { label: 'Theme', onSelect: () => setThemeOpen(true) }, ...doneItem, { label: 'Settings', onSelect: openSettings, hook: 'settings' }, { kind: 'separator' }, { label: 'Pair another computer…', onSelect: onAdd }]
@@ -427,6 +436,7 @@ export function Connected({
   const pickHome = () => fromDrawer(() => swap(homeRoute(wide)));
   const pickSettings = () => fromDrawer(openSettings);
   const pickDone = () => fromDrawer(openDone);
+  const pickAutomation = () => fromDrawer(openAutomation);
   /**
    * The drawer's New session row: in place of the open session or page, as a picked session is, so Back goes to the
    * list; from the list or Home it is a step of its own. Already on New session, the drawer only closes.
@@ -518,6 +528,7 @@ export function Connected({
     ...(unread.length ? [{ id: 'read-all', title: 'Mark all as read' }] : []),
     { id: 'theme', title: 'Theme' },
     ...(doneHere ? [{ id: 'done', title: 'Done sessions' }] : []),
+    ...(automationHere ? [{ id: 'automation', title: 'Triggers and schedules' }] : []),
     { id: 'settings', title: 'Settings' },
     { id: 'add', title: 'Pair another computer' },
     ...(multi ? [] : [{ id: 'forget', title: 'Forget this computer' }]),
@@ -551,6 +562,8 @@ export function Connected({
         return setThemeOpen(true);
       case 'action:done':
         return openDone();
+      case 'action:automation':
+        return openAutomation();
       case 'action:settings':
         return openSettings();
       case 'action:add':
@@ -586,6 +599,7 @@ export function Connected({
   const viewLead = wide && drawerMode ? drawerButton : null;
   const started = (on: string, sessionId: string) => swap({ kind: 'session', sessionId, computer: on });
   const runOn: RunOnComputer[] = computers.map((c) => ({ id: c.id, name: nameOf(c), state: c.state, client: clientOf(c), features: featuresOf(c), sessions: c.sessions.sessions }));
+  const automationComputers: AutomationComputer[] = computers.map((c) => ({ id: c.id, name: nameOf(c), client: clientOf(c), features: featuresOf(c) }));
   const doneComputers: DoneComputer[] = computers.map((c) => ({ id: c.id, name: nameOf(c), client: clientOf(c), features: featuresOf(c), list: c.sessions }));
   // A pipeline run (#179) has the session route too: a run row's id (from the list or a notification) opens the run.
   const openRun = route.kind === 'session' && sessions.runs?.some((r) => r.run.id === route.sessionId);
@@ -636,6 +650,8 @@ export function Connected({
         onBack={wide ? () => root('home') : back}
         banner={wide ? null : banner}
       />
+    ) : route.kind === 'automation' ? (
+      <AutomationView computers={automationComputers} labels={multi} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
     ) : route.kind === 'done' ? (
       <DoneView computers={doneComputers} labels={multi} onOpen={(on, sessionId) => openSession(on, sessionId)} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />
     ) : route.kind === 'new' ? (
@@ -718,6 +734,18 @@ export function Connected({
         onClose={closeDrawer}
         footer={
           <div className="safe-bottom flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
+            {automationHere && (
+              <button
+                type="button"
+                onClick={pickAutomation}
+                aria-current={route.kind === 'automation' ? 'page' : undefined}
+                className="mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold"
+                data-remote-drawer-automation
+              >
+                <Zap className="size-4 shrink-0 text-muted" aria-hidden />
+                <span className="text-body">Triggers and schedules</span>
+              </button>
+            )}
             {doneHere && (
               <button
                 type="button"
@@ -813,7 +841,7 @@ const NOWHERE: ListComputer = { client: null, features: [], name: '', online: fa
 function routeOf(state: unknown, computers: readonly Computer[]): Route {
   const route = state as Route | null;
   if (route && (route.kind === 'session' || route.kind === 'new') && route.computer && !computers.some((c) => c.id === route.computer)) return { kind: 'list' };
-  return route && (route.kind === 'session' || route.kind === 'new' || route.kind === 'home' || route.kind === 'settings' || route.kind === 'done') ? route : { kind: 'list' };
+  return route && (route.kind === 'session' || route.kind === 'new' || route.kind === 'home' || route.kind === 'settings' || route.kind === 'done' || route.kind === 'automation') ? route : { kind: 'list' };
 }
 
 /** The sidebar folded away where it can (an iPad in portrait), kept in this browser. */

@@ -43,6 +43,8 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     queue: { count: 0, readyCount: 0, firstReady: null },
     schedules: 0,
     triggers: 0,
+    triggersOn: true,
+    schedulesOn: true,
     pipelines: 0,
     sessionPipelines: 0,
     orchestratorId: null,

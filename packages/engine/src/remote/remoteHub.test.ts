@@ -220,6 +220,16 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
     providerReady: async () => ({ problem: null, models: [{ value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: false }] }),
     branches: async (root) => (root === ROOT ? { current: 'main', branches: ['main', 'feat/login', 'taken'], checkedOutElsewhere: ['taken'], remoteBranches: ['origin/main', 'origin/dev'], remote: 'origin', baseBranch: 'main' } : { current: null, branches: [], checkedOutElsewhere: [] }),
     queue: (root, prompt, choice) => (queued.push({ root, prompt, choice }), { id: 'later-1' }),
+    automation: {
+      read: async () => ({
+        triggers: [{ id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, lastCheckedAt: 5, held: null }],
+        triggersSwitch: { on: true, offSince: null, offUntil: null },
+        schedulesSwitch: { on: false, offSince: 1, offUntil: 99 },
+        schedules: 2,
+      }),
+      setTriggerPaused: async (id, paused) => void calls.push(`trigger ${id} ${paused}`),
+      setSwitch: async (what, on, offUntil) => void calls.push(`switch ${what} ${on} ${offUntil}`),
+    },
     markRead: (sessionId) => void calls.push(`read ${sessionId}`),
     markUnread: (sessionId) => void calls.push(`unread ${sessionId}`),
     setFlags: (sessionId, flags) => void calls.push(`flags ${sessionId} ${JSON.stringify(flags)}`),
@@ -808,6 +818,32 @@ describe('Remote hub', () => {
     expect(heard).toEqual(['GitHub', 'Nord']);
     expect(await remote.call('theme.get', {})).toEqual({ theme: { ...github, name: 'Nord' } });
     expect(appState.get('remote.theme')).toEqual({ ...github, name: 'Nord' });
+  });
+
+  it('lists the triggers and both switches, flips them without answering any question, and tells phones once per burst of changes', async () => {
+    const { hub, port, on, calls } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    expect((await remote.call('hello', { client: { version: '1' } })).features).toContain('automation');
+    const list = await remote.call('automation.get', {});
+    expect(list.triggers.map((t) => [t.name, t.project, t.held])).toEqual([['CI fails on main', 'Web', null]]);
+    expect(list.schedulesSwitch).toEqual({ on: false, offSince: 1, offUntil: 99 });
+    expect(JSON.stringify(list)).not.toContain('/work');
+    await remote.call('automation.setTriggerPaused', { id: 't1', paused: true });
+    await remote.call('automation.setSwitch', { what: 'triggers', on: false, offUntil: 1234 });
+    // Turning on takes no time to go back on by itself: it sends nothing for what came in or what came due.
+    await remote.call('automation.setSwitch', { what: 'schedules', on: true, offUntil: 1234 });
+    await remote.call('automation.setSwitch', { what: 'schedules', on: false });
+    expect(calls).toEqual(['trigger t1 true', 'switch triggers false 1234', 'switch schedules true null', 'switch schedules false null']);
+    await expect(remote.call('automation.setSwitch', { what: 'projects', on: true } as never)).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    const heard: number[] = [];
+    remote.on('automation.changed', (a) => heard.push(a.triggers.length));
+    hub.automationChanged();
+    hub.automationChanged();
+    hub.automationChanged();
+    await until(() => heard.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(heard).toEqual([1]);
   });
 
   it('answers token usage for the profile signed in to an account, with projects by id and name and never their folder', async () => {

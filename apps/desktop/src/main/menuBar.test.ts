@@ -136,10 +136,35 @@ describe('the right-click menu', () => {
   it('says the counts, then Open, New session, Pause and Quit', () => {
     const items = trayMenu({ working: 2, needsYou: 1 }, false);
     expect(items[0]).toEqual({ kind: 'line', label: '2 working · 1 needs you' });
-    expect(items.flatMap((item) => (item.kind === 'action' || item.kind === 'pause' ? [item.label] : []))).toEqual(['Open Seshboard', 'New session…', 'Pause notifications', 'Quit Seshboard']);
+    expect(items.flatMap((item) => (item.kind === 'action' || item.kind === 'pause' || item.kind === 'triggers' ? [item.label] : []))).toEqual(['Open Seshboard', 'New session…', 'Triggers: on', 'Pause notifications', 'Quit Seshboard']);
     const pause = (paused: boolean) => trayMenu({ working: 0, needsYou: 0 }, paused).find((item) => item.kind === 'pause');
     expect(pause(false)?.kind === 'pause' && pause(false)!.choices.map((c) => c.id)).toEqual(['1h', '3h', 'tomorrow']);
     expect(pause(true)?.kind === 'pause' && pause(true)!.choices.at(-1)?.id).toBe('resume');
+  });
+});
+
+describe('the Triggers switch in the right-click menu', () => {
+  const NOW = new Date(2026, 11, 1, 11, 0).getTime();
+  const triggers = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, false, { on, offUntil }, NOW).find((item) => item.kind === 'triggers');
+
+  it('offers the three ways to turn it off while it is on', () => {
+    const item = triggers(true);
+    expect(item?.kind === 'triggers' && [item.label, item.choices.map((c) => [c.id, c.label])]).toEqual([
+      'Triggers: on',
+      [
+        ['hour', 'Off for 1 hour'],
+        ['tomorrow', 'Off until tomorrow morning'],
+        ['manual', 'Off until I turn it on'],
+      ],
+    ]);
+  });
+
+  it('says when it comes back on, and offers Turn on first while it is off', () => {
+    const timed = triggers(false, new Date(2026, 11, 1, 14, 0).getTime());
+    expect(timed?.kind === 'triggers' && [timed.label, timed.choices[0]]).toEqual(['Triggers: off until 14:00', { id: 'on', label: 'Turn on' }]);
+    const manual = triggers(false);
+    expect(manual?.kind === 'triggers' && manual.label).toBe('Triggers: off');
+    expect(manual?.kind === 'triggers' && manual.choices.map((c) => c.id)).toEqual(['on', 'hour', 'tomorrow', 'manual']);
   });
 });
 

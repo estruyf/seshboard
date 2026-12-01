@@ -54,6 +54,8 @@ export interface NotifierOptions {
   working?: (working: boolean) => void;
   /** How many sessions work and how many need you, after every change: the menu bar's icon shows them. */
   counts?: (counts: { working: number; needsYou: number }) => void;
+  /** The switch over all triggers, after every change of the triggers (the menu bar's menu says it). */
+  triggersSwitch?: (state: { on: boolean; offUntil: number | null }) => void;
   /** Smoke tests record events (whether they'd be suppressed, and what they'd do) instead of showing notifications. */
   record?: (event: RecordedAlert) => void;
   /** Smoke tests record scheduled runs too, to check what a run would be titled (the stubbed run has no session). */
@@ -180,6 +182,9 @@ export class Notifier {
     });
     // Event triggers (#180): a session started, an issue picked up, a trigger paused.
     on('triggers.notice', ({ notices }) => this.handle(triggerAlerts(notices)));
+    // The switch over all triggers, for the menu bar's menu: now, and after every change (a timed off ending too).
+    on('triggers.changed', ({ settings }) => this.options.triggersSwitch?.({ on: settings.switch.on, offUntil: settings.switch.offUntil }));
+    void client.call('triggers.list', {}).then(({ settings }) => this.options.triggersSwitch?.({ on: settings.switch.on, offUntil: settings.switch.offUntil }), () => {});
     // Device sync: each thing to fix on this device notifies once (projects not here count as one).
     on('sync.changed', (status) => this.handle(this.syncAlerts.onStatus(status)));
     // A canvas's own news (`host.notify`): its name and what it said. A click brings the window forward.
@@ -244,6 +249,15 @@ export class Notifier {
       // Where each works: its folder (a session in a worktree works there, not in the project's main checkout).
       folders: [...live.map((l) => l.cwd ?? l.projectRoot), ...hosts.map((h) => h.cwd)].filter((folder): folder is string => !!folder),
     };
+  }
+
+  /**
+   * Turns all triggers on, or off until a time (null: until they are turned on). Turning on sends no `onResume`, so
+   * Triggers settings decide what happens with what came in meanwhile (Ask skips: nobody can answer from a menu).
+   */
+  async setTriggersSwitch(on: boolean, offUntil: number | null = null): Promise<void> {
+    if (!this.client) throw new Error('Not connected to the engine yet');
+    await this.client.call('triggers.setSwitch', { scope: { kind: 'all' }, on, ...(on ? {} : { offUntil }) });
   }
 
   /** What an event would do now, for the session on screen or not. The smoke test checks recorded events with it. */

@@ -71,6 +71,7 @@ import {
   REMOTE_DESKTOP_ORIGIN,
   type RemoteProfile,
   type TriggerSession,
+  type RemoteAutomation,
   type OrchestratorInfo,
   type StartedChild,
   remoteOnlyBranches,
@@ -202,6 +203,16 @@ export interface RemoteHubOptions {
   sources(): SessionSources;
   /** The sessions and runs triggers started, for the bolt and "Started by …" on the phone. */
   triggerSessions?(): readonly TriggerSession[];
+  /**
+   * The triggers and the switches over triggers and schedules, and what flips them (`automation.*`). The phone never
+   * answers the questions a switch going on asks: `setSwitch` and `setTriggerPaused` send no `onResume` and no `run`, so
+   * Triggers settings decide. Left out (tests): the phone lists nothing.
+   */
+  automation?: {
+    read(): Promise<RemoteAutomation>;
+    setTriggerPaused(id: string, paused: boolean): Promise<void>;
+    setSwitch(what: 'triggers' | 'schedules', on: boolean, offUntil: number | null): Promise<void>;
+  };
   /** Every orchestrator and the sessions it started (docs/orchestrator.md), for the overview on the phone. */
   orchestrators?(): readonly OrchestratorInfo[];
   /** The sessions other sessions started (start_session), under those on the phone while they start. */
@@ -359,6 +370,7 @@ export class RemoteHub {
   /** Bumped on every change, so a tunnel that answers late for old settings is ignored. */
   private generation = 0;
   private changeTimer: ReturnType<typeof setTimeout> | undefined;
+  private automationTimer: ReturnType<typeof setTimeout> | undefined;
   private lastSessions = '';
   private readonly watches = new Map<HandlerContext<RemoteContract>, Watch>();
   /** Connections whose app is on the device's screen, with their device: no pushes to those devices. */
@@ -635,6 +647,18 @@ export class RemoteHub {
     if (this.server.listening) this.server.each((rpc) => rpc.emit('theme.changed', theme));
   }
 
+  /** Triggers, schedules or a switch changed: every phone gets the list again (a burst of changes makes one). */
+  automationChanged(): void {
+    if (!this.options.automation || !this.server.listening || this.automationTimer) return;
+    this.automationTimer = setTimeout(() => {
+      this.automationTimer = undefined;
+      void this.options.automation?.read().then(
+        (automation) => this.server.listening && this.server.each((rpc) => rpc.emit('automation.changed', automation)),
+        () => {},
+      );
+    }, 300);
+  }
+
   /** A profile's plan usage changed: every phone hears it, for its Home. */
   usageChanged(profileId: string, usage: UsageSnapshot | null): void {
     if (!this.server.listening || !this.options.profiles().profiles.some((p) => p.id === profileId)) return;
@@ -681,6 +705,8 @@ export class RemoteHub {
     for (const timer of this.finishing.values()) clearTimeout(timer);
     this.finishing.clear();
     clearTimeout(this.changeTimer);
+    clearTimeout(this.automationTimer);
+    this.automationTimer = undefined;
     clearTimeout(this.blockTimer);
     this.pairing.cancel();
     this.stopListening();
@@ -1401,6 +1427,15 @@ export class RemoteHub {
         return {};
       },
       'theme.get': () => ({ theme: this.theme }),
+      'automation.get': async () => (await this.options.automation?.read()) ?? { triggers: [], triggersSwitch: { on: true, offSince: null, offUntil: null }, schedulesSwitch: { on: true, offSince: null, offUntil: null }, schedules: 0 },
+      'automation.setTriggerPaused': async ({ id, paused }) => {
+        await this.options.automation?.setTriggerPaused(id, paused);
+        return {};
+      },
+      'automation.setSwitch': async ({ what, on, offUntil }) => {
+        await this.options.automation?.setSwitch(what, on, on ? null : (offUntil ?? null));
+        return {};
+      },
       // Only Seshboard on another paired computer, never a phone or a browser (docs/remote-access.md, the threat model).
       // Each call is in the log with that computer's name, so whoever is on this one can see who updated it.
       'app.update.get': () => {
