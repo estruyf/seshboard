@@ -25,6 +25,7 @@ import {
   waitingFullReason,
   type IssueItem,
   type LaterDraft,
+  type NewEvents,
   type Pipeline,
   type PipelineRunState,
   type PrItem,
@@ -427,7 +428,26 @@ export class TriggerWatcher {
       this.deps.log('info', `Triggers: “${trigger.name}” looked for the first time; ${items.length} there now, marked as seen`);
       return;
     }
-    const seen = store.seen(trigger.id);
+    const read = await this.findNew(trigger, items, branch);
+    if (!read.ok) {
+      this.failed(trigger, read, at);
+      return;
+    }
+    const found = read.value;
+    for (const skip of found.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason);
+    // A millisecond apart, so events of one check keep their order (oldest first) in the line for a slot.
+    found.events.forEach((event, i) => this.fresh.add(store.addEvent(trigger.id, event, 'waiting', null, at + i).id));
+    store.checked(trigger.id, { at, seen: found.seen });
+    if (found.events.length || found.skipped.length) this.deps.log('info', `Triggers: “${trigger.name}” found ${found.events.length} new, skipped ${found.skipped.length}`);
+    if (trigger.source.kind === 'issues') await this.followAssignees(trigger, items as IssueItem[]);
+  }
+
+  /**
+   * What is new in a source's answer against what the trigger saw last, with who opened each item where only
+   * collaborators count. Records nothing.
+   */
+  private async findNew(trigger: Trigger, items: SourceItem[], branch: string | null): Promise<SourceRead<NewEvents>> {
+    const seen = this.deps.store.seen(trigger.id);
     let list = items;
     if ((trigger.source.kind === 'issues' || trigger.source.kind === 'reviews') && trigger.source.collaboratorsOnly) {
       // Only items that may start are looked up: gh's lists don't say who opened them, to the repository.
@@ -435,20 +455,42 @@ export class TriggerWatcher {
       const candidates = listed.filter((i) => seen[eventKey(trigger.source, i)] !== 'match' && seen[eventKey(trigger.source, i)] !== 'released' && !blockingStateLabel(trigger, i));
       if (candidates.length) {
         const associations = await readAssociations(this.reads_gh, trigger.projectRoot, candidates, trigger.source.kind === 'reviews' ? 'pullRequest' : 'issue');
-        if (!associations.ok) {
-          this.failed(trigger, associations, at);
-          return;
-        }
+        if (!associations.ok) return associations;
         list = listed.map((i) => ({ ...i, authorAssociation: associations.value.get(i.number) ?? null }));
       }
     }
-    const found = newEvents(trigger, list, seen, branch);
-    for (const skip of found.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason);
-    // A millisecond apart, so events of one check keep their order (oldest first) in the line for a slot.
-    found.events.forEach((event, i) => this.fresh.add(store.addEvent(trigger.id, event, 'waiting', null, at + i).id));
-    store.checked(trigger.id, { at, seen: found.seen });
-    if (found.events.length || found.skipped.length) this.deps.log('info', `Triggers: “${trigger.name}” found ${found.events.length} new, skipped ${found.skipped.length}`);
-    if (trigger.source.kind === 'issues') await this.followAssignees(trigger, items as IssueItem[]);
+    return { ok: true, value: newEvents(trigger, list, seen, branch) };
+  }
+
+  /**
+   * Looks without starting, for the turn-on dialog: what each trigger's next check would find, by kind, and how many
+   * of their events wait already. One read per trigger (gh's answers of the last minute count); nothing is recorded or
+   * marked as seen. A trigger that never looked yet would mark what is there as seen, so it adds nothing. `complete`
+   * is false when a read failed or a rate limit stopped one: the counts are then a floor.
+   */
+  async look(triggers: readonly Trigger[]): Promise<{ issues: number; prs: number; runs: number; waiting: number; complete: boolean }> {
+    const result = { issues: 0, prs: 0, runs: 0, waiting: 0, complete: true };
+    const now = this.now();
+    for (const trigger of triggers) {
+      result.waiting += this.deps.store.eventsOf(trigger.id).filter((s) => s.event.status === 'waiting').length;
+      if (trigger.seededAt === null) continue;
+      if ((trigger.blockedUntil !== null && now < trigger.blockedUntil) || !this.deps.folderExists(trigger.projectRoot)) {
+        result.complete = false;
+        continue;
+      }
+      const answer = await this.read(trigger);
+      const found = answer.ok ? await this.findNew(trigger, answer.value.items, answer.value.branch) : answer;
+      if (!found.ok) {
+        result.complete = false;
+        continue;
+      }
+      for (const event of found.value.events) {
+        if (event.kind === 'issue') result.issues++;
+        else if (event.kind === 'pr') result.prs++;
+        else result.runs++;
+      }
+    }
+    return result;
   }
 
   /** The trigger's source, as items: failed runs on its branch, or the issues that match. */

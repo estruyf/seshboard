@@ -1096,3 +1096,37 @@ describe('switches', () => {
     }
   });
 });
+
+describe('looking without starting', () => {
+  it('counts what the next checks would find and what waits, records nothing, and says when a read failed', async () => {
+    const w = world({ runs: [] });
+    const issues = w.save({ source: { kind: 'issues', label: 'seshboard' }, maxAtOnce: 1 });
+    const ci = w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'started'],
+      ['#2', 'waiting'],
+    ]);
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    w.fake.write((s) => {
+      s.issues!.push(issue(3), issue(4, { association: 'NONE' }));
+      s.runs!.unshift({ databaseId: 9, workflowName: 'test', headSha: 'abc' });
+    });
+    const seenBefore = w.store.seen(issues.id);
+    await w.tick(2 * MINUTE);
+    const look = await w.watcher.look([w.store.get(issues.id)!, w.store.get(ci.id)!]);
+    // The outsider's issue would be skipped, not started.
+    expect(look).toEqual({ issues: 1, prs: 0, runs: 1, waiting: 1, complete: true });
+    expect(w.store.events()).toHaveLength(2);
+    expect(w.store.seen(issues.id)).toEqual(seenBefore);
+    expect(w.store.get(issues.id)!.lastCheckedAt).toBe(START + 5 * MINUTE);
+
+    w.fake.write((s) => (s.fail = 'offline'));
+    await w.tick(2 * MINUTE);
+    expect(await w.watcher.look([w.store.get(ci.id)!])).toMatchObject({ runs: 0, complete: false });
+    // A failed look counts nothing against the trigger.
+    expect(w.store.get(ci.id)!.failures).toBe(0);
+  });
+});

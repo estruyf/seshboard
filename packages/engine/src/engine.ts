@@ -4948,8 +4948,27 @@ export function createEngine(options: EngineOptions): Engine {
       if (!on && offUntil !== undefined && offUntil !== null && offUntil <= scheduleNow()) throw new RpcError('INVALID', 'Pick a time still to come');
       return { switch: triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume) };
     },
-    'triggers.look': () => {
-      throw new RpcError('INVALID', 'Not built yet');
+    'triggers.look': async ({ scope }) => {
+      if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
+      const now = scheduleNow();
+      // The triggers the switch would let run: all of them with a project that is on, a project's, or one paused one.
+      let list: Trigger[];
+      let offSince: number | null;
+      if (scope.kind === 'trigger') {
+        const trigger = triggers.get(scope.id);
+        if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+        list = [trigger];
+        // A trigger keeps no time of its pause: its last change is the closest there is.
+        offSince = trigger.paused ? trigger.updatedAt : null;
+      } else if (scope.kind === 'project') {
+        list = triggers.inProject(scope.root).filter((t) => !t.paused);
+        offSince = automation.projectSwitch(scope.root).offSince;
+      } else {
+        list = triggers.list().filter((t) => !t.paused && automation.projectSwitch(t.projectRoot).on);
+        offSince = automation.globalSwitch().offSince;
+      }
+      const found = await triggerWatcher.look(list);
+      return { offForMs: offSince === null ? null : Math.max(0, now - offSince), ...found };
     },
     'triggers.saveSettings': ({ settings: change }) => {
       const settings = automation.saveTriggerSettings(change);
