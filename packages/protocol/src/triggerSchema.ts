@@ -162,6 +162,8 @@ export const TriggerSave = Trigger.omit({
   id: z.string().min(1).max(100).optional(),
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
+  /** Left out: a new trigger is Normal, a changed one keeps its own. */
+  priority: z.enum(['high', 'normal', 'low']).optional(),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 

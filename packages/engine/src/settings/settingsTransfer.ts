@@ -1112,7 +1112,11 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const flipTriggers = (scope: { kind: 'all' } | { kind: 'project'; root: string }, value: { on: boolean; offUntil: number | null }) =>
       stores.triggerSwitch ? stores.triggerSwitch(scope, value.on, value.on ? null : value.offUntil) : automation.restoreSwitch(scope, AutomationSwitch.parse(value));
     if (want.has('triggers') && file.triggerSettings !== undefined) {
-      const parsed = TriggerSettings.safeParse(file.triggerSettings);
+      // The project order is by folder: each goes where the file's folder is here (pointed elsewhere, or the same), and
+      // one not on this computer drops out, so a file from another platform still reads.
+      const raw = file.triggerSettings as { projectOrder?: unknown } | null;
+      const order = Array.isArray(raw?.projectOrder) ? raw.projectOrder.flatMap((path) => (typeof path === 'string' && isFolder(target(path)) ? [target(path)] : [])) : undefined;
+      const parsed = TriggerSettings.safeParse(raw && typeof raw === 'object' && order ? { ...raw, projectOrder: [...new Set(order)] } : raw);
       if (!parsed.success) note('triggers', 'Triggers settings', 'skip', 'not readable');
       else {
         const mine = automation.triggerSettings();

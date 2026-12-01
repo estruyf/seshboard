@@ -265,13 +265,18 @@ describe('settings export and import', () => {
     automation.setGlobalSwitch(false, 5_000_000_000_000);
     automation.setProjectSwitch(web, false);
     automation.setSchedulesSwitch(false);
-    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none' });
+    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', priority: 'high' });
+    // The project order: a folder pointed elsewhere goes there, one that isn't on this computer drops out.
+    const moved = tempDir();
+    const gone = join(tempDir(), 'gone');
+    automation.saveTriggerSettings({ highSlots: 2, projectOrder: [gone, web, moved] });
     const file = roundTrip(before.stores);
     expect(file.triggerSwitches).toEqual([{ path: web, switch: expect.objectContaining({ on: false }) }]);
-    expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none' }]);
+    expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none', priority: 'high' }]);
+    const elsewhere = tempDir();
 
     const after = mac();
-    const plan = planImport(after.stores, file, ALL);
+    const plan = planImport(after.stores, file, { ...ALL, relocate: [{ from: moved, to: elsewhere }] });
     expect(plan.preview.changes.filter((c) => /Triggers settings|Triggers of|All schedules/.test(c.label))).toEqual([
       { section: 'triggers', label: 'Triggers settings', change: 'add', detail: 'all triggers come in off' },
       { section: 'triggers', label: `Triggers of ${basename(web)}`, change: 'add', detail: 'off' },
@@ -279,10 +284,10 @@ describe('settings export and import', () => {
     ]);
     plan.apply();
     const mine = after.stores.automation!;
-    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: 5_000_000_000_000 } });
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, highSlots: 2, projectOrder: [web, elsewhere], whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: 5_000_000_000_000 } });
     expect(mine.projectSwitch(web).on).toBe(false);
     expect(mine.schedulesSwitch().on).toBe(false);
-    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none' }]);
+    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', priority: 'high' }]);
 
     // Merge keeps settings of yours that differ.
     mine.saveTriggerSettings({ maxAtOnce: 9 });

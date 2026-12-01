@@ -248,6 +248,18 @@ describe('trigger store', () => {
     expect(w.store.get(t.id)!.waiting).toBe('list');
   });
 
+  it('keeps a trigger\'s priority, Normal by default, and keeps it when a save leaves it out', () => {
+    const w = world();
+    const t = w.save({ source: { kind: 'ci' } });
+    expect(t.priority).toBe('normal');
+    const high = w.store.save({ ...t, priority: 'high' });
+    expect(w.store.get(t.id)!.priority).toBe('high');
+    const { priority: _priority, createdAt: _c, updatedAt: _u, ...rest } = high;
+    expect(w.store.save(rest).priority).toBe('high');
+    expect(w.store.save({ ...rest, priority: 'low' }).priority).toBe('low');
+    expect(w.store.list()[0]!.priority).toBe('low');
+  });
+
   it('keeps the last 50 events and everything waiting', () => {
     const w = world();
     const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });

@@ -27,6 +27,7 @@ interface Row {
   max_at_once: number;
   max_waiting: number;
   waiting: string;
+  priority: string;
   interval_min: number;
   state_labels_json: string;
   assign_on_pickup: number;
@@ -101,11 +102,11 @@ export class TriggerStore {
       inProject: db.prepare('SELECT * FROM triggers WHERE project_root = ? ORDER BY created_at, rowid'),
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
-        INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, interval_min, state_labels_json,
+        INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, priority, interval_min, state_labels_json,
           assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
-          prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting,
+          prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting, priority = excluded.priority,
           interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
@@ -182,7 +183,8 @@ export class TriggerStore {
    * Creates a trigger or changes one. Bypassing permissions is refused (the schema has no such mode). In the project's
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
    * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for. A save
-   * without `waiting` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers settings), else a list.
+   * without `waiting` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers settings), else a list. One
+   * without `priority` keeps its own; a new one is Normal.
    */
   save(input: TriggerSave, defaults: { waiting?: Trigger['waiting'] } = {}): Trigger {
     const parsed = TriggerSave.parse(input);
@@ -195,6 +197,7 @@ export class TriggerStore {
       ...parsed,
       id: parsed.id ?? randomUUID(),
       waiting: parsed.waiting ?? before?.waiting ?? defaults.waiting ?? 'list',
+      priority: parsed.priority ?? before?.priority ?? 'normal',
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       failures: parsed.paused || resumed ? 0 : (before?.failures ?? 0),
@@ -391,6 +394,7 @@ export class TriggerStore {
       trigger.maxAtOnce,
       trigger.maxWaiting,
       trigger.waiting,
+      trigger.priority,
       trigger.intervalMinutes,
       JSON.stringify(trigger.stateLabels),
       trigger.assignOnPickUp ? 1 : 0,
@@ -432,6 +436,8 @@ function toTrigger(row: Row): Trigger | null {
     maxAtOnce: row.max_at_once,
     maxWaiting: row.max_waiting,
     waiting: row.waiting === 'none' ? 'none' : 'list',
+    // One a newer build wrote with a priority this one doesn't know reads as Normal.
+    priority: row.priority === 'high' || row.priority === 'low' ? row.priority : 'normal',
     intervalMinutes: row.interval_min,
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
     assignOnPickUp: row.assign_on_pickup === 1,
