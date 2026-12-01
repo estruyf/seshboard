@@ -81,6 +81,12 @@ export class QueueAutoStarter {
     for (const item of deps.store.list()) {
       const id = item.waitFor.kind === 'session' ? item.waitFor.sessionId : item.waitFor.kind === 'item' ? started.get(item.waitFor.itemId) : undefined;
       if (id) this.outcomes.set(id, 'quit');
+      // One that waits only for a free slot (a run a limit held) starts by itself once one frees, also after a restart:
+      // nothing else would ever start it.
+      if (item.autoStart && item.waitFor.kind === 'slot') {
+        this.heldByLimit.add(item.id);
+        this.armed.set(item.id, new Set());
+      }
     }
   }
 

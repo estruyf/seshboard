@@ -119,6 +119,8 @@ function world(initial: FakeState = {}) {
   const usage: { above: string | null; asked: number } = { above: null, asked: 0 };
   /** Schedule runs against the cap: busy sessions, and items that wait in the queue. */
   const scheduleRuns: { busy: number; held: string[] } = { busy: 0, held: [] };
+  /** Items in the queue the focus limit or a usage limit holds (they don't count against the cap). */
+  const notReady = new Set<string>();
   const pipelines = new Map<string, Pipeline>(builtInPipelines().map((p) => [p.id, p]));
   const runs = new Map<string, PipelineRunState>();
   const runStarts: Array<{ pipelineId: string; projectRoot: string; profileId: string | null; task: string; title: string; context: string | null; id: string }> = [];
@@ -144,6 +146,7 @@ function world(initial: FakeState = {}) {
     queued: () => true,
     queuedAt: (id) => queuedTimes.get(id) ?? null,
     scheduleRuns: () => scheduleRuns,
+    queueItems: () => [...queued.map((_, i) => `item-${i + 1}`), ...scheduleRuns.held].map((id) => ({ id, ready: !notReady.has(id) })),
     hold: () => holds.next,
     usageAbove: async () => {
       usage.asked++;
@@ -201,6 +204,7 @@ function world(initial: FakeState = {}) {
     changes,
     usage,
     scheduleRuns,
+    notReady,
     hooks,
     /** Moves the clock without a pass (time passes inside one). */
     setNow: (at: number) => void (now = at),
@@ -1696,6 +1700,50 @@ describe('priority and one line', () => {
     w.fake.write((s) => s.issues!.push(issue(9, { labels: ['second'] })));
     await w.tick();
     expect(byName(w)['Made first']).toEqual([['#5', 'started', null]]);
+  });
+
+  it('counts what works and the queued items that may start now against the cap, not those a limit holds', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.save({ ...issues, name: 'Normal' });
+    await w.watcher.check();
+    // The focus limit holds #1 in the queue: it doesn't take the slot, so #2 starts.
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    w.notReady.add('item-1');
+    await w.tick();
+    w.holds.next = null;
+    // A schedule run held by its account's usage limit doesn't block it either.
+    w.scheduleRuns.held = ['schedule-item'];
+    w.notReady.add('schedule-item');
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick();
+    expect(byName(w).Normal).toEqual([
+      ['#1', 'queued', 'at the focus limit'],
+      ['#2', 'started', null],
+    ]);
+    // The focus limit lets go: #1 may start now, but the cap has no slot for it until #2 is done.
+    w.notReady.delete('item-1');
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    w.sessions.set('session-1', null);
+    expect(w.watcher.queuedHeld('item-1')).toBe(false);
+  });
+
+  it('counts a start of the line against the cap while it awaits gh, so a schedule\'s run meanwhile waits', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.save({ ...issues, name: 'Normal', stateLabels: { on: true } });
+    await w.watcher.check();
+    // #1 is picked up (its labels change) before its session starts; a schedule comes due meanwhile.
+    const holds: Array<unknown> = [];
+    w.hooks.gh = (args) => {
+      if (args[1] === 'edit' || args[0] === 'label') holds.push(w.watcher.scheduleHold());
+    };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(byName(w).Normal).toEqual([['#1', 'started', null]]);
+    expect(holds.length).toBeGreaterThan(0);
+    expect(holds.every((hold) => hold !== null)).toBe(true);
   });
 
   it('starts what came in while off in the one order when triggers go on again', async () => {

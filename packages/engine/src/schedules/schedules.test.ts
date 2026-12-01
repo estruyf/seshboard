@@ -115,6 +115,8 @@ function world(options: { at: number; nextWake?: () => number | null; tick?: () 
   const states = new Map<string, 'working' | 'waiting'>();
   const missing = new Set<string>();
   const queue = new Set<string>();
+  /** How many runs counted as being made while each start ran. */
+  const launching: number[] = [];
   let hold: RunHold | null = null;
   let next = 0;
   const scheduler = new Scheduler({
@@ -125,6 +127,7 @@ function world(options: { at: number; nextWake?: () => number | null; tick?: () 
     queued: (id) => queue.has(id),
     hold: () => hold,
     start: async (draft, title, scheduleId) => {
+      launching.push(scheduler.launchingCount());
       const sessionId = `run-${++next}`;
       started.push({ draft, title, scheduleId, sessionId });
       return sessionId;
@@ -148,6 +151,7 @@ function world(options: { at: number; nextWake?: () => number | null; tick?: () 
     automation,
     scheduler,
     started,
+    launching,
     queued,
     batches,
     logs,
@@ -343,6 +347,9 @@ describe('scheduler', () => {
     w.queue.clear();
     await w.scheduler.runNow(saved.id);
     expect(w.started).toHaveLength(1);
+    // While its session is made, the run counts against the cap already; after, its session does.
+    expect(w.launching).toEqual([1]);
+    expect(w.scheduler.launchingCount()).toBe(0);
     w.scheduler.close();
   });
 

@@ -101,10 +101,16 @@ export interface TriggerWatcherDeps {
    */
   usageAbove?(target: { profileId: string | null; cwd: string }, percent: number): Promise<string | null>;
   /**
-   * Schedule runs against the cap over all triggers, where they count as High: how many sessions they started are busy,
-   * and the queued items of runs that wait in the queue, in the queue's order. Without it, schedules don't count.
+   * Schedule runs against the cap over all triggers, where they count as High: how many sessions they started are busy
+   * (from the queue too, and runs on their way), and the items of runs that wait in the queue. Without it, schedules
+   * don't count.
    */
   scheduleRuns?(): { busy: number; held: string[] };
+  /**
+   * The queue's items in its order, and whether each may start now: auto start is on, and neither the focus limit nor
+   * its account's usage limit holds it. Only those count against the cap. Without it, every queued item may.
+   */
+  queueItems?(): Array<{ id: string; ready: boolean }>;
   /** Starts a new session from the draft, titled `title`, the way a schedule run does. */
   start(draft: LaterDraft, title: string): Promise<string>;
   /** Puts the draft on the queue, as an item that starts by itself when the slot frees or the limit resets. */
@@ -133,10 +139,6 @@ interface Budget {
   cap: number | null;
   /** Slots of the cap kept for High (Triggers settings). */
   highSlots: number;
-  /** What all triggers keep busy now: working, waiting for you, held in the queue. */
-  busy: number;
-  /** The part of `busy` that Normal and Low triggers keep busy. */
-  shared: number;
   /** Starts left today. */
   startsLeft: number;
   inHours: boolean;
@@ -225,6 +227,8 @@ export class TriggerWatcher {
   private readonly labelsReady = new Set<string>();
   /** Events whose work ended by hand (the session archived or deleted, the queued item removed): their state label comes off. */
   private readonly releasing = new Set<string>();
+  /** Starts of the line on their way (between the decision and the session): they count against the cap already. */
+  private readonly reserving = { all: 0, shared: 0 };
   /** When the pass that runs began: its checks count for the beat it was due for, however long the pass takes. */
   private passAt: number | null = null;
   /** A check of this pass was rate limited: no more look-ups in it (`lookUp`), they would only meet the limit too. */
@@ -366,40 +370,76 @@ export class TriggerWatcher {
   scheduleHold(): RunHold | null {
     const settings = this.settings();
     if (settings.maxAtOnce === null) return null;
-    const runs = this.deps.scheduleRuns?.() ?? { busy: 0, held: [] };
-    const busy = this.triggersBusy() + runs.busy + runs.held.length;
-    if (capRoom({ cap: settings.maxAtOnce, highSlots: settings.highSlots }, { all: busy, shared: 0 }, 'high') > 0) return null;
+    if (capRoom({ cap: settings.maxAtOnce, highSlots: settings.highSlots }, this.capCounts(), 'high') > 0) return null;
     const cap = settings.maxAtOnce;
     return { reason: `at ${cap} at once across triggers and schedules`, detail: `${cap} sessions from triggers and schedules are busy, the most Triggers settings allow at once. It starts when one is free.` };
   }
 
-  /** What all triggers keep busy against the cap over all triggers (also a paused one's). */
-  private triggersBusy(): number {
+  /**
+   * What counts against the cap over all triggers now, counted afresh at each start: what works (the sessions and runs
+   * of every trigger, also a paused one's, starts on their way, and schedule runs, as High), and the queue's items that
+   * may start now, in the queue's order (up to `before`, for an item's own turn). An item the focus limit, its account's
+   * usage limit, a switch, active hours or the usage guard holds doesn't count; neither does one with auto start off.
+   */
+  private capCounts(before?: string): { all: number; shared: number } {
     const { store } = this.deps;
-    return store.list().reduce((sum, t) => sum + this.busy(store.eventsOf(t.id).map((s) => s.event)), 0);
+    let all = this.reserving.all + (this.deps.scheduleRuns?.().busy ?? 0);
+    let shared = this.reserving.shared;
+    for (const trigger of store.list()) {
+      const n = store.eventsOf(trigger.id).filter(({ event }) => this.eventBusy(event) || this.starting.has(event.id)).length;
+      all += n;
+      if (trigger.priority !== 'high') shared += n;
+    }
+    for (const item of this.capQueue()) {
+      if (item.id === before) break;
+      if (!item.ready) continue;
+      all++;
+      if (!item.high) shared++;
+    }
+    return { all, shared };
   }
 
-  /**
-   * Whether a trigger's item held in the queue must stay held: its trigger is off (any switch), it is outside active
-   * hours, or its account was above the usage guard at the last look. It starts by itself once it may; Start by hand
-   * still starts it. A schedule run's item stays held while the cap over all triggers has no slot for it (the runs
-   * ahead of it in the queue count). False for an item that is neither.
-   */
-  queuedHeld(itemId: string): boolean {
-    const runs = this.deps.scheduleRuns?.();
-    const place = runs ? runs.held.indexOf(itemId) : -1;
-    if (runs && place >= 0) {
-      const settings = this.settings();
-      if (settings.maxAtOnce === null) return false;
-      return capRoom({ cap: settings.maxAtOnce, highSlots: settings.highSlots }, { all: this.triggersBusy() + runs.busy + place, shared: 0 }, 'high') <= 0;
-    }
-    const stored = this.deps.store.eventOfItem(itemId);
-    const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
-    if (!stored || !trigger || stored.event.status !== 'queued') return false;
+  /** The queue's items of triggers and schedule runs, in its order: whether each is High, and whether it may start now. */
+  private capQueue(): Array<{ id: string; high: boolean; ready: boolean }> {
+    const { store } = this.deps;
+    const schedules = this.deps.scheduleRuns?.().held ?? [];
+    const scheduled = new Set(schedules);
+    const of = (id: string, ready: boolean) => {
+      if (scheduled.has(id)) return [{ id, high: true, ready }];
+      const stored = store.eventOfItem(id);
+      const trigger = stored?.event.status === 'queued' ? store.get(stored.event.triggerId) : null;
+      return trigger ? [{ id, high: trigger.priority === 'high', ready: ready && !this.heldByTriggers(trigger) }] : [];
+    };
+    const items = this.deps.queueItems?.();
+    if (items) return items.flatMap((item) => of(item.id, item.ready));
+    // Without the queue's own word, every item still in it may start.
+    const ids = [...store.events().flatMap((e) => (e.status === 'queued' && e.itemId && this.deps.queued(e.itemId) ? [e.itemId] : [])), ...schedules];
+    return ids.flatMap((id) => of(id, true));
+  }
+
+  /** Whether triggers' own settings hold a trigger's queued item: a switch is off, it is outside active hours, or its account is above the usage guard. */
+  private heldByTriggers(trigger: Trigger): boolean {
     if (!this.runs(trigger)) return true;
     const settings = this.settings();
     if (!inActiveHours(settings.activeHours, this.now())) return true;
     return settings.usageGuardPercent !== null && !!this.usageAbove.get(usageKey(trigger));
+  }
+
+  /**
+   * Whether an item held in the queue must stay held. A trigger's: its trigger is off (any switch), it is outside active
+   * hours, or its account was above the usage guard at the last look. A trigger's or a schedule run's: the cap over all
+   * triggers has no slot for it, counting what works and the items ahead of it that may start. It starts by itself
+   * once it may; Start by hand still starts it. False for an item that is neither.
+   */
+  queuedHeld(itemId: string): boolean {
+    const scheduled = (this.deps.scheduleRuns?.().held ?? []).includes(itemId);
+    const stored = scheduled ? null : this.deps.store.eventOfItem(itemId);
+    const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
+    if (!scheduled && (!stored || !trigger || stored.event.status !== 'queued')) return false;
+    if (trigger && this.heldByTriggers(trigger)) return true;
+    const settings = this.settings();
+    if (settings.maxAtOnce === null) return false;
+    return capRoom({ cap: settings.maxAtOnce, highSlots: settings.highSlots }, this.capCounts(itemId), scheduled ? 'high' : trigger!.priority) <= 0;
   }
 
   /**
@@ -543,7 +583,7 @@ export class TriggerWatcher {
         continue;
       }
       const budget = this.budget!;
-      if (capRoom(budget, { all: budget.busy, shared: budget.shared }, place.trigger.priority) === 1) {
+      if (budget.cap !== null && capRoom(budget, this.capCounts(), place.trigger.priority) === 1) {
         const above = await this.lookUp(place.trigger, lanes, checked);
         for (const trigger of above) {
           if (this.rateLimited) break;
@@ -557,10 +597,20 @@ export class TriggerWatcher {
           continue;
         }
       }
-      const result = await this.startPlace(place);
+      // Counted against the cap from now on, also while its start awaits gh: a schedule's run meanwhile sees it.
+      const high = place.trigger.priority === 'high';
+      this.reserving.all++;
+      if (!high) this.reserving.shared++;
+      let result: Awaited<ReturnType<TriggerWatcher['startPlace']>>;
+      try {
+        result = await this.startPlace(place);
+      } finally {
+        this.reserving.all--;
+        if (!high) this.reserving.shared--;
+      }
       if (result === 'started' || result === 'queued') {
         lane.own--;
-        this.spend(place.trigger);
+        if (this.budget) this.budget.startsLeft--;
       }
     }
     for (const lane of lanes.values()) await this.settle(lane);
@@ -678,15 +728,6 @@ export class TriggerWatcher {
         await this.pickUp(trigger, this.record(place, 'waiting', why));
       } else if (!heldBack) this.record(place, 'skipped', waitingFullReason(trigger.maxWaiting));
     }
-  }
-
-  /** A start (or a hold in the queue) takes its slot under the limits over all triggers. */
-  private spend(trigger: Trigger): void {
-    const budget = this.budget;
-    if (!budget) return;
-    budget.busy++;
-    if (trigger.priority !== 'high') budget.shared++;
-    budget.startsLeft--;
   }
 
   private settings(): TriggerSettings {
@@ -964,25 +1005,12 @@ export class TriggerWatcher {
   }
 
   /**
-   * What the limits over all triggers leave at the start of a pass: what all triggers (also a paused one's) and
-   * schedule runs keep busy against the cap across them, starts left today, and whether it is inside active hours.
+   * What the limits over all triggers leave at the start of a pass: the cap (what counts against it is counted at each
+   * start, `capCounts`), starts left today, and whether it is inside active hours.
    */
   private makeBudget(now: number): Budget {
     const settings = this.settings();
     const { store } = this.deps;
-    let busy = 0;
-    let shared = 0;
-    if (settings.maxAtOnce !== null) {
-      for (const t of store.list()) {
-        const n = this.busy(store.eventsOf(t.id).map((s) => s.event));
-        busy += n;
-        if (t.priority !== 'high') shared += n;
-      }
-      // Schedule runs count as High: what they keep busy, and the runs that wait in the queue for a slot (ahead of
-      // any trigger's event, so a trigger never takes the slot they wait for).
-      const runs = this.deps.scheduleRuns?.();
-      if (runs) busy += runs.busy + runs.held.length;
-    }
     let startsLeft = Infinity;
     if (settings.maxStartsPerDay !== null) {
       // Held in the queue today counts as started: it took its place today. One held since an earlier day counts on
@@ -991,7 +1019,7 @@ export class TriggerWatcher {
       const held = store.events().filter((e) => e.status === 'queued' && e.itemId && this.deps.queued(e.itemId) && (this.deps.queuedAt?.(e.itemId) ?? now) >= dayStart).length;
       startsLeft = Math.max(0, settings.maxStartsPerDay - store.startsSince(dayStart) - held);
     }
-    return { cap: settings.maxAtOnce, highSlots: settings.highSlots, busy, shared, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
+    return { cap: settings.maxAtOnce, highSlots: settings.highSlots, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
   }
 
   /**
@@ -1019,7 +1047,7 @@ export class TriggerWatcher {
         return { n: 0, reason: `waits: usage above ${budget.usageGuard}%` };
       }
     }
-    const counts = { all: budget.busy, shared: budget.shared };
+    const counts = budget.cap === null ? { all: 0, shared: 0 } : this.capCounts();
     const free = capRoom(budget, counts, trigger.priority);
     if (budget.startsLeft < free) return { n: budget.startsLeft, reason: 'waits: day limit reached' };
     return { n: free, reason: capReason(budget, counts) };

@@ -2551,30 +2551,47 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', `Triggers: let ${result.released} go in ${folder}`);
     } else if (result.skipped !== 'MAIN' && result.skipped !== 'DETACHED') log('info', `Triggers: kept the branch in ${folder}: ${result.reason}`);
   };
+  /** Schedule runs whose session is being made now (the scheduler's, set once it exists). */
+  let launchingRuns = () => 0;
   /**
-   * Schedule runs against Triggers settings' cap: the sessions they started that are busy (the last run of each, also
-   * one the queue started), and the items of runs that wait in the queue, in its order.
+   * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
+   * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
    */
   const scheduleRuns = () => {
     const started = new Map(later.startedLinks().map((s) => [s.itemId, s.sessionId]));
     const place = new Map(later.list().map((item, i) => [item.id, i]));
-    const held: string[] = [];
-    const busy = new Set<string>();
-    for (const { lastRun } of schedules.list()) {
-      if (!lastRun) continue;
-      if (lastRun.itemId && place.has(lastRun.itemId)) {
-        held.push(lastRun.itemId);
-        continue;
+    const ids = new Set(schedules.sessions().map((s) => s.sessionId));
+    const held = new Set<string>();
+    for (const { lastRun, runs } of schedules.list()) {
+      for (const run of lastRun ? [lastRun, ...runs] : runs) {
+        if (run.sessionId) ids.add(run.sessionId);
+        if (!run.itemId) continue;
+        if (place.has(run.itemId)) held.add(run.itemId);
+        else {
+          const sessionId = started.get(run.itemId);
+          if (sessionId) ids.add(sessionId);
+        }
       }
-      const sessionId = lastRun.sessionId ?? (lastRun.itemId ? started.get(lastRun.itemId) : undefined);
-      if (sessionId && scheduledState(sessionId)) busy.add(sessionId);
     }
-    return { busy: busy.size, held: [...new Set(held)].sort((a, b) => place.get(a)! - place.get(b)!) };
+    const busy = queueSessions().filter((s) => s.busy && ids.has(s.id)).length + launchingRuns();
+    return { busy, held: [...held].sort((a, b) => place.get(a)! - place.get(b)!) };
+  };
+  /**
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on and neither the
+   * focus limit nor its account's usage limit holds it. Only those count.
+   */
+  const queueItems = () => {
+    const focusFull = queueFocus.limit !== null && focusCount() >= queueFocus.limit;
+    return later.list().map((item) => {
+      const hit = queueLimit(item);
+      return { id: item.id, ready: item.autoStart && !focusFull && !(hit && limitAhead(hit)) };
+    });
   };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
     automation,
     scheduleRuns,
+    queueItems,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -2722,6 +2739,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (process.env.TZ === undefined) delete process.env.TZ;
     },
   });
+  launchingRuns = () => scheduler.launchingCount();
   /** Skip this run, or take it back. Only a run still to come that the schedule's rule has can be skipped. */
   const skipRun = (id: string, iso: string, skip: boolean) => {
     const stored = schedules.getStored(id);

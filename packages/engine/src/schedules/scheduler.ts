@@ -95,6 +95,8 @@ export class Scheduler {
   private again = false;
   /** Schedules with a run on its way, so each starts once. */
   private readonly busy = new Set<string>();
+  /** Runs past their hold whose session is being made: they count against Triggers settings' cap already. */
+  private launching = 0;
   private closed = false;
 
   constructor(private readonly deps: SchedulerDeps) {}
@@ -121,6 +123,11 @@ export class Scheduler {
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
+  }
+
+  /** Runs whose session is being made right now (past their hold), for Triggers settings' cap. */
+  launchingCount(): number {
+    return this.launching;
   }
 
   /** The next time any schedule runs, or null when none will. */
@@ -341,6 +348,7 @@ export class Scheduler {
         return record('queued', { itemId, reason: hold.reason, detail: hold.detail });
       }
       const title = runTitle(schedule.name, at);
+      this.launching++;
       try {
         const sessionId = await this.deps.start(draft, title, schedule.id);
         store.addRun(sessionId, schedule.id, this.now());
@@ -350,6 +358,8 @@ export class Scheduler {
         const reason = error instanceof Error ? error.message : String(error);
         this.deps.log('warn', `Schedules: could not start “${schedule.name}”: ${reason}`);
         return record('failed', { reason });
+      } finally {
+        this.launching--;
       }
     } finally {
       this.busy.delete(schedule.id);
