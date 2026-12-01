@@ -568,14 +568,16 @@ export async function turnSchedulesOn(): Promise<boolean> {
 
 /**
  * Both switches off at once (the palette's Turn all automation off). Only a switch that is on changes (one already off
- * for a while keeps its time), and one Undo puts each back as it was.
+ * for a while keeps its time), and one Undo puts each back as it was. The toast and the Undo hold only the switches that
+ * went off: one that failed said so on its own.
  */
 export async function turnAllAutomationOff(): Promise<void> {
   const now = Date.now();
   const triggersOn = useTriggers.getState().settings.switch.on;
   const schedulesOn = useSchedules.getState().switch.on;
-  const done = (await Promise.all([triggersOn ? switchTriggersOff({ kind: 'all' }, 'manual', now) : null, schedulesOn ? switchSchedulesOff('manual', now) : null])).filter((d): d is TurnedOff => d !== null);
+  const [triggersOff, schedulesOff] = await Promise.all([triggersOn ? switchTriggersOff({ kind: 'all' }, 'manual', now) : null, schedulesOn ? switchSchedulesOff('manual', now) : null]);
+  const done = [triggersOff, schedulesOff].filter((d): d is TurnedOff => d !== null);
   if (done.length === 0) return;
-  const what = triggersOn && schedulesOn ? 'All triggers and schedules are off' : triggersOn ? 'All triggers are off' : 'All schedules are off';
+  const what = triggersOff && schedulesOff ? 'All triggers and schedules are off' : triggersOff ? 'All triggers are off' : 'All schedules are off';
   toast(what, { undo: () => void Promise.all(done.map((d) => d.undo())).catch(failed('put them back')), data: { 'data-automation-off-toast': true } });
 }
