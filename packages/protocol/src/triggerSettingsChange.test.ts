@@ -9,6 +9,11 @@ describe('a change to Triggers settings', () => {
     expect(TriggerSettingsChange.parse({ maxAtOnce: null, whenOnAgain: 'skip' })).toEqual({ maxAtOnce: null, whenOnAgain: 'skip' });
   });
 
+  it('holds only the fields given inside newTriggers too', () => {
+    expect(TriggerSettingsChange.parse({ newTriggers: { waiting: 'list' } })).toEqual({ newTriggers: { waiting: 'list' } });
+    expect(() => TriggerSettingsChange.parse({ newTriggers: { intervalMinutes: 0 } })).toThrow();
+  });
+
   it('still checks the fields it holds', () => {
     expect(() => TriggerSettingsChange.parse({ maxAtOnce: 0 })).toThrow();
     expect(() => TriggerSettingsChange.parse({ usageGuardPercent: 101 })).toThrow();

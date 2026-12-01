@@ -1,8 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { AutomationSwitch, TriggerSettings, type ProjectTriggerSwitch } from '@seshboard/protocol';
-
-/** Triggers settings, without the switch (it has its own call). */
-export type TriggerSettingsChange = Partial<Omit<TriggerSettings, 'switch'>>;
+import { AutomationSwitch, TriggerSettings, type ProjectTriggerSwitch, type TriggerSettingsChange } from '@seshboard/protocol';
 
 const TRIGGERS_KEY = 'triggers';
 const SCHEDULES_SWITCH_KEY = 'schedules.switch';
@@ -36,10 +33,14 @@ export class AutomationSettingsStore {
     return parsed.success ? parsed.data : TriggerSettings.parse({});
   }
 
-  /** Changes Triggers settings; what the change leaves out stays. The switch is never changed here. */
+  /**
+   * Changes Triggers settings; what the change leaves out stays, also inside `newTriggers`. The switch is never
+   * changed here.
+   */
   saveTriggerSettings(change: TriggerSettingsChange): TriggerSettings {
     const before = this.triggerSettings();
-    const next = TriggerSettings.parse({ ...before, ...stripUndefined(change), switch: before.switch });
+    const { newTriggers, ...rest } = change;
+    const next = TriggerSettings.parse({ ...before, ...stripUndefined(rest), newTriggers: { ...before.newTriggers, ...stripUndefined(newTriggers ?? {}) }, switch: before.switch });
     this.write(TRIGGERS_KEY, next);
     return next;
   }

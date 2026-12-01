@@ -32,6 +32,10 @@ describe('Triggers settings and switches', () => {
     store.saveTriggerSettings({ maxStartsPerDay: 20, activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' } });
     store.saveTriggerSettings({ usageGuardPercent: 80 });
     expect(store.triggerSettings()).toMatchObject({ maxStartsPerDay: 20, usageGuardPercent: 80, activeHours: { from: '09:00' } });
+    // One field of what new triggers start with keeps the others.
+    store.saveTriggerSettings({ newTriggers: { waiting: 'list', maxWaiting: 4, stateLabels: true } });
+    store.saveTriggerSettings({ newTriggers: { intervalMinutes: 15 } });
+    expect(store.triggerSettings().newTriggers).toMatchObject({ waiting: 'list', maxWaiting: 4, stateLabels: true, intervalMinutes: 15 });
 
     // Off for a while; off again keeps when it first went off.
     expect(store.setGlobalSwitch(false, 5_000)).toEqual({ on: false, offSince: 1_000, offUntil: 5_000 });

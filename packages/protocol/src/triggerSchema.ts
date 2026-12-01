@@ -324,14 +324,20 @@ export const TriggerSettings = z.object({
 export type TriggerSettings = z.infer<typeof TriggerSettings>;
 
 const withoutSwitch = TriggerSettings.omit({ switch: true });
+/** A shape with its fields' defaults taken off, so a field left out stays out. */
+const withoutDefaults = <S extends z.ZodRawShape>(shape: S) => Object.fromEntries(Object.entries(shape).map(([key, field]) => [key, field instanceof z.ZodDefault ? field.unwrap() : field])) as unknown as S;
+
+/** A change to Triggers settings: only the fields given; in `newTriggers` too, only those given. */
+export type TriggerSettingsChange = Omit<Partial<Omit<TriggerSettings, 'switch'>>, 'newTriggers'> & { newTriggers?: Partial<TriggerSettings['newTriggers']> };
+
 /**
- * A change to Triggers settings: only the fields given, and nothing else. `TriggerSettings.partial()` would fill every
- * field left out with its default, so one saved field wiped the others (a cap, the project order). The type is the
- * partial's; at runtime the defaults are taken off first.
+ * A change to Triggers settings: only the fields given, and nothing else, down into `newTriggers`.
+ * `TriggerSettings.partial()` would fill every field left out with its default, so one saved field wiped the others
+ * (a cap, the project order, what new triggers start with). At runtime the defaults are taken off first.
  */
 export const TriggerSettingsChange = z
-  .object(Object.fromEntries(Object.entries(withoutSwitch.shape).map(([key, field]) => [key, field instanceof z.ZodDefault ? field.unwrap() : field])) as unknown as typeof withoutSwitch.shape)
-  .partial() as unknown as ReturnType<typeof withoutSwitch.partial>;
+  .object({ ...withoutDefaults(withoutSwitch.shape), newTriggers: z.object(withoutDefaults(TriggerSettings.shape.newTriggers.unwrap().shape)).partial() })
+  .partial() as unknown as z.ZodType<TriggerSettingsChange, TriggerSettingsChange>;
 
 /** The furthest a timed off may reach: a week. */
 export const OFF_UNTIL_MAX_MS = 7 * 86_400_000;
