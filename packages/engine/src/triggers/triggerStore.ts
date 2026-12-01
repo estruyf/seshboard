@@ -64,12 +64,15 @@ interface EventRow {
   done_at: number | null;
   created_at: number;
   started_at: number | null;
+  item_at: number | null;
 }
 
 /** An event with what Claude gets to read about it, which the windows don't need. */
 export interface StoredEvent {
   event: TriggerEvent;
   context: string | null;
+  /** When its item was opened on GitHub (a run's creation time); null when it isn't known (an event from before). */
+  itemAt?: number | null;
 }
 
 /** What a check changes on its trigger. */
@@ -130,11 +133,11 @@ export class TriggerStore {
       eventOfItem: db.prepare('SELECT * FROM trigger_events WHERE item_id = ?'),
       eventOfRun: db.prepare('SELECT * FROM trigger_events WHERE run_id = ?'),
       insertEvent: db.prepare(`
-        INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, context, status, reason, session_id, item_id, label, reassigned_to, created_at, started_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL)
+        INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, context, status, reason, session_id, item_id, label, reassigned_to, created_at, started_at, item_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL, ?)
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
-          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL
+          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL, item_at = excluded.item_at
         WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
       setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
       setLabel: db.prepare('UPDATE trigger_events SET label = ? WHERE id = ?'),
@@ -217,9 +220,9 @@ export class TriggerStore {
   restore(trigger: Trigger, events: readonly StoredEvent[] = []): Trigger {
     const parsed = Trigger.parse({ ...trigger, seededAt: null, lastCheckedAt: null });
     this.write(parsed, null);
-    for (const { event, context } of events) {
+    for (const { event, context, itemAt } of events) {
       if (event.triggerId !== parsed.id) continue;
-      this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt);
+      this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
       this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
       if (event.label) this.statements.setLabel.run(event.label, event.id);
       if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
@@ -338,7 +341,7 @@ export class TriggerStore {
    */
   addEvent(triggerId: string, found: FoundEvent, status: TriggerEventStatus, reason: string | null = null, at = this.now()): TriggerEvent {
     const id = randomUUID();
-    this.statements.insertEvent.run(id, triggerId, found.key, found.kind, found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, status, reason, at);
+    this.statements.insertEvent.run(id, triggerId, found.key, found.kind, found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, status, reason, at, found.at > 0 ? found.at : null);
     this.statements.prune.run(triggerId, triggerId, TRIGGER_EVENTS_KEPT);
     // A key that still waits or is held in the queue is never taken over: it would start twice.
     return (this.event(id) ?? this.eventByKey(triggerId, found.key))!.event;
@@ -484,7 +487,7 @@ function toEvent(row: EventRow): StoredEvent | null {
     createdAt: row.created_at,
     startedAt: row.started_at,
   });
-  return event.success ? { event: event.data, context: row.context } : null;
+  return event.success ? { event: event.data, context: row.context, itemAt: row.item_at ?? null } : null;
 }
 
 function safeJson(text: string): unknown {

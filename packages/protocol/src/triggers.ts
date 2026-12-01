@@ -468,8 +468,8 @@ export interface TriggerOrderInput {
  * The one order of triggers and their events, wherever something is short: which trigger is checked first (so a rate
  * limit hits the last ones), who gets a free slot under the cap over all triggers, and which events start first after
  * turning on again. High, then Normal, then Low; within a priority the project order (projects not listed after it, by
- * name); then oldest first: the event's creation time (for triggers, when they were made). Ties keep the order they
- * come in (a stable sort).
+ * name); then oldest first, across triggers too: for events `createdAt` is when the item was opened on GitHub (a run's
+ * creation time), for triggers when they were made. Ties keep the order they come in (a stable sort).
  *
  * `rank` compares only the first two (priority, then project): what "a higher priority" means when a slot is short.
  */

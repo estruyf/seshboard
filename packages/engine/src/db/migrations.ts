@@ -1137,4 +1137,9 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE triggers ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
   `,
+  // v73: When an event's item was opened on GitHub (a run's creation time), so the one line across triggers starts the
+  // oldest item first. Null for events from before: they line up by when they were found.
+  `
+  ALTER TABLE trigger_events ADD COLUMN item_at INTEGER;
+  `,
 ];

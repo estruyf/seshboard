@@ -168,6 +168,7 @@ interface Place {
   id: string;
   kind: TriggerEvent['kind'];
   fields: Record<string, string>;
+  /** Its place in the line: when its item was opened on GitHub (a run's creation time), else when it was found. */
   createdAt: number;
   waiting: TriggerEvent | null;
   found: Found | null;
@@ -601,12 +602,15 @@ export class TriggerWatcher {
   private join(trigger: Trigger, found: Map<string, Found[]>, lanes: Map<string, Lane>): Place[] {
     const { store } = this.deps;
     const joined = lanes.has(trigger.id);
-    const events = joined ? [] : store.eventsOf(trigger.id).map((s) => s.event);
+    const stored = joined ? [] : store.eventsOf(trigger.id);
+    const events = stored.map((s) => s.event);
     const fresh = found.get(trigger.id) ?? [];
     found.delete(trigger.id);
     const places: Place[] = [
-      ...events.filter((e) => e.status === 'waiting' && !this.starting.has(e.id)).map((e) => ({ trigger, id: e.id, kind: e.kind, fields: e.fields, createdAt: e.createdAt, waiting: e, found: null })),
-      ...fresh.map((f) => ({ trigger, id: `found\u0000${f.found.key}`, kind: f.found.kind, fields: f.found.fields, createdAt: f.createdAt, waiting: null, found: f })),
+      ...stored
+        .filter(({ event: e }) => e.status === 'waiting' && !this.starting.has(e.id))
+        .map(({ event: e, itemAt }) => ({ trigger, id: e.id, kind: e.kind, fields: e.fields, createdAt: itemAt ?? e.createdAt, waiting: e, found: null })),
+      ...fresh.map((f) => ({ trigger, id: `found\u0000${f.found.key}`, kind: f.found.kind, fields: f.found.fields, createdAt: f.found.at > 0 ? f.found.at : f.createdAt, waiting: null, found: f })),
     ];
     if (!joined) lanes.set(trigger.id, { trigger, own: Math.max(0, effectiveMaxAtOnce(trigger) - this.busy(events)), held: null, rest: [] });
     const { kept, replaced } = replacedFailures(places);

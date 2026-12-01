@@ -1679,6 +1679,25 @@ describe('priority and one line', () => {
     expect(w.store.get(b.id)!.lastCheckedAt).toBe(START + 10 * MINUTE + 30_000);
   });
 
+  it('starts the oldest item first across triggers of the same priority and project, not the oldest trigger\'s', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.save({ source: { kind: 'issues', label: 'first' }, name: 'Made first' });
+    w.save({ source: { kind: 'issues', label: 'second' }, name: 'Made second' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(5, { labels: ['first'] }), issue(1, { labels: ['second'] })));
+    await w.tick();
+    expect(byName(w)).toEqual({
+      'Made first': [['#5', 'waiting', 'waits: 1 at once across all triggers']],
+      'Made second': [['#1', 'started', null]],
+    });
+    // It keeps its place across passes: the one waiting is still the older item's turn after a newer one comes in.
+    w.sessions.set('session-1', null);
+    w.fake.write((s) => s.issues!.push(issue(9, { labels: ['second'] })));
+    await w.tick();
+    expect(byName(w)['Made first']).toEqual([['#5', 'started', null]]);
+  });
+
   it('starts what came in while off in the one order when triggers go on again', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 1 });
