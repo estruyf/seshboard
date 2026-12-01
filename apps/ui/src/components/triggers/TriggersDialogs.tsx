@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { defaultRuns, dueLine, lookLine, placesTitle, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
+import { defaultRuns, dueLine, lookLine, ownChoiceLine, placesTitle, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
 import { useSchedules } from '../../state/schedulesStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -55,7 +55,7 @@ function TurnOnDialog({ request }: { request: TurnOnRequest }) {
   return (
     <Dialog
       title={turnOnHeading(request)}
-      subtitle={found ? `${found} What should happen with them?` : 'What should happen with what came in meanwhile?'}
+      subtitle={[found ? `${found} What should happen with them?` : 'What should happen with what came in meanwhile?', ownChoiceLine(request.ownChoice)].filter(Boolean).join(' ')}
       width="sm"
       onClose={() => request.resolve(null)}
       onSubmit={() => request.resolve({ choice, remember })}

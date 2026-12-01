@@ -18,6 +18,8 @@ export interface TurnOnRequest {
   subject: TurnOnSubject;
   /** How long it was off, from the switch; null for paused triggers. */
   offForMs: number | null;
+  /** How many of the triggers it reaches follow their own choice (`afterPause`), so the answer doesn't change them. */
+  ownChoice: number;
   /** What a look found; null until it answers, and for good when it failed. */
   look: TriggerLookResult | null;
   resolve(answer: TurnOnAnswer | null): void;

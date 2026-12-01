@@ -60,8 +60,8 @@ function OptionalLimit({ label, detail, value, min, max, fallback, unit, hook, o
 }
 
 const WHEN_ON_AGAIN: Array<{ value: TurnOnChoice; label: string }> = [
-  { value: 'ask', label: 'Ask' },
   { value: 'start', label: 'Start oldest first' },
+  { value: 'ask', label: 'Ask' },
   { value: 'skip', label: 'Skip' },
 ];
 
@@ -123,7 +123,7 @@ export function TriggersSettings() {
             segments={WHEN_ON_AGAIN.map((c) => ({ ...c, data: { 'data-when-on-again': c.value } }))}
           />
         </Row>
-        <p className="pt-2 text-meta text-muted">When nobody can answer (a timed off ending, the phone, an agent), Ask skips.</p>
+        <p className="pt-2 text-meta text-muted" data-when-on-again-note>A trigger with its own choice (After a pause or time off, in its Limits) follows that. When nobody can answer (a timed off ending, the phone, the menu bar, an agent), Ask starts what came in.</p>
       </Card>
 
       <Card title="Limits" hook="limits">

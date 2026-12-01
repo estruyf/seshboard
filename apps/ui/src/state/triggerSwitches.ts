@@ -1,4 +1,4 @@
-import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerAfterPause, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 
 // The words and rules the Triggers view shares with the tray and the phone are in `packages/protocol/src/automationSwitch.ts`.
 export { backOnLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pausedByImport, pausedBySeshboard, untilClock, type OffChoice };
@@ -12,7 +12,7 @@ export const SWITCH_ON: AutomationSwitch = { on: true, offSince: null, offUntil:
 /** What the engine sends before Triggers settings exist; the same defaults as the contract's. */
 export const DEFAULT_TRIGGER_SETTINGS: TriggerSettings = {
   switch: SWITCH_ON,
-  whenOnAgain: 'ask',
+  whenOnAgain: 'start',
   maxAtOnce: null,
   maxStartsPerDay: null,
   activeHours: null,
@@ -176,14 +176,46 @@ export function lookLine(look: TriggerLookResult | null): string | null {
 /** Whether going on asks: only with "Ask" in Triggers settings; the others answer for you. */
 export const asksOnTurnOn = (choice: TurnOnChoice): boolean => choice === 'ask';
 
-/** What `onResume` a settings choice sends when nobody is asked; `ask` has no answer here (the engine skips). */
+/** What `onResume` a settings choice sends when nobody is asked; `ask` has no answer here (the engine starts). */
 export const resumeFor = (choice: TurnOnChoice): 'start' | 'skip' | undefined => (choice === 'start' ? 'start' : choice === 'skip' ? 'skip' : undefined);
+
+// --- A trigger's own choice (`afterPause`) ------------------------------------------------------------------------------
+
+/** A trigger's own choice for what came in while it was off; null on the default (the turn-on's answer, else settings). */
+export const ownAfterPause = (trigger: { afterPause?: TriggerAfterPause }): 'start' | 'skip' | null => (trigger.afterPause === 'start' || trigger.afterPause === 'skip' ? trigger.afterPause : null);
+
+/**
+ * What a trigger does with what came in while it was off: its own choice, else the turn-on's answer, else Triggers
+ * settings, where Ask starts (nothing is skipped unless someone asked for it).
+ */
+export function effectiveAfterPause(trigger: { afterPause?: TriggerAfterPause }, answer: 'start' | 'skip' | undefined, whenOnAgain: TurnOnChoice): 'start' | 'skip' {
+  return ownAfterPause(trigger) ?? answer ?? (whenOnAgain === 'skip' ? 'skip' : 'start');
+}
+
+/** Whether a turn-on question decides anything: some trigger it reaches is on the default. None: it isn't asked. */
+export const questionDecides = (reached: ReadonlyArray<{ afterPause?: TriggerAfterPause }>): boolean => reached.some((t) => ownAfterPause(t) === null);
+
+/** The dialog's line for the triggers its answer doesn't reach: "2 triggers follow their own choice." Null for none. */
+export const ownChoiceLine = (count: number): string | null => (count <= 0 ? null : count === 1 ? '1 trigger follows its own choice.' : `${count} triggers follow their own choice.`);
+
+/** What Use the default means now, from Triggers settings, for the editor: "start what came in". */
+export function afterPauseDefaultWords(whenOnAgain: TurnOnChoice): string {
+  if (whenOnAgain === 'skip') return 'skip it';
+  if (whenOnAgain === 'ask') return 'ask when they go on again (start it when nobody can answer)';
+  return 'start what came in';
+}
+
+/** A trigger's own choice in its card's details: "After a pause: skips". Null on the default. */
+export function afterPauseDetail(trigger: { afterPause?: TriggerAfterPause }): string | null {
+  const own = ownAfterPause(trigger);
+  return own === null ? null : own === 'skip' ? 'After a pause: skips' : 'After a pause: starts what came in';
+}
 
 /**
  * What the toast says when a switch went on from another device (the phone, the menu bar) while its dialog was open: the
- * answer is not needed, and what came in was dealt with as Triggers settings say (Ask skips, as nobody could answer).
+ * answer is not needed, and what came in was dealt with as Triggers settings say (Ask starts, as nobody could answer).
  */
-export const turnedElsewhereLine = (whenOnAgain: TurnOnChoice): string => `Turned on from another device. ${whenOnAgain === 'start' ? 'What came in starts, oldest first.' : 'What came in was skipped.'}`;
+export const turnedElsewhereLine = (whenOnAgain: TurnOnChoice): string => `Turned on from another device. ${whenOnAgain === 'skip' ? 'What came in was skipped.' : 'What came in starts, oldest first.'}`;
 
 /** The same for schedules: each follows its own Missed setting. */
 export const SCHEDULES_ELSEWHERE_LINE = 'Turned on from another device. Each schedule followed its own Missed setting.';

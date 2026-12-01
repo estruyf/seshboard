@@ -8,7 +8,10 @@ import { useSchedules } from './schedulesStore.ts';
 import { toast } from './toastStore.ts';
 import {
   asksOnTurnOn,
+  effectiveAfterPause,
   heldBy,
+  ownAfterPause,
+  questionDecides,
   offAmong,
   offUntilFor,
   projectSwitch,
@@ -177,14 +180,16 @@ const LOOK_LIMIT = 12;
 
 /**
  * Shows the turn-on dialog at once and fills in the counts when the look answers (and leaves them out when it fails).
- * Resolves with the answer, or null when the dialog was closed. One dialog at a time.
+ * `ownChoice`: how many of the triggers it reaches follow their own choice, which the answer doesn't change. Resolves
+ * with the answer, or null when the dialog was closed. One dialog at a time.
  */
-function askTurnOn(subject: TurnOnSubject, offForMs: number | null, calls: Array<() => Promise<TriggerLookResult>>): Promise<TurnOnAnswer | null> {
+function askTurnOn(subject: TurnOnSubject, offForMs: number | null, calls: Array<() => Promise<TriggerLookResult>>, ownChoice = 0): Promise<TurnOnAnswer | null> {
   if (useTriggersFlow.getState().turnOn) return Promise.resolve(null);
   return new Promise((resolve) => {
     const request = {
       subject,
       offForMs,
+      ownChoice,
       look: null,
       resolve: (answer: TurnOnAnswer | null) => {
         setTurnOn(null);
@@ -196,6 +201,13 @@ function askTurnOn(subject: TurnOnSubject, offForMs: number | null, calls: Array
   });
 }
 
+/** The triggers a switch going on lets run again: the ones under it that aren't paused. */
+function reachedBy(scopes: readonly SwitchScope[]): Trigger[] {
+  return useTriggers.getState().triggers.filter((t) => !t.paused && scopes.some((scope) => scope.kind === 'all' || t.projectRoot === scope.root));
+}
+
+const ownCount = (triggers: readonly Trigger[]) => triggers.filter((t) => ownAfterPause(t) !== null).length;
+
 /** What happened with a turn-on: whether it went on, and what the answer was for what came in (undefined: nobody was asked). */
 export interface TurnedOn {
   on: boolean;
@@ -204,17 +216,19 @@ export interface TurnedOn {
 
 /**
  * Turns all triggers, or a project's, on. With Ask in Triggers settings it asks first what happens with what came in
- * while they were off ("Don't ask again" saves the answer); otherwise the setting answers.
+ * while they were off ("Don't ask again" saves the answer); otherwise the setting answers. The answer is only for the
+ * triggers on the default: when every trigger it reaches has its own choice, nothing is asked.
  */
 export async function turnTriggersOn(scope: SwitchScope): Promise<TurnedOn> {
   const state = switchState();
   const sw = scope.kind === 'all' ? state.global : projectSwitch(state, scope.root);
   const settings = useTriggers.getState().settings;
   let choice = resumeFor(settings.whenOnAgain);
-  if (asksOnTurnOn(settings.whenOnAgain)) {
+  const reached = reachedBy([scope]);
+  if (asksOnTurnOn(settings.whenOnAgain) && questionDecides(reached)) {
     const subject: TurnOnSubject = scope.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: scope.root, name: projectNameOf(scope.root) };
     const offForMs = sw.offSince === null ? null : Math.max(0, Date.now() - sw.offSince);
-    const answer = await askTurnOn(subject, offForMs, [() => clientNow().call('triggers.look', { scope })]);
+    const answer = await askTurnOn(subject, offForMs, [() => clientNow().call('triggers.look', { scope })], ownCount(reached));
     if (!answer) return { on: false };
     // The phone or the menu bar turned it on while this was open: nothing to answer, and nothing to send.
     if (switchIsOn(scope)) {
@@ -262,13 +276,15 @@ export async function turnTriggersOnMany(scopes: readonly SwitchScope[]): Promis
   if (scopes.length === 1) return (await turnTriggersOn(scopes[0]!)).on;
   const settings = useTriggers.getState().settings;
   let choice = resumeFor(settings.whenOnAgain);
-  if (asksOnTurnOn(settings.whenOnAgain)) {
+  const reached = reachedBy(scopes);
+  if (asksOnTurnOn(settings.whenOnAgain) && questionDecides(reached)) {
     const all = scopes.some((scope) => scope.kind === 'all');
     const names = scopes.flatMap((scope) => (scope.kind === 'project' ? [projectNameOf(scope.root)] : []));
     const answer = await askTurnOn(
       { kind: 'places', all, names },
       null,
       scopes.map((scope) => () => clientNow().call('triggers.look', { scope })),
+      ownCount(reached),
     );
     if (!answer) return false;
     choice = answer.choice;
@@ -318,13 +334,13 @@ export interface BulkOptions {
 const scopeOf = (place: PlaceRef): SwitchScope => (place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root });
 
 /** A switch's own turn-on question, for a place a Resume turns on too: "Triggers of acme were off for 3 hours", with that place's counts. */
-function askPlaceTurnOn(place: OffAsk): Promise<TurnOnAnswer | null> {
+function askPlaceTurnOn(place: OffAsk, ownChoice: number): Promise<TurnOnAnswer | null> {
   const state = switchState();
   const sw = place.kind === 'all' ? state.global : projectSwitch(state, place.root);
   const subject: TurnOnSubject = place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root, name: projectNameOf(place.root) };
   const offForMs = sw.offSince === null ? null : Math.max(0, Date.now() - sw.offSince);
   const scope = scopeOf(place);
-  return askTurnOn(subject, offForMs, [() => clientNow().call('triggers.look', { scope })]);
+  return askTurnOn(subject, offForMs, [() => clientNow().call('triggers.look', { scope })], ownChoice);
 }
 
 /**
@@ -351,14 +367,17 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
   const fallback = resumeFor(settings.whenOnAgain);
   const asking = asksOnTurnOn(settings.whenOnAgain);
   let remember: 'start' | 'skip' | null = null;
-  // Each switch turned on asks for itself, one after the other; its answer goes to the switch and the triggers under it.
+  const placeOf = (trigger: Trigger): OffAsk | undefined => turnOn.find((p) => p.kind === 'project' && p.root === trigger.projectRoot) ?? turnOn.find((p) => p.kind === 'all');
+  // Each switch turned on asks for itself, one after the other; its answer goes to the switch and the triggers under it
+  // that are on the default. One whose triggers all have their own choice has nothing to ask.
   const placeChoice = new Map<OffAsk, 'start' | 'skip' | undefined>();
   for (const place of turnOn) {
-    if (!asking) {
+    const reached = [...reachedBy([scopeOf(place)]), ...paused.filter((t) => placeOf(t) === place)];
+    if (!asking || !questionDecides(reached)) {
       placeChoice.set(place, fallback);
       continue;
     }
-    const answer = await askPlaceTurnOn(place);
+    const answer = await askPlaceTurnOn(place, ownCount(reached));
     if (!answer) {
       // Turned on from another device while its question was open: settings answered for it (the dialog said so).
       if (switchIsOn(scopeOf(place))) {
@@ -370,14 +389,14 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
     placeChoice.set(place, answer.choice);
     if (answer.remember) remember = answer.choice;
   }
-  const placeOf = (trigger: Trigger): OffAsk | undefined => turnOn.find((p) => p.kind === 'project' && p.root === trigger.projectRoot) ?? turnOn.find((p) => p.kind === 'all');
   const rest = paused.filter((t) => !placeOf(t));
   let restChoice = fallback;
-  if (asking && rest.length > 0) {
+  if (asking && questionDecides(rest)) {
     const answer = await askTurnOn(
       { kind: 'triggers', triggers: rest },
       null,
       rest.map((t) => () => clientNow().call('triggers.look', { scope: { kind: 'trigger', id: t.id } })),
+      ownCount(rest),
     );
     if (!answer) return false;
     restChoice = answer.choice;
@@ -416,7 +435,8 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
     // Undo pauses again what you had paused, and turns off again the switches this turned on (as they were). One that
     // Seshboard or an import paused stays resumed: a pause from here can't put its reason back.
     const { again, kept } = splitUndoResume(resumed);
-    const skipped = resumed.some((t) => choiceOf(t) !== 'start');
+    // Only when something was really skipped: by its own choice, the answer, or the setting.
+    const skipped = resumed.some((t) => effectiveAfterPause(t, choiceOf(t), settings.whenOnAgain) === 'skip');
     toast(resumeToastText(resumed, skipped), {
       undo: () =>
         void Promise.allSettled([...again.map((t) => setTriggerPaused(t, true)), ...switchedOn.map((s) => putSwitchBack(s.scope, s.before))]).then((undone) => {

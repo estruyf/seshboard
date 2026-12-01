@@ -25,6 +25,13 @@ import {
   runState,
   schedulesOffTitle,
   placesTitle,
+  afterPauseDefaultWords,
+  afterPauseDetail,
+  DEFAULT_TRIGGER_SETTINGS,
+  effectiveAfterPause,
+  ownAfterPause,
+  ownChoiceLine,
+  questionDecides,
   resumeToastText,
   splitUndoResume,
   startQuiet,
@@ -325,6 +332,42 @@ describe('undoing a resume', () => {
   });
 });
 
+describe("a trigger's own choice after a pause", () => {
+  const own = (afterPause: 'default' | 'start' | 'skip') => ({ afterPause });
+
+  it('wins over the answer and the setting; on the default the answer, else the setting, where Ask starts', () => {
+    expect(ownAfterPause(own('default'))).toBeNull();
+    expect(ownAfterPause({})).toBeNull();
+    expect(effectiveAfterPause(own('skip'), 'start', 'start')).toBe('skip');
+    expect(effectiveAfterPause(own('start'), 'skip', 'skip')).toBe('start');
+    expect(effectiveAfterPause(own('default'), 'skip', 'start')).toBe('skip');
+    expect(effectiveAfterPause(own('default'), undefined, 'ask')).toBe('start');
+    expect(effectiveAfterPause(own('default'), undefined, 'skip')).toBe('skip');
+  });
+
+  it('asks only when the answer decides for some trigger', () => {
+    expect(questionDecides([own('skip'), own('start')])).toBe(false);
+    expect(questionDecides([own('skip'), own('default')])).toBe(true);
+    expect(questionDecides([])).toBe(false);
+  });
+
+  it('words it for the dialog, the editor and the card', () => {
+    expect(ownChoiceLine(0)).toBeNull();
+    expect(ownChoiceLine(1)).toBe('1 trigger follows its own choice.');
+    expect(ownChoiceLine(2)).toBe('2 triggers follow their own choice.');
+    expect(afterPauseDefaultWords('start')).toBe('start what came in');
+    expect(afterPauseDefaultWords('skip')).toBe('skip it');
+    expect(afterPauseDefaultWords('ask')).toBe('ask when they go on again (start it when nobody can answer)');
+    expect(afterPauseDetail(own('skip'))).toBe('After a pause: skips');
+    expect(afterPauseDetail(own('start'))).toBe('After a pause: starts what came in');
+    expect(afterPauseDetail(own('default'))).toBeNull();
+  });
+
+  it('starts new settings on Start oldest first', () => {
+    expect(DEFAULT_TRIGGER_SETTINGS.whenOnAgain).toBe('start');
+  });
+});
+
 describe('one question for several switches', () => {
   it('names them in its title', () => {
     expect(placesTitle(false, ['acme'])).toBe('Triggers of acme were off');
@@ -336,7 +379,8 @@ describe('one question for several switches', () => {
 
 describe('a switch turned on from another device while its dialog is open', () => {
   it('says what happened with what came in, as Triggers settings decided it', () => {
-    expect(turnedElsewhereLine('ask')).toBe('Turned on from another device. What came in was skipped.');
+    // Ask starts where nobody answered: nothing is skipped unless someone asked.
+    expect(turnedElsewhereLine('ask')).toBe('Turned on from another device. What came in starts, oldest first.');
     expect(turnedElsewhereLine('skip')).toBe('Turned on from another device. What came in was skipped.');
     expect(turnedElsewhereLine('start')).toBe('Turned on from another device. What came in starts, oldest first.');
     expect(SCHEDULES_ELSEWHERE_LINE).toBe('Turned on from another device. Each schedule followed its own Missed setting.');
