@@ -3,6 +3,13 @@ import { AutomationSwitch, TriggerSettings, type ProjectTriggerSwitch, type Trig
 
 const TRIGGERS_KEY = 'triggers';
 const SCHEDULES_SWITCH_KEY = 'schedules.switch';
+const LAST_OFF_KEY = 'triggers.lastOff';
+
+/** When a triggers switch was last off, kept after it went on: from (null: not known) until. */
+export interface OffPeriod {
+  since: number | null;
+  until: number;
+}
 
 /**
  * The switches of the Triggers view and Triggers settings, in `automation_settings` and `trigger_project_switches`:
@@ -85,6 +92,28 @@ export class AutomationSettingsStore {
     if (next.on) this.statements.removeProject.run(root);
     else this.statements.setProject.run(root, JSON.stringify(next));
     return next;
+  }
+
+  /**
+   * When the switch for all triggers, or a project's, was last off, once it went on again. A trigger two switches held
+   * off goes on with the second: its Skip covers the first one's time too (`TriggerWatcher`).
+   */
+  lastOff(scope: { kind: 'all' } | { kind: 'project'; root: string }): OffPeriod | null {
+    const all = this.lastOffs();
+    return (scope.kind === 'all' ? all.all : all.projects[scope.root]) ?? null;
+  }
+
+  /** Keeps when a triggers switch that just went on was off. */
+  recordOff(scope: { kind: 'all' } | { kind: 'project'; root: string }, period: OffPeriod): void {
+    const all = this.lastOffs();
+    if (scope.kind === 'all') all.all = period;
+    else all.projects[scope.root] = period;
+    this.write(LAST_OFF_KEY, all);
+  }
+
+  private lastOffs(): { all?: OffPeriod; projects: Record<string, OffPeriod> } {
+    const raw = this.read(LAST_OFF_KEY) as { all?: OffPeriod; projects?: Record<string, OffPeriod> } | null;
+    return { ...(raw?.all ? { all: raw.all } : {}), projects: raw?.projects && typeof raw.projects === 'object' ? raw.projects : {} };
   }
 
   /** The switch for all schedules. */

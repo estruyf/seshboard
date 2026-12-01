@@ -244,10 +244,17 @@ export class TriggerStore {
    * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed, it keeps what it saw before the
    * pause. With `start` (the default) its next check finds what came in meanwhile; with `skip` that check marks what
    * changed while it was paused as seen (`skip`), so what was there before and never recorded, and what comes in from
-   * now on, starts. A trigger whose `afterPause` is `start` or `skip` follows that instead of `onResume`. Resuming one
-   * that isn't paused changes nothing. Null when it is gone.
+   * now on, starts. A trigger whose `afterPause` is `start` or `skip` follows that instead of `onResume`, except on an
+   * Undo (`undo`: as if it was never paused). `heldSince` turns when it was paused into when it was held off, when a
+   * switch held it too (`TriggerWatcher.heldSince`). Resuming one that isn't paused changes nothing. Null when it is gone.
    */
-  setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'start'): Trigger | null {
+  setPaused(
+    id: string,
+    paused: boolean,
+    reason: string | null = null,
+    onResume: 'start' | 'skip' = 'start',
+    options: { undo?: boolean; heldSince?: (pausedAt: number | null) => number | null } = {},
+  ): Trigger | null {
     const before = this.get(id);
     if (!before) return null;
     if (!paused && !before.paused) return before;
@@ -258,10 +265,11 @@ export class TriggerStore {
       if (!before.paused) this.statements.setPausedAt.run(now, id);
       return this.get(id);
     }
-    const since = this.pausedAt(id);
+    const pausedAt = this.pausedAt(id);
+    const since = options.heldSince ? options.heldSince(pausedAt) : pausedAt;
     if (before.seededAt !== null) {
       this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-      if (resumeChoice(before, onResume) === 'skip') this.skip(id, since, now);
+      if ((options.undo ? onResume : resumeChoice(before, onResume)) === 'skip') this.skip(id, since, now);
     } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
     this.statements.setPausedAt.run(null, id);
     return this.get(id);

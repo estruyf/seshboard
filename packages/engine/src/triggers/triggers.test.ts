@@ -1903,6 +1903,56 @@ describe("a trigger's own choice after a pause", () => {
     }
   });
 
+  it('an Undo of an off or a pause starts what came in, whatever the trigger\'s own choice', async () => {
+    const w = world();
+    const t = w.save({ ...issues, afterPause: 'skip' });
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    await w.tick();
+    meanwhile(w, 1);
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start', true);
+    await w.tick();
+    expect(startedBy(w, t.id)).toEqual(['#1']);
+    w.store.setPaused(t.id, true);
+    await w.tick();
+    meanwhile(w, 2);
+    await w.tick();
+    w.store.setPaused(t.id, false, null, 'start', { undo: true });
+    await w.tick();
+    expect(startedBy(w, t.id)).toEqual(['#1', '#2']);
+  });
+
+  it('held off by two switches, or a switch and its pause, a Skip covers the time of both', async () => {
+    for (const order of [['all', 'project'], ['project', 'all'], ['all', 'pause']] as const) {
+      const w = world();
+      w.automation.saveTriggerSettings({ whenOnAgain: 'skip' });
+      const t = w.save(issues);
+      await w.watcher.check();
+      const off = (which: string) => (which === 'pause' ? w.store.setPaused(t.id, true) : w.watcher.setSwitch(which === 'all' ? { kind: 'all' } : { kind: 'project', root: w.dir }, false));
+      const on = (which: string) =>
+        which === 'pause' ? w.store.setPaused(t.id, false, null, w.watcher.resumeChoice(), { heldSince: (at) => w.watcher.heldSince(t, at) }) : w.watcher.setSwitch(which === 'all' ? { kind: 'all' } : { kind: 'project', root: w.dir }, true);
+      // The first goes off, one issue comes in, the second goes off, another comes in; then both go on, first first.
+      off(order[0]);
+      await w.tick();
+      meanwhile(w, 1);
+      await w.tick();
+      off(order[1]);
+      await w.tick();
+      meanwhile(w, 2);
+      await w.tick();
+      on(order[0]);
+      await w.tick();
+      on(order[1]);
+      await w.tick();
+      expect([order, startedBy(w, t.id)]).toEqual([order, []]);
+      // What comes in once both are on starts.
+      meanwhile(w, 3);
+      await w.tick();
+      expect([order, startedBy(w, t.id)]).toEqual([order, ['#3']]);
+    }
+  });
+
   it('the turn-on look counts only triggers on default, and says how many follow their own choice', async () => {
     const w = world();
     const t = three(w);

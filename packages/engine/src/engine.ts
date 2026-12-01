@@ -4987,20 +4987,24 @@ export function createEngine(options: EngineOptions): Engine {
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
     },
-    'triggers.setPaused': ({ id, paused, onResume }) => {
+    'triggers.setPaused': ({ id, paused, onResume, undo }) => {
       // Resumed without a choice (an agent, the phone, the tray): Triggers settings say, where Ask starts. A trigger with
-      // its own `afterPause` follows that (the store).
-      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'start');
+      // its own `afterPause` follows that (the store), unless this is an Undo. A Skip covers the time a switch held it too.
+      const held = triggers.get(id);
+      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'start', {
+        undo: undo === true,
+        ...(held && triggerWatcher ? { heldSince: (pausedAt: number | null) => triggerWatcher!.heldSince(held, pausedAt) } : {}),
+      });
       if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggersBroadcast();
       if (!paused) void triggerWatcher?.checkNow(id);
       return { trigger };
     },
-    'triggers.setSwitch': ({ scope, on, offUntil, onResume }) => {
+    'triggers.setSwitch': ({ scope, on, offUntil, onResume, undo }) => {
       if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
       const problem = offUntilProblem(on, offUntil, scheduleNow());
       if (problem) throw new RpcError('INVALID', problem);
-      const value = triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume);
+      const value = triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume, undo === true);
       // A trigger's item held in the queue may start now.
       if (on) void autoStarter?.check();
       return { switch: value };

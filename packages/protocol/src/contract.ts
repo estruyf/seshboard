@@ -1462,19 +1462,22 @@ export const contract = {
      * list, so the next check finds it (oldest first); `skip` marks it as seen. A trigger whose `afterPause` is `start`
      * or `skip` follows that, whatever `onResume` says. On `default` it follows `onResume`; left out, Triggers settings'
      * `whenOnAgain`, where `ask` starts (an agent, the phone or the tray can't answer a dialog, and nothing is skipped
-     * unless someone asked). Resuming one that isn't paused changes nothing.
+     * unless someone asked). Resuming one that isn't paused changes nothing. `undo`: an Undo of the pause, meant as if
+     * it was never paused: `onResume` then holds whatever the trigger's `afterPause` says.
      */
-    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional() }), result: z.object({ trigger: Trigger }) },
+    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }), result: z.object({ trigger: Trigger }) },
     /**
      * Turns all triggers, or one project's, on or off. Off: no checks and no starts; what runs keeps going, waiting
      * events stay. `offUntil` turns it on by itself then (null or left out: until you turn it on). Turned on,
      * `onResume` says what happens with what came in meanwhile, as for `triggers.setPaused`: for the triggers on
      * `afterPause: 'default'`; the others follow their own. Left out (and when a time off ends by itself), Triggers
-     * settings' `whenOnAgain`, where `ask` starts. Each trigger's own `paused` is never changed. Kept on this computer,
-     * never synced.
+     * settings' `whenOnAgain`, where `ask` starts. `undo`: an Undo of the off, meant as if it never went off:
+     * `onResume` then holds for every trigger, whatever its `afterPause`. A trigger that another switch held off too
+     * goes on with the last of them, and a Skip covers the time of both. Each trigger's own `paused` is never changed.
+     * Kept on this computer, never synced.
      */
     'triggers.setSwitch': {
-      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional() }),
+      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }),
       result: z.object({ switch: AutomationSwitch }),
     },
     /**

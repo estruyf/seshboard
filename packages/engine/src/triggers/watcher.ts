@@ -220,13 +220,35 @@ export class TriggerWatcher {
   /**
    * Turns all triggers, or one project's, on or off; a trigger's own pause is never changed. Turned on, `onResume`
    * says what happens with what came in while it was off, for triggers on `afterPause: 'default'` (left out: Triggers
-   * settings, where Ask starts); the others follow their own choice.
+   * settings, where Ask starts); the others follow their own choice, unless it is an Undo (`undo`), where `onResume`
+   * holds for every trigger: as if the switch never went off.
    */
-  setSwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null = null, onResume?: 'start' | 'skip'): AutomationSwitch {
-    const value = this.applySwitch(scope, on, offUntil, onResume);
+  setSwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null = null, onResume?: 'start' | 'skip', undo = false): AutomationSwitch {
+    const value = this.applySwitch(scope, on, offUntil, onResume, null, undo);
     this.deps.changed();
     if (on) void this.check();
     return value;
+  }
+
+  /**
+   * Since when a trigger was held off, given `since`, when the switch going on now (or its own pause) held it: earlier
+   * when another switch held it too and went on meanwhile, its off time reaching `since`. The trigger only runs from
+   * the last of them, so a Skip covers all of that time. Null: from the start.
+   */
+  heldSince(trigger: Pick<Trigger, 'projectRoot'>, since: number | null): number | null {
+    const automation = this.deps.automation;
+    if (!automation || since === null) return since;
+    const periods = [automation.lastOff({ kind: 'all' }), automation.lastOff({ kind: 'project', root: trigger.projectRoot })];
+    let from = since;
+    // Twice: each one's time can reach back to the other's.
+    for (let round = 0; round < 2; round++) {
+      for (const period of periods) {
+        if (!period || period.until < from) continue;
+        if (period.since === null) return null;
+        from = Math.min(from, period.since);
+      }
+    }
+    return from;
   }
 
   /**
@@ -492,9 +514,10 @@ export class TriggerWatcher {
    * finds what came in meanwhile, oldest first; with `skip` it marks what changed while the switch was off as seen
    * (`onResume` for triggers on `afterPause: 'default'`, each other trigger's own choice),
    * from when it went off to now (or to `endedAt`, when a time off ended by itself earlier). What was there before it
-   * went off and never recorded still starts. A trigger another switch still keeps off is left for that switch's turn-on.
+   * went off and never recorded still starts. A trigger another switch still keeps off is left for that switch's turn-on,
+   * which then covers this switch's time too (`heldSince`). An Undo (`undo`) holds `onResume` for every trigger.
    */
-  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip', endedAt: number | null = null): AutomationSwitch {
+  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip', endedAt: number | null = null, undo = false): AutomationSwitch {
     const automation = this.deps.automation;
     if (!automation) throw new Error('Triggers settings are not available');
     const before = scope.kind === 'all' ? automation.globalSwitch() : automation.projectSwitch(scope.root);
@@ -502,10 +525,12 @@ export class TriggerWatcher {
     if (!on || before.on) return after;
     const choice = this.resumeChoice(onResume);
     const until = endedAt ?? this.now();
+    automation.recordOff(scope, { since: before.offSince, until });
     for (const trigger of this.deps.store.list()) {
       if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
-      // Each trigger with its own choice follows it, whatever the turn-on asked.
-      if (this.runs(trigger) && resumeChoice(trigger, choice) === 'skip') this.deps.store.skip(trigger.id, before.offSince, until);
+      // Each trigger with its own choice follows it, whatever the turn-on asked; an Undo means as if it never went off.
+      const skips = (undo ? choice : resumeChoice(trigger, choice)) === 'skip';
+      if (this.runs(trigger) && skips) this.deps.store.skip(trigger.id, this.heldSince(trigger, before.offSince), until);
     }
     return after;
   }
