@@ -89,6 +89,12 @@ export interface Methods {
   'config/read': { params: { cwd?: string }; result: { config: { models: ModelConfigView[]; activeModel: ModelConfigView | null } } };
   /** Names a session (`Vibe's own rename). Its answer names it and when. */
   'session/title/update': { params: { sessionId: string; title: string }; result: { title: string; updatedAt?: string | null; lastEventId?: number | null } };
+  /**
+   * Copies a session into a new one, cut at a user message (`entryId`): its whole turn is kept, everything from the
+   * next one on is dropped. `attach: false` leaves the copy unattached: Seshboard only reads it back through
+   * `session/list`. Its answer's `state.session.id` is the fork's id.
+   */
+  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean }; result: { sourceSessionId: string; state: SessionState } };
   /** A card's answer, after `callback/call` was acknowledged. */
   'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }

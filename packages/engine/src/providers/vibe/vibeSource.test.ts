@@ -141,4 +141,30 @@ describe('vibeSessionSource', () => {
     expect(server.calls.find((c) => c.method === 'session/title/update')?.params).toEqual({ sessionId: A, title: 'A better name' });
     await expect(source.info(A)).resolves.toMatchObject({ customTitle: 'A better name' });
   });
+
+  it('forks at the message the person picked, keeping its whole turn, and Edit and resend just before the prompt', async () => {
+    const all: HistoryItem[] = [
+      historyItem('p1', 't1', 'prompt one'),
+      { id: 'r1', turnId: 't1', createdAt: 2, type: 'message', role: 'assistant', content: [{ type: 'text', text: 'reply one' }] },
+      historyItem('p2', 't2', 'prompt two'),
+    ];
+    const forks: Array<Record<string, unknown>> = [];
+    const server = fakeVibeServer({
+      'session/list': () => page([session(A)], null),
+      'session/history/list': () => ({ items: all, nextCursor: null }),
+      'session/fork': (params) => {
+        forks.push(params);
+        return { sourceSessionId: params.sourceSessionId, state: { session: session('vibe-session-fork'), history: [], turns: [] } };
+      },
+    });
+    const source = vibeSessionSource(server);
+    // Fork from the first reply: its whole turn (the prompt of t1) is kept.
+    await expect(source.fork!(A, 't1~r1')).resolves.toBe('vibe-session-fork');
+    expect(forks[0]).toEqual({ sourceSessionId: A, entryId: 'p1', attach: false });
+    // Edit and resend the second prompt: the fork ends just before it.
+    await expect(source.fork!(A, 't1~p1', { editing: 't2~p2' })).resolves.toBe('vibe-session-fork');
+    expect(forks[1]).toEqual({ sourceSessionId: A, entryId: 'p1', attach: false });
+    // Nothing of Vibe's own messages: refused with what it says.
+    await expect(source.fork!(A, 'other~none')).rejects.toThrow('Vibe can only fork at one of its own messages');
+  });
 });

@@ -2,6 +2,7 @@ import type { LogLevel } from '@seshboard/protocol';
 import type { RawSessionInfo, SessionSource } from '../../claude/sessionSource.ts';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import { vibeMessages } from './vibeEvents.ts';
+import { vibeEditAnchor, vibeForkAnchor } from './vibeFork.ts';
 import type { VibeAppServer } from './vibeAppServer.ts';
 import type { HistoryItem, VibeSessionItem } from './vibeProtocol.ts';
 
@@ -163,6 +164,14 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
       if (item) lastItems.set(sessionId, { ...item, title });
       lastList = lastList.map((info) => (info.sessionId === sessionId ? { ...info, summary: title, customTitle: title } : info));
       listed = null;
+    },
+
+    async fork(sessionId, upToMessageId, options) {
+      // Vibe forks at a user message and keeps its whole turn: the anchor is the user message of the picked one's
+      // turn, or the one before the prompt's own for Edit and resend (vibeFork.ts).
+      const anchor = options?.editing ? vibeEditAnchor(await history(sessionId), options.editing) : vibeForkAnchor(await history(sessionId), upToMessageId);
+      const { state } = await server.request('session/fork', { sourceSessionId: sessionId, entryId: anchor.id, attach: false });
+      return state.session.id;
     },
   };
 }
