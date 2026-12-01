@@ -1528,6 +1528,32 @@ describe('priority and one line', () => {
     });
   });
 
+  it('checks a higher priority not checked in the last minute before the last slot goes to a lower one, and only then', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2 });
+    w.save({ ...issues, name: 'Normal' });
+    const high = w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15 });
+    await w.watcher.check();
+    const urgentReads = () => w.fake.calls().filter((c) => c[0] === 'issue' && c[1] === 'list' && c.includes('urgent')).length;
+    w.fake.clearCalls();
+    // Not the last slot: High isn't asked.
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(urgentReads()).toBe(0);
+    // The last slot: High (due only at :15) is checked first, and what it found takes the slot.
+    w.fake.write((s) => s.issues!.push(issue(2), issue(3, { labels: ['urgent'] })));
+    await w.tick();
+    expect(urgentReads()).toBe(1);
+    expect(w.store.get(high.id)!.lastCheckedAt).toBe(START + 10 * MINUTE);
+    expect(byName(w)).toEqual({
+      Normal: [
+        ['#1', 'started', null],
+        ['#2', 'waiting', 'waits: 2 at once across all triggers'],
+      ],
+      High: [['#3', 'started', null]],
+    });
+  });
+
   it('starts what came in while off in the one order when triggers go on again', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 1 });

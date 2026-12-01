@@ -472,9 +472,10 @@ export class TriggerWatcher {
    * Gives the free slots from one line across all triggers that run: what waits and what the checks of this pass found,
    * in the one order (High, Normal, Low; the project order; oldest first). Each trigger's own `maxAtOnce` holds, and the
    * limits over all triggers on top. What gets no slot waits as its trigger's waiting list says (`settle`). A start its
-   * look skipped frees its slot for the next in line.
+   * look skipped frees its slot for the next in line. Before the last slot under the cap goes to a lower priority, the
+   * higher ones that weren't checked in the last minute are checked first (`lookUp`).
    */
-  private async fill(found: Map<string, Found[]>, _checked: Set<string>): Promise<void> {
+  private async fill(found: Map<string, Found[]>, checked: Set<string>): Promise<void> {
     const order = this.order();
     const lanes = new Map<string, Lane>();
     const line: Place[] = [];
@@ -493,6 +494,20 @@ export class TriggerWatcher {
         lane.rest.push(place);
         continue;
       }
+      const budget = this.budget!;
+      if (capRoom(budget, { all: budget.busy, shared: budget.shared }, place.trigger.priority) === 1) {
+        const above = await this.lookUp(place.trigger, lanes, checked);
+        for (const trigger of above) {
+          checked.add(trigger.id);
+          await this.checkOne(trigger, found);
+          line.push(...this.join(trigger, found, lanes));
+        }
+        if (above.length) {
+          // What they found goes ahead of it in the line, if anything.
+          line.push(place);
+          continue;
+        }
+      }
       const result = await this.startPlace(place);
       if (result === 'started' || result === 'queued') {
         lane.own--;
@@ -500,6 +515,34 @@ export class TriggerWatcher {
       }
     }
     for (const lane of lanes.values()) await this.settle(lane);
+  }
+
+  /**
+   * The triggers to check before the last slot under the cap goes to `trigger`: those ahead of it in the order (a
+   * higher priority, or the same in a project before it) that weren't checked in the last minute (gh's answers are kept
+   * that long anyway), that run, and that could take the slot: their own slots aren't full and nothing of theirs waits
+   * (that would be ahead in the line already). High is left out for a Normal or Low start while slots are kept for it.
+   * This bounds the extra gh calls to the moments a slot is short.
+   */
+  private async lookUp(trigger: Trigger, lanes: Map<string, Lane>, checked: Set<string>): Promise<Trigger[]> {
+    const { store } = this.deps;
+    const budget = this.budget!;
+    const order = this.order();
+    const now = this.now();
+    const highKeeps = budget.cap !== null && Math.min(budget.highSlots, budget.cap) > 0 && trigger.priority !== 'high';
+    const above: Trigger[] = [];
+    for (const other of [...store.list()].sort(order.triggers)) {
+      if (order.rank(other, trigger) >= 0) break;
+      if (checked.has(other.id) || (highKeeps && other.priority === 'high')) continue;
+      if (!this.runs(other) || other.seededAt === null || (other.blockedUntil !== null && now < other.blockedUntil)) continue;
+      if (other.lastCheckedAt !== null && other.lastCheckedAt <= now && now - other.lastCheckedAt < GITHUB_CACHE_MS) continue;
+      const lane = lanes.get(other.id);
+      if (!lane || lane.own <= 0 || lane.rest.length || store.eventsOf(other.id).some((s) => s.event.status === 'waiting')) continue;
+      if (this.pipelineGone(other) || (await this.allowance(other)).n <= 0) continue;
+      above.push(other);
+    }
+    if (above.length) this.deps.log('info', `Triggers: checking ${above.map((t) => `“${t.name}”`).join(', ')} before the last slot goes to “${trigger.name}”`);
+    return above;
   }
 
   /**
