@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
 import {
   bulkTargets,
+  cardNews,
   DEFAULT_FILTER,
   DEFAULT_VIEW,
   facetOptions,
@@ -246,5 +247,30 @@ describe('what the view remembers', () => {
       sortBy: 'last-started',
       filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } },
     });
+  });
+});
+
+describe("Upcoming's Triggers card", () => {
+  const list = [trigger({ id: 'a' }), trigger({ id: 'b', failures: 1 }), trigger({ id: 'c', projectRoot: DOCS })];
+  const waitingEvent = (id: string, triggerId: string, createdAt: number) => event({ id, triggerId, status: 'waiting', createdAt, startedAt: null });
+
+  it('lists what needs you, what waits (oldest first) and each project that is off, and counts all of it', () => {
+    const news = cardNews(list, [waitingEvent('w2', 'a', 20), waitingEvent('w1', 'a', 10), waitingEvent('x', 'gone', 5)], switches, NOW);
+    expect(news.needing.map((t) => t.id)).toEqual(['b']);
+    expect(news.waiting.map((e) => e.id)).toEqual(['w1', 'w2']);
+    expect(news.offAll).toBe(false);
+    expect(news.offProjects).toEqual([DOCS]);
+    expect(news.count).toBe(1 + 2 + 1);
+  });
+
+  it('says all triggers are off once, not for each project', () => {
+    const news = cardNews(list, [], { global: { on: false, offSince: 1, offUntil: null }, projects: switches.projects }, NOW);
+    expect(news.offAll).toBe(true);
+    expect(news.offProjects).toEqual([]);
+    expect(news.count).toBe(1 + 1);
+  });
+
+  it('has nothing to count when all is well', () => {
+    expect(cardNews([trigger()], [], { global: SWITCH_ON, projects: [] }, NOW).count).toBe(0);
   });
 });

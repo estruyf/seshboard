@@ -29,6 +29,7 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { TriggersCard } from './UpcomingTriggers.tsx';
+import { cardNews } from '../../state/triggersList.ts';
 import { turnSchedulesOff, turnSchedulesOn } from '../../state/triggersActions.ts';
 import { untilClock } from '../../state/triggerSwitches.ts';
 import { OffSwitch } from '../triggers/OffSwitch.tsx';
@@ -86,6 +87,10 @@ export function UpcomingView() {
   const history = useMemo(() => pastRuns(inFilter, now, HISTORY_DAYS), [inFilter, now]);
   const byId = useMemo(() => new Map(schedules.map((s) => [s.id, s])), [schedules]);
   const shownTriggers = useMemo(() => allTriggers.filter((t) => inProject(t.projectRoot, project)), [allTriggers, project]);
+  const triggerSwitches = useTriggers((s) => s.settings.switch);
+  const projectSwitches = useTriggers((s) => s.projectSwitches);
+  // What Upcoming's Triggers card lists (what needs you, what waits, what is off), not how many triggers there are.
+  const triggersBadge = useMemo(() => cardNews(shownTriggers, triggerEvents, { global: triggerSwitches, projects: projectSwitches }, now).count, [shownTriggers, triggerEvents, triggerSwitches, projectSwitches, now]);
   const cards = visibleCards(filter.kind);
   const sessionsById = useSessions((s) => s.sessions);
   const reminders = useMemo(() => snoozedSessions(sessionsById.values()).filter((s) => inProject(s.projectRoot, project)), [sessionsById, project]);
@@ -192,7 +197,7 @@ export function UpcomingView() {
                   { value: 'all', label: 'All', data: { 'data-upcoming-kind': 'all' } },
                   { value: 'queue', label: 'Queue', badge: entries.length, data: { 'data-upcoming-kind': 'queue' } },
                   { value: 'schedules', label: 'Schedules', badge: shownSchedules.length, data: { 'data-upcoming-kind': 'schedules' } },
-                  { value: 'triggers', label: 'Triggers', badge: shownTriggers.length, data: { 'data-upcoming-kind': 'triggers' } },
+                  { value: 'triggers', label: 'Triggers', badge: triggersBadge, data: { 'data-upcoming-kind': 'triggers' } },
                   { value: 'reminders', label: 'Reminders', badge: reminders.length, data: { 'data-upcoming-kind': 'reminders' } },
                 ]}
               />

@@ -332,3 +332,17 @@ export function groupLine(triggers: readonly Trigger[], stats: (trigger: Trigger
   const max = triggers.reduce((sum, t) => sum + (t.paused ? 0 : stats(t).max), 0);
   return `${triggers.length} ${triggers.length === 1 ? 'trigger' : 'triggers'}${busy > 0 ? ` · ${busy} of ${max} busy` : ''}`;
 }
+
+/**
+ * What Upcoming's Triggers card shows: the triggers that need you, the events that wait for a slot (oldest first), and a
+ * line for each switch that is off (all triggers, or else each project's with a trigger there). `count` is what the card
+ * lists, and what the Triggers tab's badge counts.
+ */
+export function cardNews(triggers: readonly Trigger[], events: readonly TriggerEvent[], state: SwitchState, now: number): { needing: Trigger[]; waiting: TriggerEvent[]; offAll: boolean; offProjects: string[]; count: number } {
+  const shown = new Set(triggers.map((t) => t.id));
+  const needing = triggers.filter((t) => needsYouReason(t, now) !== null);
+  const waiting = events.filter((e) => e.status === 'waiting' && shown.has(e.triggerId)).sort((a, b) => a.createdAt - b.createdAt);
+  const offAll = !state.global.on && triggers.length > 0;
+  const offProjects = offAll ? [] : [...new Set(triggers.map((t) => t.projectRoot))].filter((root) => heldBy(state, root) !== null);
+  return { needing, waiting, offAll, offProjects, count: needing.length + waiting.length + (offAll ? 1 : offProjects.length) };
+}

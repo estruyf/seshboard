@@ -16,7 +16,7 @@ export interface PanelProject {
 
 /**
  * The Triggers view's list in the panel beside the nav rail: All, Needs you, Paused and Off with their counts, then each
- * project. A click picks one, a click on the picked project shows all again. ↑ ↓ move between the rows.
+ * project. A status and a project can both be picked (the list shows what fits both), so both rows stay highlighted; All triggers clears both. ↑ ↓ move between the rows.
  */
 export function TriggersPanel({ counts, status, project, projects, onStatus, onProject }: { counts: Counts; status: StatusFilter; project: string | null; projects: readonly PanelProject[]; onStatus(status: StatusFilter): void; onProject(root: string | null): void }) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -42,7 +42,7 @@ export function TriggersPanel({ counts, status, project, projects, onStatus, onP
     </button>
   );
   const statusRow = (value: StatusFilter, icon: ReactNode, name: string, count: number, tone?: 'caution') =>
-    row(`status-${value}`, status === value && project === null, icon, name, String(count), () => (status === value ? onStatus('all') : onStatus(value)), count > 0 ? tone : undefined);
+    row(`status-${value}`, status === value, icon, name, String(count), () => (status === value ? onStatus('all') : onStatus(value)), count > 0 ? tone : undefined);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-panel-filters="triggers">
       <div className="flex h-10 shrink-0 items-center px-2">

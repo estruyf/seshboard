@@ -178,26 +178,33 @@ export function TriggersView() {
         </div>
       )}
       {triggers.length > 0 && <TriggersToolbar triggers={triggers} ctx={ctx} />}
-      {picked.length > 0 && (
-        <div className="mx-6 mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-text/6 px-3 py-1.5 text-ui @max-[860px]:mx-4" role="toolbar" aria-label="Selected triggers" data-triggers-bulk>
-          <span className="mr-1 font-medium" data-triggers-bulk-count>
-            {picked.length} selected
-          </span>
-          <Button size="sm" icon={<Pause size={12} aria-hidden />} onClick={() => void run(pauseTriggers(picked, { announce: true }))} data-triggers-bulk-pause>
-            Pause
-          </Button>
-          <Button size="sm" icon={<Play size={12} aria-hidden />} onClick={() => void run(resumeTriggers(picked, { announce: true }))} data-triggers-bulk-resume>
-            Resume
-          </Button>
-          <Button size="sm" icon={<RefreshCw size={12} aria-hidden />} onClick={() => void run(checkTriggersNow(picked))} data-triggers-bulk-check>
-            Check now
-          </Button>
-          <Button size="sm" variant="danger" icon={<Trash2 size={12} aria-hidden />} onClick={() => void run(deleteTriggers(picked))} data-triggers-bulk-delete>
-            Delete
-          </Button>
-          <Button size="sm" variant="quiet" icon={<X size={12} aria-hidden />} onClick={() => setSelected(new Set())} className="ml-auto" data-triggers-bulk-clear>
-            Clear
-          </Button>
+      {/* Select all, at every width and outside the columns' aria-hidden row; the bulk actions join it once something is ticked. */}
+      {shown.length > 0 && (
+        <div className={`mx-6 mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-lg px-3 py-1.5 text-ui @max-[860px]:mx-4 ${picked.length > 0 ? 'bg-text/6' : ''}`} role="toolbar" aria-label="Select triggers" data-triggers-select-bar data-triggers-bulk={picked.length > 0 || undefined}>
+          <Checkbox checked={allPicked ? true : picked.length > 0 ? 'mixed' : false} onChange={(on) => setSelected(on ? new Set(shown.map((t) => t.id)) : new Set())} dataAttrs={{ 'data-triggers-select-all': true }}>
+            <span className="text-ui text-muted" data-triggers-bulk-count>
+              {picked.length > 0 ? `${picked.length} selected` : `Select all (${shown.length})`}
+            </span>
+          </Checkbox>
+          {picked.length > 0 && (
+            <>
+              <Button size="sm" icon={<Pause size={12} aria-hidden />} onClick={() => void run(pauseTriggers(picked, { announce: true }))} data-triggers-bulk-pause>
+                Pause
+              </Button>
+              <Button size="sm" icon={<Play size={12} aria-hidden />} onClick={() => void run(resumeTriggers(picked, { announce: true }))} data-triggers-bulk-resume>
+                Resume
+              </Button>
+              <Button size="sm" icon={<RefreshCw size={12} aria-hidden />} onClick={() => void run(checkTriggersNow(picked))} data-triggers-bulk-check>
+                Check now
+              </Button>
+              <Button size="sm" variant="danger" icon={<Trash2 size={12} aria-hidden />} onClick={() => void run(deleteTriggers(picked))} data-triggers-bulk-delete>
+                Delete
+              </Button>
+              <Button size="sm" variant="quiet" icon={<X size={12} aria-hidden />} onClick={() => setSelected(new Set())} className="ml-auto" data-triggers-bulk-clear>
+                Clear
+              </Button>
+            </>
+          )}
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -223,9 +230,7 @@ export function TriggersView() {
             <>
               {/* The columns of a wide row, named once; a narrow pane puts them under the name. */}
               <div className="flex items-center gap-3 px-3 text-meta font-medium tracking-wide text-faint uppercase @max-[900px]:hidden" aria-hidden data-triggers-columns>
-                <span className="w-3.5 shrink-0">
-                  <Checkbox checked={allPicked ? true : picked.length > 0 ? 'mixed' : false} onChange={(on) => setSelected(on ? new Set(shown.map((t) => t.id)) : new Set())} label="Select all shown triggers" dataAttrs={{ 'data-triggers-select-all': true }} />
-                </span>
+                <span className="w-3.5 shrink-0" />
                 <span className="w-9 shrink-0" />
                 <span className="w-7 shrink-0" />
                 <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_minmax(0,1.8fr)] gap-3">

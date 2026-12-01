@@ -2,7 +2,8 @@ import { Play, Zap } from 'lucide-react';
 import { useMemo } from 'react';
 import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
 import { eventDetail, eventTitle, speakEvent } from '../../state/triggers.ts';
-import { needsYouReason, projectSwitch, untilClock } from '../../state/triggerSwitches.ts';
+import { projectSwitch, untilClock } from '../../state/triggerSwitches.ts';
+import { cardNews } from '../../state/triggersList.ts';
 import { turnTriggersOn } from '../../state/triggersActions.ts';
 import { startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { openTriggers } from '../../state/triggersViewStore.ts';
@@ -21,24 +22,21 @@ const CARD = 'grid content-start gap-1 rounded-xl border border-border bg-card p
 export function TriggersCard({ triggers, events, now, nameOf, always = false }: { triggers: Trigger[]; events: TriggerEvent[]; now: number; nameOf(root: string): string; always?: boolean }) {
   const ctx = useTriggersListContext(now);
   const global = useTriggers((s) => s.settings.switch);
-  const needing = useMemo(() => triggers.filter((t) => needsYouReason(t, now) !== null), [triggers, now]);
+  const news = useMemo(() => cardNews(triggers, events, ctx.switches, now), [triggers, events, ctx.switches, now]);
+  const { needing, waiting, offProjects } = news;
   const byTrigger = useMemo(() => {
     const map = new Map<string, TriggerEvent[]>();
     for (const event of events) map.set(event.triggerId, [...(map.get(event.triggerId) ?? []), event]);
     return map;
   }, [events]);
   const none: TriggerEvent[] = useMemo(() => [], []);
-  const shownIds = new Set(triggers.map((t) => t.id));
-  const waiting = events.filter((e) => e.status === 'waiting' && shownIds.has(e.triggerId)).sort((a, b) => a.createdAt - b.createdAt);
   const names = new Map(triggers.map((t) => [t.id, t]));
-  // Projects of the shown triggers whose switch is off (all of them when the global one is).
-  const offProjects = useMemo(() => [...new Set(triggers.map((t) => t.projectRoot))].filter((root) => !projectSwitch(ctx.switches, root).on), [triggers, ctx.switches]);
-  const quiet = global.on && offProjects.length === 0 && needing.length === 0 && waiting.length === 0;
+  const quiet = news.count === 0;
   if (quiet && !always) return null;
   return (
     <section aria-labelledby="upcoming-triggers" className={CARD} data-upcoming-triggers>
       <div className="flex min-w-0 items-center gap-3 px-1 pb-1">
-        <SectionHeader as="h2" headingId="upcoming-triggers" count={needing.length + waiting.length || null} className="min-w-0 flex-1">
+        <SectionHeader as="h2" headingId="upcoming-triggers" count={news.count || null} className="min-w-0 flex-1">
           <Zap size={13} className="shrink-0" aria-hidden />
           Triggers
         </SectionHeader>
@@ -46,7 +44,7 @@ export function TriggersCard({ triggers, events, now, nameOf, always = false }: 
           See all in Triggers
         </button>
       </div>
-      {!global.on && (
+      {news.offAll && (
         <div className="flex min-w-0 items-center gap-2.5 rounded-lg px-1 py-2" data-upcoming-triggers-off="all">
           <span className="grid min-w-0 flex-1 gap-px">
             <span className="truncate text-body text-text">{global.offUntil === null ? 'Triggers are off' : `Triggers are off until ${untilClock(global.offUntil, now)}`}</span>
@@ -57,8 +55,7 @@ export function TriggersCard({ triggers, events, now, nameOf, always = false }: 
           </Button>
         </div>
       )}
-      {global.on &&
-        offProjects.map((root) => {
+      {offProjects.map((root) => {
           const sw = projectSwitch(ctx.switches, root);
           return (
             <div key={root} className="flex min-w-0 items-center gap-2.5 rounded-lg px-1 py-2" data-upcoming-triggers-off={root}>
