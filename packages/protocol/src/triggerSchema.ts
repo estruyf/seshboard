@@ -433,3 +433,23 @@ export const TriggerFitProfile = z.object({
   models: z.array(z.string()),
 });
 export type TriggerFitProfile = z.infer<typeof TriggerFitProfile>;
+
+// --- History (undo and earlier versions) -------------------------------------------------------------------------
+
+/** Who made a version of a trigger: you (the app, the phone), an agent (MCP), device sync, an import, or a restore. */
+export const TriggerVersionBy = z.enum(['you', 'agent', 'sync', 'import', 'restore']);
+export type TriggerVersionBy = z.infer<typeof TriggerVersionBy>;
+
+/**
+ * One saved version of a trigger: what it was right after a save (the last `TRIGGER_VERSIONS_KEPT` per trigger).
+ * Switch changes and checks make no version. Kept on this computer with the trigger, in backup, never synced.
+ */
+export const TriggerVersion = z.object({
+  id: z.string().min(1).max(100),
+  triggerId: z.string().min(1).max(100),
+  at: z.number(),
+  by: TriggerVersionBy,
+  /** The trigger as it was saved, without what Seshboard keeps about its checks. */
+  trigger: TriggerSave,
+});
+export type TriggerVersion = z.infer<typeof TriggerVersion>;

@@ -71,6 +71,8 @@ export const TRIGGER_LIMITS = {
   waiting: { min: 0, max: 50 },
   interval: { min: 1, max: 1440 },
 } as const;
+/** Versions a trigger keeps in its history. */
+export const TRIGGER_VERSIONS_KEPT = 20;
 /** Events a trigger keeps (plus every one still waiting). */
 export const TRIGGER_EVENTS_KEPT = 50;
 /** Checks that fail in a row before a trigger pauses. */

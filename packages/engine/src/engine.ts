@@ -5161,6 +5161,11 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
+    // Stand-ins until the engine part of trigger history lands.
+    'triggers.history': () => ({ versions: [] }),
+    'triggers.restoreVersion': () => {
+      throw new RpcError('INVALID', 'Not built yet');
+    },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
