@@ -44,6 +44,7 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'config/model/write': () => ({}),
     'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high', 'max'] }, { name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] }], activeModel: null } }),
     'callback/result': () => ({}),
+    'session/title/update': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
   });
   const status: DriverStatus = { binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null };
   const answers: Array<{ request: unknown; decision: PermissionDecision }> = [];
@@ -209,6 +210,14 @@ describe('vibeDriver', () => {
     const { server, driver } = setup({ failStart: new Error('No API key found. Run `vibe --setup`.') });
     await expect(driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events)).rejects.toThrow('No API key found');
     expect(server.holds()).toBe(0);
+  });
+
+  it('renames a running session in Vibe', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.rename!('A better name');
+    expect(server.calls.at(-1)).toEqual({ method: 'session/title/update', params: { sessionId: S, title: 'A better name' } });
+    await session.close();
   });
 
   it('lets go of every session on dispose', async () => {

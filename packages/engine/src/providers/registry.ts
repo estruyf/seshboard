@@ -136,10 +136,11 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       resumeCommand: VIBE_RESUME,
       installCommand: VIBE_INSTALL,
       // Read and run through the profile's `vibe-app-server` (`vibeDriver.ts`): sessions start and continue there, its
-      // approval and question callbacks as Seshboard's cards. Session actions (fork, rename, rewind, …) come later.
+      // approval and question callbacks as Seshboard's cards. Rename names the session in Vibe's own list; the other
+      // actions come later.
       canStart: true,
       modes: VIBE_MODES,
-      supports: [],
+      supports: ['rename'],
     },
   ];
 }

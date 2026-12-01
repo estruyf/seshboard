@@ -155,5 +155,14 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
       const { model } = (await session(sessionId)) ?? {};
       return vibeMessages(await history(sessionId), model ?? null);
     },
+    async rename(sessionId, title) {
+      await server.request('session/title/update', { sessionId, title });
+      // The name is Vibe's own now, but nothing in its journal changed: the next list is asked again, and the one in
+      // hand already says the new name, so a rename shows at once.
+      const item = lastItems.get(sessionId);
+      if (item) lastItems.set(sessionId, { ...item, title });
+      lastList = lastList.map((info) => (info.sessionId === sessionId ? { ...info, summary: title, customTitle: title } : info));
+      listed = null;
+    },
   };
 }

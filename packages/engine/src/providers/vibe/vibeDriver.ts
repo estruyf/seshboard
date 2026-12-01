@@ -332,6 +332,10 @@ export function vibeDriver(options: VibeDriverOptions): ProviderDriver {
           events.permissionDone(requestId);
           if (decision.behavior === 'deny' && decision.interrupt && turnId && loaded) void server.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
         },
+        async rename(title: string) {
+          // Vibe takes a name for a running session; the list and a later read give it back.
+          await server.request('session/title/update', { sessionId, title });
+        },
         async mcp() {
           throw new Error('Vibe has no MCP servers to connect here');
         },

@@ -87,6 +87,8 @@ export interface Methods {
   'config/model/write': { params: { sessionId: string; modelAlias: string | null; reasoningEffort?: string | null; sessionOnly?: boolean }; result: Record<string, unknown> };
   /** The model catalogue (without a session: the default config's). */
   'config/read': { params: { cwd?: string }; result: { config: { models: ModelConfigView[]; activeModel: ModelConfigView | null } } };
+  /** Names a session (`Vibe's own rename). Its answer names it and when. */
+  'session/title/update': { params: { sessionId: string; title: string }; result: { title: string; updatedAt?: string | null; lastEventId?: number | null } };
   /** A card's answer, after `callback/call` was acknowledged. */
   'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }

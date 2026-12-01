@@ -121,4 +121,24 @@ describe('vibeSessionSource', () => {
     });
     await expect(vibeSessionSource(server).messages(A)).rejects.toThrow("Couldn't read this Vibe session: the journal is gone");
   });
+
+  it('renames in Vibe, and the name shows at once even though no journal file changed', async () => {
+    let title = 'Parser fix';
+    const server = fakeVibeServer({
+      'session/list': () => page([session(A, { title })], null),
+      'session/title/update': ({ title: next }) => {
+        title = next;
+        return { title: next, updatedAt: '2025-12-01T10:00:00Z', lastEventId: 9 };
+      },
+    });
+    const source = vibeSessionSource(server, { changes: () => 'same' });
+    expect((await source.list())[0]).toMatchObject({ summary: 'Parser fix', customTitle: 'Parser fix' });
+    await source.rename!(A, 'A better name');
+    const listed = await source.list();
+    expect(listed[0]).toMatchObject({ summary: 'A better name', customTitle: 'A better name' });
+    // A journal that never changed would otherwise answer from the last list: the rename asked again.
+    expect(server.calls.filter((c) => c.method === 'session/list')).toHaveLength(2);
+    expect(server.calls.find((c) => c.method === 'session/title/update')?.params).toEqual({ sessionId: A, title: 'A better name' });
+    await expect(source.info(A)).resolves.toMatchObject({ customTitle: 'A better name' });
+  });
 });
