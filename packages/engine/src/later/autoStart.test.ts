@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { LaterItem, QueueSession, SessionHostInfo, UsageLimitHit } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { removeDir } from '../util/removeDir.ts';
-import { QueueAutoStarter, type AutoSkipped, type AutoStarted } from './autoStart.ts';
+import { ItemStartingAlready, QueueAutoStarter, type AutoSkipped, type AutoStarted } from './autoStart.ts';
 import { LaterStore } from './laterStore.ts';
 
 // Folders in this platform's form, as the queue only takes absolute local paths.
@@ -35,6 +35,8 @@ function world(options: { focusLimit?: number | null } = {}) {
   const focus = { limit: options.focusLimit ?? null, count: 0 };
   /** Items something outside the queue holds (a trigger's while its triggers are off). */
   const holding = new Set<string>();
+  /** Items being started by hand right now: the queue's own start of them is refused. */
+  const startingByHand = new Set<string>();
   let limit: UsageLimitHit | null = null;
   let next = 0;
   let starter: QueueAutoStarter | null = null;
@@ -47,6 +49,7 @@ function world(options: { focusLimit?: number | null } = {}) {
       focus: () => focus,
       held: (item) => holding.has(item.id),
       start: async (item: LaterItem) => {
+        if (startingByHand.has(item.id)) throw new ItemStartingAlready();
         // As `later.start`: the session starts working, and the item leaves the queue.
         await new Promise((r) => setTimeout(r, 5));
         const id = `started-${++next}`;
@@ -66,6 +69,7 @@ function world(options: { focusLimit?: number | null } = {}) {
     skipped,
     focus,
     holding,
+    startingByHand,
     get starter() {
       return starter ?? make();
     },
@@ -105,6 +109,21 @@ describe('starting queued items by themselves', () => {
     await w.starter.check();
     expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
     expect(w.store.list()).toEqual([]);
+  });
+
+  it('still starts an item by itself when a start by hand under way at its turn fails', async () => {
+    const w = world();
+    w.run('fix-login', 'Fix login');
+    const item = w.queue('Run the tests', { kind: 'session', sessionId: 'fix-login' });
+    await w.starter.check();
+    // Start by hand is under way when the session finishes: the queue's own start is refused.
+    w.startingByHand.add(item.id);
+    await w.finish('fix-login');
+    expect(w.started).toEqual([]);
+    // The start by hand failed: the next look starts it by itself.
+    w.startingByHand.delete(item.id);
+    await w.starter.check();
+    expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
   });
 
   it("doesn't start after an error or a stop: the item stays, ready, and says why", async () => {

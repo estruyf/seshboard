@@ -1,4 +1,5 @@
 import { RpcError, type AutomationSwitch, type LaterItem, type Trigger, type TriggerEvent } from '@seshboard/protocol';
+import { ItemStartingAlready } from '../later/autoStart.ts';
 import type { StoredEvent, TriggerStore } from './triggerStore.ts';
 import type { TriggerWatcher } from './watcher.ts';
 
@@ -42,7 +43,7 @@ export async function lookAgainQueued(item: LaterItem, deps: QueuedLookDeps): Pr
 export function oncePerItem<T>(start: (item: LaterItem) => Promise<T>): (item: LaterItem) => Promise<T> {
   const starting = new Set<string>();
   return async (item) => {
-    if (starting.has(item.id)) throw new RpcError('INVALID', 'It is starting already');
+    if (starting.has(item.id)) throw new ItemStartingAlready();
     starting.add(item.id);
     try {
       return await start(item);
