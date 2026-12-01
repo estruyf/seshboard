@@ -41,6 +41,9 @@ interface Row {
   seeded_at: number | null;
   seen_json: string | null;
   skip_before: number | null;
+  skip_since: number | null;
+  paused_at: number | null;
+  after_pause: string;
   created_at: number;
   updated_at: number;
 }
@@ -65,6 +68,7 @@ interface EventRow {
   created_at: number;
   started_at: number | null;
   item_at: number | null;
+  queued_prompt: string | null;
 }
 
 /** An event with what Claude gets to read about it, which the windows don't need. */
@@ -73,6 +77,8 @@ export interface StoredEvent {
   context: string | null;
   /** When its item was opened on GitHub (a run's creation time); null when it isn't known (an event from before). */
   itemAt?: number | null;
+  /** The filled prompt it went on the queue with, while it is queued; null when not known. */
+  queuedPrompt?: string | null;
 }
 
 /** What a check changes on its trigger. */
@@ -106,21 +112,22 @@ export class TriggerStore {
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
         INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, priority, interval_min, state_labels_json,
-          assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
           prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting, priority = excluded.priority,
           interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
-          seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
+          seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at, after_pause = excluded.after_pause`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
       setPriority: db.prepare('UPDATE triggers SET priority = ?, updated_at = ? WHERE id = ?'),
       rename: db.prepare('UPDATE triggers SET name = ?, updated_at = ? WHERE id = ?'),
-      skipFrom: db.prepare('UPDATE triggers SET skip_before = ? WHERE id = ?'),
+      skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
+      setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
       startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
-      checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_before = NULL WHERE id = ?'),
+      checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_since = NULL, skip_before = NULL WHERE id = ?'),
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
@@ -138,10 +145,12 @@ export class TriggerStore {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL, ?)
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
-          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL, item_at = excluded.item_at
+          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL, item_at = excluded.item_at,
+          queued_prompt = NULL
         WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
       setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
       setLabel: db.prepare('UPDATE trigger_events SET label = ? WHERE id = ?'),
+      setQueuedPrompt: db.prepare('UPDATE trigger_events SET queued_prompt = ? WHERE id = ?'),
       setDone: db.prepare('UPDATE trigger_events SET done_at = ? WHERE id = ?'),
       setReassigned: db.prepare('UPDATE trigger_events SET reassigned_to = ? WHERE id = ?'),
       setFields: db.prepare('UPDATE trigger_events SET fields_json = ? WHERE id = ?'),
@@ -187,22 +196,27 @@ export class TriggerStore {
   /**
    * Creates a trigger or changes one. Bypassing permissions is refused (the schema has no such mode). In the project's
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
-   * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for. A save
-   * without `waiting` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers settings), else a list. One
-   * without `priority` keeps its own; a new one is Normal.
+   * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for, and
+   * deals with what came in while it was paused as `setPaused` does (`defaults.onResume` for a trigger on `default`).
+   * A save without `waiting`, `priority` or `afterPause` keeps the trigger's own; a new one gets `defaults.waiting`
+   * (Triggers settings), else a list, is Normal, and on `default`.
    */
-  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting'] } = {}): Trigger {
+  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}): Trigger {
     const parsed = TriggerSave.parse(input);
     const before = parsed.id ? this.get(parsed.id) : null;
     const now = this.now();
     const sourceChanged = !before || JSON.stringify(before.source) !== JSON.stringify(parsed.source);
     const resumed = !!before?.paused && !parsed.paused;
-    const fresh = sourceChanged || resumed;
+    // Resumed with its source as it was and seen before: it keeps what it saw, as a resume does.
+    const keepsSeen = resumed && !sourceChanged && before?.seededAt !== null;
+    const fresh = sourceChanged || (resumed && !keepsSeen);
+    const pausedSince = before ? this.pausedAt(before.id) : null;
     const trigger = Trigger.parse({
       ...parsed,
       id: parsed.id ?? randomUUID(),
       waiting: parsed.waiting ?? before?.waiting ?? defaults.waiting ?? 'list',
       priority: parsed.priority ?? before?.priority ?? 'normal',
+      afterPause: parsed.afterPause ?? before?.afterPause ?? 'default',
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       failures: parsed.paused || resumed ? 0 : (before?.failures ?? 0),
@@ -214,37 +228,62 @@ export class TriggerStore {
       updatedAt: now,
     });
     this.write(trigger, fresh ? null : this.seen(trigger.id));
+    if (trigger.paused !== !!before?.paused) this.statements.setPausedAt.run(trigger.paused ? now : null, trigger.id);
+    if (keepsSeen && resumeChoice(trigger, defaults.onResume) === 'skip') this.skip(trigger.id, pausedSince, now);
     return trigger;
   }
 
-  /** Puts a deleted trigger back as it was (Undo), with its events; it looks again before it starts anything. */
+  /**
+   * Puts a deleted trigger back as it was (Undo), with its events (and the prompt a queued one was queued with); it
+   * looks again before it starts anything.
+   */
   restore(trigger: Trigger, events: readonly StoredEvent[] = []): Trigger {
     const parsed = Trigger.parse({ ...trigger, seededAt: null, lastCheckedAt: null });
     this.write(parsed, null);
-    for (const { event, context, itemAt } of events) {
+    for (const { event, context, itemAt, queuedPrompt } of events) {
       if (event.triggerId !== parsed.id) continue;
       this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
       this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
       if (event.label) this.statements.setLabel.run(event.label, event.id);
       if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
+      // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
+      if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
     }
     return this.get(parsed.id)!;
   }
 
   /**
    * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed, it keeps what it saw before the
-   * pause. With `start` its next check finds what came in meanwhile; with `skip` (the default) that check marks what
-   * changed before this moment as seen (`skipFrom`), so only what comes in from now on starts. Null when it is gone.
+   * pause. With `start` (the default) its next check finds what came in meanwhile; with `skip` that check marks what
+   * changed while it was paused as seen (`skip`), so what was there before and never recorded, and what comes in from
+   * now on, starts. A trigger whose `afterPause` is `start` or `skip` follows that instead of `onResume`, except on an
+   * Undo (`undo`: as if it was never paused). `heldSince` turns when it was paused into when it was held off, when a
+   * switch held it too (`TriggerWatcher.heldSince`). Resuming one that isn't paused changes nothing. Null when it is gone.
    */
-  setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'skip'): Trigger | null {
+  setPaused(
+    id: string,
+    paused: boolean,
+    reason: string | null = null,
+    onResume: 'start' | 'skip' = 'start',
+    options: { undo?: boolean; heldSince?: (pausedAt: number | null) => number | null } = {},
+  ): Trigger | null {
     const before = this.get(id);
     if (!before) return null;
+    if (!paused && !before.paused) return before;
     const now = this.now();
-    if (paused) this.statements.setPaused.run(1, reason, before.failures, before.lastError, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-    else if (before.seededAt !== null) {
+    if (paused) {
+      this.statements.setPaused.run(1, reason, before.failures, before.lastError, before.seededAt, JSON.stringify(this.seen(id)), now, id);
+      // Paused again (a reason added): it was off since the first time.
+      if (!before.paused) this.statements.setPausedAt.run(now, id);
+      return this.get(id);
+    }
+    const pausedAt = this.pausedAt(id);
+    const since = options.heldSince ? options.heldSince(pausedAt) : pausedAt;
+    if (before.seededAt !== null) {
       this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-      if (onResume === 'skip') this.skipFrom(id, now);
+      if ((options.undo ? onResume : resumeChoice(before, onResume)) === 'skip') this.skip(id, since, now);
     } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
+    this.statements.setPausedAt.run(null, id);
     return this.get(id);
   }
 
@@ -262,17 +301,27 @@ export class TriggerStore {
     return this.get(id);
   }
 
-  /**
-   * Skip, when a trigger (or a switch above it) goes on again at `at`: its next check that reads its source marks what
-   * changed before then as seen, however long that check is in coming (gh offline, outside active hours).
-   */
-  skipFrom(id: string, at: number): void {
-    this.statements.skipFrom.run(at, id);
+  /** When a paused trigger was paused; null when it isn't, or was paused before this was kept. */
+  pausedAt(id: string): number | null {
+    return (this.statements.one.get(id) as unknown as Row | undefined)?.paused_at ?? null;
   }
 
-  /** The moment of a Skip its next check still has to deal with, or null. */
-  skipBefore(id: string): number | null {
-    return (this.statements.one.get(id) as unknown as Row | undefined)?.skip_before ?? null;
+  /**
+   * Skip, when a trigger (or a switch above it) goes on again: its next check that reads its source marks what changed
+   * from `since` (when it went off; null: from the start) to `until` (when it went on) as seen, however long that check
+   * is in coming (gh offline, outside active hours). What was there before it went off and never recorded (no slot
+   * free) is still found. A Skip its check hasn't dealt with yet widens to cover both.
+   */
+  skip(id: string, since: number | null, until: number): void {
+    const pending = this.skipRange(id);
+    const from = pending ? (pending.since === null || since === null ? null : Math.min(pending.since, since)) : since;
+    this.statements.skip.run(from, Math.max(pending?.until ?? until, until), id);
+  }
+
+  /** The time a Skip its next check still has to deal with covers, or null. */
+  skipRange(id: string): { since: number | null; until: number } | null {
+    const row = this.statements.one.get(id) as unknown as Row | undefined;
+    return row && row.skip_before !== null ? { since: row.skip_since ?? null, until: row.skip_before } : null;
   }
 
   /** How many sessions (or runs) triggers started since `at`, also those of deleted triggers. */
@@ -361,6 +410,11 @@ export class TriggerStore {
     return this.event(id)?.event ?? null;
   }
 
+  /** The filled prompt the event went on the queue with, to tell later whether the item's prompt was edited. */
+  setQueuedPrompt(id: string, prompt: string): void {
+    this.statements.setQueuedPrompt.run(prompt, id);
+  }
+
   /** The state label Seshboard put on the event's issue last. */
   setLabel(id: string, label: string | null): void {
     this.statements.setLabel.run(label, id);
@@ -428,8 +482,17 @@ export class TriggerStore {
       seen ? JSON.stringify(seen) : null,
       trigger.createdAt,
       trigger.updatedAt,
+      trigger.afterPause,
     );
   }
+}
+
+/**
+ * What a trigger does with what came in while it was off: its own `afterPause` when it has one, else `onResume` (the
+ * turn-on's choice, or Triggers settings'), else start.
+ */
+export function resumeChoice(trigger: Pick<Trigger, 'afterPause'>, onResume: 'start' | 'skip' | undefined): 'start' | 'skip' {
+  return trigger.afterPause === 'default' ? (onResume ?? 'start') : trigger.afterPause;
 }
 
 /** Fields as stored: each value within what the schema takes. */
@@ -457,6 +520,7 @@ function toTrigger(row: Row): Trigger | null {
     waiting: row.waiting === 'none' ? 'none' : 'list',
     // One a newer build wrote with a priority this one doesn't know reads as Normal.
     priority: row.priority === 'high' || row.priority === 'low' ? row.priority : 'normal',
+    afterPause: row.after_pause === 'start' || row.after_pause === 'skip' ? row.after_pause : 'default',
     intervalMinutes: row.interval_min,
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
     assignOnPickUp: row.assign_on_pickup === 1,
@@ -495,7 +559,7 @@ function toEvent(row: EventRow): StoredEvent | null {
     createdAt: row.created_at,
     startedAt: row.started_at,
   });
-  return event.success ? { event: event.data, context: row.context, itemAt: row.item_at ?? null } : null;
+  return event.success ? { event: event.data, context: row.context, itemAt: row.item_at ?? null, queuedPrompt: row.queued_prompt ?? null } : null;
 }
 
 function safeJson(text: string): unknown {

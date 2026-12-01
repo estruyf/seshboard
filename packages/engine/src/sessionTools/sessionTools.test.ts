@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule, Trigger } from '@seshboard/protocol';
-import { CanvasSettings } from '@seshboard/protocol';
+import type { ApprovalAnswer, ApprovalAsk, Pipeline, Schedule } from '@seshboard/protocol';
+import { CanvasSettings, Trigger, TriggerSettings } from '@seshboard/protocol';
 import { canvasTryCommand, NOTIFY_PER_HOUR, SessionTools, type SessionToolsDeps } from './sessionTools.ts';
 
 // The tools check paths with this platform's AbsolutePath, which takes only a drive path on Windows.
@@ -27,6 +27,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   const calls: Array<{ method: string; params: unknown }> = [];
   const pipelines: Pipeline[] = [builtIn];
   const triggers: Trigger[] = [];
+  /** Triggers settings' choice for what came in while triggers were off. */
+  const whenOnAgain: { value: 'ask' | 'start' | 'skip' } = { value: 'ask' };
   const schedules: Schedule[] = [];
   const notified: string[] = [];
   const runs: string[] = [];
@@ -40,7 +42,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
-    'triggers.list': () => ({ triggers, events: [], sessions: [] }),
+    'triggers.list': () => ({ triggers, events: [], sessions: [], settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value }) }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
       triggers.push(saved);
@@ -112,7 +114,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, asks, calls, pipelines, triggers, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -255,6 +257,67 @@ describe('the other saves', () => {
     expect(await tools.run('s1', 'set_paused', { kind: 'trigger', id: 't2', paused: true })).toMatchObject({ error: true });
     expect(await tools.run('s1', 'delete', { kind: 'pipeline', id: 'builtin-review' })).toMatchObject({ error: true, text: expect.stringContaining('can’t be deleted') });
     expect(asks).toHaveLength(1);
+  });
+
+  it('says on the resume card what happens with what came in while it was paused', async () => {
+    const { tools, triggers, asks, whenOnAgain } = setup();
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, paused: true };
+    triggers.push({ ...base, id: 'd', name: 'Default', afterPause: 'default' } as unknown as Trigger);
+    triggers.push({ ...base, id: 'k', name: 'Skips', afterPause: 'skip' } as unknown as Trigger);
+    await tools.run('s1', 'set_paused', { kind: 'trigger', id: 'd', paused: false });
+    await tools.run('s1', 'set_paused', { kind: 'trigger', id: 'k', paused: false });
+    whenOnAgain.value = 'skip';
+    await tools.run('s1', 'set_paused', { kind: 'trigger', id: 'd', paused: false });
+    expect(asks.map((a) => a.description)).toEqual([
+      'What came in while it was paused starts, oldest first, as Triggers settings say.',
+      'What came in while it was paused is marked as seen and doesn’t start: the trigger is set to skip it.',
+      'What came in while it was paused is marked as seen and doesn’t start, as Triggers settings say.',
+    ]);
+  });
+
+  it('shows a trigger’s own choice after a pause on the save card', async () => {
+    const { tools, asks } = setup();
+    await tools.run('s1', 'save_trigger', { trigger: { name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', afterPause: 'skip' } });
+    expect(asks[0]!.card.lines).toContainEqual(expect.objectContaining({ text: 'After a pause', detail: 'skips what came in meanwhile' }));
+  });
+
+  it('a change keeps what the agent leaves out, in the save and in the editor the card opens, and asks nothing it already allowed', async () => {
+    const { tools, asks, triggers, calls } = setup();
+    const saved = Trigger.parse({
+      id: 't1',
+      projectRoot: ROOT,
+      name: 'Bugs',
+      source: { kind: 'issues', label: 'bug', collaboratorsOnly: false },
+      prompt: 'Fix {{event.title}}',
+      waiting: 'none',
+      afterPause: 'skip',
+      maxAtOnce: 5,
+      maxWaiting: 4,
+      intervalMinutes: 15,
+      stateLabels: { on: true },
+      assignOnPickUp: true,
+      doneWhenFinished: true,
+      paused: true,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    triggers.push(saved);
+    await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, source: { collaboratorsOnly: false } };
+    expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
+    expect(asks[0]!.card.options).toEqual([]);
+    expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });
+  });
+
+  it('shows a change of a saved trigger’s choice after a pause, also back to the default, and nothing when it stays', async () => {
+    const { tools, asks, triggers } = setup();
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, afterPause: 'skip' } as unknown as Trigger);
+    const save = (extra: Record<string, unknown>) => tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', ...extra } });
+    const afterPause = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'After a pause')?.detail ?? null;
+    await save({ afterPause: 'default' });
+    await save({ afterPause: 'skip' });
+    await save({});
+    expect([afterPause(0), afterPause(1), afterPause(2)]).toEqual(['does what the turn-on or Triggers settings say', null, null]);
   });
 });
 

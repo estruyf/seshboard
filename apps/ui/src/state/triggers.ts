@@ -10,6 +10,7 @@ import {
   triggerSessionTitle,
   type Effort,
   type PermissionMode,
+  type TriggerAfterPause,
   type PipelineRunStatus,
   type ProjectDefaults,
   type StateLabels,
@@ -130,9 +131,18 @@ export interface TriggerForm {
   waiting: 'list' | 'none';
   maxWaiting: number;
   priority: TriggerPriority;
+  /** What happens with what came in while it was off: Triggers settings' choice (`default`), or its own. */
+  afterPause: TriggerAfterPause;
   intervalMinutes: number;
   paused: boolean;
 }
+
+/** The editor's After a pause or time off, in its order: the default first, which a new trigger starts on. */
+export const AFTER_PAUSE_CHOICES: ReadonlyArray<{ value: TriggerAfterPause; label: string; detail: string }> = [
+  { value: 'default', label: 'Use the default', detail: '' },
+  { value: 'start', label: 'Start what came in', detail: 'Oldest first, within its limits, whatever the turn-on asks. Each item is looked at again before it starts.' },
+  { value: 'skip', label: 'Skip it', detail: 'What came in is marked as seen, whatever the turn-on asks. Only what comes in after starts.' },
+];
 
 /** The sources a trigger can be saved with. */
 export type TriggerKind = TriggerSource['kind'];
@@ -205,6 +215,7 @@ export function newTriggerForm(
     waiting: fresh.waiting,
     maxWaiting: fresh.maxWaiting,
     priority: 'normal',
+    afterPause: 'default',
     intervalMinutes: fresh.intervalMinutes,
     paused: false,
   };
@@ -248,6 +259,7 @@ export function triggerForm(trigger: Trigger): TriggerForm {
     waiting: trigger.waiting ?? 'list',
     maxWaiting: trigger.maxWaiting,
     priority: priorityOf(trigger),
+    afterPause: trigger.afterPause ?? 'default',
     intervalMinutes: trigger.intervalMinutes,
     paused: trigger.paused,
   };
@@ -330,6 +342,7 @@ export function formToSave(form: TriggerForm): TriggerSave {
     waiting: form.waiting,
     maxWaiting: clamp(form.maxWaiting, TRIGGER_LIMITS.waiting),
     priority: form.priority,
+    afterPause: form.afterPause,
     intervalMinutes: clamp(form.intervalMinutes, TRIGGER_LIMITS.interval),
     // State labels are for issues and reviews; Assign to me for a label alone, since with an assignee every issue has one.
     stateLabels: hasStateLabels(form.kind) ? form.stateLabels : { ...form.stateLabels, on: false },
@@ -419,10 +432,10 @@ export function problemSection(form: TriggerForm): TriggerSection | 'name' | nul
   return startProblem || form.name.trim() ? 'start' : 'name';
 }
 
-/** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, Limits at their defaults. */
+/** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, Limits at their defaults (After a pause on Use the default too). */
 export function foldable(form: TriggerForm, section: TriggerSection): boolean {
   if (section === 'github') return hasStateLabels(form.kind) && !form.stateLabels.on && !(form.kind === 'issues' && form.which === 'label' && form.assignOnPickUp);
-  if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.waiting === 'none' && form.priority === 'normal';
+  if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.waiting === 'none' && form.priority === 'normal' && form.afterPause === 'default';
   return false;
 }
 
@@ -439,13 +452,17 @@ export function keptFolds(folded: ReadonlySet<TriggerSection>, form: TriggerForm
   return kept.length === folded.size ? folded : new Set(kept);
 }
 
-/** A folded Limits' line: "3 sessions at once, no waiting list", with "High priority" when it isn't Normal. */
-export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxAtOnce' | 'waiting' | 'maxWaiting'> & { priority?: TriggerPriority }): string {
+/**
+ * A folded Limits' line: "3 sessions at once, no waiting list", with "high priority" when it isn't Normal, and its own
+ * choice after a pause when it has one.
+ */
+export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxAtOnce' | 'waiting' | 'maxWaiting'> & { priority?: TriggerPriority; afterPause?: TriggerAfterPause }): string {
   const pipeline = form.start === 'pipeline';
   const atOnce = !pipeline && form.workspace === 'current' ? 1 : form.maxAtOnce;
   const unit = pipeline ? (atOnce === 1 ? 'run' : 'runs') : atOnce === 1 ? 'session' : 'sessions';
   const rest = form.waiting === 'none' ? 'no waiting list' : form.maxWaiting === 0 ? "skips what doesn't fit" : `up to ${form.maxWaiting} ${form.maxWaiting === 1 ? 'event' : 'events'} waiting`;
-  return `${atOnce} ${unit} at once, ${rest}${form.priority && form.priority !== 'normal' ? `, ${PRIORITY_NAME[form.priority].toLowerCase()} priority` : ''}`;
+  const after = form.afterPause === 'skip' ? ', skips what came in after a pause' : form.afterPause === 'start' ? ', starts what came in after a pause' : '';
+  return `${atOnce} ${unit} at once, ${rest}${form.priority && form.priority !== 'normal' ? `, ${PRIORITY_NAME[form.priority].toLowerCase()} priority` : ''}${after}`;
 }
 
 /** The footer's line: what the first check does. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { defaultRuns, dueLine, lookLine, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
+import { defaultRuns, dueLine, lookLine, ownChoiceLine, placesTitle, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
 import { useSchedules } from '../../state/schedulesStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -28,7 +28,7 @@ function turnOnHeading(request: TurnOnRequest): string {
   const { subject } = request;
   if (subject.kind === 'all') return turnOnTitle({ kind: 'all' }, request.offForMs);
   if (subject.kind === 'project') return turnOnTitle({ kind: 'project', name: subject.name }, request.offForMs);
-  if (subject.kind === 'places') return `Triggers of ${subject.names.join(', ')} were off`;
+  if (subject.kind === 'places') return placesTitle(subject.all, subject.names);
   const [first] = subject.triggers;
   return subject.triggers.length === 1 ? `${first!.name} was paused` : `${subject.triggers.length} triggers were paused`;
 }
@@ -55,7 +55,7 @@ function TurnOnDialog({ request }: { request: TurnOnRequest }) {
   return (
     <Dialog
       title={turnOnHeading(request)}
-      subtitle={found ? `${found} What should happen with them?` : 'What should happen with what came in meanwhile?'}
+      subtitle={[found ? `${found} What should happen with them?` : 'What should happen with what came in meanwhile?', ownChoiceLine(request.ownChoice)].filter(Boolean).join(' ')}
       width="sm"
       onClose={() => request.resolve(null)}
       onSubmit={() => request.resolve({ choice, remember })}

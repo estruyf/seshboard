@@ -172,6 +172,19 @@ describe('the editor’s sections', () => {
     expect(limitsLine(form({ priority: 'low' }))).toBe('3 sessions at once, no waiting list, low priority');
   });
 
+  it('starts a new trigger on Use the default after a pause, and opens Limits for its own choice', () => {
+    expect(form().afterPause).toBe('default');
+    expect(formToSave(form()).afterPause).toBe('default');
+    expect(formToSave(form({ afterPause: 'skip' })).afterPause).toBe('skip');
+    expect(triggerForm({ ...(formToSave(form()) as unknown as Trigger), id: 't1', afterPause: 'start' }).afterPause).toBe('start');
+    // One stored before the choice existed is on the default.
+    expect(triggerForm({ ...(formToSave(form()) as unknown as Trigger), id: 't1', afterPause: undefined } as unknown as Trigger).afterPause).toBe('default');
+    expect(foldable(form({ afterPause: 'skip' }), 'limits')).toBe(false);
+    expect([...initialFolds(form({ afterPause: 'start' }))]).toEqual(['github']);
+    expect([...keptFolds(initialFolds(form()), form({ afterPause: 'skip' }), null)]).toEqual(['github']);
+    expect(limitsLine(form({ afterPause: 'skip' }))).toBe('3 sessions at once, no waiting list, skips what came in after a pause');
+    expect(limitsLine(form({ afterPause: 'start' }))).toBe('3 sessions at once, no waiting list, starts what came in after a pause');
+  });
 
   it('opens a section for good once it holds more, or has the problem', () => {
     const folds = initialFolds(form());

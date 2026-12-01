@@ -1,7 +1,7 @@
 import { ChevronDown, Search, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Trigger } from '@seshboard/protocol/client';
-import { FACETS, FACET_NAME, GROUPS, SORTS, STATUS_NAME, facetOptions, isFiltered, type Facet, type ListContext, type StatusFilter } from '../../state/triggersList.ts';
+import { FACETS, FACET_NAME, GROUPS, SORTS, STATUS_FILTERS, STATUS_NAME, facetOptions, isFiltered, type Facet, type ListContext, type StatusFilter } from '../../state/triggersList.ts';
 import { useTriggersView } from '../../state/triggersViewStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -83,7 +83,7 @@ export function TriggersToolbar({ triggers, ctx }: { triggers: readonly Trigger[
           data-triggers-search
         />
       </label>
-      <Chip name="Status" summary={filter.status === 'all' ? null : STATUS_NAME[filter.status]} hook="status" entries={(['all', 'needs-you', 'paused', 'off'] as const).map(status)} onClear={() => view.setStatus('all')} />
+      <Chip name="Status" summary={filter.status === 'all' ? null : STATUS_NAME[filter.status]} hook="status" entries={STATUS_FILTERS.map(status)} onClear={() => view.setStatus('all')} />
       {FACETS.map((facet: Facet) => {
         const options = facetOptions(triggers, facet, ctx);
         const picked = filter.facets[facet] ?? [];

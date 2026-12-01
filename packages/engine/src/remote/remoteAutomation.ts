@@ -13,18 +13,24 @@ const TRIGGERS_MAX = 500;
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 const PLACEHOLDER = '<path>';
-/** A path in running text stops at a space, a quote or a bracket; a drive letter, a UNC share, `~/` and `/` start one. */
+/**
+ * A path in running text stops at a space, a quote or a bracket; a drive letter, a UNC share, `~/` and `/` start one. A
+ * `~` alone is a word ("retry in ~60s"), so the home folder's short form needs a slash after it.
+ */
 const WINDOWS_PATH = /(?<![\w])[A-Za-z]:[\\/](?![\\/])[^\s'"`<>|,;()[\]{}]*/g;
 const UNC_PATH = /\\\\[^\s'"`<>|,;()[\]{}]+/g;
-const HOME_PATH = /(?<![\w])~(?:[\\/][^\s'"`<>|,;()[\]{}]*)?/g;
+const HOME_PATH = /(?<![\w])~[\\/][^\s'"`<>|,;()[\]{}]*/g;
 const POSIX_PATH = /(?<![\w.:/\\-])\/[^\s'"`<>|,;()[\]{}/]+(?:\/[^\s'"`<>|,;()[\]{}/]*)*/g;
+/** In a name, only a path of two folders or more: one, such as "/deploy", is more likely a command than a folder. */
+const DEEP_POSIX_PATH = /(?<![\w.:/\\-])\/[^\s'"`<>|,;()[\]{}/]+(?:\/[^\s'"`<>|,;()[\]{}/]*)+/g;
 
 /**
  * Takes folders out of a text that goes to the phone (a failed check's message, a pause's reason): the home folder, then
  * every absolute path (POSIX, drive letters, UNC shares, `~/…`), each as `<path>`. A path with a space in it that is not
- * under the home folder is cut at the space: what is left of it is a name, never a folder.
+ * under the home folder is cut at the space: what is left of it is a name, never a folder. With `name` (a trigger's or a
+ * project's name, which you typed), only full paths go: a POSIX one needs two folders, so "/deploy" stays.
  */
-export function scrubPaths(text: string, home: string): string {
+export function scrubPaths(text: string, home: string, { name = false }: { name?: boolean } = {}): string {
   let out = text;
   if (home.length > 1) {
     // The home folder as typed, in either direction of slash, on any platform's case rules (a drive letter's case differs).
@@ -33,7 +39,7 @@ export function scrubPaths(text: string, home: string): string {
   }
   // A full stop or colon after a path ends the sentence, not the path.
   const hide = (path: string) => `${PLACEHOLDER}${/[.:!?]+$/.exec(path)?.[0] ?? ''}`;
-  return out.replace(WINDOWS_PATH, hide).replace(UNC_PATH, hide).replace(HOME_PATH, hide).replace(POSIX_PATH, hide);
+  return out.replace(WINDOWS_PATH, hide).replace(UNC_PATH, hide).replace(HOME_PATH, hide).replace(name ? DEEP_POSIX_PATH : POSIX_PATH, hide);
 }
 
 /** A trigger the phone may resume: not one that arrived from an import or device sync, which is checked on the computer first. */
@@ -57,8 +63,8 @@ export function remoteAutomation(input: AutomationInput): RemoteAutomation {
   return {
     triggers: input.triggers.slice(0, TRIGGERS_MAX).map((trigger) => ({
       id: trigger.id,
-      name: cut(scrubPaths(trigger.name, input.home), NAME_MAX),
-      project: cut(scrubPaths(input.projectName(trigger.projectRoot) || basename(trigger.projectRoot), input.home), NAME_MAX),
+      name: cut(scrubPaths(trigger.name, input.home, { name: true }), NAME_MAX),
+      project: cut(scrubPaths(input.projectName(trigger.projectRoot) || basename(trigger.projectRoot), input.home, { name: true }), NAME_MAX),
       source: trigger.source.kind,
       paused: trigger.paused,
       pausedReason: say(trigger.pausedReason, REASON_MAX),

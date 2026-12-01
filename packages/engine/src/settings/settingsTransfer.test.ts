@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction } from '@seshboard/protocol';
+import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction, TriggerSettings } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
@@ -278,10 +278,11 @@ describe('settings export and import', () => {
     const web = tempDir();
     const automation = before.stores.automation!;
     automation.saveTriggerSettings({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3, intervalMinutes: 10, profileId: null, model: null, workspace: 'worktree', stateLabels: false, doneWhenFinished: false } });
-    automation.setGlobalSwitch(false, 5_000_000_000_000);
+    const inAnHour = Date.now() + 3_600_000;
+    automation.setGlobalSwitch(false, inAnHour);
     automation.setProjectSwitch(web, false);
     automation.setSchedulesSwitch(false);
-    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', priority: 'high' });
+    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', priority: 'high', afterPause: 'skip' });
     // The project order: a folder pointed elsewhere goes there, one that isn't on this computer drops out.
     const moved = tempDir();
     const gone = join(tempDir(), 'gone');
@@ -300,10 +301,10 @@ describe('settings export and import', () => {
     ]);
     plan.apply();
     const mine = after.stores.automation!;
-    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, highSlots: 2, projectOrder: [web, elsewhere], whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: 5_000_000_000_000 } });
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, highSlots: 2, projectOrder: [web, elsewhere], whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: inAnHour } });
     expect(mine.projectSwitch(web).on).toBe(false);
     expect(mine.schedulesSwitch().on).toBe(false);
-    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', priority: 'high' }]);
+    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', priority: 'high', afterPause: 'skip' }]);
 
     // Merge keeps settings of yours that differ.
     mine.saveTriggerSettings({ maxAtOnce: 9 });
@@ -323,6 +324,28 @@ describe('settings export and import', () => {
     planImport(after.stores, { kind: 'switchboard-settings', format: 1, appVersion: 'x', exportedAt: '', triggers: file.triggers }, { sections: ['triggers'], mode: 'replace', relocate: [], preferences: DEFAULT_PREFERENCES, keepUnlisted: true }).apply();
     expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 9, switch: { on: true } });
     expect(mine.projectSwitches()).toEqual([]);
+  });
+
+  it('brings a time off that already passed, or reaches past a week, in as off until you turn it on', () => {
+    const web = tempDir();
+    const now = Date.now();
+    const off = (offUntil: number) => ({ on: false, offSince: now - 60_000, offUntil });
+    const file = {
+      kind: 'switchboard-settings' as const,
+      format: 1,
+      appVersion: 'x',
+      exportedAt: '',
+      triggerSettings: TriggerSettings.parse({ switch: off(now - 1_000) }),
+      triggerSwitches: [{ path: web, switch: off(now + 30 * 86_400_000) }],
+      schedulesSwitch: off(now + 3_600_000),
+    };
+    const after = mac();
+    planImport(after.stores, file, ALL).apply();
+    const mine = after.stores.automation!;
+    expect(mine.globalSwitch()).toMatchObject({ on: false, offUntil: null });
+    expect(mine.projectSwitch(web)).toMatchObject({ on: false, offUntil: null });
+    // A time within the week comes in as it is.
+    expect(mine.schedulesSwitch()).toMatchObject({ on: false, offUntil: now + 3_600_000 });
   });
 
   it('keeps the pipeline a trigger starts, and skips one whose pipeline isn’t here', () => {

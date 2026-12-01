@@ -1131,13 +1131,33 @@ export const migrations: readonly string[] = [
   );
   `,
 
-  // v72: Trigger priority: High, Normal or Low, which goes first when something is short (the cap over all triggers,
+  // v72: Skip on turn-on covers only the time a trigger was off. `skip_since`: when it went off (null: from the
+  // start), so what was there before and never recorded (no slot free) is still found; `skip_before` is where it
+  // ends. `paused_at`: when the trigger was paused, where a Skip on its Resume starts.
+  `
+  ALTER TABLE triggers ADD COLUMN skip_since INTEGER;
+  ALTER TABLE triggers ADD COLUMN paused_at INTEGER;
+  `,
+
+  // v73: `queued_prompt`: the filled prompt a trigger's event went on the queue with, so a look again before it
+  // starts can tell whether you edited the item's prompt since (it keeps yours) or not (it gets the new one).
+  `
+  ALTER TABLE trigger_events ADD COLUMN queued_prompt TEXT;
+  `,
+
+  // v74: `after_pause`: a trigger's own choice for what came in while it was off ('start' or 'skip'), followed
+  // whatever the turn-on asks; 'default' follows the turn-on, else Triggers settings.
+  `
+  ALTER TABLE triggers ADD COLUMN after_pause TEXT NOT NULL DEFAULT 'default';
+  `,
+
+  // v75: Trigger priority: High, Normal or Low, which goes first when something is short (the cap over all triggers,
   // starts per day, the usage guard, gh's rate limit). Triggers from before are Normal. The project order and the slots
   // kept for High are Triggers settings, in `automation_settings`.
   `
   ALTER TABLE triggers ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
   `,
-  // v73: When an event's item was opened on GitHub (a run's creation time), so the one line across triggers starts the
+  // v76: When an event's item was opened on GitHub (a run's creation time), so the one line across triggers starts the
   // oldest item first. Null for events from before: they line up by when they were found.
   `
   ALTER TABLE trigger_events ADD COLUMN item_at INTEGER;

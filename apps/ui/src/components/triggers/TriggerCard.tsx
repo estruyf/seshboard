@@ -7,6 +7,7 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, priorityOf, PRIORITY_NAME, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
+import { afterPauseDetail } from '../../state/triggerSwitches.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
 import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -60,6 +61,8 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
     priorityOf(trigger) !== 'normal' ? `${PRIORITY_NAME[priorityOf(trigger)]} priority` : null,
     checkedLine(trigger.lastCheckedAt, now),
   ].filter(Boolean);
+  // Its own choice for what came in while it was off; nothing while it follows Triggers settings.
+  const afterPause = afterPauseDetail(trigger);
 
   return (
     <article
@@ -93,9 +96,16 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
             )}
           </h3>
           {paused ? (
-            <p className="text-ui text-caution" data-trigger-paused-reason>
-              {paused}
-            </p>
+            <>
+              <p className="text-ui text-caution" data-trigger-paused-reason>
+                {paused}
+              </p>
+              {afterPause && (
+                <p className="text-meta text-muted" data-trigger-after-pause>
+                  {afterPause}
+                </p>
+              )}
+            </>
           ) : (
             <p className="truncate text-meta text-muted" data-trigger-meta>
               {pipelineId && (
@@ -108,6 +118,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
                 </span>
               )}
               {meta.join(' · ')}
+              {afterPause && <span data-trigger-after-pause>{` · ${afterPause}`}</span>}
             </p>
           )}
           {!trigger.paused && trigger.blockedUntil !== null && trigger.blockedUntil > now && (

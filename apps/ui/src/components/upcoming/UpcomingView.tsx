@@ -2,7 +2,7 @@ import { ViewHeader } from '../ViewHeader.tsx';
 import { createPortal } from 'react-dom';
 import { usePanelView } from '../../state/panelSlotStore.ts';
 import { PanelFilterList } from '../sidebar/PanelFilterList.tsx';
-import { CalendarClock, Check, ChevronDown, GripVertical, History, Info, ListEnd, MoreHorizontal, Pause, Play, Repeat, SkipForward } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown, GripVertical, History, Info, ListEnd, Loader2, MoreHorizontal, Pause, Play, Repeat, SkipForward } from 'lucide-react';
 import { describe, formatPast, pastRuns, SKIPPED_BY_YOU, upcomingRuns, type PastRun, type Schedule, type ScheduleLastRun, type UpcomingRun } from '@seshboard/protocol/client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isContextMenuKey } from '../../lib/contextMenu.ts';
@@ -31,6 +31,7 @@ import { useTriggers } from '../../state/triggersStore.ts';
 import { TriggersCard } from './UpcomingTriggers.tsx';
 import { cardNews } from '../../state/triggersList.ts';
 import { turnSchedulesOff, turnSchedulesOn } from '../../state/triggersActions.ts';
+import { useTriggersFlow } from '../../state/triggersFlowStore.ts';
 import { untilClock } from '../../state/triggerSwitches.ts';
 import { OffSwitch } from '../triggers/OffSwitch.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -69,6 +70,7 @@ export function UpcomingView() {
   const queue = useQueue();
   const schedules = useSchedules((s) => s.schedules);
   const schedulesSwitch = useSchedules((s) => s.switch);
+  const schedulesBusy = useTriggersFlow((s) => s.schedulesBusy);
   const allTriggers = useTriggers((s) => s.triggers);
   const triggerEvents = useTriggers((s) => s.events);
   const projects = useProjects((s) => s.projects);
@@ -159,7 +161,7 @@ export function UpcomingView() {
       {filterList}
       <ViewHeader title="Upcoming">
         <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
-          <OffSwitch label="Schedules" framed on={schedulesSwitch.on} onTurnOn={() => void turnSchedulesOn()} onTurnOff={(choice) => void turnSchedulesOff(choice)} hook="schedules" />
+          <OffSwitch label="schedules" framed on={schedulesSwitch.on} busy={schedulesBusy} onTurnOn={() => void turnSchedulesOn()} onTurnOff={(choice) => void turnSchedulesOff(choice)} hook="schedules" />
           <Button icon={<ListEnd size={13} aria-hidden />} onClick={() => addToQueue(project)} data-upcoming-add-queue>
             Add to queue
           </Button>
@@ -174,8 +176,8 @@ export function UpcomingView() {
             tone="accent"
             icon={<Repeat size={15} aria-hidden />}
             actions={
-              <Button variant="primary" size="md" onClick={() => void turnSchedulesOn()} data-schedules-turn-on>
-                Turn on now
+              <Button variant="primary" size="md" icon={schedulesBusy ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : undefined} aria-busy={schedulesBusy || undefined} onClick={() => void turnSchedulesOn()} data-schedules-turn-on>
+                {schedulesBusy ? 'Turning on…' : 'Turn on now'}
               </Button>
             }
             data-schedules-off-banner
