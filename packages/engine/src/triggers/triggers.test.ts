@@ -2085,6 +2085,25 @@ describe('priority and one line', () => {
     expect(byName(w).Normal).toContainEqual(['#2', 'started', null]);
   });
 
+  it('stops looking up higher priorities once a look again is rate limited too', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15 });
+    await w.watcher.check();
+    // #1 works, #2 to #4 wait for the cap.
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3), issue(4)));
+    await w.tick();
+    expect(byName(w).Normal.map((e) => e[1])).toEqual(['started', 'waiting', 'waiting', 'waiting']);
+    // The cap goes to 3: #2's look again meets a rate limit, #3 starts, and the last slot goes to #4 without a look-up.
+    w.automation.saveTriggerSettings({ maxAtOnce: 3 });
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '2' ? { code: 1, stdout: '', stderr: 'API rate limit exceeded for user ID 1.', missing: false } : null);
+    w.fake.clearCalls();
+    await w.tick(MINUTE);
+    expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'list' && c.includes('urgent'))).toBe(false);
+    expect(byName(w).Normal.map((e) => e[1])).toEqual(['started', 'waiting', 'started', 'started']);
+  });
+
   it('records a check at the start of a pass that runs past the next beat, so that beat isn\'t skipped', async () => {
     const w = world();
     w.save({ ...issues, name: 'A' });

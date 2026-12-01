@@ -1355,8 +1355,11 @@ export class TriggerWatcher {
     const fits = (found: ReturnType<typeof toEvent>) => ({ kind: 'fits' as const, event: store.refreshEvent(event.id, found) ?? event });
     // Deleted, transferred or renamed: asking again won't bring it back.
     // Offline, gh missing or signed out, or a rate limit says nothing about the item: it never counts towards skipping it.
-    const unanswered = (failure: { message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean }) =>
-      failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message, aboutItem: !failure.rateLimited && !failure.unreachable };
+    const unanswered = (failure: { message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean }) => {
+      // A rate limit here too means no more look-ups in this pass (`lookUp`): they would only meet it.
+      if (failure.rateLimited) this.rateLimited = true;
+      return failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message, aboutItem: !failure.rateLimited && !failure.unreachable };
+    };
     if (event.kind === 'issue' && trigger.source.kind === 'issues') {
       const issue = await readIssueNow(this.deps.gh, root, Number(event.fields.number));
       if (!issue.ok) return unanswered(issue);
