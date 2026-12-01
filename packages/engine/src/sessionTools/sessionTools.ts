@@ -651,6 +651,8 @@ export class SessionTools {
       source: t.source,
       start: t.start,
       prompt: t.prompt,
+      priority: t.priority,
+      afterPause: t.afterPause,
       paused: t.paused,
       pausedReason: t.pausedReason,
       lastError: t.lastError,

@@ -173,7 +173,10 @@ export const TriggerSave = Trigger.omit({
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
   /** Left out: a new trigger is Normal, a changed one keeps its own. */
-  priority: z.enum(['high', 'normal', 'low']).optional(),
+  priority: z
+    .enum(['high', 'normal', 'low'])
+    .optional()
+    .describe('Which trigger goes first when slots or starts are short: "high", "normal" (a new trigger\'s) or "low". Leave out to keep what it has.'),
   /** Left out: a new trigger gets `default`, a changed one keeps its own. */
   afterPause: TriggerAfterPause.optional().describe(
     'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
