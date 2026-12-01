@@ -18,6 +18,7 @@ import { Select } from '../ui/Select.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { OffSwitch } from './OffSwitch.tsx';
+import { TriggersProjectOrder } from './TriggersProjectOrder.tsx';
 
 function Row({ label, detail, children, labelId }: { label: string; detail?: string; children: ReactNode; labelId?: string }) {
   return (
@@ -175,6 +176,28 @@ export function TriggersSettings() {
           hook="triggers-usage-guard"
           onChange={(usageGuardPercent) => save({ usageGuardPercent })}
         />
+      </Card>
+
+      <Card title="Priority" hook="priority">
+        <p className="pb-3 text-meta text-muted">Matters only when something is short: the limit over all triggers, starts per day, the usage guard. A trigger's own priority (High, Normal, Low) goes first, then the order of its project.</p>
+        <div className="grid gap-2 py-1" data-setting-row data-triggers-project-order-section>
+          <span className="block text-ui text-text">Projects in order</span>
+          <span className="block text-meta text-muted">The first project goes first. Projects you haven't placed come last, by name.</span>
+          <TriggersProjectOrder order={settings.projectOrder} onChange={(projectOrder) => save({ projectOrder })} />
+        </div>
+        <Row label="Keep slots for High" detail={settings.maxAtOnce === null ? 'Set Most at once first. There are no slots to keep without it.' : `Of the ${settings.maxAtOnce} at once, only High triggers can use these. Normal and Low share the rest.`}>
+          <Stepper
+            value={Math.min(settings.highSlots, settings.maxAtOnce ?? 0)}
+            min={0}
+            max={settings.maxAtOnce ?? 0}
+            onChange={(highSlots) => save({ highSlots })}
+            label="Slots kept for High"
+            less="Keep fewer slots"
+            more="Keep more slots"
+            disabled={settings.maxAtOnce === null}
+            hook="triggers-high-slots"
+          />
+        </Row>
       </Card>
 
       <Card title="New triggers" hook="new">
