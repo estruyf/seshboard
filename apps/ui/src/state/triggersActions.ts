@@ -260,13 +260,16 @@ export async function turnTriggersOnMany(scopes: readonly SwitchScope[]): Promis
 
 /**
  * The toast after "Only this trigger", and for each turn-on while that place is quiet: they run once their switch is on.
- * It counts the triggers resumed under the switches it names, not every one resumed.
+ * It counts the triggers resumed under the switches it names, not every one resumed. With an `undo`, and when every
+ * trigger resumed is one it names, it is the only toast of the resume: it carries an Undo button as well (and returns true), so
+ * one resume does not stack two toasts.
  */
-function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[]): void {
+function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[], undo?: () => void): boolean {
   const under = underAny(places, resumed);
-  if (under.length === 0) return;
+  if (under.length === 0) return false;
   const [first] = places;
   const single = places.length === 1 ? first! : null;
+  const folded = undo !== undefined && under.length === resumed.length;
   const text = single
     ? quietToastText(single.kind === 'all' ? { kind: 'all' } : { kind: 'project', name: projectNameOf(single.root) }, underPlace(single, resumed).length)
     : `${under.length === 1 ? 'It runs' : 'They run'} when their projects' triggers are on`;
@@ -277,10 +280,13 @@ function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[]): v
         onSelect: () => void turnTriggersOnMany(places.map((p): SwitchScope => (p.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: p.root }))),
         data: { 'data-triggers-quiet-turn-on': true },
       },
+      // A card has no Undo link of its own, so the Undo is a button beside Turn them on.
+      ...(folded ? [{ label: 'Undo', onSelect: undo!, data: { 'data-toast-undo': true } as const }] : []),
     ],
     durationMs: 8_000,
     data: { 'data-triggers-quiet-toast': true },
   });
+  return folded;
 }
 
 /** `announce`: the action was Pause all, Resume all or a bulk one, so it says what it did, with an Undo (any count). */
@@ -345,26 +351,23 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
   if (failures.length > 0) failed(paused.length === 1 ? 'resume it' : `resume ${failures.length} of ${paused.length}`)(failures[0]);
   const resumed = paused.filter((_, i) => results[i]!.status === 'fulfilled');
   if (resumed.length === 0) return;
-  quietToast(waiting.map(refOf), resumed);
-  if (options.announce) {
-    // Undo pauses again what you had paused; one Seshboard paused stays resumed (its next check pauses it again if the problem is still there).
-    const { again, kept } = splitUndoResume(resumed);
-    toast(resumed.length === 1 ? `Resumed ${resumed[0]!.name}` : `Resumed ${resumed.length} triggers`, {
-      undo: () =>
-        void (async () => {
-          await Promise.allSettled(again.map((t) => setTriggerPaused(t, true)));
-          // The switches this turned on go back as they were, and the quiet window it started ends.
-          for (const { scope, before } of switchedOn) {
-            const back = undoOff(before);
-            await callSetSwitch(scope, back.on, back.on ? { onResume: back.onResume } : { offUntil: back.offUntil }).catch(failed('put the switch back'));
-          }
-          for (const key of quietKeys) clearQuiet(key);
-          const note = undoResumeNote(again.length, kept.length);
-          if (note) toast(note);
-        })(),
-      data: { 'data-triggers-resumed-toast': true },
-    });
-  }
+  // Undo pauses again what you had paused; one Seshboard paused stays resumed (its next check pauses it again if the problem is still there).
+  const { again, kept } = splitUndoResume(resumed);
+  const undo = () =>
+    void (async () => {
+      await Promise.allSettled(again.map((t) => setTriggerPaused(t, true)));
+      // The switches this turned on go back as they were, and the quiet window it started ends.
+      for (const { scope, before } of switchedOn) {
+        const back = undoOff(before);
+        await callSetSwitch(scope, back.on, back.on ? { onResume: back.onResume } : { offUntil: back.offUntil }).catch(failed('put the switch back'));
+      }
+      for (const key of quietKeys) clearQuiet(key);
+      const note = undoResumeNote(again.length, kept.length);
+      if (note) toast(note);
+    })();
+  // Under a quiet window the one toast of "Runs when … are on" carries the Undo too; otherwise Resumed says what happened.
+  const folded = quietToast(waiting.map(refOf), resumed, options.announce ? undo : undefined);
+  if (options.announce && !folded) toast(resumed.length === 1 ? `Resumed ${resumed[0]!.name}` : `Resumed ${resumed.length} triggers`, { undo, data: { 'data-triggers-resumed-toast': true } });
 }
 
 /** Pauses triggers (one, or the selected ones); with `announce`, any count says so with an Undo that resumes them. */

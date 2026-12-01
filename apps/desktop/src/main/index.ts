@@ -13745,13 +13745,14 @@ async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string>
     if (!(await c.wait(`!document.querySelector('[data-triggers-project-off-dialog]') && document.querySelector('${row(one)}')?.dataset.triggerState === 'off-project' && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return `Only this trigger did not resume it under the switch that is off with a toast (state ${await c.js(`document.querySelector('${row(one)}')?.dataset.triggerState`)})`;
     const toastText = await c.text('[data-triggers-quiet-toast]');
     if (!/^Runs when .+'s triggers are on/.test(toastText)) return `the toast says "${toastText}"`;
-    // Each resume says so too ("Resumed …", with an Undo), next to the quiet toast.
-    if (!(await c.has('[data-triggers-resumed-toast] [data-toast-undo]'))) return 'resuming one trigger showed no Resumed toast with an Undo';
+    // One toast for the resume: the quiet one carries the Undo, and there is no Resumed toast beside it.
+    if (!(await c.has('[data-triggers-quiet-toast] [data-toast-undo]'))) return 'the quiet toast has no Undo';
+    if (await c.has('[data-triggers-resumed-toast]')) return 'a resume under a quiet window stacked a Resumed toast beside the quiet one';
+    const toasts = (await c.js("document.querySelectorAll('[data-triggers-quiet-toast]').length")) as number;
 
-    // The second one, within the ten quiet minutes: no dialog, a quiet toast again. The toasts are capped at three, so the
-    // first quiet toast may have made room: the second one is told by its Resumed toast, which comes after it.
+    // The second one, within the ten quiet minutes: no dialog, a toast.
     await c.click(`${row(two)} [data-trigger-switch]`);
-    if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && [...document.querySelectorAll('[data-triggers-resumed-toast]')].some((t) => t.innerText.includes('Smoke switch: second')) && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return 'the second trigger was not turned on with a toast';
+    if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && document.querySelectorAll('[data-triggers-quiet-toast]').length > ${toasts}`, 5_000))) return 'the second trigger was not turned on with a toast';
     if (await c.has('[data-triggers-project-off-dialog], [data-triggers-turn-on-dialog]')) return 'the second trigger asked again within the ten quiet minutes';
     return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog`;
   });

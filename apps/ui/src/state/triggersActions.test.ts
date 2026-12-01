@@ -107,9 +107,11 @@ describe('Undo of a resume', () => {
     useTriggersFlow.getState().projectOff!.resolve('only');
     await done;
     expect(useTriggersFlow.getState().quiet.has(ROOT)).toBe(true);
-    // The resume says two things: the quiet one first, the Resumed one last.
-    const resumed = useToasts.getState().toasts.find((x) => x.data?.['data-triggers-resumed-toast']);
-    resumed!.undo!();
+    // One toast for the resume: the quiet one carries the Undo, and there is no Resumed toast beside it.
+    expect(useToasts.getState().toasts).toHaveLength(1);
+    const quiet = useToasts.getState().toasts.find((x) => x.data?.['data-triggers-quiet-toast']);
+    expect(quiet!.actions?.map((x) => x.label)).toEqual(['Turn them on', 'Undo']);
+    quiet!.actions![1]!.onSelect();
     await settle();
     expect(useTriggersFlow.getState().quiet.has(ROOT)).toBe(false);
     expect(methods()).not.toContain('triggers.setSwitch');
