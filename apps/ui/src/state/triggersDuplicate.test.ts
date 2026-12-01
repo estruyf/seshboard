@@ -219,6 +219,21 @@ describe('syncing a copy that was fitted before', () => {
   });
 });
 
+describe('syncing a copy fitted to the default branch for its worktrees', () => {
+  it('keeps the base the copy has, so the sync does not put the original\'s branch back', () => {
+    const draft = trigger().draft;
+    const original = trigger({ id: 'o', draft: { ...draft, workspace: 'worktree', baseRef: 'refs/heads/dev' } });
+    const copy = trigger({ id: 'c', projectRoot: '/dev/hunkdory', draft: { ...draft, workspace: 'worktree', baseRef: 'fresh' }, copiedFrom: { triggerId: 'o', at: 1 } });
+    const checks = checkAgainstTarget(original, info({ defaultBranch: 'main', labels: ['seshboard'] }), 'hunkdory', noPipelines);
+    expect(checks.map((c) => c.kind)).toEqual(['base']);
+    expect(syncPicks(checks, copy, original)).toEqual({ base: 'fresh' });
+    const plan = syncPlan(copy, original, { checks, picks: syncPicks(checks, copy, original), proposal: null, ticks: {} }, ctx);
+    expect(plan.changes.map((c) => c.key)).not.toContain('baseRef');
+    // A copy still on the original's branch keeps that to look at.
+    expect(syncPicks(checks, { ...copy, draft: { ...draft, baseRef: 'refs/heads/dev' } }, original)).toEqual({ base: 'refs/heads/dev' });
+  });
+});
+
 describe('syncing a copy fitted to other workflows', () => {
   it('keeps the workflow the copy has at that place, so the sync does not undo the fitting', () => {
     const original = trigger({ source: { kind: 'ci', branch: null, workflows: ['CI', 'Lint', 'Build'] } });

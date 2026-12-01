@@ -582,15 +582,17 @@ export function fitSelection(
 
 /**
  * What the checks are set to when a copy is synced: where the copy already has something that exists in its project (the
- * label or branch it was fitted to, a pipeline it runs), that stays picked, so syncing doesn't undo the fitting.
+ * label or branch it was fitted to, the branch its worktrees start from, a pipeline it runs), that stays picked, so
+ * syncing doesn't undo the fitting.
  */
-export function syncPicks(checks: readonly FitCheck[], copy: Pick<TriggerFields, 'source' | 'start'>, original: Pick<TriggerFields, 'source'>): Record<string, string> {
+export function syncPicks(checks: readonly FitCheck[], copy: Pick<TriggerFields, 'source' | 'start'> & { draft?: Pick<TriggerFields['draft'], 'baseRef'> }, original: Pick<TriggerFields, 'source'>): Record<string, string> {
   const picks = initialPicks(checks);
   for (const check of checks) {
     const has = (value: string | null | undefined): value is string => !!value && check.choices.some((c) => c.value === value);
     if (check.kind === 'label' && copy.source.kind !== 'ci' && has(copy.source.label)) picks[check.id] = copy.source.label;
     else if (check.kind === 'branch' && copy.source.kind === 'ci' && has(copy.source.branch)) picks[check.id] = copy.source.branch;
     else if (check.kind === 'pipeline' && copy.start.kind === 'pipeline' && has(copy.start.pipelineId)) picks[check.id] = copy.start.pipelineId;
+    else if (check.kind === 'base' && has(copy.draft?.baseRef)) picks[check.id] = copy.draft!.baseRef;
     else if (check.kind === 'workflow' && copy.source.kind === 'ci') {
       // The workflow at the same place in the copy's list is the one it was fitted to; else the first of its own that exists there.
       const at = original.source.kind === 'ci' ? original.source.workflows.indexOf(check.value) : -1;
