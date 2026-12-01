@@ -5712,6 +5712,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-priority",
+      "name": "Trigger priority: High, Normal or Low in the editor's Limits and the row's ⋯ menu (Priority ›), a Priority column and chip, Sort, Group by and a filter for priority in the Triggers view, Settings: Triggers: Projects in order (drag or arrows) and Keep slots for High, and why a waiting event waits when a limit over all triggers holds it",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-switches",
       "name": "Three switches over a trigger: all triggers, its project's and its own; off for 1 hour, until tomorrow morning or until you turn it on, with what each row says when it does not run",
       "page": "projects/triggers"
