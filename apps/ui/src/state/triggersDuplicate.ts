@@ -2,13 +2,13 @@ import { createPatch } from 'diff';
 import { copiedFieldsHash, stateLabelKeys, type CopiedFields, type StateLabels, type Trigger, type TriggerFitProfile, type TriggerFitProposal, type TriggerRepoInfo, type TriggerSave, type TriggerSource, type TriggerStart } from '@seshboard/protocol/client';
 import { MODE_LABEL } from '../lib/modes.ts';
 import { parseUnifiedDiff, type UnifiedRow } from '../lib/unifiedDiff.ts';
-import { sharedRepoWarning, waitingChoice, WAITING_CHOICES } from './triggers.ts';
+import { AFTER_PAUSE_CHOICES, sharedRepoWarning, waitingChoice, WAITING_CHOICES } from './triggers.ts';
 
 // Duplicate to…, Sync from… and Fit with AI, without React or the stores: what a trigger becomes in another project,
 // what doesn't exist there, the diff between two triggers, what Sync ticks by default, and the copies of a trigger.
 
 /** What of a trigger travels between projects: everything but where it is, its checks and its history. */
-export type TriggerFields = Pick<Trigger, 'name' | 'prompt' | 'source' | 'start' | 'draft' | 'paused' | 'priority' | 'maxAtOnce' | 'waiting' | 'maxWaiting' | 'intervalMinutes' | 'stateLabels' | 'assignOnPickUp' | 'doneWhenFinished'>;
+export type TriggerFields = Pick<Trigger, 'name' | 'prompt' | 'source' | 'start' | 'draft' | 'paused' | 'priority' | 'afterPause' | 'maxAtOnce' | 'waiting' | 'maxWaiting' | 'intervalMinutes' | 'stateLabels' | 'assignOnPickUp' | 'doneWhenFinished'>;
 
 export const fieldsOf = (t: TriggerFields): TriggerFields => ({
   name: t.name,
@@ -18,6 +18,8 @@ export const fieldsOf = (t: TriggerFields): TriggerFields => ({
   draft: t.draft,
   paused: t.paused,
   priority: t.priority,
+  // A trigger stored before the choice existed is on the default.
+  afterPause: t.afterPause ?? 'default',
   maxAtOnce: t.maxAtOnce,
   waiting: t.waiting,
   maxWaiting: t.maxWaiting,
@@ -165,11 +167,14 @@ export function applyPicks(fields: TriggerFields, checks: readonly FitCheck[], p
 // --- The diff between two triggers ------------------------------------------------------------------------------------
 
 /** The fields the diff tells apart, in the order it lists them. */
-export const FIELD_KEYS = ['name', 'prompt', 'source', 'start', 'account', 'model', 'effort', 'mode', 'workspace', 'baseRef', 'assignOnPickUp', 'doneWhenFinished', 'stateLabels', 'paused', 'priority', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes'] as const;
+export const FIELD_KEYS = ['name', 'prompt', 'source', 'start', 'account', 'model', 'effort', 'mode', 'workspace', 'baseRef', 'assignOnPickUp', 'doneWhenFinished', 'stateLabels', 'paused', 'priority', 'afterPause', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes'] as const;
 export type FieldKey = (typeof FIELD_KEYS)[number];
 
-/** What Sync from… leaves alone unless you tick it: the copy's own name, switch, priority, limits and state labels. */
-export const UNTICKED_BY_DEFAULT: readonly FieldKey[] = ['name', 'paused', 'priority', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes', 'stateLabels'];
+/**
+ * What Sync from… leaves alone unless you tick it: the copy's own name, switch, priority, choice after a pause, limits
+ * and state labels.
+ */
+export const UNTICKED_BY_DEFAULT: readonly FieldKey[] = ['name', 'paused', 'priority', 'afterPause', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes', 'stateLabels'];
 
 /** Whether Sync from… ticks a field that differs, before you change it. */
 export const defaultTicked = (key: FieldKey): boolean => !UNTICKED_BY_DEFAULT.includes(key);
@@ -242,6 +247,7 @@ const FIELDS: Record<FieldKey, FieldDef> = {
     describe: (f) => stateLabelsLine(f.stateLabels, f.source.kind) },
   paused: { label: 'Switch', ...topField('paused'), describe: (f) => (f.paused ? 'Paused' : 'On') },
   priority: { label: 'Priority', ...topField('priority'), describe: (f) => f.priority[0]!.toUpperCase() + f.priority.slice(1) },
+  afterPause: { label: 'After a pause', ...topField('afterPause'), describe: (f) => AFTER_PAUSE_CHOICES.find((c) => c.value === f.afterPause)?.label ?? f.afterPause },
   maxAtOnce: { label: 'At once', ...topField('maxAtOnce'), describe: (f) => String(f.maxAtOnce) },
   waiting: { label: 'Waiting list', ...topField('waiting'), describe: (f) => WAITING_CHOICES.find((c) => c.value === waitingChoice(f.waiting, f.maxWaiting))?.label ?? f.waiting },
   maxWaiting: { label: 'Most waiting', ...topField('maxWaiting'), describe: (f) => String(f.maxWaiting) },

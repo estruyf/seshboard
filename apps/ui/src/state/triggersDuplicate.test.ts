@@ -52,6 +52,7 @@ const trigger = (over: Partial<Trigger> = {}): Trigger => ({
   doneWhenFinished: false,
   copiedFrom: null,
   paused: false,
+  afterPause: 'default',
   pausedReason: null,
   failures: 0,
   lastError: null,
@@ -69,9 +70,9 @@ const noPipelines = { target: [], nameOf: () => null };
 
 describe('a trigger in another project', () => {
   it('keeps every field, takes the new folder and remembers where it came from', () => {
-    const t = trigger({ priority: 'high', paused: true });
+    const t = trigger({ priority: 'high', paused: true, afterPause: 'skip' });
     const copy = copyToProject(t, '/dev/hunkdory', 5000);
-    expect(copy).toMatchObject({ projectRoot: '/dev/hunkdory', name: t.name, prompt: t.prompt, source: t.source, priority: 'high', paused: true, copiedFrom: { triggerId: 't1', at: 5000 } });
+    expect(copy).toMatchObject({ projectRoot: '/dev/hunkdory', name: t.name, prompt: t.prompt, source: t.source, priority: 'high', afterPause: 'skip', paused: true, copiedFrom: { triggerId: 't1', at: 5000 } });
     expect(copy.id).toBeUndefined();
     expect(copy).not.toHaveProperty('seededAt');
   });
@@ -136,9 +137,10 @@ describe('what the target does not have', () => {
 describe('the diff between two triggers', () => {
   it('lists only the fields that differ, in words', () => {
     const a = trigger();
-    const b = trigger({ prompt: 'Other', priority: 'high', start: { kind: 'pipeline', pipelineId: 'fix-ci', unattended: true, autoPush: false }, draft: { ...a.draft, model: 'opus' } });
+    const b = trigger({ prompt: 'Other', priority: 'high', afterPause: 'skip', start: { kind: 'pipeline', pipelineId: 'fix-ci', unattended: true, autoPush: false }, draft: { ...a.draft, model: 'opus' } });
     const changes = diffFields(a, b, ctx);
-    expect(changes.map((c) => c.key)).toEqual(['prompt', 'start', 'model', 'priority']);
+    expect(changes.map((c) => c.key)).toEqual(['prompt', 'start', 'model', 'priority', 'afterPause']);
+    expect(changes.find((c) => c.key === 'afterPause')).toMatchObject({ current: 'Use the default', incoming: 'Skip it' });
     expect(changes.find((c) => c.key === 'start')).toMatchObject({ current: 'A session', incoming: 'Runs Fix CI without stopping' });
     expect(changes.find((c) => c.key === 'prompt')!.long).toBe(true);
     expect(changes.find((c) => c.key === 'priority')).toMatchObject({ current: 'Normal', incoming: 'High' });
@@ -162,7 +164,7 @@ describe('the diff between two triggers', () => {
 
 describe('what Sync from… ticks by default', () => {
   it('leaves the copy its own name, switch, priority, limits and state labels', () => {
-    for (const key of ['name', 'paused', 'priority', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes', 'stateLabels'] as const) expect(defaultTicked(key)).toBe(false);
+    for (const key of ['name', 'paused', 'priority', 'afterPause', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes', 'stateLabels'] as const) expect(defaultTicked(key)).toBe(false);
     for (const key of ['prompt', 'source', 'start', 'account', 'model', 'effort', 'mode', 'workspace', 'baseRef', 'assignOnPickUp', 'doneWhenFinished'] as const) expect(defaultTicked(key)).toBe(true);
   });
 
@@ -424,8 +426,8 @@ describe('copies', () => {
   it('compares what the copy follows, not the time, once it keeps a fingerprint', () => {
     const o = trigger({ id: 'o', updatedAt: 9000 });
     const made = trigger({ id: 'c', copiedFrom: { triggerId: 'o', at: 1000, fieldsHash: copiedFieldsHash(o) } });
-    // Saved since, but only its pause, name, priority and limits changed: nothing to follow.
-    expect(isBehind(made, trigger({ id: 'o', paused: true, name: 'Renamed', priority: 'high', maxAtOnce: 1, updatedAt: 99_000 }))).toBe(false);
+    // Saved since, but only its pause, name, priority, choice after a pause and limits changed: nothing to follow.
+    expect(isBehind(made, trigger({ id: 'o', paused: true, name: 'Renamed', priority: 'high', afterPause: 'skip', maxAtOnce: 1, updatedAt: 99_000 }))).toBe(false);
     // A change the copy follows is behind, even if its date is older than the copy's.
     expect(isBehind({ copiedFrom: { triggerId: 'o', at: 99_000, fieldsHash: copiedFieldsHash(o) } }, { ...o, prompt: 'Changed', updatedAt: 5 })).toBe(true);
     expect(isBehind(made, { ...o, source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: false } })).toBe(true);

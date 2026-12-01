@@ -18,6 +18,7 @@ import {
   placeShown,
   projectRows,
   readView,
+  STATUS_FILTERS,
   rowStats,
   sortTriggers,
   startsLine,
@@ -154,6 +155,15 @@ describe('filtering', () => {
     expect(ids({ status: 'needs-you' })).toEqual(['d']);
     expect(ids({ status: 'paused' })).toEqual(['c', 'd']);
     expect(ids({ status: 'off' })).toEqual(['e']);
+    expect(ids({ status: 'on' })).toEqual(['a', 'b']);
+    expect(ids({ status: 'paused-you' })).toEqual(['c']);
+    expect(ids({ status: 'paused-seshboard' })).toEqual(['d']);
+  });
+
+  it('counts an import\'s pause as paused by you, not by Seshboard', () => {
+    const imported = trigger({ id: 'i', paused: true, pausedReason: 'Imported. Check it, then resume.' });
+    expect(matches(imported, { ...DEFAULT_FILTER, status: 'paused-you' }, ctx())).toBe(true);
+    expect(matches(imported, { ...DEFAULT_FILTER, status: 'paused-seshboard' }, ctx())).toBe(false);
   });
 
   it('filters by project, and by chips: any value of a chip, all chips', () => {
@@ -362,6 +372,11 @@ describe('what the view remembers', () => {
       sortBy: 'last-started',
       filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } },
     });
+  });
+
+  it('keeps every status choice, the older ones too', () => {
+    for (const status of STATUS_FILTERS) expect(readView({ filter: { status } }).filter.status).toBe(status);
+    for (const status of ['needs-you', 'paused', 'off']) expect(readView({ filter: { status } }).filter.status).toBe(status);
   });
 });
 

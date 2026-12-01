@@ -91,6 +91,10 @@ export const StateLabels = z.object({
 });
 export type StateLabels = z.infer<typeof StateLabels>;
 
+/** A trigger's own choice for what came in while it was off (`Trigger.afterPause`). */
+export const TriggerAfterPause = z.enum(['default', 'start', 'skip']);
+export type TriggerAfterPause = z.infer<typeof TriggerAfterPause>;
+
 /** A trigger: starts a session in its project when its source has a new event. */
 export const Trigger = z.object({
   id: z.string().min(1).max(100),
@@ -138,6 +142,12 @@ export const Trigger = z.object({
    */
   copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().default(null),
   paused: z.boolean().default(false),
+  /**
+   * What happens with what came in while it was off (its own pause, its project's or all triggers' switch, a time off
+   * ending by itself) when it runs again. `start`: it starts, oldest first; `skip`: it is marked as seen. Either is
+   * followed whatever the turn-on asked. `default`: the turn-on's choice, else Triggers settings' `whenOnAgain`.
+   */
+  afterPause: TriggerAfterPause.default('default'),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
   /** Checks that failed in a row; five pause it. */
@@ -173,6 +183,10 @@ export const TriggerSave = Trigger.omit({
   priority: z.enum(['high', 'normal', 'low']).optional(),
   /** Left out: a new trigger is no copy, a changed one keeps its own. */
   copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().optional(),
+  /** Left out: a new trigger gets `default`, a changed one keeps its own. */
+  afterPause: TriggerAfterPause.optional().describe(
+    'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
+  ),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 
@@ -293,9 +307,10 @@ export const AutomationSwitch = z.object({
 export type AutomationSwitch = z.infer<typeof AutomationSwitch>;
 
 /**
- * What happens with what came in while triggers were off (or one trigger was paused), when they go on again.
- * `start`: oldest first, within each trigger's limits, each item looked at again first. `skip`: marked as seen.
- * `ask`: the UI asks; where nobody can answer (a timed off ending, the phone, an agent) it skips.
+ * What happens with what came in while triggers were off (or one trigger was paused), when they go on again, for the
+ * triggers whose `afterPause` is `default` (the others follow their own). `start`: oldest first, within each trigger's
+ * limits, each item looked at again first. `skip`: marked as seen. `ask`: the UI asks; where nobody can answer (a
+ * timed off ending, the phone, the tray, an agent, an import) it starts: nothing is skipped unless someone asked.
  */
 export const TurnOnChoice = z.enum(['ask', 'start', 'skip']);
 export type TurnOnChoice = z.infer<typeof TurnOnChoice>;
@@ -317,7 +332,7 @@ export const TriggerSettings = z.object({
   /** All triggers. */
   switch: AutomationSwitch.default(AutomationSwitch.parse({})),
   /** When triggers go on again (the global or a project switch, or one trigger's Resume). */
-  whenOnAgain: TurnOnChoice.default('ask'),
+  whenOnAgain: TurnOnChoice.default('start'),
   /** Most sessions or runs all triggers may have busy at once; null: no cap. Each trigger's own `maxAtOnce` still holds. */
   maxAtOnce: z.number().int().min(1).max(50).nullable().default(null),
   /**
@@ -355,14 +370,20 @@ export const TriggerSettings = z.object({
 export type TriggerSettings = z.infer<typeof TriggerSettings>;
 
 const withoutSwitch = TriggerSettings.omit({ switch: true });
+/** A shape with its fields' defaults taken off, so a field left out stays out. */
+const withoutDefaults = <S extends z.ZodRawShape>(shape: S) => Object.fromEntries(Object.entries(shape).map(([key, field]) => [key, field instanceof z.ZodDefault ? field.unwrap() : field])) as unknown as S;
+
+/** A change to Triggers settings: only the fields given; in `newTriggers` too, only those given. */
+export type TriggerSettingsChange = Omit<Partial<Omit<TriggerSettings, 'switch'>>, 'newTriggers'> & { newTriggers?: Partial<TriggerSettings['newTriggers']> };
+
 /**
- * A change to Triggers settings: only the fields given, and nothing else. `TriggerSettings.partial()` would fill every
- * field left out with its default, so one saved field wiped the others (a cap, the project order). The type is the
- * partial's; at runtime the defaults are taken off first.
+ * A change to Triggers settings: only the fields given, and nothing else, down into `newTriggers`.
+ * `TriggerSettings.partial()` would fill every field left out with its default, so one saved field wiped the others
+ * (a cap, the project order, what new triggers start with). At runtime the defaults are taken off first.
  */
 export const TriggerSettingsChange = z
-  .object(Object.fromEntries(Object.entries(withoutSwitch.shape).map(([key, field]) => [key, field instanceof z.ZodDefault ? field.unwrap() : field])) as unknown as typeof withoutSwitch.shape)
-  .partial() as unknown as ReturnType<typeof withoutSwitch.partial>;
+  .object({ ...withoutDefaults(withoutSwitch.shape), newTriggers: z.object(withoutDefaults(TriggerSettings.shape.newTriggers.unwrap().shape)).partial() })
+  .partial() as unknown as z.ZodType<TriggerSettingsChange, TriggerSettingsChange>;
 
 /** The furthest a timed off may reach: a week. */
 export const OFF_UNTIL_MAX_MS = 7 * 86_400_000;
@@ -390,6 +411,11 @@ export const TriggerLookResult = z.object({
   runs: z.number().int().min(0),
   /** Events that were already waiting before it went off. */
   waiting: z.number().int().min(0),
+  /**
+   * Triggers among those that would run whose `afterPause` is `start` or `skip`: they follow their own choice, so the
+   * counts above leave them out and the dialog's answer doesn't reach them. Always given by this engine.
+   */
+  ownChoice: z.number().int().min(0).optional(),
   /** False when a check failed or was rate limited, so the counts are a floor. */
   complete: z.boolean(),
 });

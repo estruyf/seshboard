@@ -117,16 +117,19 @@ export async function setTriggerPriority(trigger: Trigger, priority: Trigger['pr
   await clientNow().call('triggers.setPriority', { id: trigger.id, priority });
 }
 
-/** Deletes without asking; Undo puts it back with its events. */
+/** Deletes without asking; Undo puts it back with its events, and its queued events with the prompts they were queued with. */
 export async function deleteTrigger(trigger: Trigger): Promise<void> {
   const client = clientNow();
-  const { events } = await client.call('triggers.delete', { id: trigger.id });
-  toast(`Deleted ${trigger.name}`, { undo: () => void client.call('triggers.restore', { trigger, events }).catch(() => {}), data: { 'data-trigger-deleted-toast': true } });
+  const { events, queuedPrompts } = await client.call('triggers.delete', { id: trigger.id });
+  toast(`Deleted ${trigger.name}`, { undo: () => void client.call('triggers.restore', { trigger, events, ...(queuedPrompts ? { queuedPrompts } : {}) }).catch(() => {}), data: { 'data-trigger-deleted-toast': true } });
 }
 
-/** Pauses or resumes one trigger; `onResume` says what happens with what came in while it was paused (left out: Triggers settings decide). */
-export async function setTriggerPaused(trigger: Pick<Trigger, 'id'>, paused: boolean, onResume?: 'start' | 'skip'): Promise<void> {
-  await clientNow().call('triggers.setPaused', { id: trigger.id, paused, ...(onResume ? { onResume } : {}) });
+/**
+ * Pauses or resumes one trigger; `onResume` says what happens with what came in while it was paused (left out: Triggers
+ * settings decide). `undo`: an Undo of a pause, as if it was never paused, so `onResume` holds over its own After a pause.
+ */
+export async function setTriggerPaused(trigger: Pick<Trigger, 'id'>, paused: boolean, onResume?: 'start' | 'skip', options: { undo?: boolean } = {}): Promise<void> {
+  await clientNow().call('triggers.setPaused', { id: trigger.id, paused, ...(onResume ? { onResume } : {}), ...(options.undo ? { undo: true } : {}) });
 }
 
 /** Checks a trigger now, and says in a toast what the check found (the card shows the events). */

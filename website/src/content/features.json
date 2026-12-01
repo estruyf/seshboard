@@ -5653,7 +5653,7 @@
     },
     {
       "id": "feature:upcoming-triggers",
-      "name": "Upcoming's Triggers filter: every trigger across projects, with what waits",
+      "name": "Upcoming's Triggers filter: what needs you, what waits for a slot and which triggers are off, across projects",
       "page": "sessions/upcoming"
     },
     {
@@ -5747,8 +5747,13 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:trigger-after-pause",
+      "name": "A trigger's own choice for what came in while it was off (After a pause or time off in the editor's Limits: Use the default, Start what came in, Skip it), shown in its card",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-turn-on",
-      "name": "Turning triggers on again asks what happens with what came in meanwhile (start it oldest first, skip it, Don't ask again), counts what a look found, and Only this trigger stays quiet for 10 minutes",
+      "name": "Turning triggers on again starts what came in meanwhile, oldest first, or with Ask asks (start it, skip it, Don't ask again), counts what a look found and how many triggers follow their own choice, and Only this trigger stays quiet for 10 minutes",
       "page": "projects/triggers"
     },
     {

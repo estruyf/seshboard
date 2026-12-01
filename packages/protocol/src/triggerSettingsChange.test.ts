@@ -9,6 +9,11 @@ describe('a change to Triggers settings', () => {
     expect(TriggerSettingsChange.parse({ maxAtOnce: null, projectOrder: ['/a', '/b'] })).toEqual({ maxAtOnce: null, projectOrder: ['/a', '/b'] });
   });
 
+  it('holds only the fields given inside newTriggers too', () => {
+    expect(TriggerSettingsChange.parse({ newTriggers: { waiting: 'list' } })).toEqual({ newTriggers: { waiting: 'list' } });
+    expect(() => TriggerSettingsChange.parse({ newTriggers: { intervalMinutes: 0 } })).toThrow();
+  });
+
   it('still checks the fields it holds', () => {
     expect(() => TriggerSettingsChange.parse({ maxAtOnce: 0 })).toThrow();
     expect(() => TriggerSettingsChange.parse({ highSlots: -1 })).toThrow();

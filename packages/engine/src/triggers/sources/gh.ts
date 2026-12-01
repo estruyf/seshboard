@@ -4,18 +4,27 @@ import { failureOf } from '../../git/github.ts';
 /** Runs gh in a folder (no shell, the login shell's environment) and gives its result. */
 export type GhRun = (args: string[], cwd: string, timeoutMs?: number) => Promise<RunResult>;
 
-/** A source's answer: what it found, or why it couldn't look. */
-export type SourceRead<T> = { ok: true; value: T } | { ok: false; message: string; rateLimited: boolean };
+/**
+ * A source's answer: what it found, or why it couldn't look. `notFound`: gh said the issue, pull request or workflow
+ * asked about isn't there (deleted, transferred, renamed), so asking again won't help. `unreachable`: gh or GitHub
+ * couldn't be asked at all (offline, gh missing or signed out), so the answer says nothing about what was asked; a
+ * rate limit is the same (`rateLimited`).
+ */
+export type SourceRead<T> = { ok: true; value: T } | { ok: false; message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean };
+
+/** gh's answers for an issue, a pull request or a workflow that isn't there (not for a repository: that is the project's). */
+const NOT_FOUND = /could not resolve to an? (issue|pull ?request)|could not find any workflows? named|could not resolve to a unique workflow/i;
 
 /** A gh call that failed, in words a paused trigger can show: "gh is signed out", "Repository not found". */
-export function readFailure(result: RunResult): { ok: false; message: string; rateLimited: boolean } {
+export function readFailure(result: RunResult): { ok: false; message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean } {
   const output = `${result.stderr}\n${result.stdout}`;
   const failure = failureOf(result);
   if (failure.reason === 'rate-limited') return { ok: false, message: 'GitHub asked to slow down (rate limit)', rateLimited: true };
-  if (failure.reason === 'not-signed-in') return { ok: false, message: 'gh is signed out', rateLimited: false };
-  if (failure.reason === 'no-gh') return { ok: false, message: "GitHub CLI (gh) isn't installed", rateLimited: false };
-  if (failure.reason === 'offline') return { ok: false, message: "Couldn't reach GitHub", rateLimited: false };
+  if (failure.reason === 'not-signed-in') return { ok: false, message: 'gh is signed out', rateLimited: false, unreachable: true };
+  if (failure.reason === 'no-gh') return { ok: false, message: "GitHub CLI (gh) isn't installed", rateLimited: false, unreachable: true };
+  if (failure.reason === 'offline') return { ok: false, message: "Couldn't reach GitHub", rateLimited: false, unreachable: true };
   if (/could not resolve to a repository|repository not found|not a git repository|no git remotes|none of the git remotes/i.test(output)) return { ok: false, message: 'Repository not found', rateLimited: false };
+  if (NOT_FOUND.test(output)) return { ok: false, message: 'No longer on GitHub', rateLimited: false, notFound: true };
   return { ok: false, message: failure.message.replace(/\.$/, ''), rateLimited: false };
 }
 

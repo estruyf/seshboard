@@ -1,10 +1,13 @@
 import { effectiveMaxAtOnce, PROVIDER_NAMES, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank, waitReason } from './triggers.ts';
-import { heldBy, needsYouReason, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
+import { heldBy, needsYouReason, pausedBySeshboard, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
 
 // The Triggers view's list: what a row says, and how rows are filtered, grouped and sorted. Without React or the stores.
 
-export type StatusFilter = 'all' | 'needs-you' | 'paused' | 'off';
+/** `paused` is both kinds of pause; `paused-you` counts an import's pause too, since it waits for you. */
+export type StatusFilter = 'all' | 'on' | 'paused' | 'paused-you' | 'paused-seshboard' | 'off' | 'needs-you';
+/** The Status chip's choices, in its order. */
+export const STATUS_FILTERS: readonly StatusFilter[] = ['all', 'on', 'paused', 'paused-you', 'paused-seshboard', 'off', 'needs-you'];
 /** What a trigger can be told apart by, for a chip (several values: any of them) and for grouping. */
 export type Facet = 'priority' | 'source' | 'account' | 'provider' | 'model' | 'starts' | 'repository';
 export type GroupBy = 'project' | 'repository' | 'source' | 'account' | 'provider' | 'model' | 'starts' | 'priority' | 'status' | 'none';
@@ -31,7 +34,7 @@ export const SORTS: ReadonlyArray<{ value: SortBy; label: string }> = [
   { value: 'last-checked', label: 'Last checked' },
   { value: 'most-events', label: 'Most events' },
 ];
-export const STATUS_NAME: Record<StatusFilter, string> = { all: 'All', 'needs-you': 'Needs you', paused: 'Paused', off: 'Off' };
+export const STATUS_NAME: Record<StatusFilter, string> = { all: 'All', on: 'On', paused: 'Paused', 'paused-you': 'Paused by you', 'paused-seshboard': 'Paused by Seshboard', off: 'Off', 'needs-you': 'Needs you' };
 
 /** What the list is narrowed to. */
 export interface TriggersFilter {
@@ -64,7 +67,7 @@ export const VIEW_VERSION = 2;
 /** Whether a stored view is from before the current version, and so is read again once. */
 export const isOldView = (raw: unknown): boolean => !!raw && typeof raw === 'object' && (raw as Record<string, unknown>).version !== VIEW_VERSION;
 
-/** Prefs read back from storage: anything unknown falls back to the default. */
+/** Prefs read back from storage: anything unknown falls back to the default (a stored status from before keeps its meaning). */
 export function readView(raw: unknown): ViewPrefs {
   if (!raw || typeof raw !== 'object') return DEFAULT_VIEW;
   const r = raw as Record<string, unknown>;
@@ -81,7 +84,7 @@ export function readView(raw: unknown): ViewPrefs {
   return {
     filter: {
       search: typeof f.search === 'string' ? f.search.slice(0, 200) : '',
-      status: (['all', 'needs-you', 'paused', 'off'] as const).find((s) => s === f.status) ?? 'all',
+      status: STATUS_FILTERS.find((s) => s === f.status) ?? 'all',
       project: typeof f.project === 'string' ? f.project : null,
       facets,
     },
@@ -274,7 +277,10 @@ const haystack = (trigger: Trigger, ctx: ListContext) => [trigger.name, ctx.proj
 export function matches(trigger: Trigger, filter: TriggersFilter, ctx: ListContext): boolean {
   if (filter.project !== null && trigger.projectRoot !== filter.project) return false;
   if (filter.status === 'needs-you' && !needsYouReason(trigger, ctx.now)) return false;
+  if (filter.status === 'on' && runState(trigger, ctx.switches) !== 'running') return false;
   if (filter.status === 'paused' && !trigger.paused) return false;
+  if (filter.status === 'paused-you' && (!trigger.paused || pausedBySeshboard(trigger))) return false;
+  if (filter.status === 'paused-seshboard' && !pausedBySeshboard(trigger)) return false;
   if (filter.status === 'off' && !isOff(trigger, ctx)) return false;
   for (const facet of FACETS) {
     const wanted = filter.facets[facet];
