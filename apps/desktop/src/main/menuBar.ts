@@ -181,6 +181,17 @@ export const triggersLabel = (triggers: TrayTriggers, now: number): string => (t
  */
 export const triggersChoices = (triggers: TrayTriggers): { id: OffChoice | 'on'; label: string }[] => [...(triggers.on ? [] : [{ id: 'on' as const, label: 'Turn on' }]), ...OFF_CHOICES.map(({ value, label }) => ({ id: value, label }))];
 
+/**
+ * When the Triggers label needs to be said again without any change of the switch: while it is off until a time, when that
+ * time passes and at midnight ("tomorrow 08:00" becomes "08:00"). Null while on, or off until turned on: its words keep.
+ */
+export function nextTrayRefresh(triggers: TrayTriggers, now: number): number | null {
+  if (triggers.on || triggers.offUntil === null) return null;
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  return triggers.offUntil > now ? Math.min(triggers.offUntil, midnight.getTime()) : midnight.getTime();
+}
+
 export function trayMenu(counts: MenuBarCounts, paused: boolean, triggers: TrayTriggers = { on: true, offUntil: null }, now = Date.now()): TrayMenuItem[] {
   return [
     { kind: 'line', label: countsLine(counts) },

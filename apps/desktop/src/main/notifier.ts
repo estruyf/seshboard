@@ -183,8 +183,15 @@ export class Notifier {
     // Event triggers (#180): a session started, an issue picked up, a trigger paused.
     on('triggers.notice', ({ notices }) => this.handle(triggerAlerts(notices)));
     // The switch over all triggers, for the menu bar's menu: now, and after every change (a timed off ending too).
-    on('triggers.changed', ({ settings }) => this.options.triggersSwitch?.({ on: settings.switch.on, offUntil: settings.switch.offUntil }));
-    void client.call('triggers.list', {}).then(({ settings }) => this.options.triggersSwitch?.({ on: settings.switch.on, offUntil: settings.switch.offUntil }), () => {});
+    // A `triggers.list` answer that comes after a `triggers.changed` is the older of the two: it is ignored.
+    let changed = false;
+    on('triggers.changed', ({ settings }) => {
+      changed = true;
+      this.options.triggersSwitch?.({ on: settings.switch.on, offUntil: settings.switch.offUntil });
+    });
+    void client.call('triggers.list', {}).then(({ settings }) => {
+      if (!changed) this.options.triggersSwitch?.({ on: settings.switch.on, offUntil: settings.switch.offUntil });
+    }, () => {});
     // Device sync: each thing to fix on this device notifies once (projects not here count as one).
     on('sync.changed', (status) => this.handle(this.syncAlerts.onStatus(status)));
     // A canvas's own news (`host.notify`): its name and what it said. A click brings the window forward.

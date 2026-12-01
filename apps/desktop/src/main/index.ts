@@ -18,7 +18,7 @@ import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts, type TrayTriggers } from './menuBar.ts';
+import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts, type TrayTriggers } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -906,6 +906,19 @@ let tray: Tray | null = null;
 let trayCounts: MenuBarCounts = { working: 0, needsYou: 0 };
 /** The switch over all triggers, for its submenu: kept as the engine says it (`triggers.changed`). */
 let trayTriggers: TrayTriggers = { on: true, offUntil: null };
+/** Says the Triggers label again when "off until 14:00" has passed, and at midnight (a menu on Linux is built once, not at each click). */
+let trayRefresh: NodeJS.Timeout | undefined;
+function scheduleTrayRefresh(): void {
+  clearTimeout(trayRefresh);
+  const at = nextTrayRefresh(trayTriggers, Date.now());
+  if (at === null) return;
+  // A timer holds at most about 24 days; a week is the most a timed off reaches.
+  trayRefresh = setTimeout(() => {
+    if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    scheduleTrayRefresh();
+  }, Math.max(1_000, Math.min(at - Date.now(), 2 ** 31 - 1)));
+  trayRefresh.unref();
+}
 /**
  * The icon: idle, working (its free jacks light up in turn) and needs you (with the count), from the Notifier's
  * `Attention`, as the Dock and its badge are.
@@ -968,7 +981,12 @@ function trayContextMenu(): Menu {
           submenu: item.choices.map((choice) => ({
             label: choice.label,
             // Turning on sends nothing for what came in: Triggers settings decide.
-            click: () => void notifier.setTriggersSwitch(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => console.error('[main] triggers switch failed', error.message)),
+            click: () =>
+              void notifier.setTriggersSwitch(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => {
+                console.error('[main] triggers switch failed', error.message);
+                // The menu has closed: say it didn't work, as a notification.
+                if (Notification.isSupported()) new Notification({ title: 'Seshboard', body: `Couldn't ${choice.id === 'on' ? 'turn triggers on' : 'turn triggers off'}: ${error.message}` }).show();
+              }),
           })),
         };
       }
@@ -18290,6 +18308,7 @@ app.whenReady().then(() => {
     // The menu bar's menu says whether triggers are on; on Linux it is the only menu, so it is made again with each change.
     triggersSwitch: (state) => {
       trayTriggers = state;
+      scheduleTrayRefresh();
       if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
     },
     showAllSessions: () => preferences.get().sessionScope === 'all',

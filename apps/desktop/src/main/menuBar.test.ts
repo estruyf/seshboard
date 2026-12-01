@@ -18,6 +18,7 @@ import {
   TRAY_FRAME_COUNT,
   TRAY_FRAME_MS,
   trayLevels,
+  nextTrayRefresh,
   trayMenu,
   trayTitle,
   trayTooltip,
@@ -165,6 +166,23 @@ describe('the Triggers switch in the right-click menu', () => {
     const manual = triggers(false);
     expect(manual?.kind === 'triggers' && manual.label).toBe('Triggers: off');
     expect(manual?.kind === 'triggers' && manual.choices.map((c) => c.id)).toEqual(['on', 'hour', 'tomorrow', 'manual']);
+  });
+});
+
+describe('when the Triggers label is said again', () => {
+  const NOW = new Date(2026, 11, 1, 11, 0).getTime();
+  const MIDNIGHT = new Date(2026, 11, 2, 0, 0).getTime();
+
+  it('waits for the off-until time, or midnight when that is later', () => {
+    expect(nextTrayRefresh({ on: false, offUntil: new Date(2026, 11, 1, 14, 0).getTime() }, NOW)).toBe(new Date(2026, 11, 1, 14, 0).getTime());
+    expect(nextTrayRefresh({ on: false, offUntil: new Date(2026, 11, 2, 8, 0).getTime() }, NOW)).toBe(MIDNIGHT);
+    // A time that has passed: the next midnight is still a change of day.
+    expect(nextTrayRefresh({ on: false, offUntil: NOW - 1 }, NOW)).toBe(MIDNIGHT);
+  });
+
+  it('has nothing to wait for while on, or off until turned on', () => {
+    expect(nextTrayRefresh({ on: true, offUntil: null }, NOW)).toBeNull();
+    expect(nextTrayRefresh({ on: false, offUntil: null }, NOW)).toBeNull();
   });
 });
 
