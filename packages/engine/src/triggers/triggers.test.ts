@@ -212,6 +212,17 @@ describe('trigger store', () => {
     expect(folder.maxAtOnce).toBe(1);
   });
 
+  it('gives a new trigger the default waiting list, and keeps a changed one\'s own when the save leaves it out', () => {
+    const w = world();
+    expect(w.save({ source: { kind: 'ci' } }).waiting).toBe('list');
+    const t = w.store.save({ projectRoot: w.dir, name: 'New', prompt: 'Fix', source: { kind: 'ci' }, paused: false }, { waiting: 'none' });
+    expect(t.waiting).toBe('none');
+    const { waiting: _waiting, createdAt: _c, updatedAt: _u, ...rest } = t;
+    expect(w.store.save(rest, { waiting: 'list' }).waiting).toBe('none');
+    expect(w.store.save({ ...rest, waiting: 'list' }).waiting).toBe('list');
+    expect(w.store.get(t.id)!.waiting).toBe('list');
+  });
+
   it('keeps the last 50 events and everything waiting', () => {
     const w = world();
     const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });

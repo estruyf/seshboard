@@ -15,6 +15,7 @@ import { BrowserBookmarks } from '../browser/bookmarks.ts';
 import { BrowserFavorites } from '../browser/favorites.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
+import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settingsTransfer.ts';
 
 const dirs: string[] = [];
@@ -43,6 +44,7 @@ function mac() {
     actions: new ActionStore(cache.db),
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
+    automation: new AutomationSettingsStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
     later: new LaterStore(cache.db),
     browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
@@ -253,6 +255,45 @@ describe('settings export and import', () => {
     expect(after.stores.triggers!.events()).toEqual([]);
     // The same file again changes nothing.
     expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.section === 'triggers')).toEqual([]);
+  });
+
+  it('carries Triggers settings and the switches, keeps yours on Merge, and a sync of one trigger leaves them alone', () => {
+    const before = mac();
+    const web = tempDir();
+    const automation = before.stores.automation!;
+    automation.saveTriggerSettings({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3, intervalMinutes: 10, profileId: null, model: null, workspace: 'worktree', stateLabels: false, doneWhenFinished: false } });
+    automation.setGlobalSwitch(false, 5_000_000_000_000);
+    automation.setProjectSwitch(web, false);
+    automation.setSchedulesSwitch(false);
+    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none' });
+    const file = roundTrip(before.stores);
+    expect(file.triggerSwitches).toEqual([{ path: web, switch: expect.objectContaining({ on: false }) }]);
+    expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none' }]);
+
+    const after = mac();
+    const plan = planImport(after.stores, file, ALL);
+    expect(plan.preview.changes.filter((c) => /Triggers settings|Triggers of|All schedules/.test(c.label))).toEqual([
+      { section: 'triggers', label: 'Triggers settings', change: 'add', detail: 'all triggers come in off' },
+      { section: 'triggers', label: `Triggers of ${basename(web)}`, change: 'add', detail: 'off' },
+      { section: 'schedules', label: 'All schedules', change: 'change', detail: 'off' },
+    ]);
+    plan.apply();
+    const mine = after.stores.automation!;
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: 5_000_000_000_000 } });
+    expect(mine.projectSwitch(web).on).toBe(false);
+    expect(mine.schedulesSwitch().on).toBe(false);
+    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none' }]);
+
+    // Merge keeps settings of yours that differ.
+    mine.saveTriggerSettings({ maxAtOnce: 9 });
+    expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.label === 'Triggers settings')).toEqual([{ section: 'triggers', label: 'Triggers settings', change: 'keep', detail: 'yours differs' }]);
+
+    // Device sync brings one trigger at a time (only `triggers`): the switches and settings stay as they are.
+    mine.setGlobalSwitch(true);
+    mine.setProjectSwitch(web, true);
+    planImport(after.stores, { kind: 'switchboard-settings', format: 1, appVersion: 'x', exportedAt: '', triggers: file.triggers }, { sections: ['triggers'], mode: 'replace', relocate: [], preferences: DEFAULT_PREFERENCES, keepUnlisted: true }).apply();
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 9, switch: { on: true } });
+    expect(mine.projectSwitches()).toEqual([]);
   });
 
   it('keeps the pipeline a trigger starts, and skips one whose pipeline isn’t here', () => {

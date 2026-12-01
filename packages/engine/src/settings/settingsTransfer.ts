@@ -7,6 +7,8 @@ import {
   DEFAULT_PREFERENCES,
   Schedule,
   Trigger,
+  TriggerSettings,
+  AutomationSwitch,
   Pipeline,
   isBuiltInPipeline,
   SavedPrompt,
@@ -46,6 +48,7 @@ import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
 import type { ScheduleStore } from '../schedules/scheduleStore.ts';
 import type { TriggerStore } from '../triggers/triggerStore.ts';
+import type { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import type { PipelineStore } from '../pipelines/pipelineStore.ts';
 import type { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import type { LaterStore } from '../later/laterStore.ts';
@@ -182,6 +185,8 @@ export interface SettingsStores {
   schedules?: ScheduleStore;
   /** Event triggers; a file's triggers are skipped without it. */
   triggers?: TriggerStore;
+  /** Triggers settings and the switches for triggers and schedules; a file's are skipped without it. */
+  automation?: AutomationSettingsStore;
   /** Your pipelines; a file's pipelines are skipped without it. */
   pipelines?: PipelineStore;
   /** Your saved prompts; a file's prompts are skipped without it. */
@@ -306,10 +311,15 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
   if (want.has('schedules') && stores.schedules) {
     // The last run stays here: it points at sessions on this computer.
     file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => schedule);
+    if (stores.automation) file.schedulesSwitch = stores.automation.schedulesSwitch();
   }
   if (want.has('triggers') && stores.triggers) {
     // What its checks found stays here: it points at issues and sessions on this computer.
     file.triggers = stores.triggers.list().map(exportedTrigger);
+    if (stores.automation) {
+      file.triggerSettings = stores.automation.triggerSettings();
+      file.triggerSwitches = stores.automation.projectSwitches().map(({ root, switch: value }) => ({ path: root, switch: value }));
+    }
   }
   if (want.has('pipelines') && stores.pipelines) {
     // Built-ins come with every Seshboard, and runs point at sessions on this computer: neither goes in the file.
@@ -1082,6 +1092,68 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('triggers', trigger.name, 'remove');
         writes.push(() => triggerStore.remove(id));
       }
+    }
+  }
+
+  // --- Triggers settings and the switches ---------------------------------------------------
+  // This computer's own: Merge takes the file's only where yours are as they came. A switch comes in as the file has
+  // it (on, off, or off until a time); when it went off is counted from the import.
+  if (stores.automation) {
+    const automation = stores.automation;
+    /** A switch as it is compared: on, and until when; not since when. */
+    const state = (value: AutomationSwitch) => ({ on: value.on, offUntil: value.on ? null : value.offUntil });
+    const DEFAULT_SWITCH = AutomationSwitch.parse({});
+    if (want.has('triggers') && file.triggerSettings !== undefined) {
+      const parsed = TriggerSettings.safeParse(file.triggerSettings);
+      if (!parsed.success) note('triggers', 'Triggers settings', 'skip', 'not readable');
+      else {
+        const mine = automation.triggerSettings();
+        const comparable = (settings: TriggerSettings) => ({ ...settings, switch: state(settings.switch) });
+        if (same(comparable(mine), comparable(parsed.data))) unchanged++;
+        else if (replace || same(comparable(mine), comparable(TriggerSettings.parse({})))) {
+          note('triggers', 'Triggers settings', same(comparable(mine), comparable(TriggerSettings.parse({}))) ? 'add' : 'change', parsed.data.switch.on ? null : 'all triggers come in off');
+          writes.push(() => {
+            automation.replaceTriggerSettings({ ...parsed.data, switch: mine.switch });
+            automation.restoreSwitch({ kind: 'all' }, parsed.data.switch);
+          });
+        } else note('triggers', 'Triggers settings', 'keep', 'yours differs');
+      }
+    }
+    if (want.has('triggers') && file.triggerSwitches !== undefined) {
+      const listed = new Set<string>();
+      for (const { path, switch: raw } of file.triggerSwitches) {
+        const parsed = AutomationSwitch.safeParse(raw);
+        const label = `Triggers of ${basename(path)}`;
+        const root = locate(path);
+        if (!parsed.success || root === null) {
+          note('triggers', label, 'skip', root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
+          continue;
+        }
+        listed.add(root);
+        const mine = automation.projectSwitch(root);
+        if (same(state(mine), state(parsed.data))) unchanged++;
+        else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
+          note('triggers', label, mine.on ? 'add' : 'change', parsed.data.on ? null : 'off');
+          writes.push(() => automation.restoreSwitch({ kind: 'project', root }, parsed.data));
+        } else note('triggers', label, 'keep', 'yours differs');
+      }
+      if (removeUnlisted) {
+        for (const { root } of automation.projectSwitches()) {
+          if (listed.has(root)) continue;
+          note('triggers', `Triggers of ${basename(root)}`, 'change', 'on');
+          writes.push(() => automation.setProjectSwitch(root, true));
+        }
+      }
+    }
+    if (want.has('schedules') && file.schedulesSwitch !== undefined) {
+      const parsed = AutomationSwitch.safeParse(file.schedulesSwitch);
+      const mine = automation.schedulesSwitch();
+      if (!parsed.success) note('schedules', 'All schedules', 'skip', 'not readable');
+      else if (same(state(mine), state(parsed.data))) unchanged++;
+      else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
+        note('schedules', 'All schedules', 'change', parsed.data.on ? 'on' : 'off');
+        writes.push(() => automation.restoreSwitch({ kind: 'schedules' }, parsed.data));
+      } else note('schedules', 'All schedules', 'keep', 'yours differs');
     }
   }
 

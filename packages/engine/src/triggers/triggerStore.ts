@@ -26,6 +26,7 @@ interface Row {
   start_json: string | null;
   max_at_once: number;
   max_waiting: number;
+  waiting: string;
   interval_min: number;
   state_labels_json: string;
   assign_on_pickup: number;
@@ -99,16 +100,19 @@ export class TriggerStore {
       inProject: db.prepare('SELECT * FROM triggers WHERE project_root = ? ORDER BY created_at, rowid'),
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
-        INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, interval_min, state_labels_json,
+        INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, interval_min, state_labels_json,
           assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
-          prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting,
+          prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting,
           interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
+      reseed: db.prepare('UPDATE triggers SET seeded_at = NULL, seen_json = NULL, last_checked_at = NULL WHERE id = ?'),
+      refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
+      startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
       checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?) WHERE id = ?'),
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
@@ -175,9 +179,10 @@ export class TriggerStore {
   /**
    * Creates a trigger or changes one. Bypassing permissions is refused (the schema has no such mode). In the project's
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
-   * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for.
+   * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for. A save
+   * without `waiting` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers settings), else a list.
    */
-  save(input: TriggerSave): Trigger {
+  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting'] } = {}): Trigger {
     const parsed = TriggerSave.parse(input);
     const before = parsed.id ? this.get(parsed.id) : null;
     const now = this.now();
@@ -187,6 +192,7 @@ export class TriggerStore {
     const trigger = Trigger.parse({
       ...parsed,
       id: parsed.id ?? randomUUID(),
+      waiting: parsed.waiting ?? before?.waiting ?? defaults.waiting ?? 'list',
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       failures: parsed.paused || resumed ? 0 : (before?.failures ?? 0),
@@ -216,16 +222,34 @@ export class TriggerStore {
   }
 
   /**
-   * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed, it looks again first, so what
-   * came while it was paused is marked as seen. Null when it is gone.
+   * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed with `skip` (the default), it
+   * looks again first, so what came while it was paused is marked as seen. With `start` it keeps what it saw before
+   * the pause, so its next check finds what came in meanwhile. Null when it is gone.
    */
-  setPaused(id: string, paused: boolean, reason: string | null = null): Trigger | null {
+  setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'skip'): Trigger | null {
     const before = this.get(id);
     if (!before) return null;
     const now = this.now();
     if (paused) this.statements.setPaused.run(1, reason, before.failures, before.lastError, before.seededAt, JSON.stringify(this.seen(id)), now, id);
+    else if (onResume === 'start' && before.seededAt !== null) this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
     else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
     return this.get(id);
+  }
+
+  /** Looks again at the next check, marking what is there as seen (a switch turned on with `skip`). */
+  reseed(id: string): void {
+    this.statements.reseed.run(id);
+  }
+
+  /** How many sessions (or runs) triggers started since `at`, also those of deleted triggers. */
+  startsSince(at: number): number {
+    return (this.statements.startsSince.get(at) as { n: number } | undefined)?.n ?? 0;
+  }
+
+  /** What an event says now, read again before it starts: its title, link and fields (and text, when read). */
+  refreshEvent(id: string, found: Pick<FoundEvent, 'title' | 'url' | 'fields' | 'context'>): TriggerEvent | null {
+    this.statements.refreshEvent.run(found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, id);
+    return this.event(id)?.event ?? null;
   }
 
   /** Records a check: one that worked (what it saw) or one that failed (counted, with its reason). */
@@ -353,6 +377,7 @@ export class TriggerStore {
       trigger.start.kind === 'session' ? null : JSON.stringify(trigger.start),
       trigger.maxAtOnce,
       trigger.maxWaiting,
+      trigger.waiting,
       trigger.intervalMinutes,
       JSON.stringify(trigger.stateLabels),
       trigger.assignOnPickUp ? 1 : 0,
@@ -393,6 +418,7 @@ function toTrigger(row: Row): Trigger | null {
     start: start?.data ?? { kind: 'session' },
     maxAtOnce: row.max_at_once,
     maxWaiting: row.max_waiting,
+    waiting: row.waiting === 'none' ? 'none' : 'list',
     intervalMinutes: row.interval_min,
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
     assignOnPickUp: row.assign_on_pickup === 1,

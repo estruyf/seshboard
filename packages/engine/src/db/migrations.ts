@@ -1112,4 +1112,20 @@ export const migrations: readonly string[] = [
     detail    TEXT
   );
   `,
+
+  // v71: The Triggers view. A trigger's waiting list choice (`waiting`: 'list' keeps one, 'none' looks again at the
+  // next check); triggers from before keep their list. `automation_settings` holds Triggers settings with the switch
+  // for all triggers, and the switch for all schedules; `trigger_project_switches` the projects whose triggers are
+  // off. All three are this computer's own choices (the watcher and the scheduler run here), never synced: never dropped.
+  `
+  ALTER TABLE triggers ADD COLUMN waiting TEXT NOT NULL DEFAULT 'list';
+  CREATE TABLE automation_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE trigger_project_switches (
+    root        TEXT PRIMARY KEY,
+    switch_json TEXT NOT NULL
+  );
+  `,
 ];
