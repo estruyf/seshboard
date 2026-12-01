@@ -154,6 +154,12 @@ export const TRIGGER_LATER_TO_SKIP = 5;
 /** Triggers settings when the watcher has none (tests, and before the engine gives them). */
 const TRIGGER_SETTINGS_DEFAULT = TriggerSettings.parse({});
 
+/**
+ * How old the usage guard's answer may be before the queue asks it again for a trigger's held item. The engine's
+ * answer itself is read at most every 10 minutes (`/usage`), so this only bounds how often it is asked for.
+ */
+const USAGE_ASK_MS = 60_000;
+
 /** How long the gh account and a project's default branch are kept. */
 const ACCOUNT_MS = 60 * 60_000;
 
@@ -195,8 +201,10 @@ export class TriggerWatcher {
   private readonly passedOver = new Set<string>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
   private budget: Budget | null = null;
-  /** The last usage guard answer per account (`usageKey`): above it (with why), or null. */
-  private readonly usageAbove = new Map<string, string | null>();
+  /** The last usage guard answer per account (`usageKey`): above it (with why) or null, and when it came. */
+  private readonly usageAbove = new Map<string, { reason: string | null; at: number }>();
+  /** Accounts whose usage guard is being asked for the queue (`queuedHeld`), so it is asked once at a time. */
+  private readonly usageAsking = new Set<string>();
   /** gh's answers to reads, for a minute (Check now asks again). */
   private readonly reads = new Map<string, { at: number; result: Awaited<ReturnType<GhRun>> }>();
   private readonly accounts = new Map<string, { at: number; login: string | null; defaultBranch: string | null }>();
@@ -305,8 +313,9 @@ export class TriggerWatcher {
 
   /**
    * Whether a trigger's item held in the queue must stay held: its trigger is off (any switch), it is outside active
-   * hours, or its account was above the usage guard at the last look. It starts by itself once it may; Start by hand
-   * still starts it. False for an item that isn't a trigger's.
+   * hours, or its account is above the usage guard. The guard's answer is asked again once it is older than a minute
+   * (the queue's next look uses it); until there is one (after a restart), the item stays held rather than start on a
+   * guess. It starts by itself once it may; Start by hand still starts it. False for an item that isn't a trigger's.
    */
   queuedHeld(itemId: string): boolean {
     const stored = this.deps.store.eventOfItem(itemId);
@@ -315,7 +324,24 @@ export class TriggerWatcher {
     if (!this.runs(trigger)) return true;
     const settings = this.settings();
     if (!inActiveHours(settings.activeHours, this.now())) return true;
-    return settings.usageGuardPercent !== null && !!this.usageAbove.get(usageKey(trigger));
+    if (settings.usageGuardPercent === null || !this.deps.usageAbove) return false;
+    const known = this.usageAbove.get(usageKey(trigger));
+    if (!known || this.now() - known.at >= USAGE_ASK_MS) this.askUsage(trigger, settings.usageGuardPercent);
+    return known ? known.reason !== null : true;
+  }
+
+  /** Asks the usage guard for a trigger's account in the background, for `queuedHeld`; one question at a time. */
+  private askUsage(trigger: Trigger, percent: number): void {
+    const key = usageKey(trigger);
+    if (!this.deps.usageAbove || this.usageAsking.has(key)) return;
+    this.usageAsking.add(key);
+    // The answer is as of when it was asked.
+    const at = this.now();
+    void this.deps
+      .usageAbove({ profileId: trigger.draft.profileId, cwd: trigger.projectRoot }, percent)
+      .catch(() => null)
+      .then((reason) => this.usageAbove.set(key, { reason, at }))
+      .finally(() => this.usageAsking.delete(key));
   }
 
   /**
@@ -776,7 +802,7 @@ export class TriggerWatcher {
       }
       const reason = await above;
       // Kept past the pass: the queue asks whether a trigger's held item may start (`queuedHeld`).
-      this.usageAbove.set(key, reason);
+      this.usageAbove.set(key, { reason, at: this.now() });
       if (reason) {
         if (!budget.told.has(key)) this.deps.log('info', `Triggers: “${trigger.name}” starts nothing new: ${reason} (usage guard ${budget.usageGuard}%)`);
         budget.told.add(key);

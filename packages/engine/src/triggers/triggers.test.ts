@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaterDraft, Pipeline, PipelineRunState, PipelineRunStatus, TriggerNotice, TriggerSave } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { runGh, type RunResult } from '../git/pullRequest.ts';
@@ -1728,5 +1728,29 @@ describe('switches reach the windows and the queue', () => {
     await w.tick();
     expect(w.watcher.queuedHeld('item-1')).toBe(false);
     expect(w.watcher.queuedHeld('not-a-trigger-item')).toBe(false);
+  });
+
+  it('asks the usage guard again for a held item, and holds it until the guard first answers', async () => {
+    const w = world();
+    // One at a time, and its item is held in the queue: the passes have no slot to give, so they never ask the guard.
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // The guard goes on (as after a restart, nothing is known yet): held until it answers, then by what it says.
+    w.automation.saveTriggerSettings({ usageGuardPercent: 80 });
+    w.usage.above = 'its weekly limit is at 85%';
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    await vi.waitFor(() => expect(w.usage.asked).toBe(1));
+    // Below it now; a minute on, the next look asks again and lets it start.
+    w.usage.above = null;
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    expect(w.usage.asked).toBe(1);
+    await w.tick(MINUTE);
+    expect(w.usage.asked).toBe(1);
+    w.watcher.queuedHeld('item-1');
+    await vi.waitFor(() => expect(w.watcher.queuedHeld('item-1')).toBe(false));
+    expect(w.usage.asked).toBe(2);
   });
 });
