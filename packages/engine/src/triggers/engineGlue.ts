@@ -1,4 +1,4 @@
-import { RpcError, type AutomationSwitch, type LaterItem, type Trigger, type TriggerEvent } from '@seshboard/protocol';
+import { RpcError, type AutomationSwitch, type LaterItem, type Trigger, type TriggerEvent, type TriggerVersion } from '@seshboard/protocol';
 import { ItemStartingAlready } from '../later/autoStart.ts';
 import type { StoredEvent, TriggerStore } from './triggerStore.ts';
 import type { TriggerWatcher } from './watcher.ts';
@@ -103,27 +103,35 @@ export function eventsFromUndo(events: readonly TriggerEvent[], queuedPrompts: R
   return events.map((event) => ({ event, context: null, queuedPrompt: queuedPrompts?.[event.id] ?? null, itemAt: itemAts[event.id] ?? null }));
 }
 
+/** What a deleted trigger leaves for its Undo that the windows never see: its history and its events' item times. */
+export interface DeletedTrigger {
+  /** Its versions, newest first, as `TriggerStore.history` gave them. */
+  versions: TriggerVersion[];
+  /** When each event's item was opened, by event id, so they keep their place in the line. */
+  itemAts: Record<string, number>;
+}
+
 /**
- * When the items of deleted triggers' events were opened, kept in the engine for their Undo (the windows never need it):
- * the last `max` deletes, until the engine restarts.
+ * Deleted triggers' history and item times, kept in the engine for their Undo (`triggers.restore`): the last `max`
+ * deletes, enough for Undo of a bulk delete, until the engine restarts.
  */
-export class DeletedItemTimes {
-  private readonly kept = new Map<string, Record<string, number>>();
+export class DeletedTriggers {
+  private readonly kept = new Map<string, DeletedTrigger>();
 
   constructor(private readonly max = 500) {}
 
-  keep(triggerId: string, stored: readonly StoredEvent[]): void {
-    const times: Record<string, number> = {};
-    for (const { event, itemAt } of stored) if (itemAt !== null && itemAt !== undefined) times[event.id] = itemAt;
+  keep(triggerId: string, stored: readonly StoredEvent[], versions: readonly TriggerVersion[]): void {
+    const itemAts: Record<string, number> = {};
+    for (const { event, itemAt } of stored) if (itemAt !== null && itemAt !== undefined) itemAts[event.id] = itemAt;
     this.kept.delete(triggerId);
-    this.kept.set(triggerId, times);
+    this.kept.set(triggerId, { versions: [...versions], itemAts });
     for (const old of [...this.kept.keys()].slice(0, -this.max)) this.kept.delete(old);
   }
 
   /** What was kept for a trigger, given once. */
-  take(triggerId: string): Record<string, number> {
-    const times = this.kept.get(triggerId) ?? {};
+  take(triggerId: string): DeletedTrigger {
+    const kept = this.kept.get(triggerId) ?? { versions: [], itemAts: {} };
     this.kept.delete(triggerId);
-    return times;
+    return kept;
   }
 }

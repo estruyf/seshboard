@@ -100,7 +100,6 @@ import {
   Trigger,
   TriggerEvent,
   TriggerSession,
-  type TriggerVersion,
   isBuiltInPipeline,
   parseRunBriefs,
   writeRunBrief,
@@ -151,7 +150,7 @@ import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './trigge
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
-import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
@@ -2533,10 +2532,11 @@ export function createEngine(options: EngineOptions): Engine {
   const triggers = new TriggerStore(cache.db, scheduleNow);
   const triggersState = () => ({ settings: automation.triggerSettings(), projectSwitches: automation.projectSwitches(), triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
-  /** Triggers deleted a moment ago, with their history, for Undo (`triggers.restore`); kept in memory only. */
-  const deletedTriggerVersions = new Map<string, TriggerVersion[]>();
-  /** Enough for Undo of deleting every trigger in a bulk delete. */
-  const DELETED_TRIGGERS_KEPT = 500;
+  /**
+   * Triggers deleted a moment ago, with their history and their events' item times, for Undo (`triggers.restore`);
+   * kept in memory only, for the last 500 deletes (enough for Undo of a bulk delete).
+   */
+  const deletedTriggers = new DeletedTriggers();
   /**
    * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
    * history (`by`), and a first look when it is new or its source changed.
@@ -2584,8 +2584,6 @@ export function createEngine(options: EngineOptions): Engine {
    * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
    * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
    */
-  /** When the items of deleted triggers' events were opened, for their Undo (`triggers.restore`). */
-  const deletedItemTimes = new DeletedItemTimes();
   const scheduleRuns = () => {
     const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
     return scheduleRunsOf({
@@ -5101,22 +5099,16 @@ export function createEngine(options: EngineOptions): Engine {
       const trigger = triggers.get(id);
       const stored = triggers.eventsOf(id);
       const { events, queuedPrompts } = eventsForUndo(stored);
-      deletedItemTimes.keep(id, stored);
-      // Its history goes with it; Undo brings it back from here (the last 500 deletes, until the engine restarts).
-      const versions = triggers.history(id);
+      // Its history and its events' item times go with it; Undo brings them back from here.
+      if (trigger) deletedTriggers.keep(id, stored, triggers.history(id));
       triggers.remove(id);
-      if (trigger && versions.length > 0) {
-        deletedTriggerVersions.set(id, versions);
-        for (const old of [...deletedTriggerVersions.keys()].slice(0, -DELETED_TRIGGERS_KEPT)) deletedTriggerVersions.delete(old);
-      }
       triggersBroadcast();
       return { trigger, events, queuedPrompts };
     },
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
-      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, deletedItemTimes.take(input.id)));
-      const versions = deletedTriggerVersions.get(trigger.id);
-      deletedTriggerVersions.delete(trigger.id);
-      if (versions && triggers.history(trigger.id).length === 0) triggers.addVersions(versions);
+      const kept = deletedTriggers.take(input.id);
+      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
+      if (kept.versions.length > 0 && triggers.history(trigger.id).length === 0) triggers.addVersions(kept.versions);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };

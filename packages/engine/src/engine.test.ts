@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
@@ -999,6 +1000,35 @@ describe('engine over a MessagePort', () => {
     for (const { trigger: t } of many) removed.push(await client.call('triggers.delete', { id: t.id }));
     for (const r of removed) await client.call('triggers.restore', { trigger: r.trigger!, events: r.events });
     for (const { trigger: t } of many) expect((await client.call('triggers.history', { id: t.id })).versions).toHaveLength(1);
+  });
+
+  it('Undo of a delete brings back its history, its events\' item times and the prompts its queued events were queued with', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Fix it: {{event.title}}' } });
+    const history = (await client.call('triggers.history', { id: trigger.id })).versions;
+    expect(history).toHaveLength(2);
+    // Its events, as its checks would have left them: one waiting, one held in the queue (no gh here to find them).
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const insert = db.prepare(`INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, reason, item_id, created_at, item_at, queued_prompt)
+      VALUES (?, ?, ?, 'issue', ?, '', '{}', ?, NULL, ?, ?, ?, ?)`);
+    insert.run('e-waiting', trigger.id, '#1', 'One', 'waiting', null, 1_000, 41_000, null);
+    insert.run('e-queued', trigger.id, '#2', 'Two', 'queued', 'item-2', 2_000, 42_000, 'Fix it: Two, as queued');
+    const read = () => db.prepare('SELECT id, item_at, queued_prompt FROM trigger_events WHERE trigger_id = ? ORDER BY id').all(trigger.id);
+    const before = read();
+
+    const deleted = await client.call('triggers.delete', { id: trigger.id });
+    expect(read()).toEqual([]);
+    // As the window's Undo sends it: the trigger, its events and the queued prompts the delete gave.
+    await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events, ...(deleted.queuedPrompts ? { queuedPrompts: deleted.queuedPrompts } : {}) });
+    expect(read()).toEqual(before);
+    expect(before).toEqual([
+      { id: 'e-queued', item_at: 42_000, queued_prompt: 'Fix it: Two, as queued' },
+      { id: 'e-waiting', item_at: 41_000, queued_prompt: null },
+    ]);
+    expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(history.map((v) => v.id));
+    db.close();
   });
 
   it('leaves a trigger\'s history out of a file you export to share', async () => {
