@@ -2572,6 +2572,14 @@ export function createEngine(options: EngineOptions): Engine {
     sessionPr: (id) => linkStore.prsOf(id).find((pr) => pr.state !== 'closed') ?? null,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+    // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+    usageAbove: async ({ profileId, cwd }, percent) => {
+      const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+      const read = await planUsage(id, false, 10 * 60_000);
+      const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+      return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+    },
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;

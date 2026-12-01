@@ -621,6 +621,37 @@ export function triggerDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'l
   return trigger.lastCheckedAt === null || now - trigger.lastCheckedAt >= trigger.intervalMinutes * 60_000;
 }
 
+/** Minutes since midnight of a `HH:MM` time. */
+const minutesOf = (time: string) => {
+  const [h, m] = time.split(':').map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
+
+/**
+ * Whether `now` (local time) is inside Triggers settings' active hours; null is always. A window that ends before it
+ * starts runs over midnight and belongs to the day it starts on; one that starts and ends at the same time is the
+ * whole day. Days: 0 Sunday to 6 Saturday.
+ */
+export function inActiveHours(hours: { days: readonly number[]; from: string; to: string } | null, now: number): boolean {
+  if (!hours) return true;
+  const at = new Date(now);
+  const minutes = at.getHours() * 60 + at.getMinutes();
+  const day = at.getDay();
+  const from = minutesOf(hours.from);
+  const to = minutesOf(hours.to);
+  if (from === to) return hours.days.includes(day);
+  if (from < to) return hours.days.includes(day) && minutes >= from && minutes < to;
+  if (minutes >= from) return hours.days.includes(day);
+  return minutes < to && hours.days.includes((day + 6) % 7);
+}
+
+/** The start of the local day `now` is in, for starts per day. */
+export function localDayStart(now: number): number {
+  const at = new Date(now);
+  at.setHours(0, 0, 0, 0);
+  return at.getTime();
+}
+
 /** When a trigger is next due (for the timer); null when it is paused. */
 export function triggerNextDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>): number | null {
   if (trigger.paused) return null;

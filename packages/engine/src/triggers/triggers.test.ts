@@ -101,6 +101,8 @@ function world(initial: FakeState = {}) {
   const queued: LaterDraft[] = [];
   const notices: TriggerNotice[] = [];
   const holds: { next: RunHold | null } = { next: null };
+  /** What the usage guard says of every account: above it (with why), or not. */
+  const usage: { above: string | null; asked: number } = { above: null, asked: 0 };
   const pipelines = new Map<string, Pipeline>(builtInPipelines().map((p) => [p.id, p]));
   const runs = new Map<string, PipelineRunState>();
   const runStarts: Array<{ pipelineId: string; projectRoot: string; profileId: string | null; task: string; title: string; context: string | null; id: string }> = [];
@@ -125,6 +127,10 @@ function world(initial: FakeState = {}) {
     sessionPr: (id) => prs.get(id) ?? null,
     queued: () => true,
     hold: () => holds.next,
+    usageAbove: async () => {
+      usage.asked++;
+      return usage.above;
+    },
     start: async (draft, title) => {
       const id = `session-${started.length + 1}`;
       started.push({ draft, title, id });
@@ -172,6 +178,7 @@ function world(initial: FakeState = {}) {
     queued,
     notices,
     holds,
+    usage,
     pipelines,
     runs,
     runStarts,
@@ -1313,5 +1320,86 @@ describe('no waiting list', () => {
     w.sessions.set('session-1', null);
     await w.tick();
     expect(w.started).toHaveLength(1);
+  });
+});
+
+describe('limits over all triggers', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+  const statuses = (w: ReturnType<typeof world>) => w.store.events().map((e) => [e.key, e.status]);
+
+  it('caps what all triggers have busy at once, on top of each trigger\'s own', async () => {
+    const w = world({ runs: [] });
+    w.automation.saveTriggerSettings({ maxAtOnce: 2 });
+    w.save(issues);
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it' });
+    await w.watcher.check();
+    w.fake.write((s) => {
+      s.issues!.push(issue(1), issue(2));
+      s.runs!.unshift({ databaseId: 9, workflowName: 'test', headSha: 'abc' });
+    });
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    expect(w.store.events().find((e) => e.kind === 'ci')!.status).toBe('waiting');
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2', 'Fix test on main']);
+  });
+
+  it('caps starts per local day, holding in the queue included, and starts the rest the next day', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxStartsPerDay: 2 });
+    w.save({ ...issues, waiting: 'none' });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.holds.next = null;
+    w.fake.write((s) => s.issues!.push(issue(2), issue(3)));
+    await w.tick();
+    expect(statuses(w)).toEqual([
+      ['#1', 'queued'],
+      ['#2', 'started'],
+    ]);
+    await w.tick(24 * 60 * MINUTE);
+    expect(statuses(w)).toEqual([
+      ['#1', 'queued'],
+      ['#2', 'started'],
+      ['#3', 'started'],
+    ]);
+  });
+
+  it('checks and starts only inside active hours; Check now looks, and what it finds waits for the window', async () => {
+    const w = world();
+    const tomorrow = (new Date(START).getDay() + 1) % 7;
+    w.automation.saveTriggerSettings({ activeHours: { days: [tomorrow], from: '00:00', to: '00:00' } });
+    const t = w.save(issues);
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    w.fake.clearCalls();
+    await w.tick();
+    expect(w.fake.calls()).toEqual([]);
+    await w.watcher.checkNow(t.id);
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.watcher.checkNow(t.id);
+    expect(statuses(w)).toEqual([['#2', 'waiting']]);
+    expect(w.started).toEqual([]);
+    await w.tick(24 * 60 * MINUTE);
+    expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
+  });
+
+  it('starts nothing new above the usage guard, and leaves what came in for later', async () => {
+    const w = world();
+    w.save(issues);
+    w.save({ ...issues, name: 'No list', waiting: 'none' });
+    await w.watcher.check();
+    w.usage.above = 'its 5-hour limit is at 91%';
+    w.automation.saveTriggerSettings({ usageGuardPercent: 90 });
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.started).toEqual([]);
+    // The list keeps it waiting; without a list it isn't recorded.
+    expect(statuses(w)).toEqual([['#1', 'waiting']]);
+    w.usage.above = null;
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#1 Issue 1']);
   });
 });

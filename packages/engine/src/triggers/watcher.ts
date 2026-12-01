@@ -3,6 +3,8 @@ import {
   blockingStateLabel,
   eventKey,
   effectiveMaxAtOnce,
+  inActiveHours,
+  localDayStart,
   eventPullRequest,
   eventRef,
   fillTriggerPrompt,
@@ -82,6 +84,11 @@ export interface TriggerWatcherDeps {
   queued(itemId: string): boolean;
   /** Why a session can't start now (the focus limit, or its profile's usage limit), or null when it can. */
   hold(draft: LaterDraft): RunHold | null;
+  /**
+   * Triggers settings' usage guard: why the account a trigger starts with is above `percent` of its 5-hour or weekly
+   * limit (a few words), or null when it isn't or nobody knows.
+   */
+  usageAbove?(target: { profileId: string | null; cwd: string }, percent: number): Promise<string | null>;
   /** Starts a new session from the draft, titled `title`, the way a schedule run does. */
   start(draft: LaterDraft, title: string): Promise<string>;
   /** Puts the draft on the queue, as an item that starts by itself when the slot frees or the limit resets. */
@@ -102,6 +109,20 @@ export interface TriggerWatcherDeps {
   notify(notices: TriggerNotice[]): void;
   log(level: 'info' | 'warn', message: string): void;
   now?(): number;
+}
+
+/** What the limits over all triggers leave in a pass (Triggers settings). */
+interface Budget {
+  /** Slots left under the cap across all triggers. */
+  free: number;
+  /** Starts left today. */
+  startsLeft: number;
+  inHours: boolean;
+  usageGuard: number | null;
+  /** Each account's usage guard answer, asked once a pass. */
+  usage: Map<string, Promise<string | null>>;
+  /** Accounts whose guard was logged in this pass. */
+  told: Set<string>;
 }
 
 /** What a check read from its source. */
@@ -146,6 +167,8 @@ export class TriggerWatcher {
   private readonly releasing = new Set<string>();
   /** Events being started, so each starts once. */
   private readonly starting = new Set<string>();
+  /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
+  private budget: Budget | null = null;
   /** gh's answers to reads, for a minute (Check now asks again). */
   private readonly reads = new Map<string, { at: number; result: Awaited<ReturnType<GhRun>> }>();
   private readonly accounts = new Map<string, { at: number; login: string | null; defaultBranch: string | null }>();
@@ -326,11 +349,14 @@ export class TriggerWatcher {
     // First, so a check in this pass already knows which state labels Seshboard took off.
     await this.releaseLabels();
     await this.failedStarts();
+    const budget = this.makeBudget(now);
+    this.budget = budget;
     for (const trigger of this.deps.store.list()) {
       const forced = this.forced.delete(trigger.id);
       // Off (all triggers, its project's, or its own): no checks, no gh calls.
       if (!this.runs(trigger) || this.pipelineGone(trigger)) continue;
-      if (!forced && !triggerDue(trigger, now)) continue;
+      // Outside active hours only Check now looks (what it finds waits for the window).
+      if (!forced && (!budget.inHours || !triggerDue(trigger, now))) continue;
       await this.checkOne(trigger);
       // Without a waiting list, what got a slot starts now, before another trigger's line can take the slot.
       if (trigger.waiting === 'none') await this.advance(trigger);
@@ -339,6 +365,7 @@ export class TriggerWatcher {
       // Off: nothing starts; what waits stays as it is.
       if (this.runs(trigger)) await this.advance(trigger);
     }
+    this.budget = null;
     await this.syncLabels();
     // After the labels: a review's pull request says reviewed before its session's Done takes the working label off.
     this.finishDone();
@@ -467,7 +494,7 @@ export class TriggerWatcher {
     if (trigger.waiting === 'none') {
       // No waiting list: only what gets a slot now is recorded (as seen, and waiting for the start that follows in this
       // pass). The rest isn't marked as seen, so the next check finds it again if it still matches, oldest first.
-      const room = this.room(trigger);
+      const room = await this.room(trigger);
       const left = found.events.splice(room);
       for (const event of left) delete found.seen[event.key];
       if (left.length) this.deps.log('info', `Triggers: “${trigger.name}” left ${left.length} for its next check (no slot, no waiting list)`);
@@ -605,10 +632,57 @@ export class TriggerWatcher {
    * How many new events of a trigger could start now: its free slots under `maxAtOnce`, after what already waits for
    * one.
    */
-  private room(trigger: Trigger): number {
+  private async room(trigger: Trigger): Promise<number> {
     const events = this.deps.store.eventsOf(trigger.id).map((s) => s.event);
     const waiting = events.filter((e) => e.status === 'waiting').length;
-    return Math.max(0, effectiveMaxAtOnce(trigger) - this.busy(events) - waiting);
+    const own = Math.max(0, effectiveMaxAtOnce(trigger) - this.busy(events) - waiting);
+    return own === 0 ? 0 : Math.min(own, await this.allowance(trigger));
+  }
+
+  /**
+   * What the limits over all triggers leave at the start of a pass: slots under the cap across triggers (what any
+   * trigger keeps busy counts, also a paused one's), starts left today, and whether it is inside active hours.
+   */
+  private makeBudget(now: number): Budget {
+    const settings = this.settings();
+    const { store } = this.deps;
+    let free = Infinity;
+    if (settings.maxAtOnce !== null) {
+      const busy = store.list().reduce((sum, t) => sum + this.busy(store.eventsOf(t.id).map((s) => s.event)), 0);
+      free = Math.max(0, settings.maxAtOnce - busy);
+    }
+    let startsLeft = Infinity;
+    if (settings.maxStartsPerDay !== null) {
+      // Held in the queue counts as started: it took its place today.
+      const held = store.events().filter((e) => e.status === 'queued' && e.itemId && this.deps.queued(e.itemId)).length;
+      startsLeft = Math.max(0, settings.maxStartsPerDay - store.startsSince(localDayStart(now)) - held);
+    }
+    return { free, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
+  }
+
+  /**
+   * How many more a trigger may start in this pass under the limits over all triggers: none outside active hours or
+   * above the usage guard of its account, else what the cap across triggers and the starts per day leave.
+   */
+  private async allowance(trigger: Trigger): Promise<number> {
+    const budget = this.budget;
+    if (!budget) return Infinity;
+    if (!budget.inHours) return 0;
+    if (budget.usageGuard !== null && this.deps.usageAbove) {
+      const key = `${trigger.draft.profileId ?? ''}\u0000${trigger.projectRoot}`;
+      let above = budget.usage.get(key);
+      if (!above) {
+        above = this.deps.usageAbove({ profileId: trigger.draft.profileId, cwd: trigger.projectRoot }, budget.usageGuard).catch(() => null);
+        budget.usage.set(key, above);
+      }
+      const reason = await above;
+      if (reason) {
+        if (!budget.told.has(key)) this.deps.log('info', `Triggers: “${trigger.name}” starts nothing new: ${reason} (usage guard ${budget.usageGuard}%)`);
+        budget.told.add(key);
+        return 0;
+      }
+    }
+    return Math.min(budget.free, budget.startsLeft);
   }
 
   /** One round of `advance`; true when a start was skipped by its look, so the line moves on. */
@@ -619,7 +693,11 @@ export class TriggerWatcher {
     if (!line.length) return false;
     // Without a waiting list nothing is skipped for want of room: what waits there was recorded with a slot (or under a
     // waiting list before), and starts when a slot frees.
-    const plan = slots(trigger.waiting === 'none' ? { ...trigger, maxWaiting: Number.MAX_SAFE_INTEGER } : trigger, this.busy(events), line);
+    // The limits over all triggers can leave fewer slots than its own `maxAtOnce` does: the rest waits.
+    const atOnce = effectiveMaxAtOnce(trigger);
+    const own = Math.max(0, atOnce - this.busy(events));
+    const give = own === 0 ? 0 : Math.min(own, await this.allowance(trigger));
+    const plan = slots(trigger.waiting === 'none' ? { ...trigger, maxWaiting: Number.MAX_SAFE_INTEGER } : trigger, atOnce - give, line);
     for (const event of plan.replaced) {
       store.setStatus(event.id, 'replaced', { reason: `a newer failure of ${event.fields.workflow || 'the workflow'} took its place` });
       this.fresh.delete(event.id);
@@ -634,7 +712,14 @@ export class TriggerWatcher {
       if (this.fresh.delete(event.id)) await this.pickUp(trigger, event);
     }
     let gone = false;
-    for (const event of plan.start) if ((await this.startOne(trigger, store.event(event.id)?.event ?? event, { lookAgain: !justFound.has(event.id) })) === 'gone') gone = true;
+    for (const event of plan.start) {
+      const result = await this.startOne(trigger, store.event(event.id)?.event ?? event, { lookAgain: !justFound.has(event.id) });
+      if (result === 'gone') gone = true;
+      if ((result === 'started' || result === 'queued') && this.budget) {
+        this.budget.free--;
+        this.budget.startsLeft--;
+      }
+    }
     return gone;
   }
 
@@ -714,7 +799,7 @@ export class TriggerWatcher {
    * starts with what the item says now, and one gh couldn't answer about waits for the next pass (started by hand,
    * it starts as it is).
    */
-  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'gone' | void> {
+  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
     if (this.starting.has(waiting.id) || waiting.status !== 'waiting') return;
     const { store } = this.deps;
     this.starting.add(waiting.id);
@@ -728,13 +813,10 @@ export class TriggerWatcher {
         }
         if (looked.kind === 'later') {
           this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again: ${looked.reason}${options.byHand ? '; starting it as it is' : '; it keeps waiting'}`);
-          if (!options.byHand) return;
+          if (!options.byHand) return 'later';
         } else event = looked.event;
       }
-      if (trigger.start.kind === 'pipeline') {
-        await this.startRun(trigger, trigger.start, event);
-        return;
-      }
+      if (trigger.start.kind === 'pipeline') return (await this.startRun(trigger, trigger.start, event)) ? 'started' : 'later';
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
       const prompt = triggerPrompt(trigger.prompt, event, await this.context(trigger, event));
       const draft: LaterDraft = {
@@ -755,7 +837,7 @@ export class TriggerWatcher {
         const itemId = this.deps.queue(draft);
         store.setStatus(event.id, 'queued', { itemId, reason: hold.reason });
         this.deps.log('info', `Triggers: queued ${eventRef(event)} of “${trigger.name}”: ${hold.reason}`);
-        return;
+        return 'queued';
       }
       const title = triggerSessionTitle(event);
       const sessionId = await this.deps.start(draft, title);
@@ -763,11 +845,13 @@ export class TriggerWatcher {
       if (started) this.linkSession(trigger, started, sessionId);
       this.deps.log('info', `Triggers: “${trigger.name}” started ${eventRef(event)} as ${sessionId}`);
       this.announce(trigger, event, title, sessionId);
+      return 'started';
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.deps.log('warn', `Triggers: couldn't start ${eventRef(event)} of “${trigger.name}”: ${reason}`);
       const skipped = store.setStatus(event.id, 'skipped', { reason: `couldn't start: ${reason}` });
       if (skipped) await this.moveLabel(trigger, skipped, 'gone');
+      return 'failed';
     } finally {
       this.starting.delete(event.id);
     }
@@ -838,10 +922,10 @@ export class TriggerWatcher {
    * Starts a pipeline run for an event: the trigger's prompt, filled in, is its task, and what it read about the event
    * goes to the first step as context. A pipeline that no longer fits pauses the trigger; the event keeps waiting.
    */
-  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent): Promise<void> {
+  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent): Promise<boolean> {
     if (this.pipelineGone(trigger)) {
       this.deps.changed();
-      return;
+      return false;
     }
     const task = fillTriggerPrompt(trigger.prompt, event).trim();
     const context = triggerContextBlock(event, await this.context(trigger, event));
@@ -852,6 +936,7 @@ export class TriggerWatcher {
     if (started) this.linkSession(trigger, started, runId);
     this.deps.log('info', `Triggers: “${trigger.name}” started ${eventRef(event)} as the run ${runId}`);
     this.announce(trigger, event, title, runId);
+    return true;
   }
 
   /** Tells about a CI or review session that started, now or from the queue. An issue was told about when it was picked up. */

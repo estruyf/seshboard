@@ -20,6 +20,8 @@ import {
   stateLabelEdit,
   triggerContextBlock,
   triggerDue,
+  inActiveHours,
+  localDayStart,
   triggerProblem,
   triggerPrompt,
   triggerSessionTitle,
@@ -438,5 +440,31 @@ describe('reviews for you', () => {
     expect(block).toContain('branch: feat/88 → dev');
     expect(block).toContain('@mara-k: Ready');
     expect(block).toContain('@estruyf (changes requested): Fix the name');
+  });
+});
+
+describe('active hours', () => {
+  // Local times, so the test holds in any time zone. 2026-10-20 is a Tuesday (2).
+  const at = (day: number, time: string) => new Date(`2026-10-${String(18 + day).padStart(2, '0')}T${time}:00`).getTime();
+
+  it('is always without a window, and inside one on its days', () => {
+    expect(inActiveHours(null, at(2, '03:00'))).toBe(true);
+    const work = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    expect(inActiveHours(work, at(2, '09:00'))).toBe(true);
+    expect(inActiveHours(work, at(2, '18:00'))).toBe(false);
+    expect(inActiveHours(work, at(0, '12:00'))).toBe(false);
+    expect(inActiveHours({ days: [2], from: '00:00', to: '00:00' }, at(2, '23:59'))).toBe(true);
+  });
+
+  it('runs a window over midnight on the day it starts', () => {
+    const night = { days: [5], from: '22:00', to: '06:00' };
+    expect(inActiveHours(night, at(5, '23:00'))).toBe(true);
+    expect(inActiveHours(night, at(6, '05:59'))).toBe(true);
+    expect(inActiveHours(night, at(6, '06:00'))).toBe(false);
+    expect(inActiveHours(night, at(5, '05:00'))).toBe(false);
+  });
+
+  it('counts the day from local midnight', () => {
+    expect(localDayStart(at(2, '15:30'))).toBe(at(2, '00:00'));
   });
 });
