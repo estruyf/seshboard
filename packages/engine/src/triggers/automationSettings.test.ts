@@ -19,6 +19,22 @@ function open(dir: string, now: () => number) {
   return { cache, store: new AutomationSettingsStore(cache.db, now) };
 }
 
+describe('when switches were last off', () => {
+  it('keeps each switch’s last time off, and forgets a removed project’s', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-automation-')));
+    dirs.push(dir);
+    const { store } = open(dir, () => 1_000);
+    store.recordOff({ kind: 'all' }, { since: 100, until: 200 });
+    store.recordOff({ kind: 'project', root: '/a' }, { since: 150, until: 300 });
+    store.recordOff({ kind: 'project', root: '/b' }, { since: null, until: 400 });
+    store.forgetProject('/a');
+    store.forgetProject('/never-off');
+    expect(store.lastOff({ kind: 'project', root: '/a' })).toBeNull();
+    expect(store.lastOff({ kind: 'project', root: '/b' })).toEqual({ since: null, until: 400 });
+    expect(store.lastOff({ kind: 'all' })).toEqual({ since: 100, until: 200 });
+  });
+});
+
 describe('Triggers settings and switches', () => {
   it('starts with everything on and the defaults, saves a change without touching the rest, and keeps it across a restart', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-automation-')));

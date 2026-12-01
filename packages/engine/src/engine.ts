@@ -4234,6 +4234,7 @@ export function createEngine(options: EngineOptions): Engine {
       projects.remove(root);
       pauseSchedulesIn(root, 'Project removed');
       pauseTriggersIn(root, 'Project removed');
+      automation.forgetProject(root);
       return {};
     },
     'projects.setIcon': ({ root, icon }) => {

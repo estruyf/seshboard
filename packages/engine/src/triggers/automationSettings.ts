@@ -111,6 +111,14 @@ export class AutomationSettingsStore {
     this.write(LAST_OFF_KEY, all);
   }
 
+  /** A project was removed: when its triggers were last off is no longer kept. */
+  forgetProject(root: string): void {
+    const all = this.lastOffs();
+    if (!(root in all.projects)) return;
+    delete all.projects[root];
+    this.write(LAST_OFF_KEY, all);
+  }
+
   private lastOffs(): { all?: OffPeriod; projects: Record<string, OffPeriod> } {
     const raw = this.read(LAST_OFF_KEY) as { all?: OffPeriod; projects?: Record<string, OffPeriod> } | null;
     return { ...(raw?.all ? { all: raw.all } : {}), projects: raw?.projects && typeof raw.projects === 'object' ? raw.projects : {} };
