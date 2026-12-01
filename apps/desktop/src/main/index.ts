@@ -11,7 +11,7 @@ import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -13969,7 +13969,8 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
     writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['other-label'], issues: [] }, null, 2));
     const second = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-duplicate-')));
     engine.send({ type: 'smokeProject', path: second, add: true });
-    const originalId = await c.trigger('Smoke duplicate: original', true);
+    // The original is on: its copy must still come out paused.
+    const originalId = await c.trigger('Smoke duplicate: original', false);
     const view = '[data-triggers-view]';
     const row = (id: string) => `${view} [data-trigger-row="${id}"]`;
     const dialog = '[data-duplicate-dialog]';
@@ -14001,6 +14002,10 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
       if (!(await c.wait("!!document.querySelector('[data-select-list] [data-option-value=\"other-label\"]')", 2_000))) return 'the label picker does not offer the labels that exist there';
       await c.click('[data-select-list] [data-option-value="other-label"]');
       if (!(await c.wait(`document.querySelector('${check}')?.dataset.fitCheckResolved === 'true'`, 2_000))) return 'picking a label that exists did not resolve the mark';
+      // What the copy will do is on show: paused, what it starts, its mode.
+      const will = `${target} [data-copy-will]`;
+      if (!(await c.wait(`!!document.querySelector('${will} [data-copy-will-row="switch"]') && !!document.querySelector('${will} [data-copy-will-row="starts"]') && !!document.querySelector('${will} [data-copy-will-row="mode"]')`, 3_000))) return 'the dialog does not show the copy\'s switch, what it starts and its mode';
+      if (!/Paused/.test(await c.text(`${will} [data-copy-will-row="switch"]`))) return `the dialog says the copy's switch is "${await c.text(`${will} [data-copy-will-row="switch"]`)}", not paused`;
       await shot(win, 'trigger-duplicate.png');
       const saveButton = `${dialog} [data-duplicate-save]`;
       if (!(await c.wait(`document.querySelector('${saveButton}')?.disabled === false`, 2_000))) return 'Duplicate stayed disabled after a project was picked';
@@ -14013,13 +14018,23 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
       if (!copy) return 'no trigger was made in the second project';
       if (copy.copiedFrom?.triggerId !== originalId) return `the copy's copiedFrom is ${JSON.stringify(copy.copiedFrom)}, not the original`;
       if (copy.source.kind !== 'issues' || copy.source.label !== 'other-label') return `the copy watches ${JSON.stringify(copy.source)}, not the picked label`;
+      if (!copy.paused) return 'a copy of a trigger that is on was saved on, not paused';
+      const madeFrom = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === originalId);
+      if (!madeFrom || copy.copiedFrom.fieldsHash !== copiedFieldsHash(madeFrom)) return `the copy keeps no fingerprint of its original (${JSON.stringify(copy.copiedFrom)})`;
+      // Its card says it waits for you.
+      await c.click(`${row(copy.id)} [data-trigger-row-toggle]`);
+      if (!(await c.wait(`/Check it, then resume/.test(document.querySelector('[data-trigger-card="${copy.id}"] [data-trigger-paused-reason]')?.innerText ?? '')`, 4_000))) return `the copy's card does not say to check it, then resume (it says "${await c.text(`[data-trigger-card="${copy.id}"]`)}")`;
       if (!(await c.wait(`document.querySelector('${row(originalId)} [data-trigger-copy="copies"]')?.innerText === '1 copy'`, 4_000))) return `the original does not say "1 copy" (it says "${await c.text(`${row(originalId)} [data-trigger-row-status]`)}")`;
       if (await c.has(`${row(originalId)} [data-trigger-copy="behind"]`)) return 'a fresh copy is behind';
       if (!(await c.wait(`!!document.querySelector('${row(copy.id)} [data-trigger-copy="copy-of"]')`, 3_000))) return 'the copy does not say what it is a copy of';
 
-      // The original changes: its prompt, and its priority (which Sync leaves alone).
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      const { trigger: original } = await c.client.call('triggers.save', { trigger: { id: originalId, projectRoot: c.folder, name: 'Smoke duplicate: original', source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true }, prompt: 'Smoke duplicate, changed: {{event.title}}', priority: 'high', paused: true } });
+      // A change the copy doesn't follow (the original's priority) does not make it behind.
+      const source = { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true } as const;
+      await c.client.call('triggers.save', { trigger: { id: originalId, projectRoot: c.folder, name: 'Smoke duplicate: original', source, prompt: 'Smoke switches: {{event.title}}', priority: 'high', paused: false } });
+      if (!(await c.wait(`document.querySelector('${row(originalId)}')?.dataset.triggerPriority === 'high'`, 4_000))) return 'the original did not show its new priority';
+      if (await c.has(`${row(originalId)} [data-trigger-copy="behind"]`)) return 'a new priority made the copy behind';
+      // A change it follows (the prompt) does.
+      const { trigger: original } = await c.client.call('triggers.save', { trigger: { id: originalId, projectRoot: c.folder, name: 'Smoke duplicate: original', source, prompt: 'Smoke duplicate, changed: {{event.title}}', priority: 'high', paused: false } });
       if (!(await c.wait(`document.querySelector('${row(originalId)} [data-trigger-copy="behind"]')?.innerText === '1 is behind'`, 4_000))) return `after a change the original does not say "1 is behind" (it says "${await c.text(`${row(originalId)} [data-trigger-row-status]`)}")`;
       if (!(await c.wait(`document.querySelector('${row(copy.id)} [data-trigger-copy="original-changed"]')?.innerText === 'Original changed'`, 3_000))) return 'the copy does not say its original changed';
 
@@ -14030,7 +14045,8 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
       const sync = '[data-sync-dialog]';
       if (!(await c.wait(`!!document.querySelector('${sync} [data-change="prompt"]')`, 6_000))) return 'Sync from… does not list the changed prompt';
       if (!(await c.wait(`document.querySelector('${sync} [data-change="prompt"]')?.dataset.changeTicked === 'true' && document.querySelector('${sync} [data-change="priority"]')?.dataset.changeTicked === 'false'`, 3_000))) return 'the prompt is not ticked by default, or the priority is';
-      if (!(await c.wait(`(document.querySelector('${sync} [data-change="prompt"] [data-change-incoming]')?.innerText ?? '').includes('changed')`, 2_000))) return "the diff does not show the original's new prompt";
+      if (!(await c.wait(`(document.querySelector('${sync} [data-change="prompt"] [data-change-prompt-diff] [data-diff-kind="add"]')?.innerText ?? '').includes('changed') && (document.querySelector('${sync} [data-change="prompt"] [data-change-prompt-diff] [data-diff-kind="del"]')?.innerText ?? '').includes('switches')`, 2_000))) return "the prompt diff does not mark the old prompt removed and the new one added";
+      if (await c.js(`!!document.querySelector('${sync} [data-change="prompt"] [role=checkbox] [data-change-prompt-diff]')`)) return 'the prompt diff is inside the checkbox button';
       if (await c.has(`${sync} [data-change="name"]`)) return 'the name is listed although it is the same';
       await shot(win, 'trigger-sync.png');
       if (!/^Sync 1 field$/.test((await c.text(`${sync} [data-sync-save]`)).trim())) return `the button says "${await c.text(`${sync} [data-sync-save]`)}", not "Sync 1 field" (listed: ${await c.js(`[...document.querySelectorAll('${sync} [data-change]')].map((e) => e.dataset.change + ':' + e.dataset.changeTicked).join(',')`)})`;
@@ -14039,7 +14055,7 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
       const synced = await copyOf();
       if (!synced?.prompt.includes('changed')) return `the copy's prompt did not change: ${synced?.prompt}`;
       if (synced.priority !== 'normal') return `the unticked priority changed to ${synced.priority}`;
-      if (!synced.copiedFrom || synced.copiedFrom.at < original.updatedAt) return 'the copy was not marked as synced after the original changed';
+      if (!synced.copiedFrom || synced.copiedFrom.fieldsHash !== copiedFieldsHash(original)) return 'the copy does not keep the fingerprint of the original it was synced from';
       if (!(await c.wait(`!document.querySelector('${row(originalId)} [data-trigger-copy="behind"]') && !document.querySelector('${row(copy.id)} [data-trigger-copy="original-changed"]')`, 4_000))) return 'after the sync the original or the copy still says it is behind';
       return 'ok: Duplicate to… marks the missing label, a label that exists can be picked, saving makes a copy that remembers its original and the original says "1 copy"; after a change it says "1 is behind", Sync from… lists the prompt ticked and the priority not, takes the prompt only and the copy is in step again; Fit with AI is offered as optional and never run';
     } finally {
