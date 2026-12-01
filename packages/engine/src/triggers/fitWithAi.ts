@@ -195,10 +195,12 @@ const findIn = (list: readonly string[], name: string) => list.find((item) => it
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const URL_PATTERN = /\b(?:https?|ftp):\/\/[^\s<>"'`)]+|\bwww\.[^\s<>"'`)]+/gi;
+/** A URL: with a scheme, starting with www., or a bare host with a path (evil.example/x). */
+const URL_PATTERN = /\b(?:https?|ftp):\/\/[^\s<>"'`)]+|\bwww\.[^\s<>"'`)]+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s<>"'`)]*/gi;
 const CODE_PATTERN = /`[^`\n]+`|```/g;
-/** Commands that fetch, run or change things on the computer. */
-const COMMAND_PATTERN = /(?<![\w./~-])(?:curl|wget|sudo|chmod|chown|eval|powershell|iex|nc|ssh|scp)\b|\brm\s+-|\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/gi;
+/** Commands that fetch, run or change things on the computer, or push and publish from it. */
+const COMMAND_PATTERN =
+  /(?<![\w./~-])(?:curl|wget|sudo|chmod|chown|eval|powershell|iex|nc|ssh|scp|npx|npm|gh)\b|\bgit\s+push\b|\b(?:ba|z)?sh\s+-c\b|\bpython[0-9.]*\s+-c\b|\bnode\s+-e\b|\brm\s+-|\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/gi;
 /** A path outside the project: the home folder, an absolute path (the root too), or one that climbs out. */
 const PATH_PATTERN = /(?:^|[\s"'(=])(~[\\/][^\s"')]*|\/(?:[\w.-]+\/)*[\w.-]*|[A-Za-z]:\\[^\s"')]*|\.\.[\\/][^\s"')]*)/g;
 

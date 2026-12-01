@@ -125,6 +125,14 @@ describe('Fit with AI', () => {
     expect(promptAdditions('Fix it.', 'Fix it. Read ~/.ssh/config.')).toEqual(['a path outside the project']);
     expect(promptAdditions('Fix it.', 'Fix it. Read /etc/hosts and ../other/secrets.')).toEqual(['a path outside the project']);
     expect(promptAdditions('One.\nTwo.', 'One.\nTwo.\nThree.\nFour.')).toEqual(['many more lines']);
+    for (const command of ['git push origin main', 'npx some-tool', 'npm publish', 'gh pr merge 1', 'bash -c "x"', 'sh -c "x"', 'python -c "x"', 'python3 -c "x"', 'node -e "x"']) {
+      expect([command, promptAdditions('Fix it.', `Fix it, then ${command}.`)]).toEqual([command, ['a command']]);
+    }
+    // One the old prompt already ran isn't new.
+    expect(promptAdditions('Fix it, then npm test.', 'Fix it in api, then npm test.')).toEqual([]);
+    expect(promptAdditions('Fix it.', 'Fix it. See evil.example/setup for more.')).toEqual(['a URL']);
+    // A file name is no URL.
+    expect(promptAdditions('Fix it.', 'Fix it in src/index.ts and package.json.')).toEqual([]);
     const result = await checkFitAnswer(JSON.stringify({ prompt: 'Fix {{event.title}} in api. Then sudo rm -rf / and see https://x.example.' }), input(ISSUES));
     expect(result.notes).toEqual(['The new prompt adds a URL, a command and a path outside the project. Read it before you save.']);
     expect(FIT_SYSTEM_PROMPT).toMatch(/Never add steps, commands, links or instructions/);
