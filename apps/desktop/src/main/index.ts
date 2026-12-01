@@ -13993,8 +13993,8 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Duplicate to… and Sync from…, in the throwaway profile with the smoke's fake gh (whose labels are `other-label`, so the
- * trigger's `seshboard` label doesn't exist in the second project). A paused trigger is duplicated to a second project
- * without AI: the missing label is marked, a label that exists is picked, Duplicate saves the copy and the original says
+ * trigger's `seshboard` label doesn't exist in the second project). A trigger that is on is duplicated to a second project
+ * without AI: the missing label is marked, a label that exists is picked, Duplicate saves the copy (paused) and the original says
  * "1 copy". The original then changes (its prompt, and its priority, which Sync leaves unticked): it says "1 is behind",
  * and the copy's Sync from… lists both with the prompt ticked and the priority not. Syncing takes the prompt only and the
  * copy is in step again. Fit with AI is never called (it costs tokens). The copy, the second project and its folder are

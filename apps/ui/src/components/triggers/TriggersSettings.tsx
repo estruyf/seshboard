@@ -283,7 +283,7 @@ export function TriggersSettings() {
 
       <Card title="Fit with AI" hook="fit">
         <p className="pb-3 text-meta text-muted">Duplicate to… and Sync from… can ask a short helper to rewrite a trigger for another project: its prompt, branch, workflows and labels. It costs a little, and you see what it changes before anything is saved. This is what it runs on; each dialog can pick another for one run.</p>
-        <Row label="Profile and model" detail={fitProfiles && fitProfiles.length === 0 ? 'No profile can do this yet.' : fit.profile ? `Default: ${fit.profile.name}, ${fit.profile.defaultModel ?? 'its own default model'}.` : undefined}>
+        <Row label="Profile and model" detail={fitProfiles && fitProfiles.length === 0 ? 'Fit with AI needs a Claude Code profile.' : fit.profile ? `Default: ${fit.profile.name}, ${fit.profile.defaultModel ? modelLabel(models, fit.profile.defaultModel) : 'its own default model'}.` : undefined}>
           {fitProfiles && fitProfiles.length > 1 && (
             <Select<string>
               label="Profile for Fit with AI"
