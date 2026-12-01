@@ -1,4 +1,4 @@
-import { stateLabelKeys, type StateLabels, type Trigger, type TriggerFitProposal, type TriggerRepoInfo, type TriggerSave, type TriggerSource, type TriggerStart } from '@seshboard/protocol/client';
+import { stateLabelKeys, type StateLabels, type Trigger, type TriggerFitProfile, type TriggerFitProposal, type TriggerRepoInfo, type TriggerSave, type TriggerSource, type TriggerStart } from '@seshboard/protocol/client';
 import { waitingChoice, WAITING_CHOICES } from './triggers.ts';
 
 // Duplicate to…, Sync from… and Fit with AI, without React or the stores: what a trigger becomes in another project,
@@ -304,12 +304,13 @@ export function buildDuplicate(
   targetRoot: string,
   now: number,
   options: { checks: readonly FitCheck[]; picks: Record<string, string>; proposal: TriggerFitProposal | null; accepted: ReadonlySet<FieldKey>; info: TriggerRepoInfo | null },
-): { save: TriggerSave; pausedBecause: string | null } {
+): { save: TriggerSave; fields: TriggerFields; pausedBecause: string | null } {
   const base = applyPicks(fieldsOf(original), options.checks, options.picks);
   const proposed = overlayProposal(base, options.proposal);
   const fields = takeFields(base, proposed, FIT_KEYS.filter((key) => options.accepted.has(key)));
   const problem = repoProblem(options.info);
-  return { save: toSave({ ...fields, paused: fields.paused || problem !== null }, targetRoot, { triggerId: original.id, at: now }), pausedBecause: problem };
+  const final = { ...fields, paused: fields.paused || problem !== null };
+  return { save: toSave(final, targetRoot, { triggerId: original.id, at: now }), fields: final, pausedBecause: problem };
 }
 
 // --- Sync from… -------------------------------------------------------------------------------------------------------
@@ -377,4 +378,47 @@ export function copyParts(trigger: Trigger, all: readonly Trigger[], projectName
     if (origin.behind) parts.push({ text: 'Original changed', tone: 'warn', hook: 'original-changed' });
   } else if (origin.state === 'gone') parts.push({ text: 'Its original was deleted', hook: 'original-gone' });
   return parts;
+}
+
+// --- The profile and model Fit with AI runs on -------------------------------------------------------------------------
+
+/** What the dialogs changed for this one run: left out means Triggers settings' choice stands. */
+export interface FitOverride {
+  profileId?: string;
+  /** `null`: the profile's own default model. */
+  model?: string | null;
+}
+
+/**
+ * The profile and model the pickers show, and what `triggers.fit` gets. A saved profile that can't answer a question
+ * any more falls back to the default profile, then to the first. A model belongs to its profile: another profile starts
+ * on its default. `explicit` is empty while nothing is set anywhere, so the engine uses its own small default.
+ */
+export function fitSelection(
+  profiles: readonly TriggerFitProfile[],
+  saved: { profileId: string | null; model: string | null },
+  override: FitOverride,
+  defaultProfileId: string,
+): { profile: TriggerFitProfile | null; model: string | null; explicit: { profileId?: string; model?: string | null } } {
+  const wanted = override.profileId ?? saved.profileId;
+  const profile = profiles.find((p) => p.profileId === wanted) ?? profiles.find((p) => p.profileId === defaultProfileId) ?? profiles[0] ?? null;
+  const sameProfile = override.profileId === undefined && profile?.profileId === saved.profileId;
+  const model = override.model !== undefined ? override.model : sameProfile ? saved.model : null;
+  const nothingSet = override.profileId === undefined && override.model === undefined && saved.profileId === null && saved.model === null;
+  return { profile, model: model ?? profile?.defaultModel ?? null, explicit: nothingSet || !profile ? {} : { profileId: profile.profileId, model } };
+}
+
+/**
+ * What the checks are set to when a copy is synced: where the copy already has something that exists in its project (the
+ * label or branch it was fitted to, a pipeline it runs), that stays picked, so syncing doesn't undo the fitting.
+ */
+export function syncPicks(checks: readonly FitCheck[], copy: Pick<TriggerFields, 'source' | 'start'>): Record<string, string> {
+  const picks = initialPicks(checks);
+  for (const check of checks) {
+    const has = (value: string | null | undefined): value is string => !!value && check.choices.some((c) => c.value === value);
+    if (check.kind === 'label' && copy.source.kind !== 'ci' && has(copy.source.label)) picks[check.id] = copy.source.label;
+    else if (check.kind === 'branch' && copy.source.kind === 'ci' && has(copy.source.branch)) picks[check.id] = copy.source.branch;
+    else if (check.kind === 'pipeline' && copy.start.kind === 'pipeline' && has(copy.start.pipelineId)) picks[check.id] = copy.start.pipelineId;
+  }
+  return picks;
 }

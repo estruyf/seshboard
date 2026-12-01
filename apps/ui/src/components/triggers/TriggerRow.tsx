@@ -13,6 +13,7 @@ import { Switch } from '../ui/Toggle.tsx';
 import { PriorityChip } from './PriorityChip.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
+import { useCopyParts } from './useCopyParts.ts';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 
 /** The columns of the wide layout (the nearest `@container`, the view or the tab's list, is at least this wide): trigger, starts with, priority, status. */
@@ -66,6 +67,7 @@ export function TriggerRow({
   const dim = held || trigger.paused ? 'opacity-55' : '';
   const starts = startsLine(trigger, ctx);
   const priority = priorityOf(trigger);
+  const copies = useCopyParts(trigger);
 
   return (
     <div
@@ -134,6 +136,14 @@ export function TriggerRow({
               ) : (
                 <span className={part.tone === 'warn' ? 'text-caution' : ''}>{part.text}</span>
               )}
+            </span>
+          ))}
+          {copies.map((part) => (
+            <span key={part.hook}>
+              {' · '}
+              <span className={part.tone === 'warn' ? 'text-caution' : ''} data-trigger-copy={part.hook}>
+                {part.text}
+              </span>
             </span>
           ))}
         </span>

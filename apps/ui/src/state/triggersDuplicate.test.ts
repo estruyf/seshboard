@@ -10,6 +10,7 @@ import {
   copyToProject,
   defaultTicked,
   diffFields,
+  fitSelection,
   fieldsOf,
   initialPicks,
   isBehind,
@@ -18,6 +19,7 @@ import {
   overlayProposal,
   proposalKeys,
   repoProblem,
+  syncPicks,
   syncPlan,
   tokensLine,
   type DescribeContext,
@@ -184,6 +186,23 @@ describe('what Sync from… ticks by default', () => {
   });
 });
 
+describe('syncing a copy that was fitted before', () => {
+  it('keeps the label, branch and pipeline the copy already has in its project', () => {
+    const issues = checkAgainstTarget(trigger(), info(), 'hunkdory', noPipelines);
+    const fitted = trigger({ source: { kind: 'issues', label: 'agent', assignee: '@me', collaboratorsOnly: true } });
+    expect(syncPicks(issues, fitted)).toEqual({ label: 'agent' });
+    expect(syncPicks(issues, trigger({ source: { kind: 'issues', label: 'other', assignee: null, collaboratorsOnly: true } }))).toEqual({ label: 'seshboard' });
+
+    const ci = checkAgainstTarget(trigger({ source: { kind: 'ci', branch: 'develop', workflows: [] } }), info(), 'hunkdory', noPipelines);
+    expect(syncPicks(ci, trigger({ source: { kind: 'ci', branch: 'main', workflows: [] } }))).toEqual({ branch: 'main' });
+
+    const piped = trigger({ start: { kind: 'pipeline', pipelineId: 'x', unattended: false, autoPush: false } });
+    const pc = checkAgainstTarget(piped, info({ labels: ['seshboard'] }), 'hunkdory', { target: [{ id: 'y', name: 'Mine' }], nameOf: () => null });
+    expect(syncPicks(pc, trigger({ start: { kind: 'pipeline', pipelineId: 'y', unattended: false, autoPush: false } }))).toEqual({ pipeline: 'y' });
+    expect(syncPicks(pc, trigger())).toEqual({ pipeline: '' });
+  });
+});
+
 describe('Fit with AI', () => {
   const proposal = { prompt: 'Fitted', source: { kind: 'issues' as const, label: 'agent', assignee: '@me', collaboratorsOnly: true } };
 
@@ -208,6 +227,29 @@ describe('Fit with AI', () => {
   it('formats tokens', () => {
     expect(tokensLine(840, 120)).toBe('840 tokens in, 120 out');
     expect(tokensLine(1250, 12_400)).toBe('1.3k tokens in, 12k out');
+  });
+});
+
+describe('the profile and model Fit with AI runs on', () => {
+  const profiles = [
+    { profileId: 'default', name: 'Claude Code', provider: 'claude', defaultModel: 'haiku', models: ['haiku', 'sonnet'] },
+    { profileId: 'codex', name: 'Codex', provider: 'codex', defaultModel: null, models: ['gpt'] },
+  ];
+  const none = { profileId: null, model: null };
+
+  it('shows the default profile and its model, and sends nothing while nothing is set', () => {
+    expect(fitSelection(profiles, none, {}, 'default')).toEqual({ profile: profiles[0], model: 'haiku', explicit: {} });
+    expect(fitSelection([], none, {}, 'default')).toEqual({ profile: null, model: null, explicit: {} });
+  });
+
+  it('uses the saved choice, and falls back when its profile is gone', () => {
+    expect(fitSelection(profiles, { profileId: 'codex', model: 'gpt' }, {}, 'default')).toMatchObject({ profile: profiles[1], model: 'gpt', explicit: { profileId: 'codex', model: 'gpt' } });
+    expect(fitSelection(profiles, { profileId: 'gone', model: 'x' }, {}, 'default').profile).toBe(profiles[0]);
+  });
+
+  it('lets one run pick another profile, which starts on its own default model', () => {
+    expect(fitSelection(profiles, { profileId: null, model: 'sonnet' }, { profileId: 'codex' }, 'default')).toMatchObject({ profile: profiles[1], model: null, explicit: { profileId: 'codex', model: null } });
+    expect(fitSelection(profiles, none, { model: 'sonnet' }, 'default')).toMatchObject({ model: 'sonnet', explicit: { profileId: 'default', model: 'sonnet' } });
   });
 });
 

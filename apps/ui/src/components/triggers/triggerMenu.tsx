@@ -1,16 +1,24 @@
-import { Flag, Pause, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { Copy, Flag, Pause, Pencil, Play, RefreshCw, Trash2, Waypoints } from 'lucide-react';
 import type { Trigger } from '@seshboard/protocol/client';
 import { PRIORITIES, priorityOf } from '../../state/triggers.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
 import { checkTriggerNow, deleteTrigger, openTriggerEditor, setTriggerPriority, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import { openDuplicate, openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
+import { copiesOf, originOf } from '../../state/triggersDuplicate.ts';
 import type { MenuEntry } from '../Menu.tsx';
 
 /** What failed, in a toast: the menu has closed by then. */
 const quietly = (what: string, work: Promise<unknown>) => void work.catch((e: Error) => toast(`Couldn't ${what}: ${e.message}`));
 
-/** A trigger's ⋯ menu: Edit…, Check now, Pause or Resume, Priority ›, Delete (with Undo). */
+/**
+ * A trigger's ⋯ menu: Edit…, Check now, Pause or Resume, Priority ›, Duplicate to…, Sync from… (a copy whose original is
+ * still there), Sync copies (an original with copies behind), Delete (with Undo).
+ */
 export function triggerEntries(trigger: Trigger): MenuEntry[] {
+  const all = useTriggers.getState().triggers;
+  const origin = originOf(trigger, all);
+  const { behind } = copiesOf(trigger, all);
   return [
     { label: 'Edit…', icon: <Pencil size={14} />, data: { 'data-trigger-menu-edit': true }, onSelect: () => openTriggerEditor({ root: trigger.projectRoot, trigger }) },
     {
@@ -34,6 +42,11 @@ export function triggerEntries(trigger: Trigger): MenuEntry[] {
         onSelect: () => quietly('change its priority', setTriggerPriority(trigger, p.value)),
       })),
     },
+    'separator',
+    { label: 'Duplicate to…', icon: <Copy size={14} />, data: { 'data-trigger-menu-duplicate': true }, onSelect: () => openDuplicate(trigger) },
+    // A copy whose original was deleted has nothing to sync from.
+    ...(origin.state === 'live' ? [{ label: 'Sync from…', icon: <Waypoints size={14} />, data: { 'data-trigger-menu-sync': true }, onSelect: () => openSync(trigger) }] : []),
+    ...(behind.length > 0 ? [{ label: behind.length === 1 ? 'Sync copies (1 is behind)' : `Sync copies (${behind.length} are behind)`, icon: <Waypoints size={14} />, data: { 'data-trigger-menu-sync-copies': true }, onSelect: () => openSyncCopies(trigger) }] : []),
     'separator',
     { label: 'Delete', icon: <Trash2 size={14} />, danger: true, data: { 'data-trigger-menu-delete': true }, onSelect: () => quietly('delete it', deleteTrigger(trigger)) },
   ];
