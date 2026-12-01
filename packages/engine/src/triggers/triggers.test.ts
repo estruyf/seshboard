@@ -1255,3 +1255,63 @@ describe('looking again before a waiting event starts', () => {
     expect(await w.watcher.beforeQueuedStart('not-a-trigger-item')).toBeNull();
   });
 });
+
+describe('no waiting list', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+
+  it('records only what gets a slot, finds the rest again at the next check, oldest first, and never starts one twice', async () => {
+    const w = world();
+    const t = w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(3), issue(1), issue(2)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1']);
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([['#1', 'started']]);
+    expect(Object.keys(w.store.seen(t.id))).toEqual(['#1']);
+    // Still busy: nothing is recorded, and #1 doesn't start again.
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events()).toHaveLength(1);
+    // A slot frees: the next check finds #2 (the oldest left) and starts it; #3 was closed meanwhile and never starts.
+    w.sessions.set('session-1', null);
+    w.fake.write((s) => (s.issues!.find((i) => i.number === 3)!.closed = true));
+    await w.tick();
+    w.sessions.set('session-2', null);
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'started'],
+      ['#2', 'started'],
+    ]);
+  });
+
+  it('records one the queue holds as queued, so it isn\'t found again', async () => {
+    const w = world();
+    w.save({ ...issues, waiting: 'none', maxAtOnce: 2 });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'queued'],
+      ['#2', 'queued'],
+    ]);
+    await w.tick();
+    expect(w.queued).toHaveLength(2);
+  });
+
+  it('with a waiting list of 0, still skips what doesn\'t fit and marks it as seen', async () => {
+    const w = world();
+    w.save({ ...issues, waiting: 'list', maxWaiting: 0, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.store.events().map((e) => [e.key, e.status, e.reason])).toEqual([
+      ['#1', 'started', null],
+      ['#2', 'skipped', 'no slot free, and none may wait'],
+    ]);
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+  });
+});

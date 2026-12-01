@@ -2,6 +2,7 @@ import {
   assignsOnPickUp,
   blockingStateLabel,
   eventKey,
+  effectiveMaxAtOnce,
   eventPullRequest,
   eventRef,
   fillTriggerPrompt,
@@ -331,6 +332,8 @@ export class TriggerWatcher {
       if (!this.runs(trigger) || this.pipelineGone(trigger)) continue;
       if (!forced && !triggerDue(trigger, now)) continue;
       await this.checkOne(trigger);
+      // Without a waiting list, what got a slot starts now, before another trigger's line can take the slot.
+      if (trigger.waiting === 'none') await this.advance(trigger);
     }
     for (const trigger of this.deps.store.list()) {
       // Off: nothing starts; what waits stays as it is.
@@ -461,6 +464,14 @@ export class TriggerWatcher {
       return;
     }
     const found = read.value;
+    if (trigger.waiting === 'none') {
+      // No waiting list: only what gets a slot now is recorded (as seen, and waiting for the start that follows in this
+      // pass). The rest isn't marked as seen, so the next check finds it again if it still matches, oldest first.
+      const room = this.room(trigger);
+      const left = found.events.splice(room);
+      for (const event of left) delete found.seen[event.key];
+      if (left.length) this.deps.log('info', `Triggers: “${trigger.name}” left ${left.length} for its next check (no slot, no waiting list)`);
+    }
     for (const skip of found.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason);
     // A millisecond apart, so events of one check keep their order (oldest first) in the line for a slot.
     found.events.forEach((event, i) => this.fresh.add(store.addEvent(trigger.id, event, 'waiting', null, at + i).id));
@@ -590,13 +601,25 @@ export class TriggerWatcher {
     for (let round = 0; round < 100; round++) if (!(await this.advanceOnce(trigger))) return;
   }
 
+  /**
+   * How many new events of a trigger could start now: its free slots under `maxAtOnce`, after what already waits for
+   * one.
+   */
+  private room(trigger: Trigger): number {
+    const events = this.deps.store.eventsOf(trigger.id).map((s) => s.event);
+    const waiting = events.filter((e) => e.status === 'waiting').length;
+    return Math.max(0, effectiveMaxAtOnce(trigger) - this.busy(events) - waiting);
+  }
+
   /** One round of `advance`; true when a start was skipped by its look, so the line moves on. */
   private async advanceOnce(trigger: Trigger): Promise<boolean> {
     const { store } = this.deps;
     const events = store.eventsOf(trigger.id).map((s) => s.event);
     const line = events.filter((e) => e.status === 'waiting' && !this.starting.has(e.id));
     if (!line.length) return false;
-    const plan = slots(trigger, this.busy(events), line);
+    // Without a waiting list nothing is skipped for want of room: what waits there was recorded with a slot (or under a
+    // waiting list before), and starts when a slot frees.
+    const plan = slots(trigger.waiting === 'none' ? { ...trigger, maxWaiting: Number.MAX_SAFE_INTEGER } : trigger, this.busy(events), line);
     for (const event of plan.replaced) {
       store.setStatus(event.id, 'replaced', { reason: `a newer failure of ${event.fields.workflow || 'the workflow'} took its place` });
       this.fresh.delete(event.id);
