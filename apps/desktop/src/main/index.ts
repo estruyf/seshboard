@@ -11,7 +11,7 @@ import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent } from '@seshboard/protocol/client';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -13828,6 +13828,18 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
   return withSwitchProject(win, async (c) => {
     const first = await c.trigger('Smoke priority: A first', true);
     const second = await c.trigger('Smoke priority: B second', true);
+    // A second project with a trigger of its own, for Projects in order; Triggers settings as they were are put back after.
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-priority-')));
+    const { trigger: otherTrigger } = await c.client.call('triggers.save', { trigger: { projectRoot: other, name: 'Smoke priority: other project', source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true }, prompt: 'Smoke priority: {{event.title}}', paused: true } });
+    const settingsBefore = (await c.client.call('triggers.list', {})).settings;
+    const saved = async (check: (s: TriggerSettings) => boolean, ms = 4_000) => {
+      const started = Date.now();
+      while (Date.now() - started < ms) {
+        if (check((await c.client.call('triggers.list', {})).settings)) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
     await c.click('[data-triggers-nav]');
     const view = '[data-triggers-view]';
     const row = (id: string) => `${view} [data-trigger-row="${id}"]`;
@@ -13886,10 +13898,58 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
       if (!(await c.wait(`!document.querySelector('${row(first)}') && !!document.querySelector('${row(second)}')`, 3_000))) return 'filtering on High did not leave only the High trigger';
       await c.click(`${view} [data-triggers-chip-clear="priority"]`);
       if (!(await c.wait(`!!document.querySelector('${row(first)}') && !!document.querySelector('${row(second)}')`, 3_000))) return 'clearing the Priority chip did not bring the triggers back';
-      return "ok: two Normal triggers listed by name; High set in the editor's Limits and Low from the ⋯ menu's Priority › saved; sorted by priority the High one goes first, grouped by priority High and Low are groups, rows have their chips, and the Priority chip filters";
+
+      async function settingsChecks(): Promise<string | null> {
+        // Settings › Triggers: Keep slots for High needs the cap, and goes up to the cap minus one.
+        await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: null, highSlots: 0 } });
+        await c.click(`${view} button[data-triggers-settings]`);
+        const slots = '[data-triggers-settings-section="priority"] [data-triggers-high-slots]';
+        const more = '[data-triggers-settings-section="priority"] [data-triggers-high-slots-more]';
+        if (!(await c.wait(`!!document.querySelector('${slots}')`, 5_000))) return "the view's settings button did not open Settings › Triggers with its Priority section";
+        if (!(await c.wait(`document.querySelector('${slots} [role=spinbutton]')?.disabled === true && document.querySelector('${more}')?.disabled === true && document.querySelector('[data-triggers-settings-section="priority"]')?.innerText.includes('Set Most at once first')`, 3_000))) return 'Keep slots for High is not greyed out, with its line, while there is no cap';
+        await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: 4 } });
+        const spin = `${slots} [role=spinbutton]`;
+        if (!(await c.wait(`document.querySelector('${spin}')?.getAttribute('aria-valuemax') === '3' && document.querySelector('${spin}')?.disabled === false`, 4_000))) return `with a cap of 4 Keep slots for High did not go up to 3 (${await c.js(`document.querySelector('${spin}')?.getAttribute('aria-valuemax')`)})`;
+        for (let n = 1; n <= 3; n++) {
+          await c.click(`${more}`);
+          if (!(await c.wait(`document.querySelector('${spin}')?.getAttribute('aria-valuenow') === '${n}'`, 3_000))) return `Keep more slots did not go to ${n}`;
+        }
+        if (!(await c.wait(`document.querySelector('${more}')?.disabled === true`, 2_000))) return 'Keep more slots is not disabled at the cap minus one';
+        // Lowering the cap brings the kept slots down in the same save.
+        await c.click('[data-triggers-max-at-once-value-less]');
+        if (!(await c.wait(`document.querySelector('${spin}')?.getAttribute('aria-valuemax') === '2' && document.querySelector('${spin}')?.getAttribute('aria-valuenow') === '2'`, 3_000))) return 'a lower cap did not bring Keep slots for High down';
+        if (!(await saved((s) => s.maxAtOnce === 3 && s.highSlots === 2))) return 'the lower cap and the kept slots were not saved together';
+
+        // Projects in order: the arrow moves a project, keeps focus on it and saves the order.
+        const rowsOf = "[...document.querySelectorAll('[data-triggers-project-order-row]')].map((r) => r.dataset.triggersProjectOrderRow)";
+        const listed = (await c.js(rowsOf)) as string[];
+        if (!listed.includes(c.folder) || !listed.includes(other)) return `Projects in order lists ${JSON.stringify(listed)}, not the two projects with triggers`;
+        const [upper, lower] = listed.indexOf(c.folder) < listed.indexOf(other) ? [c.folder, other] : [other, c.folder];
+        const rowOf = (root: string) => `[data-triggers-project-order-row=${JSON.stringify(root)}]`;
+        for (let n = 0; n < listed.length; n++) {
+          const now = (await c.js(rowsOf)) as string[];
+          if (now.indexOf(upper) > now.indexOf(lower)) break;
+          await c.click(`${rowOf(upper)} [data-triggers-project-down]`);
+          if (!(await c.wait(`${rowsOf}.indexOf(${JSON.stringify(upper)}) === ${now.indexOf(upper) + 1}`, 3_000))) return 'the down arrow did not move the project';
+        }
+        if (!(await c.wait(`${rowsOf}.indexOf(${JSON.stringify(upper)}) > ${rowsOf}.indexOf(${JSON.stringify(lower)})`, 2_000))) return 'the project did not pass the other one';
+        if (!(await c.wait(`document.activeElement?.closest('[data-triggers-project-order-row]')?.dataset.triggersProjectOrderRow === ${JSON.stringify(upper)} && document.activeElement.tagName === 'BUTTON' && !document.activeElement.disabled`, 2_000))) return 'focus did not stay on the moved project';
+        if (!(await c.wait("/, \\d+ of \\d+$/.test(document.querySelector('[data-triggers-project-order-live]')?.textContent ?? '')", 2_000))) return 'the move was not announced';
+        if (!(await saved((s) => s.projectOrder.includes(upper) && s.projectOrder.includes(lower) && s.projectOrder.indexOf(upper) > s.projectOrder.indexOf(lower)))) return 'the new project order was not saved';
+        await shot(win, 'trigger-priority-settings.png');
+        pressKey(win, 'Escape');
+        await c.wait("!document.querySelector('[data-triggers-settings-section]')", 3_000);
+        return null;
+      }
+      const problem = await settingsChecks();
+      if (problem) return problem;
+      return "ok: two Normal triggers listed by name; High set in the editor's Limits and Low from the ⋯ menu's Priority › saved; sorted by priority the High one goes first, grouped by priority High and Low are groups, rows have their chips, and the Priority chip filters; in Settings › Triggers Keep slots for High is greyed out without a cap, goes up to the cap minus one and comes down with the cap, and an arrow moves a project in Projects in order, keeps focus on it and saves the order";
     } finally {
       await pick('group', groupBefore);
       await pick('sort', sortBefore);
+      await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: settingsBefore.maxAtOnce, highSlots: settingsBefore.highSlots, projectOrder: settingsBefore.projectOrder } }).catch((e: Error) => console.error(`[smoke] priority cleanup: settings: ${e.message}`));
+      await c.client.call('triggers.delete', { id: otherTrigger.id }).catch((e: Error) => console.error(`[smoke] priority cleanup: trigger: ${e.message}`));
+      rmSync(other, { recursive: true, force: true });
     }
   });
 }
