@@ -5707,6 +5707,11 @@
       "page": "sessions/pipelines"
     },
     {
+      "id": "settings:triggers",
+      "name": "Settings › Triggers: the switch for all triggers and what happens when it goes on again, limits over all triggers (most at once, starts per day, active hours, usage guard) and what new triggers start with",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:pipeline-builtins-switch",
       "name": "Settings › Pipelines: the Built-in pipelines switch, to see only your own",
       "page": "sessions/pipelines"
@@ -5775,6 +5780,11 @@
       "id": "feature:pipelines-backup",
       "name": "Pipelines in the settings file",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "palette:settings-triggers",
+      "name": "Settings › Triggers",
+      "page": "projects/triggers"
     },
     {
       "id": "palette:settings-pipelines",

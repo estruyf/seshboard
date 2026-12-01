@@ -51,6 +51,27 @@ export const TRIGGER_SOURCES = [
 /** The limits a new trigger starts with; Limits stays folded while both are at these. */
 export const LIMIT_DEFAULTS = { atOnce: 3, waiting: 10 } as const;
 
+/**
+ * What happens to events that don't fit under a trigger's limit, as the three choices say it (the editor's Waiting list,
+ * Triggers settings' New triggers): `none` looks again at the next check, `list` keeps a waiting list of up to N, `skip`
+ * (a list of 0) only starts what fits right now.
+ */
+export type WaitingChoice = 'none' | 'list' | 'skip';
+export const WAITING_CHOICES: ReadonlyArray<{ value: WaitingChoice; label: string }> = [
+  { value: 'none', label: 'No waiting list: look again at the next check' },
+  { value: 'list', label: 'Keep a waiting list' },
+  { value: 'skip', label: "Skip what doesn't fit" },
+];
+
+export const waitingChoice = (waiting: 'list' | 'none', maxWaiting: number): WaitingChoice => (waiting === 'none' ? 'none' : maxWaiting === 0 ? 'skip' : 'list');
+
+/** The fields a choice sets; a list of up to 0 is the skip choice, so Keep a waiting list needs at least 1. */
+export function waitingFields(choice: WaitingChoice, maxWaiting: number): { waiting: 'list' | 'none'; maxWaiting: number } {
+  if (choice === 'none') return { waiting: 'none', maxWaiting };
+  if (choice === 'skip') return { waiting: 'list', maxWaiting: 0 };
+  return { waiting: 'list', maxWaiting: maxWaiting > 0 ? maxWaiting : LIMIT_DEFAULTS.waiting };
+}
+
 /** What the editor holds while you change it. */
 export interface TriggerForm {
   id: string | null;
