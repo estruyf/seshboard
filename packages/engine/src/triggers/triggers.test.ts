@@ -1838,6 +1838,32 @@ describe('priority and one line', () => {
     });
   });
 
+  it('keeps the slots for High when a Normal item waits in the queue: the cap holds it, so it takes no slot', async () => {
+    const w = world();
+    w.save({ ...issues, name: 'Normal', maxAtOnce: 5 });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high' });
+    await w.watcher.check();
+    // A Normal item went to the queue (the focus limit held it), then three Normal sessions started.
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    w.holds.next = null;
+    w.fake.write((s) => s.issues!.push(issue(2), issue(3), issue(4)));
+    await w.tick();
+    // Now a cap of 4, one kept for High: the queued Normal item may start as far as the focus limit goes, but not the cap.
+    w.automation.saveTriggerSettings({ maxAtOnce: 4, highSlots: 1 });
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    w.fake.write((s) => s.issues!.push(issue(5, { labels: ['urgent'] })));
+    await w.tick();
+    expect(byName(w).High).toEqual([['#5', 'started', null]]);
+    // A schedule's run is High: the slot left goes to it, not to the Normal item ahead of it.
+    w.sessions.set(w.started.at(-1)!.id, null);
+    w.scheduleRuns.held = ['schedule-item'];
+    expect(w.watcher.queuedHeld('schedule-item')).toBe(false);
+    // And it takes that slot: a new schedule run now waits behind it.
+    expect(w.watcher.scheduleHold()).not.toBeNull();
+  });
+
   it('checks a higher priority not checked in the last minute before the last slot goes to a lower one, and only then', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 2 });

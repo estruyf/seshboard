@@ -435,9 +435,13 @@ export class TriggerWatcher {
       all += n;
       if (trigger.priority !== 'high') shared += n;
     }
+    // An item ahead counts only when the cap has room for it then, for its own priority: one the cap itself holds (a
+    // Normal one at the slots kept for High) takes no slot, so it doesn't keep High out.
+    const limits = { cap: this.settings().maxAtOnce, highSlots: this.settings().highSlots };
     for (const item of this.capQueue()) {
       if (item.id === before) break;
       if (!item.ready) continue;
+      if (capRoom(limits, { all, shared }, item.high ? 'high' : 'normal') <= 0) continue;
       all++;
       if (!item.high) shared++;
     }
