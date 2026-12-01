@@ -4,7 +4,7 @@ import { basename } from '../../lib/format.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { closeSync, nextSync, useTriggersCopy } from '../../state/triggersCopyStore.ts';
-import { applyPicks, buildSync, checkAgainstTarget, fieldsOf, originOf, repoProblem, syncPicks, syncPlan, toSave, type FieldKey } from '../../state/triggersDuplicate.ts';
+import { applyPicks, buildSync, checkAgainstTarget, copiedFromOf, fieldsOf, originOf, repoProblem, syncPicks, syncPlan, takeFields, takesAiPrompt, targetWarning, toSave, type FieldKey } from '../../state/triggersDuplicate.ts';
 import { saveTrigger, useTriggers } from '../../state/triggersStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -49,21 +49,30 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
   const [ticks, setTicks] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const picks = useMemo(() => ({ ...syncPicks(checks, copy), ...chosen }), [checks, copy, chosen]);
+  const picks = useMemo(() => ({ ...syncPicks(checks, copy, original), ...chosen }), [checks, copy, original, chosen]);
   const proposal = fit.run.status === 'done' ? (fit.run.answer?.proposal ?? null) : null;
   const { incoming, changes } = useMemo(() => syncPlan(copy, original, { checks, picks, proposal, ticks }, describe), [copy, original, checks, picks, proposal, ticks, describe]);
   const ticked = changes.filter((c) => c.ticked);
   const problem = repoProblem(info);
+  const fitting = fit.run.status === 'running';
+  // A prompt Fit with AI wrote is not what anyone read before: the copy waits for you again. So does one whose project has a problem.
+  const aiPrompt = takesAiPrompt(changes);
+  const warning = targetWarning(takeFields(fieldsOf(copy), incoming, ticked.map((c) => c.key)).source, info);
 
   const save = async () => {
-    if (saving || loading) return;
+    if (saving || loading || fitting) return;
     setSaving(true);
     setError(null);
     try {
-      const built = buildSync(copy, original, incoming, ticked.map((c) => c.key), Date.now());
-      // Like a new copy, one in a project whose repository has a problem waits until it is fixed.
-      await saveTrigger(problem && !built.paused ? { ...built, paused: true } : built);
-      toast(ticked.length > 0 ? `Synced ${copy.name} from ${original.name}` : `${copy.name} is marked as synced`, { tone: 'ok', data: { 'data-trigger-synced-toast': true } });
+      // The original and the copy as they are at the moment of Save, so the hash the copy keeps is of what it was synced from.
+      const { triggers } = useTriggers.getState();
+      const liveOriginal = triggers.find((t) => t.id === original.id) ?? original;
+      const liveCopy = triggers.find((t) => t.id === copy.id) ?? copy;
+      const plan = syncPlan(liveCopy, liveOriginal, { checks, picks, proposal, ticks }, describe);
+      const keys = plan.changes.filter((c) => c.ticked).map((c) => c.key);
+      const pause = takesAiPrompt(plan.changes) || problem !== null;
+      await saveTrigger(buildSync(liveCopy, liveOriginal, plan.incoming, keys, Date.now(), { pause }));
+      toast(`${keys.length > 0 ? `Synced ${copy.name} from ${original.name}` : `${copy.name} is marked as synced`}${pause ? '. It is paused: check it, then resume.' : ''}`, { tone: 'ok', data: { 'data-trigger-synced-toast': true } });
       nextSync();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -73,7 +82,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
 
   const runFit = () => {
     setTicks({});
-    void fit.start(toSave(applyPicks(fieldsOf(original), checks, picks), root, { triggerId: original.id, at: Date.now() }), root);
+    void fit.start(toSave(applyPicks(fieldsOf(original), checks, picks), root, copiedFromOf(original, Date.now())), root);
   };
 
   return (
@@ -81,11 +90,13 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
       title={`Sync from ${original.name}`}
       subtitle={`${copy.name} is in ${name}. The original is in ${projectName(original.projectRoot)}.${more > 0 ? ` ${more} more after this one.` : ''}`}
       width="lg"
-      onClose={closeSync}
+      // While it saves, Escape, Cancel and a click outside do nothing, so a failure is never lost with the dialog.
+      onClose={saving ? () => {} : closeSync}
+      dismissable={!saving}
       onSubmit={() => void save()}
       footer={
         <>
-          <Button onClick={closeSync} data-sync-cancel>
+          <Button onClick={closeSync} disabled={saving} data-sync-cancel>
             Cancel
           </Button>
           {more > 0 && (
@@ -93,8 +104,8 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
               Skip
             </Button>
           )}
-          <Button variant="primary" disabled={loading || saving} aria-busy={saving || undefined} onClick={() => void save()} data-sync-save>
-            {saving ? 'Syncing…' : ticked.length > 0 ? `Sync ${ticked.length} ${ticked.length === 1 ? 'field' : 'fields'}` : 'Mark as synced'}
+          <Button variant="primary" disabled={loading || saving || fitting} aria-busy={saving || undefined} onClick={() => void save()} data-sync-save>
+            {saving ? 'Saving…' : ticked.length > 0 ? `Sync ${ticked.length} ${ticked.length === 1 ? 'field' : 'fields'}` : 'Mark as synced'}
           </Button>
         </>
       }
@@ -105,6 +116,16 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
         {!loading && problem && (
           <Notice tone="caution" data-sync-problem>
             {problem.replace(/\.$/, '')}. The copy is paused until it is fixed.
+          </Notice>
+        )}
+        {warning && (
+          <Notice tone="caution" data-sync-shared-warning>
+            {warning}
+          </Notice>
+        )}
+        {aiPrompt && (
+          <Notice tone="caution" data-sync-ai-prompt>
+            Fit with AI wrote the prompt. The copy is paused. Check it, then resume.
           </Notice>
         )}
         {error && <Notice tone="error">Couldn't save it: {error}</Notice>}

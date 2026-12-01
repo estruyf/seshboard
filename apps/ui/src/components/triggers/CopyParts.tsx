@@ -7,7 +7,7 @@ import { pipelinesFor } from '../../state/pipelines.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { readTarget } from '../../state/triggersCopyStore.ts';
-import { isUnresolved, type DescribeContext, type FitCheck } from '../../state/triggersDuplicate.ts';
+import { needsLook, type DescribeContext, type FitCheck } from '../../state/triggersDuplicate.ts';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Select } from '../ui/Select.tsx';
 
@@ -64,12 +64,16 @@ export function CheckRows({ checks, picks, onPick, hook }: { checks: readonly Fi
       {checks.map((check) => {
         const value = picks[check.id] ?? check.initial;
         const keep = check.kind !== 'pipeline' ? [{ value: check.value, label: `Keep ${check.value}` }] : [];
-        // A mark that has a pick from what exists there turns calm.
-        const resolved = !isUnresolved(check, picks);
+        // A mark turns calm once you pick from what exists there. A pipeline Seshboard picked for you still needs a look.
+        const resolved = !needsLook(check, picks);
+        const picked = check.autoPicked && !resolved ? check.choices.find((c) => c.value === value)?.label : undefined;
         return (
           <li key={check.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-3 py-2 ${resolved ? 'bg-ok/10' : 'bg-caution/10'}`} data-fit-check={check.kind} data-fit-check-resolved={resolved || undefined}>
             {resolved ? <Check size={14} className="shrink-0 text-ok" aria-hidden /> : <AlertTriangle size={14} className="shrink-0 text-caution" aria-hidden />}
-            <span className="min-w-0 flex-1 basis-56 text-ui text-text">{check.message}</span>
+            <span className="min-w-0 flex-1 basis-56 text-ui text-text">
+              {check.message}
+              {picked !== undefined && <strong className="font-medium"> Picked: {picked}. Check it.</strong>}
+            </span>
             <Select<string>
               label={`Pick for ${check.kind}`}
               className={`${FIELD} h-7 px-2 text-ui`}

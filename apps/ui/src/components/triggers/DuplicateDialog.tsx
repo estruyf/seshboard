@@ -12,8 +12,11 @@ import {
   applyPicks,
   overlayProposal,
   proposalKeys,
+  copiedFromOf,
   repoProblem,
+  targetWarning,
   toSave,
+  willDo,
   type FieldKey,
 } from '../../state/triggersDuplicate.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -32,11 +35,21 @@ interface TargetPlan {
   build(now: number): ReturnType<typeof buildDuplicate>;
 }
 
-/** Duplicate to…, mounted once in the main window. */
+/** Duplicate to…, mounted once in the main window. It works on the trigger as it is now, not as it was when the menu opened. */
 export function DuplicateDialogHost() {
-  const trigger = useTriggersCopy((s) => s.duplicate);
+  const snapshot = useTriggersCopy((s) => s.duplicate);
+  const live = useTriggers((s) => (snapshot ? s.triggers.find((t) => t.id === snapshot.id) : undefined));
+  const loaded = useTriggers((s) => s.loaded);
+  // Deleted (in another window) while the dialog is open: there is nothing left to copy.
+  useEffect(() => {
+    if (snapshot && loaded && !live) closeDuplicate();
+  }, [snapshot, loaded, live]);
+  const trigger = live ?? snapshot;
   return trigger ? <DuplicateDialog key={trigger.id} trigger={trigger} /> : null;
 }
+
+/** The original as the store has it now (at the moment of Save), else the one the dialog shows. */
+const latestOf = (original: Trigger): Trigger => useTriggers.getState().triggers.find((t) => t.id === original.id) ?? original;
 
 /** Projects that may get a copy: the folders that exist, the trigger's own project left out, added ones first. */
 const targetsFor = (listed: readonly ProjectInfo[], from: string): ProjectInfo[] =>
@@ -48,8 +61,8 @@ const SEARCH_FROM = 8;
 
 /**
  * Pick one or more projects. Each gets a copy fitted without AI first (what doesn't exist there is marked, with a pick
- * from what does), and optionally Fit with AI, which shows a diff per field to tick before anything is saved. A copy
- * starts paused when its project's repository has a problem, and says why.
+ * from what does), and optionally Fit with AI, which shows a diff per field to tick before anything is saved (its prompt
+ * starts unticked). Every copy is saved paused, and the dialog shows what it will start so nothing that runs is hidden.
  */
 function DuplicateDialog({ trigger }: { trigger: Trigger }) {
   const listed = useProjects((s) => s.listed);
@@ -97,18 +110,20 @@ function DuplicateDialog({ trigger }: { trigger: Trigger }) {
   return (
     <Dialog
       title={`Duplicate ${trigger.name} to…`}
-      subtitle="Pick the projects. Each copy is checked against its project first."
+      subtitle="Pick the projects. Each copy is checked against its project first, and saved paused: check it, then resume."
       width="lg"
-      onClose={closeDuplicate}
+      // While it saves, Escape, Cancel and a click outside do nothing, so a failure is never lost with the dialog.
+      onClose={saving ? () => {} : closeDuplicate}
+      dismissable={!saving}
       onSubmit={() => void save()}
       footerStart={blocked ? <span className="text-meta text-muted">{name(blocked.root)}: {blocked.reason}</span> : undefined}
       footer={
         <>
-          <Button onClick={closeDuplicate} data-duplicate-cancel>
+          <Button onClick={closeDuplicate} disabled={saving} data-duplicate-cancel>
             Cancel
           </Button>
           <Button variant="primary" disabled={selected.length === 0 || !!blocked || saving} aria-busy={saving || undefined} onClick={() => void save()} data-duplicate-save>
-            {saving ? 'Duplicating…' : selected.length <= 1 ? 'Duplicate' : `Duplicate to ${selected.length} projects`}
+            {saving ? 'Saving…' : selected.length <= 1 ? 'Duplicate' : `Duplicate to ${selected.length} projects`}
           </Button>
         </>
       }
@@ -173,14 +188,22 @@ function DuplicateTarget({ original, project, choice, onPlan, error }: { origina
   const base = useMemo(() => applyPicks(fieldsOf(original), checks, picks), [original, checks, picks]);
   const keys = useMemo(() => proposalKeys(base, proposal), [base, proposal]);
   const changes = useMemo(() => diffFields(base, overlayProposal(base, proposal), describe).filter((c) => keys.includes(c.key)), [base, proposal, describe, keys]);
-  const accepted = useMemo(() => new Set(keys.filter((k) => ticks[k] ?? true)), [keys, ticks]);
+  // What Fit with AI wrote for the prompt is read first: that change starts unticked, the others ticked.
+  const tickedByDefault = (key: FieldKey) => ticks[key] ?? key !== 'prompt';
+  const accepted = useMemo(() => new Set(keys.filter((k) => ticks[k] ?? k !== 'prompt')), [keys, ticks]);
   const problem = repoProblem(info);
+  const fitting = fit.run.status === 'running';
+  const built = useMemo(() => buildDuplicate(original, root, 0, { checks, picks, proposal, accepted, info }), [original, root, checks, picks, proposal, accepted, info]);
+  const will = willDo(built.fields, describe.pipelineName);
+  const warning = targetWarning(built.fields.source, info);
 
   const plan = useMemo<TargetPlan>(() => {
-    const build = (now: number) => buildDuplicate(original, root, now, { checks, picks, proposal, accepted, info });
-    const { fields } = build(0);
-    return { blocked: loading ? 'Reading the project…' : triggerProblem({ name: fields.name, prompt: fields.prompt, source: fields.source, draft: { permissionMode: fields.draft.permissionMode }, start: fields.start }), build };
-  }, [original, root, checks, picks, proposal, accepted, info, loading]);
+    // The original as it is at the moment of Save, so the hash a copy keeps is of what it was made from.
+    const build = (now: number) => buildDuplicate(latestOf(original), root, now, { checks, picks, proposal, accepted, info });
+    const { fields } = built;
+    const stop = loading ? 'Reading the project…' : fitting ? 'Fit with AI is running…' : triggerProblem({ name: fields.name, prompt: fields.prompt, source: fields.source, draft: { permissionMode: fields.draft.permissionMode }, start: fields.start });
+    return { blocked: stop, build };
+  }, [original, root, checks, picks, proposal, accepted, info, loading, fitting, built]);
   // Tell the dialog what this target would save, and take it back when the target goes.
   useEffect(() => {
     onPlan(root, plan);
@@ -188,7 +211,7 @@ function DuplicateTarget({ original, project, choice, onPlan, error }: { origina
   useEffect(() => () => onPlan(root, null), [root, onPlan]);
 
   const runFit = () => {
-    const sent: TriggerSave = toSave(base, root, { triggerId: original.id, at: Date.now() });
+    const sent: TriggerSave = toSave(base, root, copiedFromOf(original, Date.now()));
     setTicks({});
     void fit.start(sent, root);
   };
@@ -203,17 +226,30 @@ function DuplicateTarget({ original, project, choice, onPlan, error }: { origina
       {loading && <p className="text-meta text-muted">Reading {name}…</p>}
       {!loading && problem && (
         <Notice tone="caution" data-duplicate-problem>
-          {problem.replace(/\.$/, '')}. The copy starts paused.
+          {problem.replace(/\.$/, '')}. Resume the copy only once that is fixed.
+        </Notice>
+      )}
+      {warning && (
+        <Notice tone="caution" data-duplicate-shared-warning>
+          {warning}
         </Notice>
       )}
       {error && <Notice tone="error">Couldn't save it: {error}</Notice>}
       <CheckRows checks={checks} picks={picks} onPick={(id, value) => setChosen((c) => ({ ...c, [id]: value }))} hook={root} />
       {!loading && checks.length === 0 && !problem && <p className="text-meta text-muted">It fits as it is.</p>}
+      <dl className="grid gap-1 rounded-md bg-text/6 px-3 py-2" aria-label={`What the copy in ${name} will do`} data-copy-will={root}>
+        {will.map((row) => (
+          <div key={row.key} className="flex flex-wrap gap-x-3 text-ui" data-copy-will-row={row.key}>
+            <dt className="w-16 shrink-0 text-muted">{row.label}</dt>
+            <dd className="min-w-0 flex-1 text-text">{row.value}</dd>
+          </div>
+        ))}
+      </dl>
       <FitButton run={fit.run} noProfile={!choice.selection.profile} onRun={runFit} hook={root} />
       {changes.length > 0 && (
         <ul className="grid gap-1" aria-label={`What Fit with AI changes for ${name}`} data-fit-changes={root}>
           {changes.map((c) => (
-            <ChangeRow key={c.key} change={c} ticked={ticks[c.key] ?? true} onToggle={(on) => setTicks((t) => ({ ...t, [c.key]: on }))} ai hook={root} />
+            <ChangeRow key={c.key} change={c} ticked={tickedByDefault(c.key)} onToggle={(on) => setTicks((t) => ({ ...t, [c.key]: on }))} ai hook={root} />
           ))}
         </ul>
       )}

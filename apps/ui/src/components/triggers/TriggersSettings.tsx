@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { TRIGGER_LIMITS, type ActiveHours, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+import { BUILTIN_PROFILE_ID, TRIGGER_LIMITS, type ActiveHours, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
@@ -118,7 +118,7 @@ export function TriggersSettings() {
   useEffect(() => {
     loadFitProfiles().catch(() => {});
   }, []);
-  const fit = fitSelection(fitProfiles ?? [], settings.fitWithAi, {}, defaultId);
+  const fit = fitSelection(fitProfiles ?? [], settings.fitWithAi, {}, BUILTIN_PROFILE_ID);
   const setFit = (patch: Partial<TriggerSettings['fitWithAi']>) => save({ fitWithAi: { ...latest().fitWithAi, ...patch } });
   const fitModels = fit.profile ? [...new Set(['', ...fit.profile.models, ...(settings.fitWithAi.model ? [settings.fitWithAi.model] : [])])] : [''];
 

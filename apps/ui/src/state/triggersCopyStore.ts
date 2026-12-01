@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Trigger, TriggerFitProfile, TriggerFitProposal, TriggerRepoInfo, TriggerSave } from '@seshboard/protocol/client';
 import { engineConnection } from '../engine/connection.ts';
 import { toast } from './toastStore.ts';
-import { copiesOf, originOf } from './triggersDuplicate.ts';
+import { copiesOf, duplicatedLine, originOf } from './triggersDuplicate.ts';
 import { loadRepoInfo, saveTrigger, useTriggers } from './triggersStore.ts';
 
 // Duplicate to… and Sync from…: which dialog is open, what Fit with AI can run on, and the calls the dialogs make.
@@ -78,27 +78,22 @@ export async function fitTrigger(trigger: TriggerSave, targetRoot: string, choic
 }
 
 /**
- * Saves each duplicate in turn and says in a toast what happened. Returns the targets that failed, with why, so the
- * dialog can stay open on them. A copy that starts paused says why.
+ * Saves each duplicate in turn and says in one toast what was saved and what failed. Returns the targets that failed,
+ * with why, so the dialog can stay open on them.
  */
 export async function saveDuplicates(items: Array<{ root: string; name: string; save: TriggerSave; pausedBecause: string | null }>, originalName: string): Promise<Map<string, string>> {
   const failed = new Map<string, string>();
-  const done: Array<{ name: string; pausedBecause: string | null }> = [];
+  const done: typeof items = [];
+  const failures: Array<{ name: string; reason: string }> = [];
   for (const item of items) {
     try {
       await saveTrigger(item.save);
       done.push(item);
     } catch (error) {
       failed.set(item.root, reason(error));
+      failures.push({ name: item.name, reason: reason(error) });
     }
   }
-  if (done.length > 0) {
-    const where = done.map((d) => d.name).join(', ');
-    const paused = done.filter((d) => d.pausedBecause);
-    toast(`Duplicated ${originalName} to ${where}${paused.length ? `. ${paused.map((d) => `${d.name} starts paused: ${d.pausedBecause!.replace(/\.$/, '')}`).join('. ')}.` : ''}`, {
-      tone: failed.size === 0 ? 'ok' : undefined,
-      data: { 'data-trigger-duplicated-toast': true },
-    });
-  }
+  toast(duplicatedLine(originalName, done, failures), { tone: failures.length === 0 ? 'ok' : undefined, data: { 'data-trigger-duplicated-toast': true } });
   return failed;
 }
