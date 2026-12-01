@@ -289,6 +289,8 @@ export interface EngineOptions {
   codex?: ProviderOptions['codex'];
   /** A fake `agy` and `agy acp` (tests, and the demo's `demoAntigravity`). Defaults to the user's own `agy`. */
   antigravity?: ProviderOptions['antigravity'];
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo's `demoVibe`). Defaults to the user's own `vibe`. */
+  vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
@@ -726,6 +728,7 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.copilot ? { copilot: options.copilot } : {}),
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
+    ...(options.vibe ? { vibe: options.vibe } : {}),
     // Antigravity has no fork: Ask about this session's throwaway is a session of its own, which goes to the Trash after.
     // Without a Trash (tests), it stays.
     discard: async (_provider, home, paths) => {

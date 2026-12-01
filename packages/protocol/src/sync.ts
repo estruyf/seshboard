@@ -155,7 +155,7 @@ export const SyncWhatInfo = z.object({
       parts: z.array(z.object({ key: z.string(), label: z.string(), count: z.number().int(), bytes: z.number().int(), enabled: z.boolean() })),
     }),
   ),
-  profiles: z.array(z.object({ profileId: z.string(), provider: z.enum(['claude', 'codex', 'copilot', 'antigravity']), name: z.string(), syncAs: z.string().nullable(), folder: z.string().nullable(), builtIn: z.boolean() })),
+  profiles: z.array(z.object({ profileId: z.string(), provider: z.enum(['claude', 'codex', 'copilot', 'antigravity', 'vibe']), name: z.string(), syncAs: z.string().nullable(), folder: z.string().nullable(), builtIn: z.boolean() })),
   /** Items held back on this device: a token in their text. */
   held: z.array(z.object({ id: z.string(), label: z.string(), reason: z.string() })),
   /** Settings files whose tokens stay on this device (they sync without them). */

@@ -18,6 +18,9 @@ import { AGY_RESUME, agyHome, agyInstall, agyProvider } from './antigravity/agyP
 import { findAgy, type AgyBinary } from './antigravity/agyBinary.ts';
 import { agyUpdater, type AgyLatestVersion } from './antigravity/agyUpdate.ts';
 import type { AcpConnection, AcpConnectionOptions } from './acp/acpConnection.ts';
+import { VIBE_INSTALL, VIBE_RESUME, vibeHome, vibeProvider } from './vibe/vibeProvider.ts';
+import type { VibeAppServer, VibeAppServerOptions } from './vibe/vibeAppServer.ts';
+import type { VibeBinary } from './vibe/vibeBinary.ts';
 import type { ForkRecord } from './providerForks.ts';
 
 export interface ProviderOptions {
@@ -32,6 +35,8 @@ export interface ProviderOptions {
   codex?: { binary?: () => Promise<CodexBinary | null>; createAppServer?: (options: AppServerOptions) => AppServer; latestVersion?: CodexLatestVersion };
   /** A fake `agy` and `agy acp` (tests and the demo), and the newest version its update check finds (the demo). */
   antigravity?: { binary?: () => Promise<AgyBinary | null>; createConnection?: (options: AcpConnectionOptions) => AcpConnection; latestVersion?: AgyLatestVersion };
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo). */
+  vibe?: { binary?: () => Promise<VibeBinary | null>; createAppServer?: (options: VibeAppServerOptions) => VibeAppServer };
   /** Moves a provider's own throwaway files to the Trash (Antigravity's Ask session), checked by main with its folder. */
   discard?: (provider: OptionalProvider, home: string, paths: string[]) => Promise<void>;
   /** Where a provider says what went wrong while it reads (a Codex that won't start). */
@@ -70,6 +75,9 @@ export function createProviderUpdater(provider: OptionalProvider, { env, home, s
         env: stringEnv,
         ...(antigravity.latestVersion ? { latest: antigravity.latestVersion } : {}),
       });
+    // No update check for Vibe yet: `uv` keeps its tools up to date.
+    case 'vibe':
+      return null;
   }
 }
 
@@ -120,6 +128,18 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // Seshboard makes. `agy acp` has no fork, rename or rewind yet.
       supports: ['delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
+    {
+      id: 'vibe',
+      name: PROVIDER_NAMES.vibe,
+      defaultFolder: vibeHome(env, home),
+      resumeCommand: VIBE_RESUME,
+      installCommand: VIBE_INSTALL,
+      // Read in phase 1 of Mistral Vibe: its sessions are listed and read through `vibe-app-server`, and continued in
+      // its own CLI with `vibe --resume <id>`. Nothing starts a session here yet (`canStart: false`, no driver).
+      canStart: false,
+      modes: [],
+      supports: [],
+    },
   ];
 }
 
@@ -148,7 +168,7 @@ export async function detectProvider(info: ProviderInfo, options: ProviderOption
 }
 
 /** The adapter for one provider profile: its folder, its runtime and its login. */
-export function createProvider(profile: ProviderProfile, { home, shellEnv, copilot = {}, codex = {}, antigravity = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
+export function createProvider(profile: ProviderProfile, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
   const kind: OptionalProvider = profile.provider;
   switch (kind) {
     case 'copilot':
@@ -166,5 +186,7 @@ export function createProvider(profile: ProviderProfile, { home, shellEnv, copil
         ...(onSessionChanged ? { onSessionChanged } : {}),
         ...(discard ? { discard: (paths: string[]) => discard('antigravity', profile.home, paths) } : {}),
       });
+    case 'vibe':
+      return vibeProvider({ profileId: profile.id, vibeHome: profile.home, userHome: home, shellEnv, env, ...vibe, ...(log ? { log } : {}) });
   }
 }

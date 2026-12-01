@@ -4,11 +4,12 @@ import { AntigravityIcon } from './AntigravityIcon.tsx';
 import { ClaudeIcon } from './ClaudeIcon.tsx';
 import { CodexIcon } from './CodexIcon.tsx';
 import { CopilotIcon } from './CopilotIcon.tsx';
+import { VibeIcon } from './VibeIcon.tsx';
 
 type ProviderIcon = ComponentType<{ size?: number } & Omit<SVGProps<SVGSVGElement>, 'width' | 'height' | 'viewBox' | 'fill'>>;
 
 /** Each provider's mark. A new provider fails to compile until it has one. */
-export const PROVIDER_ICONS: Record<SessionProvider, ProviderIcon> = { claude: ClaudeIcon, copilot: CopilotIcon, codex: CodexIcon, antigravity: AntigravityIcon };
+export const PROVIDER_ICONS: Record<SessionProvider, ProviderIcon> = { claude: ClaudeIcon, copilot: CopilotIcon, codex: CodexIcon, antigravity: AntigravityIcon, vibe: VibeIcon };
 
 /**
  * Says whose a session is (Claude Code's, GitHub Copilot's) on its row, and another provider's in its header. Neutral,

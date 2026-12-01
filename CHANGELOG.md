@@ -4,6 +4,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ## [Unreleased]
 
+- Mistral Vibe joins as a provider, read-only for now: add a Vibe profile in Settings › Profiles and its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, their transcript with prompts, replies and tool calls, and whether Vibe is installed and signed in. A session continues in Vibe's own CLI with `vibe --resume <id>`; nothing is started from Seshboard yet.
+
 ### Added
 
 - **Search from the browser's address bar.** Pick an engine in Settings › Browser › Search: DuckDuckGo, Google, Bing, Brave Search, Ecosia, Kagi or your own address with `%s`. Words you type in the address bar then open its results, in a session's Browser panel and the Browser view. It stays off until you pick one.

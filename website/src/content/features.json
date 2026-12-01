@@ -2142,6 +2142,11 @@
       "page": "settings/other-agents"
     },
     {
+      "id": "feature:vibe-sessions",
+      "name": "Mistral Vibe sessions, read-only: Settings: Profiles offers Mistral Vibe when it finds the vibe CLI, uses its own folder (~/.vibe), and ends on whether Vibe is installed and signed in; its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript shows prompts, replies and tool calls; the read-only notice shows the resume command, vibe --resume <id>, to continue a session in Vibe's own CLI; nothing is started from Seshboard yet",
+      "page": "settings/other-agents"
+    },
+    {
       "id": "settings:vscode",
       "name": "Settings: VS Code",
       "page": "settings"

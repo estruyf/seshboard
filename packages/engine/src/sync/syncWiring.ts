@@ -191,7 +191,8 @@ export function createSync(deps: SyncDeps) {
     const taken = new Set<string>();
     for (const entry of deps.profiles.exportEntries()) {
       const tool = entry.provider;
-      if (tool === 'antigravity' || !on(tool)) continue;
+      // Vibe's files are its own journal format and are never read: like Antigravity, nothing of a profile syncs yet.
+      if (tool === 'antigravity' || tool === 'vibe' || !on(tool)) continue;
       const syncAs = syncAsOf(entry.id, entry.name);
       if (!syncAs) continue;
       const prefix = toolPrefix(tool, syncAs);
