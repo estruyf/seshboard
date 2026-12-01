@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
@@ -13,6 +14,7 @@ import type { SdkRuntime } from './host/hostManager.ts';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { git } from './git/gitChanges.ts';
 import { userShell } from './system/shell.ts';
+import { scopeOf } from './usage/usageScanner.ts';
 import { shellName } from './terminals/outputMessage.ts';
 
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
@@ -972,6 +974,10 @@ describe('engine over a MessagePort', () => {
     expect(created).toEqual([{ cwd: homedir(), model: 'haiku', permissionMode: 'default' }]);
     expect((await client.call('hosts.list', {})).hosts).toEqual([]);
     expect(tokens).toContainEqual(['default']);
+    // Its tokens landed in the built-in profile's usage scope.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const fitRows = () => db.prepare("SELECT scope, input, output FROM side_question_usage WHERE id LIKE 'fit-%' ORDER BY rowid").all() as Array<{ scope: string; input: number; output: number }>;
+    expect(fitRows()).toEqual([{ scope: scopeOf(join(dataDir, 'claude')), input: expect.any(Number), output: 30 }]);
     // Triggers settings pick the model; the dialog's pick wins.
     await client.call('triggers.saveSettings', { settings: { fitWithAi: { profileId: null, model: 'sonnet' } } });
     await client.call('triggers.fit', { trigger, targetRoot: target });
@@ -983,6 +989,9 @@ describe('engine over a MessagePort', () => {
     const { id: work } = await client.call('profiles.add', { name: 'Work', color: 'blue', configDir: workDir, provider: 'claude' });
     await client.call('triggers.fit', { trigger, targetRoot: target, profileId: work });
     expect(created.at(-1)!.model).toBe('haiku');
+    // Its tokens land in that profile's own scope.
+    expect(fitRows().at(-1)!.scope).toBe(scopeOf(workDir));
+    db.close();
     const listed = (await client.call('triggers.fitProfiles', {})).profiles;
     expect(listed.map((p) => [p.profileId, p.defaultModel])).toEqual([
       ['default', 'sonnet'],
@@ -991,6 +1000,12 @@ describe('engine over a MessagePort', () => {
     expect(listed[0]!.models).toContain('sonnet');
     expect(listed[0]!.models).not.toBe(listed[1]!.models);
     await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
+    // A profile of another provider isn't offered, and Fit refuses it: the helper runs on Claude Code only.
+    const copilotDir = join(dataDir, 'copilot-home');
+    mkdirSync(copilotDir);
+    const { id: copilot } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotDir, provider: 'copilot' });
+    expect((await client.call('triggers.fitProfiles', {})).profiles.map((p) => p.profileId)).not.toContain(copilot);
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
