@@ -136,11 +136,12 @@ export function TriggersView() {
       </span>
       <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
         {!global.on && global.offUntil !== null && (
-          <span className="shrink-0 text-ui text-muted" data-triggers-back-on>
+          // In a narrow pane the switch's tooltip says it instead.
+          <span className="shrink-0 text-ui text-muted @max-[860px]:hidden" data-triggers-back-on>
             {backOnLine(global.offUntil, now).replace(/^back on/, 'Back on')}
           </span>
         )}
-        <OffSwitch label="all triggers" framed on={global.on} onTurnOn={() => void turnTriggersOn({ kind: 'all' })} onTurnOff={(choice) => void turnTriggersOff({ kind: 'all' }, choice)} hook="triggers-all" />
+        <OffSwitch label="all triggers" framed on={global.on} offTip={!global.on && global.offUntil !== null ? backOnLine(global.offUntil, now).replace(/^back on/, 'Back on') : undefined} onTurnOn={() => void turnTriggersOn({ kind: 'all' })} onTurnOff={(choice) => void turnTriggersOff({ kind: 'all' }, choice)} hook="triggers-all" />
         <Button variant="quiet" iconOnly icon={<Settings size={15} aria-hidden />} aria-label="Triggers settings" onClick={() => useSessions.getState().openSettings('triggers')} data-triggers-settings />
         <Button variant="primary" icon={<Plus size={13} aria-hidden />} disabled={listed.length === 0} onClick={(e) => openNewMenu(e.currentTarget.getBoundingClientRect())} data-triggers-new>
           New trigger
