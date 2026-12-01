@@ -55,6 +55,15 @@ export const DEFAULT_VIEW: ViewPrefs = { filter: DEFAULT_FILTER, groupBy: 'proje
 /** Whether anything narrows the list (the search counts too). */
 export const isFiltered = (filter: TriggersFilter): boolean => filter.search.trim() !== '' || filter.status !== 'all' || filter.project !== null || Object.values(filter.facets).some((v) => v && v.length > 0);
 
+/**
+ * The version the view is stored with. Version 2 made Sort by priority the default: a view stored before it (no version)
+ * is read with that sort once, and everything else it remembers stays.
+ */
+export const VIEW_VERSION = 2;
+
+/** Whether a stored view is from before the current version, and so is read again once. */
+export const isOldView = (raw: unknown): boolean => !!raw && typeof raw === 'object' && (raw as Record<string, unknown>).version !== VIEW_VERSION;
+
 /** Prefs read back from storage: anything unknown falls back to the default. */
 export function readView(raw: unknown): ViewPrefs {
   if (!raw || typeof raw !== 'object') return DEFAULT_VIEW;
@@ -77,7 +86,7 @@ export function readView(raw: unknown): ViewPrefs {
       facets,
     },
     groupBy: GROUPS.find((g) => g.value === r.groupBy)?.value ?? DEFAULT_VIEW.groupBy,
-    sortBy: SORTS.find((s) => s.value === r.sortBy)?.value ?? DEFAULT_VIEW.sortBy,
+    sortBy: isOldView(raw) ? DEFAULT_VIEW.sortBy : (SORTS.find((s) => s.value === r.sortBy)?.value ?? DEFAULT_VIEW.sortBy),
   };
 }
 

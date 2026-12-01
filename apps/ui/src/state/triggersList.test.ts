@@ -21,6 +21,8 @@ import {
   rowStats,
   sortTriggers,
   startsLine,
+  VIEW_VERSION,
+  isOldView,
   statusKey,
   statusParts,
   watchLine,
@@ -336,17 +338,26 @@ describe('the priority filter', () => {
 });
 
 describe('what the view remembers', () => {
+  it('reads a view stored before the version once with the priority sort, and keeps everything else', () => {
+    const old = { groupBy: 'status', sortBy: 'name', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } } };
+    expect(isOldView(old)).toBe(true);
+    expect(isOldView({ ...old, version: VIEW_VERSION })).toBe(false);
+    expect(isOldView(null)).toBe(false);
+    expect(readView(old)).toEqual({ groupBy: 'status', sortBy: 'priority', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } } });
+    expect(readView({ ...old, version: VIEW_VERSION }).sortBy).toBe('name');
+  });
+
   it('sorts by priority until you choose another sort, and keeps what you chose', () => {
     expect(DEFAULT_VIEW.sortBy).toBe('priority');
-    expect(readView({ sortBy: 'name' }).sortBy).toBe('name');
-    expect(readView({ sortBy: 'priority', groupBy: 'priority' })).toMatchObject({ sortBy: 'priority', groupBy: 'priority' });
-    expect(readView({ filter: { facets: { priority: ['high'] } } }).filter.facets).toEqual({ priority: ['high'] });
+    expect(readView({ version: VIEW_VERSION, sortBy: 'name' }).sortBy).toBe('name');
+    expect(readView({ version: VIEW_VERSION, sortBy: 'priority', groupBy: 'priority' })).toMatchObject({ sortBy: 'priority', groupBy: 'priority' });
+    expect(readView({ version: VIEW_VERSION, filter: { facets: { priority: ['high'] } } }).filter.facets).toEqual({ priority: ['high'] });
   });
 
   it('reads it back, and falls back to the defaults for anything unknown', () => {
     expect(readView(null)).toEqual(DEFAULT_VIEW);
     expect(readView({ groupBy: 'nope', sortBy: 'nope', filter: { status: 'nope', search: 4 } })).toEqual(DEFAULT_VIEW);
-    expect(readView({ groupBy: 'status', sortBy: 'last-started', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci', 3], bogus: ['x'], model: [] } } })).toEqual({
+    expect(readView({ version: VIEW_VERSION, groupBy: 'status', sortBy: 'last-started', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci', 3], bogus: ['x'], model: [] } } })).toEqual({
       groupBy: 'status',
       sortBy: 'last-started',
       filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } },
