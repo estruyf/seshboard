@@ -67,7 +67,7 @@ export function TriggersView() {
 
   const global = settings.switch;
   const counts = useMemo(() => countTriggers(triggers, ctx.switches, now), [triggers, ctx.switches, now]);
-  const summary = summaryParts(counts, global, now);
+  const summary = summaryParts(counts, global);
   const waitingCount = useMemo(() => events.filter((e) => e.status === 'waiting').length, [events]);
   const { filter, groupBy, sortBy } = view;
   const shown = useMemo(() => sortTriggers(triggers.filter((t) => matches(t, filter, ctx)), sortBy, statsOf), [triggers, filter, ctx, sortBy, statsById]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -169,7 +169,8 @@ export function TriggersView() {
             data-triggers-banner
           >
             <span className="grid gap-0.5">
-              <span className="font-medium">{global.offUntil === null ? 'All triggers are off' : `All triggers are off until ${untilClock(global.offUntil, now)}`}</span>
+              {/* When they are back on is said once, beside the switch. */}
+              <span className="font-medium">All triggers are off</span>
               <span className="text-ui text-muted">
                 Nothing is checked or started. Sessions that already run keep going.{waitingCount > 0 ? ` ${waitingCount === 1 ? '1 event is' : `${waitingCount} events are`} still waiting.` : ''}
               </span>

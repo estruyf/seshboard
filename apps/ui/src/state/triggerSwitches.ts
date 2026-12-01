@@ -62,18 +62,25 @@ export interface Counts {
   on: number;
   /** Paused by you or by Seshboard. */
   paused: number;
+  /** Paused by you (or by an import, which waits for you too). */
+  pausedByYou: number;
+  /** Paused by Seshboard (gh signed out, a repository it can't read). */
+  pausedBySeshboard: number;
   /** Not paused, but held by an off switch above. */
   off: number;
   needsYou: number;
 }
 
 export function countTriggers(triggers: readonly Trigger[], state: SwitchState, now: number): Counts {
-  const counts: Counts = { total: triggers.length, on: 0, paused: 0, off: 0, needsYou: 0 };
+  const counts: Counts = { total: triggers.length, on: 0, paused: 0, pausedByYou: 0, pausedBySeshboard: 0, off: 0, needsYou: 0 };
   for (const trigger of triggers) {
     const run = runState(trigger, state);
     if (run === 'running') counts.on++;
-    else if (run === 'paused') counts.paused++;
-    else counts.off++;
+    else if (run === 'paused') {
+      counts.paused++;
+      if (pausedBySeshboard(trigger)) counts.pausedBySeshboard++;
+      else counts.pausedByYou++;
+    } else counts.off++;
     if (needsYouReason(trigger, now)) counts.needsYou++;
   }
   return counts;
@@ -86,17 +93,17 @@ export interface SummaryPart {
 }
 
 /**
- * The line under the title: "7 on · 2 paused · 1 needs you", "All off · back on at 14:00", or "No triggers yet".
- * Parts, so the one that needs you can take its colour.
+ * The line under the title: "7 on · 2 paused · 1 needs you", "All off", or "No triggers yet". When they are back on is
+ * said once, beside the switch (`backOnLine`). Parts, so the one that needs you can take its colour.
  */
-export function summaryParts(counts: Counts, global: AutomationSwitch, now: number): SummaryPart[] {
-  if (!global.on) return [{ text: 'All off' }, { text: backOnLine(global.offUntil, now) }];
+export function summaryParts(counts: Counts, global: AutomationSwitch): SummaryPart[] {
+  if (!global.on) return [{ text: 'All off' }];
   if (counts.total === 0) return [{ text: 'No triggers yet' }];
   return [
     { text: `${counts.on} on` },
     ...(counts.paused ? [{ text: `${counts.paused} paused` }] : []),
     ...(counts.off ? [{ text: `${counts.off} off` }] : []),
-    ...(counts.needsYou ? [{ text: `${counts.needsYou} needs you`, tone: 'warn' as const }] : []),
+    ...(counts.needsYou ? [{ text: `${counts.needsYou} ${counts.needsYou === 1 ? 'needs' : 'need'} you`, tone: 'warn' as const }] : []),
   ];
 }
 
