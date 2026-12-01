@@ -108,8 +108,11 @@ function world(initial: FakeState = {}) {
   const queuedTimes = new Map<string, number>();
   const notices: TriggerNotice[] = [];
   const holds: { next: RunHold | null } = { next: null };
-  /** What the usage guard says of every account: above it (with why), or not. */
-  const usage: { above: string | null; asked: number } = { above: null, asked: 0 };
+  /**
+   * What the usage guard says of every account: above it (with why), or not. `byFolder`: what it says of a project's
+   * folder instead, as when the folder has its own profile.
+   */
+  const usage: { above: string | null; asked: number; byFolder: Map<string, string | null> } = { above: null, asked: 0, byFolder: new Map() };
   const pipelines = new Map<string, Pipeline>(builtInPipelines().map((p) => [p.id, p]));
   const runs = new Map<string, PipelineRunState>();
   const runStarts: Array<{ pipelineId: string; projectRoot: string; profileId: string | null; task: string; title: string; context: string | null; id: string }> = [];
@@ -135,9 +138,9 @@ function world(initial: FakeState = {}) {
     queued: () => true,
     queuedAt: (id) => queuedTimes.get(id) ?? null,
     hold: () => holds.next,
-    usageAbove: async () => {
+    usageAbove: async ({ cwd }) => {
       usage.asked++;
-      return usage.above;
+      return usage.byFolder.has(cwd) ? usage.byFolder.get(cwd)! : usage.above;
     },
     start: async (draft, title) => {
       const id = `session-${started.length + 1}`;
@@ -1552,6 +1555,35 @@ describe('limits over all triggers', () => {
     await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#1 Issue 1']);
   });
+
+  it('counts the starts per day of all triggers in one pass together', async () => {
+    const w = world({ runs: [] });
+    w.automation.saveTriggerSettings({ maxStartsPerDay: 2 });
+    w.save(issues);
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it' });
+    await w.watcher.check();
+    w.fake.write((s) => {
+      s.issues!.push(issue(1));
+      s.runs!.unshift({ databaseId: 9, workflowName: 'test', headSha: 'abc' }, { databaseId: 8, workflowName: 'lint', headSha: 'abc' });
+    });
+    await w.tick();
+    expect(w.started).toHaveLength(2);
+    expect(w.store.events().filter((e) => e.status === 'waiting')).toHaveLength(1);
+  });
+
+  it('asks the usage guard per project, as a project may start with its own profile', async () => {
+    const w = world();
+    const other = resolve(w.dir, '..');
+    w.automation.saveTriggerSettings({ usageGuardPercent: 80 });
+    w.usage.byFolder.set(w.dir, 'its 5-hour limit is at 95%');
+    w.usage.byFolder.set(other, null);
+    w.save(issues);
+    w.save({ ...issues, projectRoot: other, name: 'Elsewhere' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.started.map((s) => s.draft.cwd)).toEqual([other]);
+  });
 });
 
 describe('reading long lists', () => {
@@ -1583,6 +1615,20 @@ describe('reading long lists', () => {
     await w.tick();
     expect(w.started).toHaveLength(1);
     expect(w.store.events().filter((e) => e.status !== 'skipped').map((e) => e.key)).toEqual(['#300']);
+  });
+
+  it('an item it saw that dropped into the unread middle of a long list is not new when it is read again', async () => {
+    // 150: both ends of the answer cover all of them, so all are seen.
+    const w = world({ issues: Array.from({ length: 150 }, (_, i) => issue(i + 1)) });
+    w.save(issues);
+    await w.watcher.check();
+    // 100 newer ones (from outsiders, so skipped) push #101 to #150 into the middle no read covers.
+    w.fake.write((s) => s.issues!.push(...Array.from({ length: 100 }, (_, i) => issue(201 + i, { association: 'NONE' }))));
+    await w.tick();
+    // They go again: the middle is read once more, and none of it is new.
+    w.fake.write((s) => s.issues!.forEach((i) => (i.closed = i.number > 200)));
+    await w.tick();
+    expect(w.started).toEqual([]);
   });
 });
 
@@ -1767,7 +1813,8 @@ describe('switches reach the windows and the queue', () => {
 
   it('tells the windows when a time off ends by itself', async () => {
     const w = world();
-    w.save(issues);
+    // Not due in the pass that ends it: only the switch going on can tell the windows.
+    w.save({ ...issues, intervalMinutes: 60 });
     await w.watcher.check();
     w.watcher.setSwitch({ kind: 'project', root: w.dir }, false, w.now() + 10 * MINUTE);
     const before = w.changes.n;
