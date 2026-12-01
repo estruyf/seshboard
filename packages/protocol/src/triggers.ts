@@ -440,16 +440,111 @@ export interface Slots<E> {
  * `maxWaiting` wait, and the newest beyond that are skipped.
  */
 export function slots<E extends SlotEvent>(trigger: AtOnce & Pick<Trigger, 'maxWaiting'>, busy: number, line: readonly E[]): Slots<E> {
+  const { kept, replaced } = replacedFailures(line);
+  const free = Math.max(0, effectiveMaxAtOnce(trigger) - busy);
+  const start = kept.slice(0, free);
+  const rest = kept.slice(free);
+  return { start, wait: rest.slice(0, trigger.maxWaiting), skip: rest.slice(trigger.maxWaiting), replaced };
+}
+
+/** High, Normal or Low: which trigger goes first when something is short. */
+export type TriggerPriority = Trigger['priority'];
+
+/** The priorities, first to last. */
+export const TRIGGER_PRIORITIES = ['high', 'normal', 'low'] as const satisfies readonly TriggerPriority[];
+
+/** What the order reads of a trigger. One saved before priorities is Normal. */
+export type RankedTrigger = Pick<Trigger, 'id' | 'projectRoot' | 'createdAt'> & { priority?: TriggerPriority };
+
+/** What the order reads besides the triggers: Triggers settings' project order, and each project's name. */
+export interface TriggerOrderInput {
+  /** Project folders, first to last; projects not listed come after them. */
+  projectOrder: readonly string[];
+  /** The name a project goes by, for the ones not listed. */
+  projectName(root: string): string;
+}
+
+/**
+ * The one order of triggers and their events, wherever something is short: which trigger is checked first (so a rate
+ * limit hits the last ones), who gets a free slot under the cap over all triggers, and which events start first after
+ * turning on again. High, then Normal, then Low; within a priority the project order (projects not listed after it, by
+ * name); then oldest first, across triggers too: for events `createdAt` is when the item was opened on GitHub (a run's
+ * creation time), for triggers when they were made. Ties keep the order they come in (a stable sort).
+ *
+ * `rank` compares only the first two (priority, then project): what "a higher priority" means when a slot is short.
+ */
+export function triggerOrder(input: TriggerOrderInput): {
+  rank(a: RankedTrigger, b: RankedTrigger): number;
+  triggers(a: RankedTrigger, b: RankedTrigger): number;
+  events(a: { trigger: RankedTrigger; createdAt: number; id: string }, b: { trigger: RankedTrigger; createdAt: number; id: string }): number;
+} {
+  const listed = new Map<string, number>();
+  input.projectOrder.forEach((root, i) => {
+    if (!listed.has(root)) listed.set(root, i);
+  });
+  const names = new Map<string, string>();
+  const name = (root: string) => {
+    let known = names.get(root);
+    if (known === undefined) names.set(root, (known = input.projectName(root)));
+    return known;
+  };
+  const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const project = (a: string, b: string) => {
+    if (a === b) return 0;
+    const at = listed.get(a);
+    const bt = listed.get(b);
+    if (at !== undefined && bt !== undefined) return at - bt;
+    if (at !== undefined) return -1;
+    if (bt !== undefined) return 1;
+    return name(a).localeCompare(name(b), undefined, { sensitivity: 'base' }) || text(a, b);
+  };
+  const level = (t: RankedTrigger) => TRIGGER_PRIORITIES.indexOf(t.priority ?? 'normal');
+  const rank = (a: RankedTrigger, b: RankedTrigger) => level(a) - level(b) || project(a.projectRoot, b.projectRoot);
+  const triggers = (a: RankedTrigger, b: RankedTrigger) => rank(a, b) || a.createdAt - b.createdAt;
+  return {
+    rank,
+    triggers,
+    events: (a, b) => rank(a.trigger, b.trigger) || a.createdAt - b.createdAt || triggers(a.trigger, b.trigger),
+  };
+}
+
+/**
+ * A trigger's line, oldest first, without the CI failures a newer failure of the same workflow (on the same branch)
+ * replaces (`replaced`).
+ */
+export function replacedFailures<E extends SlotEvent>(line: readonly E[]): { kept: E[]; replaced: E[] } {
   const sorted = [...line].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const workflowOf = (e: E) => `${e.fields.branch ?? ''}\u0000${e.fields.workflow ?? ''}`;
   const newest = new Map<string, E>();
   for (const e of sorted) if (e.kind === 'ci') newest.set(workflowOf(e), e);
   const replaced = sorted.filter((e) => e.kind === 'ci' && newest.get(workflowOf(e)) !== e);
-  const kept = sorted.filter((e) => !replaced.includes(e));
-  const free = Math.max(0, effectiveMaxAtOnce(trigger) - busy);
-  const start = kept.slice(0, free);
-  const rest = kept.slice(free);
-  return { start, wait: rest.slice(0, trigger.maxWaiting), skip: rest.slice(trigger.maxWaiting), replaced };
+  return { kept: sorted.filter((e) => !replaced.includes(e)), replaced };
+}
+
+/** Why a CI failure that waited is replaced. */
+export const replacedReason = (event: Pick<SlotEvent, 'fields'>) => `a newer failure of ${event.fields.workflow || 'the workflow'} took its place`;
+
+/**
+ * Free slots under Triggers settings' cap over all triggers for a start of `priority`. `highSlots` of the cap are kept
+ * for High: Normal and Low share the rest, High can use them all. Kept slots are part of the cap, never on top of it,
+ * and at most the cap less one, so Normal and Low always keep a slot; without a cap there is nothing to keep. `busy.all` is everything busy against the cap,
+ * `busy.shared` the part Normal and Low keep busy (High fills its kept slots first).
+ */
+export function capRoom(limits: { cap: number | null; highSlots: number }, busy: { all: number; shared: number }, priority: TriggerPriority): number {
+  if (limits.cap === null) return Infinity;
+  const all = Math.max(0, limits.cap - busy.all);
+  if (priority === 'high') return all;
+  const kept = keptForHigh(limits);
+  return Math.min(all, Math.max(0, limits.cap - kept - busy.shared));
+}
+
+/** The slots of the cap kept for High: none without a cap, and at most the cap less one. */
+export const keptForHigh = (limits: { cap: number | null; highSlots: number }) => (limits.cap === null ? 0 : Math.max(0, Math.min(limits.highSlots, limits.cap - 1)));
+
+/** Why what waits for a slot under the cap over all triggers waits: the cap, or the slots kept for High. */
+export function capReason(limits: { cap: number | null; highSlots: number }, busy: { all: number; shared: number }): string {
+  const kept = keptForHigh(limits);
+  return kept > 0 && limits.cap !== null && busy.all < limits.cap ? `waits: ${kept} of ${limits.cap} at once kept for High` : `waits: ${limits.cap} at once across all triggers`;
 }
 
 /** Why an event past `maxWaiting` is skipped. */
@@ -630,11 +725,68 @@ export function triggerProblem(trigger: { name?: string; prompt: string; source:
   return null;
 }
 
-/** Whether a trigger is due for a check at `now`: not paused, not rate limited, and its interval has passed. */
+/**
+ * The beat of an interval at or before `now`: checks are on the clock, in local time counted from midnight, so every 5
+ * minutes is :00, :05, :10… and every hour is on the hour. An interval that doesn't divide a day starts again at
+ * midnight (every 7 minutes: …, 23:48, 23:55, 00:00, 00:07), so the day's last gap is shorter. Worked out on the wall
+ * clock: a beat in the hour a time change skips comes when the clock has moved on (02:00 is 03:00 that day), and one in
+ * the hour it repeats comes twice.
+ */
+export function lastBeat(now: number, intervalMinutes: number): number {
+  const interval = beatInterval(intervalMinutes);
+  const day = new Date(now);
+  for (let beat = Math.floor(wallMinutes(now) / interval) * interval; beat >= 0; beat -= interval) {
+    const times = beatTimes(day, beat).filter((t) => t <= now);
+    if (times.length) return Math.max(...times);
+  }
+  return Math.min(now, new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime());
+}
+
+/** The first beat after `at` (see `lastBeat`): the next one, or midnight when the day's beats ran out. */
+export function nextBeat(at: number, intervalMinutes: number): number {
+  const interval = beatInterval(intervalMinutes);
+  const day = new Date(at);
+  let best = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  // From an hour back: in the hour a time change repeats, the next beat can be one the wall clock already passed once.
+  for (let beat = Math.max(0, Math.floor((wallMinutes(at) - 60) / interval) * interval); beat < 1440; beat += interval) {
+    const times = beatTimes(day, beat);
+    for (const t of times) if (t > at && t < best) best = t;
+    if (times[0]! > best + HOUR_MS) break;
+  }
+  return best;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** An interval as beats count it: at least a minute, at most a day. */
+const beatInterval = (minutes: number) => Math.max(1, Math.min(Math.floor(minutes), 1440));
+
+/** Minutes since midnight on the wall clock. */
+const wallMinutes = (at: number) => {
+  const date = new Date(at);
+  return date.getHours() * 60 + date.getMinutes();
+};
+
+/**
+ * When the beat `minutes` after midnight (wall clock) of `day` happens, earliest first: once, twice in an hour a time
+ * change repeats, and at the time the clock shows after it skipped one.
+ */
+function beatTimes(day: Date, minutes: number): number[] {
+  const first = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes).getTime();
+  const same = (t: number) => wallMinutes(t) === minutes && new Date(t).getDate() === day.getDate();
+  return [first - HOUR_MS, first, first + HOUR_MS].filter((t) => t === first || same(t));
+}
+
+/**
+ * Whether a trigger is due for a check at `now`: not paused, and a beat of its interval came since its last check (one
+ * check however many beats it missed, asleep or in a long pass), so triggers with the same interval are checked
+ * together. A rate limit holds it until it ends, and then it checks at once, by itself. A last check in the future
+ * (the clock went back) is due now.
+ */
 export function triggerDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>, now: number): boolean {
   if (trigger.paused) return false;
-  if (trigger.blockedUntil !== null && now < trigger.blockedUntil) return false;
-  return trigger.lastCheckedAt === null || now - trigger.lastCheckedAt >= trigger.intervalMinutes * 60_000;
+  if (trigger.blockedUntil !== null) return now >= trigger.blockedUntil;
+  return trigger.lastCheckedAt === null || trigger.lastCheckedAt > now || trigger.lastCheckedAt < lastBeat(now, trigger.intervalMinutes);
 }
 
 /** Minutes since midnight of a `HH:MM` time. */
@@ -668,11 +820,11 @@ export function localDayStart(now: number): number {
   return at.getTime();
 }
 
-/** When a trigger is next due (for the timer); null when it is paused. */
+/** When a trigger is next due (for the timer): the end of a rate limit, else the first beat after its last check; null when it is paused. */
 export function triggerNextDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>): number | null {
   if (trigger.paused) return null;
-  const byInterval = trigger.lastCheckedAt === null ? 0 : trigger.lastCheckedAt + trigger.intervalMinutes * 60_000;
-  return Math.max(byInterval, trigger.blockedUntil ?? 0);
+  if (trigger.blockedUntil !== null) return trigger.blockedUntil;
+  return trigger.lastCheckedAt === null ? 0 : nextBeat(trigger.lastCheckedAt, trigger.intervalMinutes);
 }
 
 /** The most characters of a failed job's log a session gets. */

@@ -275,11 +275,19 @@ describe('starting queued items by themselves', () => {
     expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
   });
 
-  it('does not start an item that waits for a free slot at launch, before it was seen waiting', async () => {
+  it('starts an item that waits for a free slot after a restart, once a slot is free; one with auto start off stays', async () => {
     const w = world({ focusLimit: 3 });
-    w.queue('Review the next pull request', { kind: 'slot' });
+    w.focus.count = 3;
+    const item = w.queue('Review the next pull request', { kind: 'slot' });
+    const mine = w.queue('Mine to start', { kind: 'slot' }, false);
+    // Quit while it waited: the new engine knows nothing of it but what the queue says.
+    w.relaunch();
     await w.starter.check();
     expect(w.started).toEqual([]);
+    w.focus.count = 1;
+    await w.starter.check();
+    expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
+    expect(w.store.list().map((i) => i.id)).toEqual([mine.id]);
   });
 
   it('starts an item held only by a usage limit once it resets', async () => {

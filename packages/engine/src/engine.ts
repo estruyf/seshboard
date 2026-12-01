@@ -2551,9 +2551,47 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', `Triggers: let ${result.released} go in ${folder}`);
     } else if (result.skipped !== 'MAIN' && result.skipped !== 'DETACHED') log('info', `Triggers: kept the branch in ${folder}: ${result.reason}`);
   };
+  /** Schedule runs whose session is being made now (the scheduler's, set once it exists). */
+  let launchingRuns = () => 0;
+  /**
+   * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
+   * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
+   */
+  const scheduleRuns = () => {
+    const started = new Map(later.startedLinks().map((s) => [s.itemId, s.sessionId]));
+    const place = new Map(later.list().map((item, i) => [item.id, i]));
+    const ids = new Set(schedules.sessions().map((s) => s.sessionId));
+    const held = new Set<string>();
+    for (const { lastRun, runs } of schedules.list()) {
+      for (const run of lastRun ? [lastRun, ...runs] : runs) {
+        if (run.sessionId) ids.add(run.sessionId);
+        if (!run.itemId) continue;
+        if (place.has(run.itemId)) held.add(run.itemId);
+        else {
+          const sessionId = started.get(run.itemId);
+          if (sessionId) ids.add(sessionId);
+        }
+      }
+    }
+    const busy = queueSessions().filter((s) => s.busy && ids.has(s.id)).length + launchingRuns();
+    return { busy, held: [...held].sort((a, b) => place.get(a)! - place.get(b)!) };
+  };
+  /**
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on and neither the
+   * focus limit nor its account's usage limit holds it. Only those count.
+   */
+  const queueItems = () => {
+    const focusFull = queueFocus.limit !== null && focusCount() >= queueFocus.limit;
+    return later.list().map((item) => {
+      const hit = queueLimit(item);
+      return { id: item.id, ready: item.autoStart && !focusFull && !(hit && limitAhead(hit)) };
+    });
+  };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
     automation,
+    scheduleRuns,
+    queueItems,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -2678,6 +2716,8 @@ export function createEngine(options: EngineOptions): Engine {
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    // A run counts as High against Triggers settings' cap: at a full cap it waits in the queue for a slot.
+    capHold: () => triggerWatcher?.scheduleHold() ?? null,
     start: startScheduled,
     // At a limit it goes to the queue as an item that starts by itself (#172), once the slot frees or the limit resets.
     queue: queueHeld,
@@ -2690,6 +2730,8 @@ export function createEngine(options: EngineOptions): Engine {
       void triggerWatcher?.check();
       void autoStarter?.check();
     },
+    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat.
+    nextWake: () => triggerWatcher?.nextDue() ?? null,
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.
@@ -2697,6 +2739,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (process.env.TZ === undefined) delete process.env.TZ;
     },
   });
+  launchingRuns = () => scheduler.launchingCount();
   /** Skip this run, or take it back. Only a run still to come that the schedule's rule has can be skipped. */
   const skipRun = (id: string, iso: string, skip: boolean) => {
     const stored = schedules.getStored(id);
@@ -4985,6 +5028,12 @@ export function createEngine(options: EngineOptions): Engine {
       const trigger = triggers.restore(input, events.map((event) => ({ event, context: null })));
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
+      return { trigger };
+    },
+    'triggers.setPriority': ({ id, priority }) => {
+      const trigger = triggers.setPriority(id, priority);
+      if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggersBroadcast();
       return { trigger };
     },
     'triggers.setPaused': ({ id, paused, onResume }) => {

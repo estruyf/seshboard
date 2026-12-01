@@ -162,6 +162,8 @@ export const TriggerSave = Trigger.omit({
   id: z.string().min(1).max(100).optional(),
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
+  /** Left out: a new trigger is Normal, a changed one keeps its own. */
+  priority: z.enum(['high', 'normal', 'low']).optional(),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 
@@ -309,7 +311,7 @@ export const TriggerSettings = z.object({
   maxAtOnce: z.number().int().min(1).max(50).nullable().default(null),
   /**
    * Slots of `maxAtOnce` kept for High triggers: Normal and Low share the rest, High can use them all. Part of the
-   * cap, never on top of it; ignored without a cap, and never more than the cap.
+   * cap, never on top of it; ignored without a cap, and at most the cap less one (Normal and Low always keep a slot).
    */
   highSlots: z.number().int().min(0).max(50).default(0),
   /** The projects in priority order, by folder; projects not listed come after, in name order. Per computer. */
