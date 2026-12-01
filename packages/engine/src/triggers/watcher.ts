@@ -201,10 +201,11 @@ const ACCOUNT_MS = 60 * 60_000;
 
 /**
  * Event triggers (#180), in the engine, so they run with no window open. It has no timer of its own: the Scheduler's
- * tick (at least once a minute, on wake and when the clock jumps) calls `check`, which reads the sources of the
- * triggers that are due through gh, records what is new, starts what fits under each trigger's `maxAtOnce` (through
- * the same path as a schedule run, so the focus limit and usage limits hold it in the queue), and keeps the state
- * label on each issue in step with its session.
+ * tick (at least once a minute, on wake, when the clock jumps, and on the next trigger's beat) calls `check`, which
+ * reads the sources of the triggers that are due on the clock through gh (in priority order), starts what fits from
+ * one line across all triggers (each trigger's `maxAtOnce` and the limits over all triggers hold; through the same path
+ * as a schedule run, so the focus limit and usage limits hold it in the queue), and keeps the state label on each
+ * issue in step with its session.
  *
  * The first check of a new or resumed trigger marks what is there as seen and starts nothing. A rate limit stops a
  * trigger's checks for an hour; five other failures in a row pause it, with the reason. Nothing is written to GitHub
