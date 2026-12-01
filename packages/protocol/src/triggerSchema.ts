@@ -132,9 +132,11 @@ export const Trigger = z.object({
   doneWhenFinished: z.boolean().default(false),
   /**
    * The trigger this one was duplicated from, and when it was made or last synced from it (Duplicate to…, Sync
-   * from…). A trigger with copies shows them; a copy whose original changed after `at` is behind.
+   * from…). A trigger with copies shows them. `fieldsHash` is `copiedFieldsHash` of the original's fields the copy was
+   * made or synced from: a copy whose original's hash differs is behind. A copy without one (made before it was kept)
+   * is behind when its original changed after `at`.
    */
-  copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number() }).nullable().default(null),
+  copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().default(null),
   paused: z.boolean().default(false),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
@@ -170,7 +172,7 @@ export const TriggerSave = Trigger.omit({
   /** Left out: a new trigger is Normal, a changed one keeps its own. */
   priority: z.enum(['high', 'normal', 'low']).optional(),
   /** Left out: a new trigger is no copy, a changed one keeps its own. */
-  copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number() }).nullable().optional(),
+  copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().optional(),
 });
 export type TriggerSave = z.input<typeof TriggerSave>;
 

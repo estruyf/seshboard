@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Trigger, TriggerSave, TriggerSource } from './triggerSchema.ts';
 import {
   assignsOnPickUp,
+  copiedFieldsHash,
   blockingStateLabel,
   effectiveMaxAtOnce,
   eventKey,
@@ -591,5 +592,37 @@ describe('active hours', () => {
 
   it('counts the day from local midnight', () => {
     expect(localDayStart(at(2, '15:30'))).toBe(at(2, '00:00'));
+  });
+});
+
+describe('copiedFieldsHash', () => {
+  const fields = {
+    prompt: 'Work on {{event.title}}',
+    source: { kind: 'issues' as const, label: 'seshboard', assignee: '@me', collaboratorsOnly: true },
+    start: { kind: 'session' as const },
+    draft: { profileId: null, model: null, effort: null, permissionMode: 'default' as const, workspace: 'worktree' as const, baseRef: 'fresh' as const },
+    assignOnPickUp: false,
+    doneWhenFinished: false,
+  };
+
+  it('is the same for the same fields, whatever order their keys come in', () => {
+    expect(copiedFieldsHash(fields)).toBe(copiedFieldsHash({ ...fields }));
+    expect(copiedFieldsHash(fields)).toBe(copiedFieldsHash({ ...fields, source: { collaboratorsOnly: true, assignee: '@me', label: 'seshboard', kind: 'issues' } }));
+    expect(copiedFieldsHash(fields)).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('changes with each field a copy follows', () => {
+    const base = copiedFieldsHash(fields);
+    expect(copiedFieldsHash({ ...fields, prompt: 'Other' })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, source: { ...fields.source, collaboratorsOnly: false } })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, start: { kind: 'pipeline', pipelineId: 'p', unattended: false, autoPush: false } })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, draft: { ...fields.draft, permissionMode: 'acceptEdits' } })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, assignOnPickUp: true })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, doneWhenFinished: true })).not.toBe(base);
+  });
+
+  it('ignores what is the copy own: a name, switch, priority, limit or state label', () => {
+    const full = { ...fields, name: 'A', paused: true, priority: 'high', maxAtOnce: 1, waiting: 'none', maxWaiting: 3, intervalMinutes: 15, stateLabels: { on: true } };
+    expect(copiedFieldsHash(full as never)).toBe(copiedFieldsHash(fields));
   });
 });

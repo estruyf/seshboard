@@ -8,6 +8,41 @@ import { isSameOrInside } from './paths.ts';
 import type { Pipeline, PipelineRun } from './pipelineSchema.ts';
 import type { StateLabels, Trigger, TriggerEvent, TriggerEventKind, TriggerSource } from './triggerSchema.ts';
 
+/** What Sync from… copies from an original to a copy: everything but the copy's own name, switch, priority, limits and state labels. */
+export type CopiedFields = Pick<Trigger, 'prompt' | 'source' | 'start' | 'draft' | 'assignOnPickUp' | 'doneWhenFinished'>;
+
+/** Plain data as one string, with keys in sorted order, so equal values read the same whatever order their keys came in. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((value as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * A hash of the fields Sync from… copies (`CopiedFields`), to tell whether an original changed in a way its copies
+ * should follow: a pause, a rename, a new priority or limit changes nothing here. Not a secret: a short fingerprint
+ * (cyrb53, two 32-bit halves in hex) that every part of Seshboard computes the same way.
+ */
+export function copiedFieldsHash(fields: CopiedFields): string {
+  const text = stableJson({ prompt: fields.prompt, source: fields.source, start: fields.start, draft: fields.draft, assignOnPickUp: fields.assignOnPickUp, doneWhenFinished: fields.doneWhenFinished });
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
 /** The state labels' names when you don't rename them. Triggers saved before the rename keep theirs (switchboard: …). */
 export const DEFAULT_STATE_LABELS = { working: 'seshboard: working', needsInput: 'seshboard: needs input', prOpen: 'seshboard: pr open', reviewed: 'seshboard: reviewed', failed: 'seshboard: failed' } as const;
 export type StateLabelKey = keyof typeof DEFAULT_STATE_LABELS;
