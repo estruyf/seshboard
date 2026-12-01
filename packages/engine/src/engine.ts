@@ -2664,6 +2664,7 @@ export function createEngine(options: EngineOptions): Engine {
 
   const scheduler = new Scheduler({
     store: schedules,
+    automation,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
@@ -5000,12 +5001,11 @@ export function createEngine(options: EngineOptions): Engine {
       void triggerWatcher?.check();
       return { settings };
     },
-    'schedules.setSwitch': () => {
-      throw new RpcError('INVALID', 'Not built yet');
+    'schedules.setSwitch': async ({ on, offUntil, run }) => {
+      if (!on && offUntil !== undefined && offUntil !== null && offUntil <= scheduleNow()) throw new RpcError('INVALID', 'Pick a time still to come');
+      return { switch: await scheduler.setSwitch(on, offUntil ?? null, run) };
     },
-    'schedules.dueWhileOff': () => {
-      throw new RpcError('INVALID', 'Not built yet');
-    },
+    'schedules.dueWhileOff': () => ({ offSince: automation.schedulesSwitch().offSince, due: scheduler.dueWhileOff() }),
     'triggers.checkNow': async ({ id }) => {
       const before = triggers.get(id);
       if (!before) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
