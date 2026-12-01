@@ -7,7 +7,8 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
-import { checkTriggerNow, openTriggerEditor, setTriggerPaused, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
+import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -138,7 +139,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
           <Switch
             checked={!trigger.paused}
             label={trigger.paused ? `Resume ${trigger.name}` : `Pause ${trigger.name}`}
-            onChange={(on) => void setTriggerPaused(trigger, !on).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
+            onChange={(on) => void (on ? resumeTriggers([trigger]) : pauseTriggers([trigger])).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
             dataAttrs={{ 'data-trigger-switch': true }}
           />
           <Button

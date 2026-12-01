@@ -5532,6 +5532,46 @@
       "page": "projects/triggers"
     },
     {
+      "id": "palette:triggers-view",
+      "name": "Open Triggers: every trigger in one view",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "shortcut:triggers",
+      "name": "Triggers: every trigger and its switches",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-off",
+      "name": "Turn all triggers off",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-off-hour",
+      "name": "Turn all triggers off for 1 hour",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-on",
+      "name": "Turn all triggers on",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:schedules-all-off",
+      "name": "Turn all schedules off",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:schedules-all-on",
+      "name": "Turn all schedules on",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:automation-all-off",
+      "name": "Turn all automation off: triggers and schedules",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-editor",
       "name": "Trigger editor: a sentence that says what it does, then five numbered sections: when it starts, which issues or runs, what happens on GitHub, what it starts, and limits",
       "page": "projects/triggers"

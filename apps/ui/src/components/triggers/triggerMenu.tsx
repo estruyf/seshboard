@@ -1,6 +1,7 @@
 import { Pause, Pencil, Play, RefreshCw, Trash2 } from 'lucide-react';
 import type { Trigger } from '@seshboard/protocol/client';
-import { checkTriggerNow, deleteTrigger, openTriggerEditor, setTriggerPaused, useTriggers } from '../../state/triggersStore.ts';
+import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { checkTriggerNow, deleteTrigger, openTriggerEditor, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import type { MenuEntry } from '../Menu.tsx';
 
@@ -19,8 +20,8 @@ export function triggerEntries(trigger: Trigger): MenuEntry[] {
       onSelect: () => void checkTriggerNow(trigger),
     },
     trigger.paused
-      ? { label: 'Resume', icon: <Play size={14} />, data: { 'data-trigger-menu-pause': 'resume' }, onSelect: () => quietly('resume it', setTriggerPaused(trigger, false)) }
-      : { label: 'Pause', icon: <Pause size={14} />, data: { 'data-trigger-menu-pause': 'pause' }, onSelect: () => quietly('pause it', setTriggerPaused(trigger, true)) },
+      ? { label: 'Resume', icon: <Play size={14} />, data: { 'data-trigger-menu-pause': 'resume' }, onSelect: () => quietly('resume it', resumeTriggers([trigger])) }
+      : { label: 'Pause', icon: <Pause size={14} />, data: { 'data-trigger-menu-pause': 'pause' }, onSelect: () => quietly('pause it', pauseTriggers([trigger])) },
     'separator',
     { label: 'Delete', icon: <Trash2 size={14} />, danger: true, data: { 'data-trigger-menu-delete': true }, onSelect: () => quietly('delete it', deleteTrigger(trigger)) },
   ];

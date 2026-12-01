@@ -15,7 +15,7 @@ export type NavRailEntry = { kind: 'item'; id: NavRailItem } | { kind: 'canvas';
 export type NavRailAvailable = Record<'browser' | 'computers' | 'running', boolean> & { canvases?: boolean };
 
 /** What switches the main area or the panel's list: after Home, a line before the first of these. */
-const VIEWS: readonly NavRailItem[] = ['sessions', 'upcoming', 'activity', 'canvases', 'browser'];
+const VIEWS: readonly NavRailItem[] = ['sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser'];
 /** What sits at the bottom, above Settings, by default: the space goes above the last run of these. */
 const BOTTOM: readonly NavRailItem[] = ['projects', 'computers', 'running'];
 
@@ -67,7 +67,7 @@ export function navRailEntries(available: NavRailAvailable, hidden: readonly Nav
 export const navRailIds = (entries: readonly NavRailEntry[]): NavRailSlot[] => entries.flatMap((entry) => (entry.kind === 'item' || entry.kind === 'canvas' ? [entry.id] : []));
 
 /** What the panel can list, each with its item on the rail (Settings too). */
-export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'activity' | 'settings' | 'running' | 'canvases';
+export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'triggers' | 'activity' | 'settings' | 'running' | 'canvases';
 
 /**
  * A click on an item with a list (every item but New session, Home and Computers): with the panel closed it opens on that list, open
@@ -112,6 +112,7 @@ export const NAV_RAIL_NAMES: Record<NavRailItem, string> = {
   home: 'Home',
   sessions: 'Sessions',
   upcoming: 'Upcoming',
+  triggers: 'Triggers',
   activity: 'Activity',
   canvases: 'Canvases',
   browser: 'Browser',
