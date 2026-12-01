@@ -17,7 +17,12 @@ import {
   isBehind,
   needsLook,
   promptDiffRows,
-  takesAiPrompt,
+  aiTakenLine,
+  baseWords,
+  fittedFields,
+  isTicked,
+  sameRepoWarning,
+  takenFromAi,
   targetWarning,
   willDo,
   copyPausedLine,
@@ -340,19 +345,102 @@ describe('when a copy counts as made', () => {
   });
 });
 
-describe('a sync that takes an AI prompt', () => {
+describe('what Fit with AI wrote', () => {
   const original = trigger({ id: 'o', prompt: 'New' });
   const copy = trigger({ id: 'c', projectRoot: '/dev/hunkdory', paused: false, copiedFrom: { triggerId: 'o', at: 1 } });
+  const none = { checks: [], picks: {}, ticks: {} };
 
-  it('pauses the copy; one that takes none, or your own prompt, stays as it is', () => {
-    const none = { checks: [], picks: {}, ticks: {} };
-    const ai = syncPlan(copy, original, { ...none, proposal: { prompt: 'Fitted' } }, ctx);
-    expect(takesAiPrompt(ai.changes)).toBe(true);
-    expect(buildSync(copy, original, ai.incoming, ai.changes.filter((c) => c.ticked).map((c) => c.key), 9000, { pause: takesAiPrompt(ai.changes) }).paused).toBe(true);
+  it('starts unticked in both dialogs; what you tick, and Sync\'s own defaults, stand', () => {
+    expect(isTicked('prompt', true, {})).toBe(false);
+    expect(isTicked('source', true, {})).toBe(false);
+    expect(isTicked('start', true, {})).toBe(false);
+    expect(isTicked('prompt', false, {})).toBe(true);
+    expect(isTicked('name', false, {})).toBe(false);
+    expect(isTicked('source', true, { source: true })).toBe(true);
+    const ai = syncPlan(copy, original, { ...none, proposal: { prompt: 'Fitted', source: { kind: 'issues', label: 'agent', assignee: '@me', collaboratorsOnly: true } } }, ctx);
+    expect(ai.changes.map((c) => [c.key, c.fromAi, c.ticked])).toEqual([
+      ['prompt', true, false],
+      ['source', true, false],
+    ]);
+  });
+
+  it('pauses the copy when a sync takes any of it, and says which fields', () => {
+    const proposal = { prompt: 'Fitted', start: { kind: 'session' as const }, source: { kind: 'issues' as const, label: 'agent', assignee: '@me', collaboratorsOnly: true } };
+    const ai = syncPlan(copy, original, { ...none, proposal, ticks: { source: true } }, ctx);
+    expect(takenFromAi(ai.changes)).toEqual(['source']);
+    expect(aiTakenLine(takenFromAi(ai.changes))).toBe('Fit with AI wrote what it watches. The copy is paused. Check it, then resume.');
+    expect(buildSync(copy, original, ai.incoming, ai.changes.filter((c) => c.ticked).map((c) => c.key), 9000, { pause: takenFromAi(ai.changes).length > 0 }).paused).toBe(true);
+    expect(aiTakenLine(['prompt', 'source'])).toBe('Fit with AI wrote the prompt and what it watches. The copy is paused. Check it, then resume.');
+    // Your own prompt, or none of the AI's, leaves the copy as it is.
     const plain = syncPlan(copy, original, { ...none, proposal: null }, ctx);
-    expect(takesAiPrompt(plain.changes)).toBe(false);
+    expect(takenFromAi(plain.changes)).toEqual([]);
+    expect(aiTakenLine([])).toBeNull();
     expect(buildSync(copy, original, plain.incoming, ['prompt'], 9000).paused).toBe(false);
-    expect(takesAiPrompt(syncPlan(copy, original, { ...none, proposal: { prompt: 'Fitted' }, ticks: { prompt: false } }, ctx).changes)).toBe(false);
+  });
+
+  it('never offers the switch: Sync leaves a paused copy paused', () => {
+    const paused = trigger({ ...copy, paused: true });
+    expect(syncPlan(paused, original, { ...none, proposal: null, ticks: { paused: true } }, ctx).changes.map((c) => c.key)).not.toContain('paused');
+  });
+});
+
+describe('a pick made after Fit with AI', () => {
+  const original = trigger({ source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: true } });
+  const checks = checkAgainstTarget(original, info({ labels: ['bug', 'agent'] }), 'hunkdory', noPipelines);
+  const proposal = { source: { kind: 'issues' as const, label: 'agent', assignee: null, collaboratorsOnly: true } };
+
+  it('wins over the AI\'s whole source, and the diff row shows it', () => {
+    const picks = { ...initialPicks(checks), label: 'bug' };
+    const { base, incoming, aiKeys } = fittedFields(original, checks, picks, { label: 'bug' }, proposal);
+    expect(base.source).toMatchObject({ label: 'bug', assignee: '@me' });
+    // The AI's other change (no assignee) stays; the label is yours.
+    expect(incoming.source).toMatchObject({ label: 'bug', assignee: null });
+    expect(aiKeys).toEqual(['source']);
+    const { save } = buildDuplicate(original, '/dev/hunkdory', 7000, { checks, picks, chosen: { label: 'bug' }, proposal, accepted: new Set(['source']), info: info() });
+    expect(save.source).toMatchObject({ label: 'bug', assignee: null });
+    // Without a pick of yours, the AI's label stands.
+    expect(fittedFields(original, checks, initialPicks(checks), {}, proposal).incoming.source).toMatchObject({ label: 'agent' });
+  });
+
+  it('wins over the AI\'s start too: a session instead of its pipeline', () => {
+    const piped = trigger({ start: { kind: 'pipeline', pipelineId: 'fix-ci', unattended: false, autoPush: false } });
+    const pipes = { target: [{ id: 'other', name: 'Other' }], nameOf: (id: string) => (id === 'fix-ci' ? 'Fix CI' : null) };
+    const pipeChecks = checkAgainstTarget(piped, info(), 'hunkdory', pipes);
+    const ai = { start: { kind: 'pipeline' as const, pipelineId: 'other', unattended: true, autoPush: false } };
+    expect(fittedFields(piped, pipeChecks, { pipeline: '' }, { pipeline: '' }, ai).incoming.start).toEqual({ kind: 'session' });
+    expect(fittedFields(piped, pipeChecks, initialPicks(pipeChecks), {}, ai).incoming.start).toMatchObject({ pipelineId: 'other', unattended: true });
+  });
+});
+
+describe('the branch a new worktree starts from', () => {
+  const draft = trigger().draft;
+
+  it('is checked like the source branch, with the default branch to fall back to', () => {
+    const onDev = trigger({ draft: { ...draft, workspace: 'worktree', baseRef: 'refs/remotes/origin/dev' } });
+    const [check] = checkAgainstTarget(onDev, info({ defaultBranch: 'main' }), 'hunkdory', noPipelines).filter((c) => c.kind === 'base');
+    expect(check).toMatchObject({ id: 'base', value: 'refs/remotes/origin/dev', initial: 'refs/remotes/origin/dev', choices: [{ value: 'fresh', label: 'main (default branch)' }] });
+    expect(check!.message).toBe("New worktrees start from dev. hunkdory's default branch is main: check that dev exists there.");
+    expect(applyPicks(fieldsOf(onDev), [check!], { base: 'fresh' }).draft.baseRef).toBe('fresh');
+    // The default branch itself, fresh, head, the project folder or a pipeline: nothing to check.
+    expect(checkAgainstTarget(trigger({ draft: { ...draft, baseRef: 'refs/heads/main' } }), info(), 'hunkdory', noPipelines).some((c) => c.kind === 'base')).toBe(false);
+    expect(checkAgainstTarget(trigger({ draft: { ...draft, baseRef: 'head' } }), info(), 'hunkdory', noPipelines).some((c) => c.kind === 'base')).toBe(false);
+    expect(checkAgainstTarget(trigger({ draft: { ...draft, workspace: 'current', baseRef: 'refs/heads/dev' } }), info(), 'hunkdory', noPipelines).some((c) => c.kind === 'base')).toBe(false);
+  });
+
+  it('shows in what the copy will do, for a session', () => {
+    expect(willDo({ paused: true, start: { kind: 'session' }, draft: { ...draft, baseRef: 'refs/heads/dev' } }, ctx.pipelineName).find((r) => r.key === 'workspace')?.value).toBe('A new worktree from dev');
+    expect(willDo({ paused: true, start: { kind: 'session' }, draft: { ...draft, baseRef: 'fresh' } }, ctx.pipelineName).find((r) => r.key === 'workspace')?.value).toBe('A new worktree from the default branch');
+    expect(willDo({ paused: true, start: { kind: 'session' }, draft: { ...draft, workspace: 'current' } }, ctx.pipelineName).find((r) => r.key === 'workspace')?.value).toBe('The project folder');
+    expect(baseWords('head')).toBe("the project's current branch");
+  });
+});
+
+describe('a target that is a clone of the same repository', () => {
+  it('warns that both would pick up the same work', () => {
+    expect(sameRepoWarning({ kind: 'issues' }, 'me/seshboard', 'Me/Seshboard', 'seshboard-2')).toBe('seshboard-2 is a clone of me/seshboard too. Both would pick up the same issues.');
+    expect(sameRepoWarning({ kind: 'ci' }, 'me/seshboard', 'me/seshboard', 'x')).toMatch(/same failed runs\.$/);
+    expect(sameRepoWarning({ kind: 'issues' }, 'me/seshboard', 'me/hunkdory', 'hunkdory')).toBeNull();
+    expect(sameRepoWarning({ kind: 'issues' }, null, 'me/seshboard', 'x')).toBeNull();
   });
 });
 

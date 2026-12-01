@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -93,18 +93,19 @@ export function useFitRun(choice: FitChoice) {
  * shows it works at once, and ignores a second click while it does. The diff is the caller's, since it differs between
  * a duplicate and a sync.
  */
-export function FitButton({ run, noProfile, onRun, hook }: { run: FitRun; noProfile: boolean; onRun(): void; hook: string }) {
+export function FitButton({ run, noProfile, loadingProfiles = false, onRun, hook }: { run: FitRun; noProfile: boolean; loadingProfiles?: boolean; onRun(): void; hook: string }) {
   const running = run.status === 'running';
   return (
     <div className="grid gap-2" data-fit-with-ai={hook} data-fit-status={run.status}>
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="md"
-          icon={<Sparkles size={13} aria-hidden className={running ? 'animate-pulse motion-reduce:animate-none' : ''} />}
+          // It can take up to a minute: a spinner while it runs.
+          icon={running ? <Loader2 size={13} aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Sparkles size={13} aria-hidden />}
           disabled={noProfile || running}
           aria-busy={running || undefined}
           onClick={onRun}
-          data-tooltip={noProfile ? 'No profile can answer a question without a session yet' : 'Costs a little: a short helper reads the project'}
+          data-tooltip={loadingProfiles ? 'Loading…' : noProfile ? 'Fit with AI needs a Claude Code profile' : 'Costs a little: a short helper reads the project'}
           data-fit-run
         >
           {running ? 'Fitting…' : run.status === 'done' ? 'Fit again' : 'Fit with AI'}
