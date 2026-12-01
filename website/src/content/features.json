@@ -5648,7 +5648,7 @@
     },
     {
       "id": "feature:upcoming-triggers",
-      "name": "Upcoming's Triggers filter: every trigger across projects, with what waits",
+      "name": "Upcoming's Triggers filter: what needs you, what waits for a slot and which triggers are off, across projects",
       "page": "sessions/upcoming"
     },
     {
