@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { fenceFor, isSameOrInside, TriggerFitProposal, TriggerSave, type LogLevel } from '@seshboard/protocol';
@@ -62,6 +62,8 @@ function readStart(path: string, realRoot: string, max: number): string | null {
   try {
     // The real path, links resolved: a README that links to ~/.ssh/config is not the project's.
     if (!isSameOrInside(realpathSync(path), realRoot)) return null;
+    // Before it is opened: opening a FIFO waits for a writer, which would hold the engine.
+    if (!statSync(path).isFile()) return null;
     fd = openSync(path, 'r');
   } catch {
     return null;

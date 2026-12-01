@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -218,6 +219,13 @@ describe('Fit with AI', () => {
     writeFileSync(join(root, 'AGENTS.md'), 'Agents read this.');
     expect(readProjectDocs(root).instructions).toEqual({ file: 'AGENTS.md', text: 'Agents read this.' });
     expect(readProjectDocs(tempDir())).toEqual({ readme: null, instructions: null });
+  });
+
+  it.skipIf(process.platform === 'win32')('never opens a FIFO, which would wait for a writer', () => {
+    const root = tempDir();
+    execFileSync('mkfifo', [join(root, 'README.md')]);
+    writeFileSync(join(root, 'AGENTS.md'), 'Agents read this.');
+    expect(readProjectDocs(root)).toEqual({ readme: null, instructions: { file: 'AGENTS.md', text: 'Agents read this.' } });
   });
 
   it('reads only regular files inside the project, never a link that leads out of it', () => {
