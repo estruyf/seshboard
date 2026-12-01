@@ -480,7 +480,6 @@ export const RemoteTrigger = z.object({
   failures: z.number().int().min(0),
   lastError: z.string().max(300).nullable(),
   blockedUntil: z.number().nullable(),
-  lastCheckedAt: z.number().nullable(),
   held: z.enum(['all', 'project']).nullable(),
 });
 export type RemoteTrigger = z.infer<typeof RemoteTrigger>;
@@ -816,11 +815,12 @@ export const remoteContract = {
      */
     'automation.setTriggerPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
     /**
-     * Turns all triggers, or all schedules, on or off; `offUntil` turns it on by itself then (null or left out: until you
-     * turn it on). Turning on never answers the questions the computer asks (what came in meanwhile, which schedules run):
-     * Triggers settings decide, and each schedule follows its own Missed setting. With `REMOTE_FEATURE_AUTOMATION`.
+     * Turns all triggers, or all schedules, on or off. Off takes the choice (`off`: 1 hour, until tomorrow morning, or
+     * until you turn it on); the computer works out the time in its own time zone. Turning on never answers the questions
+     * the computer asks (what came in meanwhile, which schedules run): Triggers settings decide, and each schedule follows
+     * its own Missed setting. With `REMOTE_FEATURE_AUTOMATION`.
      */
-    'automation.setSwitch': { params: z.object({ what: z.enum(['triggers', 'schedules']), on: z.boolean(), offUntil: z.number().nullable().optional() }), result: z.object({}) },
+    'automation.setSwitch': { params: z.object({ what: z.enum(['triggers', 'schedules']), on: z.boolean(), off: z.enum(['hour', 'tomorrow', 'manual']).optional() }), result: z.object({}) },
     /** The theme in use on the computer (null until the app showed one); `theme.changed` follows each change. With `REMOTE_FEATURE_THEME`. */
     'theme.get': { params: z.object({}), result: z.object({ theme: RemoteTheme.nullable() }) },
   },

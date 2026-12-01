@@ -57,7 +57,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { AutomationSwitch, Trigger, TriggerEvent, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, TriggerSettings, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
+import { AutomationSwitch, Trigger, TriggerEvent, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1412,7 +1412,7 @@ export const contract = {
      * this computer, never synced.
      */
     'schedules.setSwitch': {
-      params: z.object({ on: z.boolean(), offUntil: z.number().nullable().optional(), run: z.array(z.string().min(1).max(100)).max(500).optional() }),
+      params: z.object({ on: z.boolean(), offUntil: OffUntil, run: z.array(z.string().min(1).max(100)).max(500).optional() }),
       result: z.object({ switch: AutomationSwitch }),
     },
     /** What came due while schedules were off, for the dialog: each schedule once, with how often it was due. */
@@ -1470,7 +1470,7 @@ export const contract = {
      * `paused` is never changed. Kept on this computer, never synced.
      */
     'triggers.setSwitch': {
-      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: z.number().nullable().optional(), onResume: z.enum(['start', 'skip']).optional() }),
+      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional() }),
       result: z.object({ switch: AutomationSwitch }),
     },
     /**

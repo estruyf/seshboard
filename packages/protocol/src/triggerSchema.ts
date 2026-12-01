@@ -323,6 +323,19 @@ export const TriggerSettings = z.object({
 });
 export type TriggerSettings = z.infer<typeof TriggerSettings>;
 
+/** The furthest a timed off may reach: a week. */
+export const OFF_UNTIL_MAX_MS = 7 * 86_400_000;
+
+/**
+ * When a timed off ends (`offUntil`): null or left out is until you turn it on; else later than now and at most a week
+ * ahead, from any caller (a window, the tray, the phone, an agent).
+ */
+export const OffUntil = z
+  .number()
+  .nullable()
+  .optional()
+  .refine((at) => at == null || (Number.isFinite(at) && at > Date.now() && at <= Date.now() + OFF_UNTIL_MAX_MS), 'Pick a time between now and a week from now');
+
 /** Which switch: all triggers, or one project's. */
 export const TriggerSwitchScope = z.discriminatedUnion('kind', [z.object({ kind: z.literal('all') }), z.object({ kind: z.literal('project'), root: AbsolutePath })]);
 export type TriggerSwitchScope = z.infer<typeof TriggerSwitchScope>;

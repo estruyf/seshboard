@@ -34,6 +34,8 @@ export function dayDiff(at: number, now: number): number {
 /** "14:00" today, "tomorrow 08:00", else "Mon 08:00". */
 export function untilClock(at: number, now: number): string {
   const d = new Date(at);
+  // A time that isn't one (a stored or sent value out of range) is "later", never "Invalid Date".
+  if (!Number.isFinite(at) || Number.isNaN(d.getTime())) return 'later';
   const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   const days = dayDiff(at, now);
   if (days <= 0) return time;
@@ -50,6 +52,12 @@ export function backOnLine(offUntil: number | null, now: number): string {
 
 /** Whether the reason a trigger is paused is Seshboard's (not yours, and not an import's note). */
 export const pausedBySeshboard = (trigger: { paused: boolean; pausedReason: string | null }): boolean => trigger.paused && !!trigger.pausedReason && !/^imported/i.test(trigger.pausedReason);
+
+/**
+ * Paused because it arrived from an import or device sync ("Imported. Check it, then resume"): what it starts hasn't been
+ * looked at here yet, so it is resumed on the computer, never from the phone.
+ */
+export const pausedByImport = (trigger: { paused: boolean; pausedReason: string | null }): boolean => trigger.paused && /^imported/i.test(trigger.pausedReason ?? '');
 
 /** "gh is signed out." as "gh is signed out". */
 const bare = (reason: string) => reason.replace(/\.$/, '');
