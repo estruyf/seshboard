@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 /** Tests that push and pull through real Git repositories: 1-2s here, past the 5s default on a busy CI runner. */
 const GIT = { timeout: 30_000 };
-import { ProjectAction, type SyncApplied } from '@seshboard/protocol';
+import { ProjectAction, TriggerSettings, type SyncApplied } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
@@ -18,6 +18,7 @@ import { ProfileStore } from '../profiles/profileStore.ts';
 import { ProjectRegistry } from '../projects/projectRegistry.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
+import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import { PERSONAL_MEMORY, projectMemoryPrefix, toolPrefix } from './itemIds.ts';
 import { CLAUDE_ENTRIES, CODEX_ENTRIES, ToolFilesSource, type ItemSource } from './itemSources.ts';
 import { MemoryFolderSource } from './memoryItems.ts';
@@ -119,6 +120,7 @@ function device(name: string, options: DeviceOptions = {}) {
     actions: new ActionStore(cache.db),
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
+    automation: new AutomationSettingsStore(cache.db),
     pipelines: new PipelineStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
     later: new LaterStore(cache.db),
@@ -577,6 +579,34 @@ describe('projects in sync', () => {
     expect(a.stores.later.list().map((x) => x.prompt)).toEqual(['Queued only here']);
     expect(a.stores.browser.favorites.list()).toEqual([]);
     expect(statSync(shared).isDirectory()).toBe(true);
+  });
+
+  it('syncs triggers but never the switches or Triggers settings: each device keeps its own', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A', { seshboard: true });
+    const b = device('B', { seshboard: true });
+    const appA = repo({ origin: 'git@github.com:acme/app.git' });
+    const appB = repo({ origin: 'https://github.com/acme/app' });
+    a.folders.push(appA);
+    b.folders.push(appB);
+    a.stores.projects.add(appA);
+    a.stores.triggers.save({ projectRoot: appA, name: 'CI fails', prompt: 'Fix it', source: { kind: 'ci' }, paused: false });
+    // Everything off on A, for a while and for good, with its own limits.
+    a.stores.automation.setGlobalSwitch(false, Date.now() + 3_600_000);
+    a.stores.automation.setProjectSwitch(appA, false);
+    a.stores.automation.setSchedulesSwitch(false);
+    a.stores.automation.saveTriggerSettings({ maxAtOnce: 3, whenOnAgain: 'start', usageGuardPercent: 70 });
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await a.service.syncNow();
+    await b.service.syncNow();
+    // The trigger came over: sync ran.
+    expect(b.stores.triggers.list().map((t) => [t.name, t.projectRoot])).toEqual([['CI fails', appB]]);
+    expect(b.stores.automation.triggerSettings()).toEqual(TriggerSettings.parse({}));
+    expect(b.stores.automation.projectSwitches()).toEqual([]);
+    expect(b.stores.automation.schedulesSwitch().on).toBe(true);
+    expect(allText(shared)).not.toContain('whenOnAgain');
+    expect(allText(shared)).not.toContain('offUntil');
   });
 });
 
