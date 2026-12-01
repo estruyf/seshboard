@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isCanvasPartition } from '@seshboard/protocol';
 import { CanvasCalls } from './canvasCalls.ts';
-import { CanvasHost, canvasFolder, canvasNameFromId, canvasTrustKey, composeItems, findCanvases, type CanvasRunner } from './canvasHost.ts';
+import { CanvasHost, canvasExitText, canvasFolder, canvasNameFromId, canvasTrustKey, composeItems, findCanvases, type CanvasRunner } from './canvasHost.ts';
 
 const sdk = resolve(import.meta.dirname, '../../../canvas/src');
 // As the app starts one, with plain Node in place of its own binary.
@@ -187,6 +187,42 @@ describe('running a canvas', () => {
     // Stop clears the failure, so the panel can try again.
     await host.stop(project, 'broken');
     expect(host.list(project).canvases.find((c) => c.id === 'broken')!.state).toBe('stopped');
+  });
+
+  it('says when something outside Seshboard stopped the canvas, apart from a canvas that exited by itself', () => {
+    expect(canvasExitText(false, 1, null)).toBe('The canvas stopped by itself (exit code 1).');
+    expect(canvasExitText(false, 0, null)).toBe('The canvas stopped by itself (exit code 0).');
+    expect(canvasExitText(false, null, 'SIGTERM')).toBe('Something outside Seshboard stopped the canvas (SIGTERM). Another process may have ended it; Try again starts it.');
+    expect(canvasExitText(false, null, 'SIGTERM')).not.toContain('by itself');
+    expect(canvasExitText(true, null, 'SIGTERM')).toBe('The canvas stopped.');
+  });
+
+  // Windows has no signals between processes: a killed process ends with an exit code there.
+  it.skipIf(process.platform === 'win32')('blames a signal from another process, not the canvas', async () => {
+    write('notes', PAGE.replace("count: {", "pid: { description: 'Its process', run: () => process.pid },\n    count: {"));
+    trust('notes');
+    await host.open(project, 'notes');
+    const pid = (await host.action(project, 'notes', 'pid', null)) as number;
+    process.kill(pid, 'SIGTERM');
+    await vi.waitFor(() => expect(host.list(project).canvases[0]!.state).toBe('failed'), { timeout: 5_000 });
+    expect(host.list(project).canvases[0]!.error).toBe('Something outside Seshboard stopped the canvas (SIGTERM). Another process may have ended it; Try again starts it.');
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves a canvas stopped from outside to its open panel to start again, once a minute at most', async () => {
+    write('notes', PAGE.replace("count: {", "pid: { description: 'Its process', run: () => process.pid },\n    count: {"));
+    trust('notes');
+    host.view(project, 'notes', 'window', true);
+    const kill = async (state: string) => {
+      await host.open(project, 'notes');
+      process.kill((await host.action(project, 'notes', 'pid', null)) as number, 'SIGTERM');
+      await vi.waitFor(() => expect(host.list(project).canvases[0]!.state).toBe(state), { timeout: 5_000 });
+    };
+    // Stopped, not failed: the panel starts a stopped canvas by itself.
+    await kill('stopped');
+    expect(host.log(project, 'notes').map((l) => l.text)).toContain('Something outside Seshboard stopped the canvas (SIGTERM). Its panel is open, so it starts again.');
+    // Again within the minute: it waits for Try again.
+    await kill('failed');
+    expect(host.list(project).canvases[0]!.error).toMatch(/^Something outside Seshboard stopped the canvas \(SIGTERM\)\. Another process/);
   });
 
   it('starts a fresh process once a changed file is trusted again', async () => {
