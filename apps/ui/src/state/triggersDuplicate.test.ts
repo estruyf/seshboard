@@ -444,7 +444,7 @@ describe('a pick made after Fit with AI', () => {
     // The AI's other change (no assignee) stays; the label is yours.
     expect(incoming.source).toMatchObject({ label: 'bug', assignee: null });
     expect(aiKeys).toEqual(['source']);
-    const { save } = buildDuplicate(original, '/dev/hunkdory', 7000, { checks, picks, chosen: { label: 'bug' }, proposal, accepted: new Set(['source']), info: info() });
+    const { save } = buildDuplicate(original, '/dev/hunkdory', 7000, { checks, picks, afterFit: { label: 'bug' }, proposal, accepted: new Set(['source']), info: info() });
     expect(save.source).toMatchObject({ label: 'bug', assignee: null });
     // Without a pick of yours, the AI's label stands.
     expect(fittedFields(original, checks, initialPicks(checks), {}, proposal).incoming.source).toMatchObject({ label: 'agent' });
@@ -457,6 +457,35 @@ describe('a pick made after Fit with AI', () => {
     const ai = { start: { kind: 'pipeline' as const, pipelineId: 'other', unattended: true, autoPush: false } };
     expect(fittedFields(piped, pipeChecks, { pipeline: '' }, { pipeline: '' }, ai).incoming.start).toEqual({ kind: 'session' });
     expect(fittedFields(piped, pipeChecks, initialPicks(pipeChecks), {}, ai).incoming.start).toMatchObject({ pipelineId: 'other', unattended: true });
+  });
+});
+
+describe('a pick made before Fit with AI ran', () => {
+  const original = trigger({ source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: true } });
+  const checks = checkAgainstTarget(original, info({ labels: ['bug', 'agent'] }), 'hunkdory', noPipelines);
+  const proposal = { source: { kind: 'issues' as const, label: 'agent', assignee: '@me', collaboratorsOnly: true } };
+  const picks = { ...initialPicks(checks), label: 'bug' };
+
+  it('is what Fit\'s change is compared against: the change shows as a row, unticked', () => {
+    const { base, incoming, aiKeys } = fittedFields(original, checks, picks, {}, proposal);
+    expect(base.source).toMatchObject({ label: 'bug' });
+    expect(incoming.source).toMatchObject({ label: 'agent' });
+    expect(aiKeys).toEqual(['source']);
+    const rows = diffFields(base, incoming, ctx).filter((c) => aiKeys.includes(c.key));
+    expect(rows.map((r) => [r.key, r.current, r.incoming, isTicked(r.key, true, {})])).toEqual([['source', 'Issues labelled bug, assigned to @me, only from collaborators', 'Issues labelled agent, assigned to @me, only from collaborators', false]]);
+  });
+
+  it('stays unless you tick Fit\'s change, which then takes its value', () => {
+    const left = buildDuplicate(original, '/dev/hunkdory', 7000, { checks, picks, afterFit: {}, proposal, accepted: new Set(), info: info() });
+    expect(left.save.source).toMatchObject({ label: 'bug' });
+    const taken = buildDuplicate(original, '/dev/hunkdory', 7000, { checks, picks, afterFit: {}, proposal, accepted: new Set(['source']), info: info() });
+    expect(taken.save.source).toMatchObject({ label: 'agent' });
+  });
+
+  it('in Sync too', () => {
+    const copy = trigger({ id: 'c', projectRoot: '/dev/hunkdory', copiedFrom: { triggerId: 't1', at: 1 } });
+    const plan = syncPlan(copy, original, { checks, picks, afterFit: {}, proposal, ticks: {} }, ctx);
+    expect(plan.changes.filter((c) => c.key === 'source').map((c) => [c.fromAi, c.ticked])).toEqual([[true, false]]);
   });
 });
 

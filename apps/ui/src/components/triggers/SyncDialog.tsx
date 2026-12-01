@@ -48,12 +48,14 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
   const fit = useFitRun(choice);
   const checks = useMemo(() => (loading ? [] : checkAgainstTarget(original, info, name, pipelines)), [loading, original, info, name, pipelines]);
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  // The picks made after Fit with AI ran: only those win over its answer. One made before is what it was sent.
+  const [afterFit, setAfterFit] = useState<Record<string, string>>({});
   const [ticks, setTicks] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const picks = useMemo(() => ({ ...syncPicks(checks, copy, original), ...chosen }), [checks, copy, original, chosen]);
   const proposal = fit.run.status === 'done' ? (fit.run.answer?.proposal ?? null) : null;
-  const { incoming, changes } = useMemo(() => syncPlan(copy, original, { checks, picks, chosen, proposal, ticks }, describe), [copy, original, checks, picks, chosen, proposal, ticks, describe]);
+  const { incoming, changes } = useMemo(() => syncPlan(copy, original, { checks, picks, afterFit, proposal, ticks }, describe), [copy, original, checks, picks, afterFit, proposal, ticks, describe]);
   const ticked = changes.filter((c) => c.ticked);
   const problem = repoProblem(info);
   const fitting = fit.run.status === 'running';
@@ -71,7 +73,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
       const { triggers } = useTriggers.getState();
       const liveOriginal = triggers.find((t) => t.id === original.id) ?? original;
       const liveCopy = triggers.find((t) => t.id === copy.id) ?? copy;
-      const plan = syncPlan(liveCopy, liveOriginal, { checks, picks, chosen, proposal, ticks }, describe);
+      const plan = syncPlan(liveCopy, liveOriginal, { checks, picks, afterFit, proposal, ticks }, describe);
       const keys = plan.changes.filter((c) => c.ticked).map((c) => c.key);
       const pause = takenFromAi(plan.changes).length > 0 || problem !== null;
       await saveTrigger(buildSync(liveCopy, liveOriginal, plan.incoming, keys, Date.now(), { pause }));
@@ -85,6 +87,8 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
 
   const runFit = () => {
     setTicks({});
+    // What is picked now is what Fit is sent: from here on, only picks made after it ran win over its answer.
+    setAfterFit({});
     void fit.start(toSave(applyPicks(fieldsOf(original), checks, picks), root, copiedFromOf(original, Date.now())), root);
   };
 
@@ -132,7 +136,15 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
           </Notice>
         )}
         {error && <Notice tone="error">Couldn't save it: {error}</Notice>}
-        <CheckRows checks={checks} picks={picks} onPick={(id, value) => setChosen((c) => ({ ...c, [id]: value }))} hook={root} />
+        <CheckRows
+          checks={checks}
+          picks={picks}
+          onPick={(id, value) => {
+            setChosen((c) => ({ ...c, [id]: value }));
+            if (fit.run.status !== 'idle') setAfterFit((c) => ({ ...c, [id]: value }));
+          }}
+          hook={root}
+        />
 
         <section className="grid gap-2" aria-label="Fit with AI">
           <div className="grid gap-0.5">

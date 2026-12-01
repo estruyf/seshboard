@@ -214,13 +214,15 @@ export function applyPicks(fields: TriggerFields, checks: readonly FitCheck[], p
 }
 
 /**
- * What the copy gets from the original, the picks and Fit with AI: the picks made, then the AI's rewrite over them, then
- * the picks you made yourself again, so a pick made after the AI ran wins over its whole source or start (and the diff
- * row shows it). `chosen` are the picks you made; the others are only defaults.
+ * What the copy gets from the original, the picks and Fit with AI. `base` is the original with every pick made (the
+ * defaults and yours): what Fit with AI was sent, and what its rewrite is compared against, so a change it makes to a
+ * pick made before it ran shows as a diff row (unticked, like every AI change; ticking it takes Fit's value). `incoming`
+ * is its rewrite over the base, with the picks made after it ran (`afterFit`) applied again on top: only those win over
+ * its answer, and the diff row shows them.
  */
-export function fittedFields(original: TriggerFields, checks: readonly FitCheck[], picks: Record<string, string>, chosen: Record<string, string>, proposal: TriggerFitProposal | null): { base: TriggerFields; incoming: TriggerFields; aiKeys: FieldKey[] } {
+export function fittedFields(original: TriggerFields, checks: readonly FitCheck[], picks: Record<string, string>, afterFit: Record<string, string>, proposal: TriggerFitProposal | null): { base: TriggerFields; incoming: TriggerFields; aiKeys: FieldKey[] } {
   const base = applyPicks(fieldsOf(original), checks, picks);
-  const incoming = applyPicks(overlayProposal(base, proposal), checks, { ...picks, ...chosen }, new Set(Object.keys(chosen)));
+  const incoming = applyPicks(overlayProposal(base, proposal), checks, { ...picks, ...afterFit }, new Set(Object.keys(afterFit)));
   // What still differs from the picks came from Fit with AI.
   const aiKeys = FIT_KEYS.filter((key) => stable(FIELDS[key].get(base)) !== stable(FIELDS[key].get(incoming)));
   return { base, incoming, aiKeys };
@@ -398,9 +400,9 @@ export function buildDuplicate(
   original: Trigger,
   targetRoot: string,
   now: number,
-  options: { checks: readonly FitCheck[]; picks: Record<string, string>; chosen?: Record<string, string>; proposal: TriggerFitProposal | null; accepted: ReadonlySet<FieldKey>; info: TriggerRepoInfo | null },
+  options: { checks: readonly FitCheck[]; picks: Record<string, string>; afterFit?: Record<string, string>; proposal: TriggerFitProposal | null; accepted: ReadonlySet<FieldKey>; info: TriggerRepoInfo | null },
 ): { save: TriggerSave; fields: TriggerFields; pausedBecause: string | null } {
-  const { base, incoming } = fittedFields(original, options.checks, options.picks, options.chosen ?? {}, options.proposal);
+  const { base, incoming } = fittedFields(original, options.checks, options.picks, options.afterFit ?? {}, options.proposal);
   const fields = { ...takeFields(base, incoming, FIT_KEYS.filter((key) => options.accepted.has(key))), paused: true };
   return { save: toSave(fields, targetRoot, copiedFromOf(original, now)), fields, pausedBecause: repoProblem(options.info) };
 }
@@ -460,10 +462,10 @@ export function sameRepoWarning(source: Pick<TriggerSource, 'kind'>, originRepo:
 export function syncPlan(
   copy: Trigger,
   original: Trigger,
-  options: { checks: readonly FitCheck[]; picks: Record<string, string>; chosen?: Record<string, string>; proposal: TriggerFitProposal | null; ticks: Partial<Record<FieldKey, boolean>> },
+  options: { checks: readonly FitCheck[]; picks: Record<string, string>; afterFit?: Record<string, string>; proposal: TriggerFitProposal | null; ticks: Partial<Record<FieldKey, boolean>> },
   ctx: DescribeContext,
 ): { incoming: TriggerFields; changes: Array<FieldChange & { ticked: boolean; fromAi: boolean }> } {
-  const fitted = fittedFields(original, options.checks, options.picks, options.chosen ?? {}, options.proposal);
+  const fitted = fittedFields(original, options.checks, options.picks, options.afterFit ?? {}, options.proposal);
   const aiKeys = new Set(fitted.aiKeys);
   // Sync never changes the copy's switch: resuming goes through Resume, which asks what to do with what came in.
   const changes = diffFields(copy, fitted.incoming, ctx)

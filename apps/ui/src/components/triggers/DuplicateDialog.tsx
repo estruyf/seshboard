@@ -207,29 +207,31 @@ function DuplicateTarget({
   const describe = useDescribeContext();
   const checks = useMemo(() => (loading ? [] : checkAgainstTarget(original, info, name, pipelines)), [loading, original, info, name, pipelines]);
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  // The picks made after Fit with AI ran: only those win over its answer. One made before is what it was sent.
+  const [afterFit, setAfterFit] = useState<Record<string, string>>({});
   const picks = useMemo(() => ({ ...initialPicks(checks), ...chosen }), [checks, chosen]);
   const [ticks, setTicks] = useState<Partial<Record<FieldKey, boolean>>>({});
   const fit = useFitRun(choice);
   const proposal = fit.run.status === 'done' ? (fit.run.answer?.proposal ?? null) : null;
   // The picks, Fit with AI over them, and a pick you made winning over its rewrite.
-  const { base, incoming, aiKeys } = useMemo(() => fittedFields(original, checks, picks, chosen, proposal), [original, checks, picks, chosen, proposal]);
+  const { base, incoming, aiKeys } = useMemo(() => fittedFields(original, checks, picks, afterFit, proposal), [original, checks, picks, afterFit, proposal]);
   const changes = useMemo(() => diffFields(base, incoming, describe).filter((c) => aiKeys.includes(c.key)), [base, incoming, describe, aiKeys]);
   // Every change Fit with AI wrote starts unticked: nobody has read it yet.
   const accepted = useMemo(() => new Set(aiKeys.filter((k) => isTicked(k, true, ticks))), [aiKeys, ticks]);
   const problem = repoProblem(info);
   const fitting = fit.run.status === 'running';
-  const built = useMemo(() => buildDuplicate(original, root, 0, { checks, picks, chosen, proposal, accepted, info }), [original, root, checks, picks, chosen, proposal, accepted, info]);
+  const built = useMemo(() => buildDuplicate(original, root, 0, { checks, picks, afterFit, proposal, accepted, info }), [original, root, checks, picks, afterFit, proposal, accepted, info]);
   const will = willDo(built.fields, describe.pipelineName);
   const warning = targetWarning(built.fields.source, info);
   const sameRepo = sameRepoWarning(built.fields.source, originRepo, info?.repo ?? null, name);
 
   const plan = useMemo<TargetPlan>(() => {
     // The original as it is at the moment of Save, so the hash a copy keeps is of what it was made from.
-    const build = (now: number) => buildDuplicate(latestOf(original), root, now, { checks, picks, chosen, proposal, accepted, info });
+    const build = (now: number) => buildDuplicate(latestOf(original), root, now, { checks, picks, afterFit, proposal, accepted, info });
     const { fields } = built;
     const stop = loading ? 'Reading the project…' : fitting ? 'Fit with AI is running…' : triggerProblem({ name: fields.name, prompt: fields.prompt, source: fields.source, draft: { permissionMode: fields.draft.permissionMode }, start: fields.start });
     return { blocked: stop, build };
-  }, [original, root, checks, picks, chosen, proposal, accepted, info, loading, fitting, built]);
+  }, [original, root, checks, picks, afterFit, proposal, accepted, info, loading, fitting, built]);
   const edited = () => onEdit(root);
   // Tell the dialog what this target would save, and take it back when the target goes.
   useEffect(() => {
@@ -240,6 +242,7 @@ function DuplicateTarget({
   const runFit = () => {
     const sent: TriggerSave = toSave(base, root, copiedFromOf(original, Date.now()));
     setTicks({});
+    setAfterFit({});
     edited();
     void fit.start(sent, root);
   };
@@ -273,6 +276,7 @@ function DuplicateTarget({
         picks={picks}
         onPick={(id, value) => {
           setChosen((c) => ({ ...c, [id]: value }));
+          if (fit.run.status !== 'idle') setAfterFit((c) => ({ ...c, [id]: value }));
           edited();
         }}
         hook={root}
