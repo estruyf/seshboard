@@ -118,14 +118,15 @@ function ComputerAutomation({ computer, label }: { computer: AutomationComputer 
                   <span className="block truncate text-body">{row.name}</span>
                   <span className="block truncate text-meta text-muted">{row.project}</span>
                 </span>
-                {row.why && (
+                {/* An imported trigger says one thing: where to check it. Its pause note says the same in other words. */}
+                {row.why && row.canResume && (
                   <span className={`max-w-[45%] text-right text-meta ${row.needsYou ? 'text-caution' : 'text-muted'}`} data-remote-automation-why>
                     {row.why}
                   </span>
                 )}
                 {row.paused && !row.canResume ? (
                   <span className="max-w-[40%] shrink-0 text-right text-meta text-muted" data-remote-automation-check={row.id}>
-                    Check it on your computer
+                    Imported. Check it on your computer
                   </span>
                 ) : (
                   <Button variant="secondary" size="md" onClick={() => setPaused(row, !row.paused)} className="shrink-0" data-remote-automation-pause={row.id}>
