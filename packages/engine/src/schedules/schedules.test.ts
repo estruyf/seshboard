@@ -506,4 +506,16 @@ describe('the schedules switch', () => {
     expect(w.started.map((r) => r.title)).toEqual(['Review open pull requests · Mon 19 Oct']);
     w.scheduler.close();
   });
+
+  it('runs each picked schedule once when two answers come at once', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const a = w.store.save(schedule());
+    const b = w.store.save(schedule({ name: 'Dependency check', rule: { kind: 'daily', time: '09:00' } }));
+    w.scheduler.start();
+    await w.scheduler.setSwitch(false);
+    await w.advanceTo(local(10, 19, 10));
+    await Promise.all([w.scheduler.setSwitch(true, null, [a.id, b.id]), w.scheduler.setSwitch(true, null, [a.id, b.id]), w.scheduler.check()]);
+    expect(w.started.map((r) => r.scheduleId).sort()).toEqual([a.id, b.id].sort());
+    w.scheduler.close();
+  });
 });

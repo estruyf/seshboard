@@ -138,7 +138,13 @@ export class Scheduler {
    * came due meanwhile and the others' runs are skipped; without it (nobody answered), each follows its own Missed
    * setting, as after Seshboard was closed.
    */
-  async setSwitch(on: boolean, offUntil: number | null = null, run?: readonly string[]): Promise<AutomationSwitch> {
+  setSwitch(on: boolean, offUntil: number | null = null, run?: readonly string[]): Promise<AutomationSwitch> {
+    // One at a time with the passes and with itself: a pass (a time off ending) or a second answer meanwhile would run
+    // what this one runs.
+    return this.exclusive(() => this.flip(on, offUntil, run));
+  }
+
+  private async flip(on: boolean, offUntil: number | null, run?: readonly string[]): Promise<AutomationSwitch> {
     const automation = this.deps.automation;
     if (!automation) throw new Error('The schedules switch is not available');
     const wasOn = automation.schedulesSwitch().on;
@@ -152,8 +158,11 @@ export class Scheduler {
     const now = this.now();
     const picked = new Set(run);
     const runs: ScheduleRunEvent[] = [];
-    for (const { schedule, checkedAt } of this.deps.store.stored()) {
-      if (schedule.paused) continue;
+    for (const id of this.deps.store.stored().map((s) => s.schedule.id)) {
+      // Read again before each: the run before it awaited a start.
+      const stored = this.deps.store.getStored(id);
+      if (!stored || stored.schedule.paused) continue;
+      const { schedule, checkedAt } = stored;
       const latest = runsBetween(schedule.rule, checkedAt, now).at(-1);
       if (!latest) continue;
       this.deps.store.setChecked(schedule.id, now);
@@ -195,6 +204,25 @@ export class Scheduler {
   }
 
   /** Deals with every run that is due, then arms the timer for the next one. Calls made meanwhile fold into one more. */
+  /** Runs `work` while no pass runs, and holds passes off until it is done; a check asked for meanwhile follows. */
+  private async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    while (this.running) await this.running.catch(() => {});
+    const result = work();
+    this.running = result.then(
+      () => {},
+      () => {},
+    );
+    try {
+      return await result;
+    } finally {
+      this.running = null;
+      if (this.again) {
+        this.again = false;
+        void this.check();
+      }
+    }
+  }
+
   check(): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.running) {
