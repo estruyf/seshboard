@@ -10,7 +10,8 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, i
 import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
+import { mainPortTransport } from '../shared/mainPortTransport.ts';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -13557,6 +13558,249 @@ async function runUpcomingStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * What the switch steps share: a throwaway project folder (a project of its own, so nothing real is touched), the smoke's
+ * fake gh, and a client of the engine that sets triggers and schedules up the way a window would. `body` drives the real
+ * flows in the page; whatever it leaves behind is put back after it: every switch as it was found (all triggers, the
+ * project's, schedules), Triggers settings' "When turned on again", and the triggers, schedule and project it made.
+ */
+async function withSwitchProject(win: BrowserWindow, body: (ctx: SwitchCtx) => Promise<string>): Promise<string> {
+  const stateFile = process.env.FAKE_GH_TRIGGERS;
+  // Windows can't start the fake gh script without a shell (see scripts/smoke.ts): the real gh would answer.
+  if (!stateFile) return 'ok: skipped, no fake gh on this platform';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-switches-')));
+  writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [] }, null, 2));
+  const { port1, port2 } = new MessageChannelMain();
+  engine.connect(port1);
+  const client = createClientRpc<Contract>(mainPortTransport(port2), { timeoutMs: 15_000 });
+  const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
+  const made: { triggers: string[]; schedules: string[] } = { triggers: [], schedules: [] };
+  const before = await client.call('triggers.list', {});
+  const schedulesBefore = await client.call('schedules.list', {});
+  engine.send({ type: 'smokeProject', path: folder, add: true });
+  const ctx: SwitchCtx = {
+    js,
+    client,
+    folder,
+    click: (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`),
+    has: (selector) => js(`!!document.querySelector(${JSON.stringify(selector)})`) as Promise<boolean>,
+    text: (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`) as Promise<string>,
+    wait: (expression, ms = 5_000) => waitInPage(win, expression, ms),
+    trigger: async (name, paused) => {
+      const { trigger } = await client.call('triggers.save', { trigger: { projectRoot: folder, name, source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true }, prompt: 'Smoke switches: {{event.title}}', paused } });
+      made.triggers.push(trigger.id);
+      return trigger.id;
+    },
+    schedule: async (name, time) => {
+      const { schedule } = await client.call('schedules.save', { schedule: { name, draft: { cwd: folder, prompt: 'Smoke switches schedule' }, rule: { kind: 'daily', time }, missed: 'run' } });
+      made.schedules.push(schedule.id);
+      return schedule.id;
+    },
+  };
+  try {
+    // The turn-on question is asked (the default) unless a step says otherwise.
+    await client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
+    return await body(ctx);
+  } finally {
+    const put = async (what: string, work: Promise<unknown>) => void (await work.catch((e: Error) => console.error(`[smoke] switches cleanup: ${what}: ${e.message}`)));
+    for (const id of made.schedules) await put('delete schedule', client.call('schedules.delete', { id }));
+    for (const id of made.triggers) await put('delete trigger', client.call('triggers.delete', { id }));
+    // Every switch as it was found, and nothing that came in meanwhile starts.
+    await put('project switch', client.call('triggers.setSwitch', { scope: { kind: 'project', root: folder }, on: true, onResume: 'skip' }));
+    const now = await client.call('triggers.list', {});
+    if (before.settings.switch.on !== now.settings.switch.on) {
+      await put('triggers switch', client.call('triggers.setSwitch', { scope: { kind: 'all' }, on: before.settings.switch.on, onResume: 'skip', ...(before.settings.switch.on ? {} : { offUntil: before.settings.switch.offUntil }) }));
+    }
+    const schedulesNow = await client.call('schedules.list', {});
+    if (schedulesBefore.switch.on !== schedulesNow.switch.on) await put('schedules switch', client.call('schedules.setSwitch', { on: schedulesBefore.switch.on, run: [] }));
+    await put('settings', client.call('triggers.saveSettings', { settings: { whenOnAgain: before.settings.whenOnAgain } }));
+    engine.send({ type: 'smokeProject', path: folder, add: false });
+    client.dispose();
+    rmSync(stateFile, { force: true });
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/** What `withSwitchProject` hands a step. */
+interface SwitchCtx {
+  js(code: string): Promise<unknown>;
+  client: RpcClient<Contract>;
+  folder: string;
+  click(selector: string): Promise<unknown>;
+  has(selector: string): Promise<boolean>;
+  text(selector: string): Promise<string>;
+  wait(expression: string, ms?: number): Promise<boolean>;
+  trigger(name: string, paused: boolean): Promise<string>;
+  schedule(name: string, time: string): Promise<string>;
+}
+
+/**
+ * All triggers off for an hour, from the Triggers view: the header says when they are back on, the banner and the rows say
+ * why nothing runs, the rail's icon is struck through. Undo puts the switch back as it was, also "off until tomorrow
+ * morning" after a Change… to another time. Turn on asks what to do with what came in, and Skip it turns them on.
+ */
+async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke switch: issues', false);
+    const view = '[data-triggers-view]';
+    const row = `${view} [data-trigger-row="${id}"]`;
+    const sw = `${view} [data-off-switch="triggers-all"] [role=switch]`;
+    const on = (want: boolean) => c.wait(`document.querySelector('${sw}')?.getAttribute('aria-checked') === '${want}'`, 5_000);
+    await c.click('[data-triggers-nav]');
+    if (!(await c.wait(`!!document.querySelector('${row}') && document.querySelector('${row}').dataset.triggerState === 'running' && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'true'`, 8_000))) return 'the Triggers view did not list the new trigger as running with the switch on';
+
+    // Off for 1 hour.
+    await c.click(`${view} [data-triggers-all-while]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-all-off=\"hour\"]')", 2_000))) return 'the switch has no "Off for 1 hour" in its menu';
+    await c.click('[role=menu] [data-triggers-all-off="hour"]');
+    if (!(await on(false))) return 'Off for 1 hour did not turn the switch off';
+    const backOn = `${view} [data-triggers-back-on]`;
+    if (!(await c.wait(`/^Back on at \\d\\d:\\d\\d$/.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `the header says "${await c.text(backOn)}", not "Back on at …"`;
+    if (!(await c.wait(`!!document.querySelector('${view} [data-triggers-banner]') && document.querySelector('${row}')?.dataset.triggerState === 'off-all' && document.querySelector('${row} [data-trigger-row-status]')?.innerText.includes('Off: all triggers are off')`, 3_000))) return `the banner or the row did not say all triggers are off (row says "${await c.text(`${row} [data-trigger-row-status]`)}")`;
+    if (!(await c.has('[data-nav-triggers-off="true"]'))) return 'the rail icon has no off mark';
+    const first = await c.text(backOn);
+    await shot(win, 'triggers-all-off.png');
+
+    // Undo: back on, as it was.
+    if (!(await c.has('[data-triggers-off-toast] [data-toast-undo]'))) return 'turning triggers off showed no toast with Undo';
+    await c.click('[data-triggers-off-toast] [data-toast-undo]');
+    if (!(await on(true))) return 'Undo did not turn all triggers back on';
+    if (!(await c.wait("!document.querySelector('[data-nav-triggers-off=\"true\"]') && !document.querySelector('[data-triggers-banner]')", 3_000))) return 'after Undo the rail still has the off mark, or the banner is still there';
+
+    // Off for 1 hour, changed to tomorrow morning, and Undo puts the hour back (not "until I turn it on").
+    await c.click(`${view} [data-triggers-all-while]`);
+    await c.wait("!!document.querySelector('[role=menu] [data-triggers-all-off=\"hour\"]')", 2_000);
+    await c.click('[role=menu] [data-triggers-all-off="hour"]');
+    if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(first)}`, 3_000)) && !(await c.wait(`/^Back on at /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return 'the second Off for 1 hour did not say when it is back on';
+    const hour = await c.text(backOn);
+    await c.click(`${view} [data-triggers-change-off]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-change=\"tomorrow\"]')", 2_000))) return 'Change… has no "until tomorrow morning"';
+    await c.click('[role=menu] [data-triggers-change="tomorrow"]');
+    if (!(await c.wait(`/^Back on tomorrow /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `Change… did not move it to tomorrow (header: "${await c.text(backOn)}")`;
+    await c.js("[...document.querySelectorAll('[data-triggers-off-toast] [data-toast-undo]')].at(-1)?.click()");
+    if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(hour)} && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'false'`, 4_000))) return `Undo of the change did not put "${hour}" back (header: "${await c.text(backOn)}")`;
+
+    // Turn on: the question, Skip it, and it is on.
+    await c.click(`${view} [data-triggers-turn-on]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000))) return 'Turn on now did not ask what to do with what came in';
+    const title = await c.text('[data-triggers-turn-on-dialog] h2');
+    if (!/^Triggers were off/.test(title)) return `the dialog's title is "${title}"`;
+    await c.click('[data-triggers-on-choice="skip"]');
+    await c.click('[data-triggers-turn-on-confirm]');
+    if (!(await on(true))) return 'Skip it did not turn all triggers on';
+    if (!(await c.wait("!document.querySelector('[data-triggers-turn-on-dialog]') && !document.querySelector('[data-nav-triggers-off=\"true\"]')", 3_000))) return 'the dialog or the rail mark stayed after turning on';
+    return `ok: Off for 1 hour (${first}) struck the rail icon through and made the banner and the row say "Off: all triggers are off"; Undo put it back; a Change… to tomorrow and its Undo gave "${hour}" again; Turn on now asked, Skip it turned them on`;
+  });
+}
+
+/**
+ * A project's switch off, from its group header in the Triggers view. Turning on one of its paused triggers asks (turn
+ * the project's triggers on too, or only this trigger); Only this trigger lets the next trigger of the project be turned
+ * on without asking, with a toast saying when it runs instead. "When turned on again" is Skip for the step, so the only
+ * question is the project's.
+ */
+async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    await c.client.call('triggers.saveSettings', { settings: { whenOnAgain: 'skip' } });
+    const one = await c.trigger('Smoke switch: first', true);
+    const two = await c.trigger('Smoke switch: second', true);
+    const view = '[data-triggers-view]';
+    const group = `${view} [data-triggers-group=${JSON.stringify(c.folder)}]`;
+    const row = (id: string) => `${group} [data-trigger-row="${id}"]`;
+    await c.click('[data-triggers-nav]');
+    if (!(await c.wait(`!!document.querySelector('${row(one)}') && !!document.querySelector('${row(two)}')`, 8_000))) return 'the Triggers view did not list the two paused triggers in the project group';
+    await c.click(`${group} [data-off-switch="triggers-project"] [role=switch]`);
+    if (!(await c.wait(`!!document.querySelector('${group} [data-triggers-project-turn-on]') && document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'false'`, 5_000))) return "the project's switch did not go off (no Turn on now in its header)";
+
+    // The first one: asks which.
+    await c.click(`${row(one)} [data-trigger-switch]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-project-off-dialog]')", 3_000))) return 'turning on a trigger of a project that is off did not ask';
+    if (!/ are off$/.test(await c.text('[data-triggers-project-off-dialog] h2'))) return `the dialog's title is "${await c.text('[data-triggers-project-off-dialog] h2')}"`;
+    if (!(await c.has('[data-triggers-project-off-turn-on]')) || !(await c.has('[data-triggers-project-off-only]'))) return 'the dialog does not offer both turning the project on and Only this trigger';
+    await shot(win, 'triggers-project-off.png');
+    await c.click('[data-triggers-project-off-only]');
+    if (!(await c.wait(`!document.querySelector('[data-triggers-project-off-dialog]') && document.querySelector('${row(one)}')?.dataset.triggerState === 'off-project' && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return `Only this trigger did not resume it under the switch that is off with a toast (state ${await c.js(`document.querySelector('${row(one)}')?.dataset.triggerState`)})`;
+    const toastText = await c.text('[data-triggers-quiet-toast]');
+    if (!/^Runs when .+'s triggers are on/.test(toastText)) return `the toast says "${toastText}"`;
+    const toasts = (await c.js("document.querySelectorAll('[data-triggers-quiet-toast]').length")) as number;
+
+    // The second one, within the ten quiet minutes: no dialog, a toast.
+    await c.click(`${row(two)} [data-trigger-switch]`);
+    if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && document.querySelectorAll('[data-triggers-quiet-toast]').length > ${toasts}`, 5_000))) return 'the second trigger was not turned on with a toast';
+    if (await c.has('[data-triggers-project-off-dialog], [data-triggers-turn-on-dialog]')) return 'the second trigger asked again within the ten quiet minutes';
+    return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog`;
+  });
+}
+
+/**
+ * The Schedules switch in Upcoming's header: off (a banner, a toast with Undo), a schedule comes due on the moved clock,
+ * and turning on lists it in a dialog; Skip all turns the switch on and runs nothing.
+ */
+async function runSchedulesSwitchStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const name = 'Smoke switch: schedule';
+    // A daily schedule is due once the engine's clock has moved a day on, whatever the earlier steps moved it to.
+    const id = await c.schedule(name, '09:00');
+    const view = '[data-upcoming]';
+    const sw = `${view} [data-off-switch="schedules"] [role=switch]`;
+    const ran = () => recordedScheduleRuns.filter((r) => r.name === name).length;
+    await c.click('[data-upcoming-nav]');
+    if (!(await c.wait(`document.querySelector('${sw}')?.getAttribute('aria-checked') === 'true'`, 5_000))) return "Upcoming's header has no Schedules switch that is on";
+    await c.click(sw);
+    if (!(await c.wait(`document.querySelector('${sw}')?.getAttribute('aria-checked') === 'false' && !!document.querySelector('[data-schedules-off-banner]')`, 4_000))) return 'turning the Schedules switch off did not show the banner';
+    if (!(await c.has('[data-schedules-off-toast] [data-toast-undo]'))) return 'turning schedules off showed no toast with Undo';
+    // Past its time while schedules are off: nothing starts.
+    engine.send({ type: 'smokeScheduleClock', ms: 25 * 60 * 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    if (ran() !== 0) return 'a schedule ran while schedules were off';
+    await shot(win, 'schedules-off.png');
+    await c.click('[data-schedules-turn-on]');
+    if (!(await c.wait(`!!document.querySelector('[data-schedules-on-dialog] [data-schedules-due="${id}"]')`, 5_000))) return `Turn on now did not list "${name}" as due in the dialog`;
+    if (!/^Schedules were off from /.test(await c.text('[data-schedules-on-dialog] h2'))) return `the dialog's title is "${await c.text('[data-schedules-on-dialog] h2')}"`;
+    await c.click('[data-schedules-skip-all]');
+    if (!(await c.wait(`!document.querySelector('[data-schedules-on-dialog]') && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'true' && !document.querySelector('[data-schedules-off-banner]')`, 5_000))) return 'Skip all did not turn the Schedules switch on';
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    if (ran() !== 0) return 'Skip all still ran the schedule';
+    return `ok: the Schedules switch off (banner, Undo), "${name}" came due and did not run; Turn on now listed it in the dialog, Skip all turned the switch on and ran nothing`;
+  });
+}
+
+/** The editor's Waiting list: the stepper beside "Keep a waiting list" changes the number and keeps that choice. */
+async function runTriggerWaitingListStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    // A trigger of its own, edited from its row's ⋯ menu in the Triggers view (a project added behind the window's back isn't in its list, so New trigger can't pick it).
+    const id = await c.trigger('Smoke switch: waiting list', true);
+    await c.click('[data-triggers-nav]');
+    const more = `[data-triggers-view] [data-trigger-row="${id}"] [data-trigger-more]`;
+    if (!(await c.wait(`!!document.querySelector('${more}')`, 8_000))) return 'the Triggers view did not list the trigger';
+    await c.click(more);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+    await c.click('[role=menu] [data-trigger-menu-edit]');
+    const editor = '[data-trigger-editor]';
+    if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-section="limits"]')`, 4_000))) return 'Edit… did not open the editor';
+    if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) await c.click(`${editor} [data-trigger-section-change="limits"]`);
+    if (!(await c.wait(`document.querySelector('${editor} [data-trigger-waiting-choice="none"]')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'a trigger saved with the settings\' defaults does not start on "No waiting list"';
+    await c.click(`${editor} [data-trigger-waiting-choice="list"]`);
+    const spin = `${editor} [data-trigger-waiting] [role=spinbutton]`;
+    if (!(await c.wait(`document.querySelector('${editor} [data-trigger-waiting-choice="list"]')?.getAttribute('aria-checked') === 'true' && !!document.querySelector('${spin}')`, 3_000))) return 'Keep a waiting list did not get picked';
+    const value = (await c.js(`Number(document.querySelector('${spin}').getAttribute('aria-valuenow'))`)) as number;
+    await c.click(`${editor} [data-trigger-waiting-more]`);
+    if (!(await c.wait(`Number(document.querySelector('${spin}')?.getAttribute('aria-valuenow')) === ${value + 1}`, 2_000))) return 'the stepper did not raise the number by one';
+    // The click on the stepper does not select the choice again (and write the old number back).
+    await c.click(`${editor} [data-trigger-waiting-less]`);
+    await c.click(`${editor} [data-trigger-waiting-less]`);
+    if (!(await c.wait(`Number(document.querySelector('${spin}')?.getAttribute('aria-valuenow')) === ${value - 1} && document.querySelector('${editor} [data-trigger-waiting-choice="list"]')?.getAttribute('aria-checked') === 'true'`, 2_000))) return `the stepper did not go down to ${value - 1} and keep the choice`;
+    await shot(win, 'trigger-waiting.png');
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
+    return `ok: a trigger made with the defaults is on No waiting list; Keep a waiting list took the stepper from ${value} to ${value + 1} and down to ${value - 1} and stayed picked; nothing was saved`;
+  });
+}
+
+/**
  * Event triggers (#180), in the throwaway profile, against a temp folder and the smoke's fake gh, whose repository is
  * the file FAKE_GH_TRIGGERS names (tests/fixtures/fake-gh-triggers.cjs): nothing reaches GitHub. A prompt in New
  * session goes through Start ▾ › Start when… to an issues trigger on the `seshboard` label with state labels on. Its first
@@ -17755,11 +17999,16 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('quick start: Actions › Working sessions lists them, Esc goes back', () => runQuickStartListsStep());
   await step('message box: the camera takes a screenshot and attaches it', () => runComposerScreenshotStep(win));
   await step('keep awake until done: the ⋯ menu, the pill, and it goes once the session is done', () => runKeepAwakeSessionStep(win));
+  // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.
+  await step('triggers switches: all triggers off for an hour (header, banner, rows, rail), Undo, Change… and Undo, Turn on asks and Skip it turns them on', () => runTriggersSwitchStep(win), { timeoutMs: 60_000 });
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
   await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
   await step('triggers: a trigger that starts a pipeline, from Run as and Start when…, starts one run with the issue as its task and the bolt on its run row', () => runTriggerPipelineStep(win), { timeoutMs: 60_000 });
+  await step("triggers switches: a project's switch off, a paused trigger asks, Only this trigger then turns the next on with a toast and no dialog", () => runTriggersProjectSwitchStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the Schedules switch in Upcoming off, a schedule comes due, Turn on lists it and Skip all runs nothing', () => runSchedulesSwitchStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.
