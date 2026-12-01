@@ -5723,7 +5723,7 @@
     },
     {
       "id": "feature:triggers-duplicate",
-      "name": "Duplicate to… and Sync from… in a trigger's ⋯ menu: copy a trigger to one or more projects with what doesn't exist there marked (a label, workflow, branch or pipeline) and a pick from what does, a copy that starts paused when its project's repository has a problem, copies that remember their original (3 copies, 2 are behind), Sync from… with a diff per field to tick, and Sync copies on the original",
+      "name": "Duplicate to… and Sync from… in a trigger's ⋯ menu: copy a trigger to one or more projects with what doesn't exist there marked (a label, workflow, branch or pipeline) and a pick from what does, a copy that is always saved paused, with what it will start and its mode shown first, copies that remember their original (3 copies, 2 are behind), Sync from… with a diff per field to tick, and Sync copies on the original",
       "page": "projects/triggers"
     },
     {
