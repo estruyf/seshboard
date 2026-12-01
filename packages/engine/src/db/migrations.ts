@@ -1117,8 +1117,10 @@ export const migrations: readonly string[] = [
   // next check); triggers from before keep their list. `automation_settings` holds Triggers settings with the switch
   // for all triggers, and the switch for all schedules; `trigger_project_switches` the projects whose triggers are
   // off. All three are this computer's own choices (the watcher and the scheduler run here), never synced: never dropped.
+  // `skip_before`: turned on again with Skip at that moment, so the next check marks what changed before it as seen.
   `
   ALTER TABLE triggers ADD COLUMN waiting TEXT NOT NULL DEFAULT 'list';
+  ALTER TABLE triggers ADD COLUMN skip_before INTEGER;
   CREATE TABLE automation_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

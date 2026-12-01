@@ -2,6 +2,7 @@ import {
   assignsOnPickUp,
   blockingStateLabel,
   eventKey,
+  changedAt,
   effectiveMaxAtOnce,
   inActiveHours,
   localDayStart,
@@ -354,8 +355,11 @@ export class TriggerWatcher {
     await this.failedStarts();
     const budget = this.makeBudget(now);
     this.budget = budget;
-    for (const trigger of this.deps.store.list()) {
-      const forced = this.forced.delete(trigger.id);
+    for (const listed of this.deps.store.list()) {
+      const forced = this.forced.delete(listed.id);
+      // Read again: a check before it awaited gh, and a switch or a resume meanwhile may have changed it.
+      const trigger = this.deps.store.get(listed.id);
+      if (!trigger) continue;
       // Off (all triggers, its project's, or its own): no checks, no gh calls.
       if (!this.runs(trigger) || this.pipelineGone(trigger)) continue;
       // Outside active hours only Check now looks (what it finds waits for the window).
@@ -364,9 +368,10 @@ export class TriggerWatcher {
       // Without a waiting list, what got a slot starts now, before another trigger's line can take the slot.
       if (trigger.waiting === 'none') await this.advance(trigger);
     }
-    for (const trigger of this.deps.store.list()) {
+    for (const listed of this.deps.store.list()) {
+      const trigger = this.deps.store.get(listed.id);
       // Off: nothing starts; what waits stays as it is.
-      if (this.runs(trigger)) await this.advance(trigger);
+      if (trigger && this.runs(trigger)) await this.advance(trigger);
     }
     this.budget = null;
     await this.syncLabels();
@@ -395,8 +400,8 @@ export class TriggerWatcher {
   }
 
   /**
-   * Flips a switch. Turned on, the triggers it lets run again either keep what they saw before (`start`: the next
-   * check finds what came in meanwhile, oldest first) or look again first (`skip`: what is there is marked as seen).
+   * Flips a switch. Turned on, the triggers it lets run again keep what they saw before: with `start` the next check
+   * finds what came in meanwhile, oldest first; with `skip` it marks what changed before this moment as seen.
    * A trigger another switch still keeps off is left for that switch's turn-on.
    */
   private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip'): AutomationSwitch {
@@ -406,9 +411,10 @@ export class TriggerWatcher {
     const after = scope.kind === 'all' ? automation.setGlobalSwitch(on, offUntil) : automation.setProjectSwitch(scope.root, on, offUntil);
     if (!on || before.on) return after;
     if (this.resumeChoice(onResume) === 'skip') {
+      const now = this.now();
       for (const trigger of this.deps.store.list()) {
         if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
-        if (this.runs(trigger)) this.deps.store.reseed(trigger.id);
+        if (this.runs(trigger)) this.deps.store.skipFrom(trigger.id, now);
       }
     }
     return after;
@@ -494,6 +500,13 @@ export class TriggerWatcher {
       return;
     }
     const found = read.value;
+    // A key whose event still waits, is held in the queue, or works never starts again: it stays seen as it is.
+    const inProgress = (key: string) => {
+      const existing = store.eventByKey(trigger.id, key)?.event;
+      return !!existing && (existing.status === 'waiting' || existing.status === 'queued' || this.starting.has(existing.id) || this.eventBusy(existing));
+    };
+    found.events = found.events.filter((e) => !inProgress(e.key));
+    found.skipped = found.skipped.filter((e) => !inProgress(e.key));
     if (full) {
       // Only both ends of a long list were read: what is in its middle stays seen, so it isn't new when it shows again.
       for (const [key, state] of Object.entries(store.seen(trigger.id))) if (!(key in found.seen)) found.seen[key] = state;
@@ -520,6 +533,12 @@ export class TriggerWatcher {
    */
   private async findNew(trigger: Trigger, items: SourceItem[], branch: string | null): Promise<SourceRead<NewEvents>> {
     const seen = this.deps.store.seen(trigger.id);
+    // Turned on again with Skip: what changed before that moment is seen, what changed after is new.
+    const skipBefore = this.deps.store.skipBefore(trigger.id);
+    if (skipBefore !== null) {
+      const before = seedSeen(trigger, items.filter((item) => changedAt(item) < skipBefore), branch);
+      for (const [key, state] of Object.entries(before)) if (!(key in seen)) seen[key] = state;
+    }
     let list = items;
     if ((trigger.source.kind === 'issues' || trigger.source.kind === 'reviews') && trigger.source.collaboratorsOnly) {
       // Only items that may start are looked up: gh's lists don't say who opened them, to the repository.

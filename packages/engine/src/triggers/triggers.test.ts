@@ -1436,3 +1436,65 @@ describe('reading long lists', () => {
     expect(w.store.events().filter((e) => e.status !== 'skipped').map((e) => e.key)).toEqual(['#300']);
   });
 });
+
+describe('never twice, and Skip from the moment it went on', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+
+  it('never starts an item again while its event works, waits or is held, even when what the trigger saw is lost', async () => {
+    const w = world();
+    const t = w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'started'],
+      ['#2', 'waiting'],
+    ]);
+    // As a check that read a stale trigger would: everything there looks new.
+    w.store.checked(t.id, { at: w.now(), seen: {} });
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([
+      ['#1', 'started'],
+      ['#2', 'waiting'],
+    ]);
+    // The store never takes over a waiting (or held) event either.
+    const again = w.store.addEvent(t.id, { key: '#2', kind: 'issue', title: 'x', url: '', fields: {}, at: 0, context: null }, 'skipped', 'x');
+    expect(again).toMatchObject({ key: '#2', status: 'waiting' });
+  });
+
+  it('Skip marks as seen only what changed before it went on, also when the next check comes late', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    await w.tick();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    const onAt = w.now();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'skip');
+    // gh can't answer for a while; meanwhile a new issue comes in.
+    w.fake.write((s) => (s.fail = 'offline'));
+    await w.tick();
+    w.fake.write((s) => {
+      s.fail = null;
+      s.issues!.push(issue(2, { updatedAt: new Date(onAt + 7 * MINUTE).toISOString() }));
+    });
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
+  });
+
+  it('one trigger resumed with Skip works the same way', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.store.setPaused(t.id, true);
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    w.store.setPaused(t.id, false, null, 'skip');
+    w.fake.write((s) => s.issues!.push(issue(2, { updatedAt: new Date(w.now() + MINUTE).toISOString() })));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
+    expect(w.store.skipBefore(t.id)).toBeNull();
+  });
+});

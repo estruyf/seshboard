@@ -39,6 +39,7 @@ interface Row {
   last_checked_at: number | null;
   seeded_at: number | null;
   seen_json: string | null;
+  skip_before: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -110,10 +111,10 @@ export class TriggerStore {
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
-      reseed: db.prepare('UPDATE triggers SET seeded_at = NULL, seen_json = NULL, last_checked_at = NULL WHERE id = ?'),
+      skipFrom: db.prepare('UPDATE triggers SET skip_before = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
       startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
-      checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?) WHERE id = ?'),
+      checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_before = NULL WHERE id = ?'),
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
@@ -131,7 +132,8 @@ export class TriggerStore {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL)
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
-          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL`),
+          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL
+        WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
       setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
       setLabel: db.prepare('UPDATE trigger_events SET label = ? WHERE id = ?'),
       setDone: db.prepare('UPDATE trigger_events SET done_at = ? WHERE id = ?'),
@@ -222,23 +224,33 @@ export class TriggerStore {
   }
 
   /**
-   * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed with `skip` (the default), it
-   * looks again first, so what came while it was paused is marked as seen. With `start` it keeps what it saw before
-   * the pause, so its next check finds what came in meanwhile. Null when it is gone.
+   * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed, it keeps what it saw before the
+   * pause. With `start` its next check finds what came in meanwhile; with `skip` (the default) that check marks what
+   * changed before this moment as seen (`skipFrom`), so only what comes in from now on starts. Null when it is gone.
    */
   setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'skip'): Trigger | null {
     const before = this.get(id);
     if (!before) return null;
     const now = this.now();
     if (paused) this.statements.setPaused.run(1, reason, before.failures, before.lastError, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-    else if (onResume === 'start' && before.seededAt !== null) this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-    else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
+    else if (before.seededAt !== null) {
+      this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
+      if (onResume === 'skip') this.skipFrom(id, now);
+    } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
     return this.get(id);
   }
 
-  /** Looks again at the next check, marking what is there as seen (a switch turned on with `skip`). */
-  reseed(id: string): void {
-    this.statements.reseed.run(id);
+  /**
+   * Skip, when a trigger (or a switch above it) goes on again at `at`: its next check that reads its source marks what
+   * changed before then as seen, however long that check is in coming (gh offline, outside active hours).
+   */
+  skipFrom(id: string, at: number): void {
+    this.statements.skipFrom.run(at, id);
+  }
+
+  /** The moment of a Skip its next check still has to deal with, or null. */
+  skipBefore(id: string): number | null {
+    return (this.statements.one.get(id) as unknown as Row | undefined)?.skip_before ?? null;
   }
 
   /** How many sessions (or runs) triggers started since `at`, also those of deleted triggers. */
@@ -317,7 +329,8 @@ export class TriggerStore {
     const id = randomUUID();
     this.statements.insertEvent.run(id, triggerId, found.key, found.kind, found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, status, reason, at);
     this.statements.prune.run(triggerId, triggerId, TRIGGER_EVENTS_KEPT);
-    return this.event(id)!.event;
+    // A key that still waits or is held in the queue is never taken over: it would start twice.
+    return (this.event(id) ?? this.eventByKey(triggerId, found.key))!.event;
   }
 
   /** Moves an event on: started (with its session or run), queued (with its item), skipped or replaced (with why). */
