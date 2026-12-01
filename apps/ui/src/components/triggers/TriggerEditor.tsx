@@ -21,6 +21,7 @@ import {
   keptFolds,
   limitsLine,
   newTriggerForm,
+  PRIORITIES,
   problemSection,
   sectionNumber,
   sharedRepoWarning,
@@ -33,6 +34,7 @@ import {
   WHICH_ISSUES,
   WHICH_REVIEWS,
   type TriggerForm,
+  type TriggerPriority,
   type TriggerSection,
 } from '../../state/triggers.ts';
 import { closeTriggerEditor, loadRepoInfo, saveTrigger, useTriggers, type TriggerEditorRequest } from '../../state/triggersStore.ts';
@@ -666,6 +668,18 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
         </Section>
 
         <Section section="limits" number={number('limits')} title="Limits" folded={folds.has('limits') ? limitsLine(form) : null} onOpen={() => open('limits')}>
+          <div className="grid gap-1" data-trigger-priority-field>
+            <span className="text-ui font-medium text-text">Priority</span>
+            <SegmentedControl<TriggerPriority>
+              mode="radio"
+              label="Priority"
+              value={form.priority}
+              onChange={(priority) => update({ priority })}
+              segments={PRIORITIES.map((p) => ({ value: p.value, label: p.label, data: { 'data-trigger-priority-choice': p.value } }))}
+              className="w-fit"
+            />
+            <span className="text-meta text-muted">Goes first when something is short: the limit over all triggers, starts per day or the usage guard. Most triggers stay Normal.</span>
+          </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui">
             <Stepper
               value={atOnce}

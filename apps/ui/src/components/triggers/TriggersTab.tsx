@@ -1,5 +1,6 @@
 import { Plus, ShieldCheck, Zap } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { comparePriority } from '../../state/triggersList.ts';
 import { projectSwitch, untilClock } from '../../state/triggerSwitches.ts';
 import { turnTriggersOff, turnTriggersOn } from '../../state/triggersActions.ts';
 import { loadRepoInfo, openTriggerEditor, useTriggers } from '../../state/triggersStore.ts';
@@ -29,7 +30,8 @@ export function TriggersTab({ root }: { root: string }) {
   const all = useTriggers((s) => s.triggers);
   const events = useTriggers((s) => s.events);
   const ctx = useTriggersListContext(now);
-  const triggers = useMemo(() => all.filter((t) => t.projectRoot === root), [all, root]);
+  // High first, as the engine goes through them when something is short.
+  const triggers = useMemo(() => all.filter((t) => t.projectRoot === root).sort(comparePriority(ctx)), [all, root, ctx]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const byTrigger = useMemo(() => {
     const map = new Map<string, typeof events>();

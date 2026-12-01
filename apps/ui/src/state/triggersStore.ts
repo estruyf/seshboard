@@ -7,7 +7,7 @@ import { openProject } from './projectPageStore.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { toast } from './toastStore.ts';
-import { checkedNowLine, type TriggerForm } from './triggers.ts';
+import { checkedNowLine, saveWith, type TriggerForm } from './triggers.ts';
 import { DEFAULT_TRIGGER_SETTINGS } from './triggerSwitches.ts';
 
 // Event triggers (#180). The engine keeps and checks them; every window shows the same list.
@@ -109,6 +109,12 @@ export async function saveTrigger(trigger: TriggerSave): Promise<Trigger> {
   // A folder that wasn't a project became one, for its Triggers tab.
   if (!trigger.id && !useProjects.getState().listed.some((p) => p.root === saved.projectRoot)) useProjects.getState().reload();
   return saved;
+}
+
+/** Changes a trigger's priority and nothing else. */
+export async function setTriggerPriority(trigger: Trigger, priority: Trigger['priority']): Promise<void> {
+  if ((trigger.priority ?? 'normal') === priority) return;
+  await saveTrigger(saveWith(trigger, { priority }));
 }
 
 /** Deletes without asking; Undo puts it back with its events. */
