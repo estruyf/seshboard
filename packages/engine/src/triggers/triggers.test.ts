@@ -1152,6 +1152,25 @@ describe('switches', () => {
     expect(v.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
   });
 
+  it('labels and assigns nothing more for a trigger deleted or switched off while it picks issues up', async () => {
+    for (const how of ['delete', 'off'] as const) {
+      const w = world();
+      const t = w.save({ ...issues, stateLabels: { on: true }, assignOnPickUp: true, maxAtOnce: 2 });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      w.intercept.answer = (args) => {
+        if (args[0] === 'issue' && args[1] === 'edit') {
+          if (how === 'delete') w.store.remove(t.id);
+          else w.automation.setGlobalSwitch(false);
+        }
+        return null;
+      };
+      await w.tick();
+      expect([how, edits(w.fake.calls()).map((c) => c[2])]).toEqual([how, ['1']]);
+      expect(w.started).toEqual([]);
+    }
+  });
+
   it('starts nothing for a trigger deleted in the middle of a pass', async () => {
     const w = world();
     const t = w.save({ ...issues, maxAtOnce: 1 });

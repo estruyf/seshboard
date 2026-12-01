@@ -894,7 +894,12 @@ export class TriggerWatcher {
     // Found by a check in this pass: what gh said a moment ago, so no need to ask again before it starts.
     const justFound = new Set(plan.start.filter((e) => this.foundNow.has(e.id)).map((e) => e.id));
     for (const event of [...plan.start, ...plan.wait]) {
-      if (this.fresh.delete(event.id)) await this.pickUp(trigger, event);
+      if (!this.fresh.has(event.id)) continue;
+      // Each pick up awaits gh: deleted or switched off meanwhile, nothing more is labelled or assigned.
+      const current = store.event(event.id)?.event;
+      if (!current || !this.mayStart(trigger, false)) break;
+      this.fresh.delete(event.id);
+      await this.pickUp(trigger, current);
     }
     let gone = false;
     for (const event of plan.start) {
