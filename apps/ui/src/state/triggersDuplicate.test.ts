@@ -22,6 +22,7 @@ import {
   fittedFields,
   isTicked,
   sameRepoWarning,
+  stillListed,
   takenFromAi,
   targetWarning,
   willDo,
@@ -629,6 +630,15 @@ describe('copies', () => {
     expect(copyParts(current, all, name).map((p) => p.hook)).toEqual(['copy-of']);
     expect(copyParts(other, all, name).map((p) => p.text)).toEqual(['Its original was deleted']);
     expect(copyParts(trigger({ id: 'solo' }), all, name)).toEqual([]);
+  });
+});
+
+describe('the projects ticked in Duplicate to…', () => {
+  it('drops one that left the list, and keeps the same list when none did', () => {
+    const ticked = ['/dev/a', '/dev/b', '/dev/c'];
+    expect(stillListed(ticked, ['/dev/a', '/dev/c', '/dev/d'])).toEqual(['/dev/a', '/dev/c']);
+    expect(stillListed(ticked, ['/dev/c', '/dev/b', '/dev/a'])).toBe(ticked);
+    expect(stillListed(ticked, [])).toEqual([]);
   });
 });
 

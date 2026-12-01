@@ -407,6 +407,15 @@ export function buildDuplicate(
   return { save: toSave(fields, targetRoot, copiedFromOf(original, now)), fields, pausedBecause: repoProblem(options.info) };
 }
 
+/**
+ * The ticked projects that are still in the list: one removed, or whose folder is gone, is dropped. The same array when
+ * nothing left, so a React state update can skip it.
+ */
+export function stillListed(selected: string[], listed: readonly string[]): string[] {
+  const roots = new Set(listed);
+  return selected.every((root) => roots.has(root)) ? selected : selected.filter((root) => roots.has(root));
+}
+
 /** What a duplicate's toast says: where the copies went (they start paused), and what failed and why. */
 export function duplicatedLine(originalName: string, done: ReadonlyArray<{ name: string; pausedBecause: string | null }>, failed: ReadonlyArray<{ name: string; reason: string }>): string {
   const parts: string[] = [];

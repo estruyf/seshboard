@@ -14,6 +14,7 @@ import {
   copiedFromOf,
   repoProblem,
   sameRepoWarning,
+  stillListed,
   targetWarning,
   toSave,
   willDo,
@@ -83,7 +84,7 @@ function DuplicateDialog({ trigger }: { trigger: Trigger }) {
   const originRepo = useTargetInfo(trigger.projectRoot).info?.repo ?? null;
   // A ticked project that leaves the list (removed, or its folder is gone) is dropped, with what it would have saved.
   useEffect(() => {
-    setSelected((s) => (s.every((root) => projects.some((p) => p.root === root)) ? s : s.filter((root) => projects.some((p) => p.root === root))));
+    setSelected((s) => stillListed(s, projects.map((p) => p.root)));
   }, [projects]);
   const clearError = useCallback((root: string) => setErrors((e) => (root in e ? Object.fromEntries(Object.entries(e).filter(([r]) => r !== root)) : e)), []);
   const shown = projects.filter((p) => !query.trim() || `${p.name} ${p.root}`.toLowerCase().includes(query.trim().toLowerCase()));
