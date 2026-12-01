@@ -255,6 +255,22 @@ describe('settings export and import', () => {
     expect(after.stores.triggers!.events()).toEqual([]);
     // The same file again changes nothing.
     expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.section === 'triggers')).toEqual([]);
+
+    // Resumed here; then only its name and priority change on the other computer: it changes in place and keeps running.
+    after.stores.triggers!.setPaused(saved.id, false);
+    after.stores.triggers!.checked(saved.id, { at: 7, seen: { '#20': 'match' }, seeded: true });
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, name: 'Urgent issues', priority: 'high' });
+    const renamed = roundTrip(before.stores);
+    const replace = { ...ALL, mode: 'replace' as const };
+    const quiet = planImport(after.stores, renamed, replace);
+    expect(quiet.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: null }]);
+    quiet.apply();
+    expect(after.stores.triggers!.get(saved.id)).toMatchObject({ name: 'Urgent issues', priority: 'high', paused: false, seededAt: 7 });
+    expect(after.stores.triggers!.seen(saved.id)).toEqual({ '#20': 'match' });
+    // Any other change still comes in paused.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, prompt: 'Fix {{event.title}}' });
+    const changed = planImport(after.stores, roundTrip(before.stores), replace);
+    expect(changed.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: 'comes in paused' }]);
   });
 
   it('carries Triggers settings and the switches, keeps yours on Merge, and a sync of one trigger leaves them alone', () => {

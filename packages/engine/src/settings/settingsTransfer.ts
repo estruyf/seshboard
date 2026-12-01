@@ -1086,7 +1086,15 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('triggers', label, 'add', 'comes in paused');
         writes.push(() => triggerStore.restore(incoming));
       } else if (same(exportedTrigger(existing), exportedTrigger(incoming))) unchanged++;
-      else if (replace) {
+      else if (replace && same(withoutLabels(existing), withoutLabels(incoming))) {
+        // Only its priority or name changed (on another computer): changed in place, so it keeps running here as it was,
+        // without a pause or a new first look.
+        note('triggers', label, 'change', null);
+        writes.push(() => {
+          triggerStore.rename(existing.id, incoming.name);
+          triggerStore.setPriority(existing.id, incoming.priority);
+        });
+      } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
         writes.push(() => triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id)));
       } else note('triggers', label, 'keep', 'yours differs');
@@ -1291,6 +1299,12 @@ const ImportedPrompt = SavedPrompt.extend({ name: SavedPromptInput.shape.name, t
 
 /** Why an imported trigger is paused. */
 export const IMPORTED_TRIGGER = 'Imported. Check it, then resume.';
+
+/** A trigger's choices without its name and priority, which an import changes in place. */
+function withoutLabels(trigger: Trigger) {
+  const { name: _n, priority: _p, ...rest } = exportedTrigger(trigger);
+  return rest;
+}
 
 /** A trigger as the settings file has it: its choices, without what its checks found or whether it runs here. */
 function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {

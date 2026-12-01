@@ -116,6 +116,7 @@ export class TriggerStore {
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
       setPriority: db.prepare('UPDATE triggers SET priority = ?, updated_at = ? WHERE id = ?'),
+      rename: db.prepare('UPDATE triggers SET name = ?, updated_at = ? WHERE id = ?'),
       skipFrom: db.prepare('UPDATE triggers SET skip_before = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
       startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
@@ -251,6 +252,13 @@ export class TriggerStore {
   setPriority(id: string, priority: Trigger['priority']): Trigger | null {
     if (!this.get(id)) return null;
     this.statements.setPriority.run(priority, this.now(), id);
+    return this.get(id);
+  }
+
+  /** Changes only a trigger's name (device sync brings a new one): nothing about its checks or its pause. */
+  rename(id: string, name: string): Trigger | null {
+    if (!this.get(id)) return null;
+    this.statements.rename.run(name, this.now(), id);
     return this.get(id);
   }
 
