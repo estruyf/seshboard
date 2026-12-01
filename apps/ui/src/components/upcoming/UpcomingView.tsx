@@ -29,6 +29,10 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { TriggersCard } from './UpcomingTriggers.tsx';
+import { turnSchedulesOff, turnSchedulesOn } from '../../state/triggersActions.ts';
+import { untilClock } from '../../state/triggerSwitches.ts';
+import { OffSwitch } from '../triggers/OffSwitch.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { RemindersCard, snoozedSessions } from './UpcomingReminders.tsx';
 
 const CARD = 'grid content-start gap-1 rounded-xl border border-border bg-card p-3';
@@ -63,6 +67,7 @@ export function UpcomingView() {
   const focus = useUpcoming((s) => s.focus);
   const queue = useQueue();
   const schedules = useSchedules((s) => s.schedules);
+  const schedulesSwitch = useSchedules((s) => s.switch);
   const allTriggers = useTriggers((s) => s.triggers);
   const triggerEvents = useTriggers((s) => s.events);
   const projects = useProjects((s) => s.projects);
@@ -149,6 +154,7 @@ export function UpcomingView() {
       {filterList}
       <ViewHeader title="Upcoming">
         <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
+          <OffSwitch label="Schedules" framed on={schedulesSwitch.on} onTurnOn={() => void turnSchedulesOn()} onTurnOff={(choice) => void turnSchedulesOff(choice)} hook="schedules" />
           <Button icon={<ListEnd size={13} aria-hidden />} onClick={() => addToQueue(project)} data-upcoming-add-queue>
             Add to queue
           </Button>
@@ -157,6 +163,22 @@ export function UpcomingView() {
           </Button>
         </div>
       </ViewHeader>
+      {!schedulesSwitch.on && (
+        <div className="shrink-0 px-6 pt-3 @max-[860px]:px-4">
+          <Notice
+            tone="accent"
+            icon={<Repeat size={15} aria-hidden />}
+            actions={
+              <Button variant="primary" size="md" onClick={() => void turnSchedulesOn()} data-schedules-turn-on>
+                Turn on now
+              </Button>
+            }
+            data-schedules-off-banner
+          >
+            {schedulesSwitch.offUntil === null ? 'Schedules are off. No schedule starts until you turn them on.' : `Schedules are off until ${untilClock(schedulesSwitch.offUntil, now)}. No schedule starts until then.`}
+          </Notice>
+        </div>
+      )}
       {/* What to show, under the header as Usage's tabs are. */}
       {!nothing && (
         <div className="shrink-0 border-b border-border px-6 pb-2.5 @max-[860px]:px-4">
@@ -206,8 +228,8 @@ export function UpcomingView() {
                 {cards.reminders && (filter.kind === 'reminders' || reminders.length > 0) && <RemindersCard reminders={reminders} now={now} />}
                 {cards.queue && <QueueCard entries={entries} total={queue.entries} rows={queue.rows} nameOf={nameOf} />}
                 {cards.runs && <RunsCard runs={runs} schedules={schedules} now={now} nameOf={nameOf} onMenu={setMenu} />}
-                {/* In All, only once there are triggers: an empty card would say nothing the others don't. */}
-                {cards.triggers && (filter.kind === 'triggers' || shownTriggers.length > 0) && <TriggersCard triggers={shownTriggers} events={triggerEvents} now={now} nameOf={projectName} />}
+                {/* In All, only once a trigger needs you, events wait or triggers are off: an empty card would say nothing the others don't. */}
+                {cards.triggers && <TriggersCard triggers={shownTriggers} events={triggerEvents} now={now} nameOf={projectName} always={filter.kind === 'triggers'} />}
               </div>
             )}
             {cards.schedules && <SchedulesColumn schedules={shownSchedules} history={history} byId={byId} now={now} nameOf={nameOf} onMenu={setMenu} />}

@@ -13569,6 +13569,8 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
   const starts = () => (existsSync(startsFile) ? readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { title: string; prompt: string }) : []);
   const calls = () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
   const card = `document.querySelector('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-card]')`;
+  // The tab lists rows; a click on a row opens its card, which these steps look at (idempotent, so it can sit in a wait).
+  const expandRows = `(() => { for (const b of document.querySelectorAll('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-row-toggle][aria-expanded="false"]')) b.click(); return true; })()`;
   const clock = (ms: number) => engine.send({ type: 'smokeScheduleClock', ms });
   const startsBefore = starts().length;
   write({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [issue(1, 'Already there before the trigger')] });
@@ -13614,7 +13616,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
 
     // Its project's Triggers tab: the first check has marked issue 1 as seen.
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
-    if (!(await waitInPage(win, `!!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now')`, 8_000))) return 'the Triggers tab did not show the trigger after its first check';
+    if (!(await waitInPage(win, `${expandRows} && !!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now')`, 8_000))) return 'the Triggers tab did not show the trigger after its first check';
     if (await js(`!!${card}.querySelector('[data-trigger-event]')`)) return 'the first check made an event';
     if (starts().length !== startsBefore) return 'the first check started a session';
 
@@ -13689,6 +13691,8 @@ async function runTriggerPipelineStep(win: BrowserWindow): Promise<string> {
   const write = (state: State) => writeFileSync(stateFile, JSON.stringify(state, null, 2));
   const view = '[data-new-session-view]';
   const card = `document.querySelector('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-card]')`;
+  // The tab lists rows; a click on a row opens its card, which these steps look at (idempotent, so it can sit in a wait).
+  const expandRows = `(() => { for (const b of document.querySelectorAll('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-row-toggle][aria-expanded="false"]')) b.click(); return true; })()`;
   const runRow = "[...document.querySelectorAll('[data-session-list] [data-session-id^=\"run-\"]')].find((row) => row.querySelector('[data-row-triggered]'))";
   write({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [issue(1, 'Already there before the trigger')] });
   try {
@@ -13714,7 +13718,7 @@ async function runTriggerPipelineStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!document.querySelector('${editor}')`, 3_000))) return 'Create trigger did not close the editor';
 
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
-    if (!(await waitInPage(win, `!!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now') && ${card}.querySelector('[data-trigger-pipeline="builtin-execute-validate"]')?.innerText.includes('without stopping')`, 8_000))) return 'the Triggers tab did not show the trigger, with its pipeline run without stopping, after its first check';
+    if (!(await waitInPage(win, `${expandRows} && !!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now') && ${card}.querySelector('[data-trigger-pipeline="builtin-execute-validate"]')?.innerText.includes('without stopping')`, 8_000))) return 'the Triggers tab did not show the trigger, with its pipeline run without stopping, after its first check';
     if (fresh().length) return 'the first check started a run';
 
     write({ ...read(), issues: [...read().issues, issue(2, 'Smoke pipeline issue')] });
@@ -13737,7 +13741,7 @@ async function runTriggerPipelineStep(win: BrowserWindow): Promise<string> {
       } else pressKey(win, 'Escape');
     }
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
-    if (await waitInPage(win, `!!${card}`, 3_000)) {
+    if (await waitInPage(win, `${expandRows} && !!${card}`, 3_000)) {
       await js(`${card}.querySelector('[data-trigger-more]').click()`);
       if (await waitInPage(win, "!!document.querySelector('[role=menu] [data-trigger-menu-delete]')", 2_000)) await js("document.querySelector('[role=menu] [data-trigger-menu-delete]').click()");
       await waitInPage(win, `!${card}`, 3_000);

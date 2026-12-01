@@ -139,7 +139,7 @@ export function TriggersView() {
         )}
         <OffSwitch label="All triggers" framed on={global.on} onTurnOn={() => void turnTriggersOn({ kind: 'all' })} onTurnOff={(choice) => void turnTriggersOff({ kind: 'all' }, choice)} hook="triggers-all" />
         <Button variant="quiet" iconOnly icon={<Settings size={15} aria-hidden />} aria-label="Triggers settings" onClick={() => useSessions.getState().openSettings('triggers')} data-triggers-settings />
-        <Button variant="primary" icon={<Plus size={13} aria-hidden />} disabled={listed.length === 0} onClick={(e) => openNewMenu(e.currentTarget.getBoundingClientRect())} data-trigger-new data-triggers-new>
+        <Button variant="primary" icon={<Plus size={13} aria-hidden />} disabled={listed.length === 0} onClick={(e) => openNewMenu(e.currentTarget.getBoundingClientRect())} data-triggers-new>
           New trigger
           <ChevronDown size={13} aria-hidden />
         </Button>
