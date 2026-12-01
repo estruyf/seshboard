@@ -26,6 +26,20 @@ describe('taking folders out of what goes to the phone', () => {
     expect(scrubPaths('GraphQL: Could not resolve to a Repository', HOME)).toBe('GraphQL: Could not resolve to a Repository');
     expect(scrubPaths('/Users/elio2/x is not yours', HOME)).toBe('<path> is not yours');
   });
+
+  it('reads a ~ without a slash after it as a word, not the home folder', () => {
+    expect(scrubPaths('GitHub asked to slow down, retry in ~60s', HOME)).toBe('GitHub asked to slow down, retry in ~60s');
+    expect(scrubPaths('about ~ 3 minutes', HOME)).toBe('about ~ 3 minutes');
+    expect(scrubPaths('cannot read ~\\AppData\\gh', WIN_HOME)).toBe('cannot read <path>');
+  });
+
+  it('takes only full paths out of a name', () => {
+    expect(scrubPaths('Run /deploy on failure', HOME, { name: true })).toBe('Run /deploy on failure');
+    expect(scrubPaths('Fix CI ~2x a day', HOME, { name: true })).toBe('Fix CI ~2x a day');
+    expect(scrubPaths('Build /Users/elio/work/web', HOME, { name: true })).toBe('Build <path>');
+    expect(scrubPaths('Build /srv/web/app', HOME, { name: true })).toBe('Build <path>');
+    expect(scrubPaths('Build C:\\work\\web', WIN_HOME, { name: true })).toBe('Build <path>');
+  });
 });
 
 const trigger = (over: Partial<Trigger> = {}): Trigger =>
@@ -54,6 +68,11 @@ describe("the phone's triggers", () => {
     expect(json).not.toContain('work/web');
     // What changes with every check stays out: the phone sends nothing new when only a check ran.
     expect(json).not.toContain('lastCheckedAt');
+  });
+
+  it('keeps a name as you typed it, and takes out only a full path', () => {
+    const list = remoteAutomation(input([trigger({ name: 'Retry in ~60s: /deploy' }), trigger({ id: 't2', name: 'Watch /Users/elio/work/web' })]));
+    expect(list.triggers.map((t) => t.name)).toEqual(['Retry in ~60s: /deploy', 'Watch <path>']);
   });
 
   it('says which switch holds a trigger, all triggers first', () => {
