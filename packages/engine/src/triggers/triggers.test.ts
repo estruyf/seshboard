@@ -4,14 +4,14 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LaterDraft, Pipeline, PipelineRunState, PipelineRunStatus, TriggerNotice, TriggerSave } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
-import { runGh } from '../git/pullRequest.ts';
+import { runGh, type RunResult } from '../git/pullRequest.ts';
 import { builtInPipelines } from '../pipelines/pipelineStore.ts';
 import type { RunHold } from '../schedules/scheduler.ts';
 import { removeDir } from '../util/removeDir.ts';
 import type { GhRun } from './sources/gh.ts';
 import { AutomationSettingsStore } from './automationSettings.ts';
 import { TriggerStore } from './triggerStore.ts';
-import { DONE_QUIET_MS, TriggerWatcher } from './watcher.ts';
+import { DONE_QUIET_MS, TRIGGER_LATER_TO_SKIP, TriggerWatcher } from './watcher.ts';
 
 const FAKE_GH = resolve(import.meta.dirname, '../../../../tests/fixtures/fake-gh-triggers.cjs');
 const START = Date.parse('2026-10-20T10:00:00Z');
@@ -93,7 +93,9 @@ function world(initial: FakeState = {}) {
   let now = START;
   const store = new TriggerStore(db, () => now);
   const automation = new AutomationSettingsStore(db, () => now);
-  const gh: GhRun = (args, cwd, timeout) => runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
+  /** Answers some gh calls itself (one item offline), before the fake gh sees them; null lets the call through. */
+  const intercept: { answer: ((args: string[]) => RunResult | null) | null } = { answer: null };
+  const gh: GhRun = async (args, cwd, timeout) => intercept.answer?.(args) ?? runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
   const sessions = new Map<string, 'working' | 'waiting' | null>();
   /** Sessions that failed before Claude Code started, with why. */
   const failures = new Map<string, string>();
@@ -197,6 +199,7 @@ function world(initial: FakeState = {}) {
     /** Moves a run on: its status, a pull request Push opened, a step's session. */
     setRun: (id: string, status: PipelineRunStatus, extra: { pr?: { number: number; url: string }; stepSession?: string } = {}) => runs.set(id, fakeRun(id, status, extra)),
     fake,
+    intercept,
     /** Moves the clock on and runs the tick. */
     tick: async (ms = 5 * MINUTE) => {
       now += ms;
@@ -1268,6 +1271,90 @@ describe('looking again before a waiting event starts', () => {
     const fits = await w.watcher.beforeQueuedStart('item-2');
     expect(fits && 'prompt' in fits && fits.prompt).toMatch(/^Work on Issue 8, now clearer/);
     expect(await w.watcher.beforeQueuedStart('not-a-trigger-item')).toBeNull();
+  });
+
+  it('skips an issue deleted on GitHub at once, and the next in line takes its slot', async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    w.fake.write((s) => (s.issues = s.issues!.filter((i) => i.number !== 2)));
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['skipped', 'No longer on GitHub']);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#3 Issue 3']);
+  });
+
+  it('starts a CI failure whose workflow was renamed, instead of holding it for good', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix {{event.workflow}}', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 2, workflowName: 'test', headSha: 'bbb', createdAt: new Date(START + 2000).toISOString() }, { databaseId: 1, workflowName: 'lint', headSha: 'aaa', createdAt: new Date(START + 1000).toISOString() }));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    // `test` is `unit` now: asked for by its old name, gh fails outright.
+    w.fake.write((s) => (s.runs!.find((r) => r.workflowName === 'test')!.workflowName = 'unit'));
+    w.intercept.answer = (args) => (args[0] === 'run' && args[1] === 'list' && args.includes('--workflow') ? { code: 1, stdout: '', stderr: 'could not find any workflows named test', missing: false } : null);
+    w.fake.clearCalls();
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(w.started.map((s) => s.draft.prompt.split('\n')[0])).toEqual(['Fix lint', 'Fix test']);
+    // The branch's runs are read and matched by name, never with --workflow.
+    expect(w.fake.calls().filter((c) => c[0] === 'run' && c[1] === 'list').every((c) => !c.includes('--workflow'))).toBe(true);
+  });
+
+  it('reads gh saying the item or workflow is not there as gone, not as an answer to ask for again', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 2, workflowName: 'test', headSha: 'bbb', createdAt: new Date(START + 2000).toISOString() }, { databaseId: 1, workflowName: 'lint', headSha: 'aaa', createdAt: new Date(START + 1000).toISOString() }));
+    await w.tick();
+    // Only the look again (all of the branch's runs, not just the failed ones) gets gh's answer.
+    w.intercept.answer = (args) => (args[0] === 'run' && args[1] === 'list' && !args.includes('--status') ? { code: 1, stdout: '', stderr: 'could not resolve to a unique workflow; found: test.yml test-2.yml', missing: false } : null);
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(Object.fromEntries(w.store.events().map((e) => [e.fields.workflow, [e.status, e.reason]]))).toMatchObject({ test: ['skipped', 'No longer on GitHub'] });
+  });
+
+  it("gives the slot of one gh can't answer about to the next, and skips it after five unanswered looks in a row", async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
+    await w.tick();
+    // gh can't reach GitHub for #2 alone.
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '2' ? { code: 1, stdout: '', stderr: 'dial tcp: lookup api.github.com: no such host', missing: false } : null);
+    w.sessions.set('session-1', null);
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['waiting', null]);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#3 Issue 3']);
+    // Each pass with a free slot asks once more; #2 keeps waiting until the fifth.
+    w.sessions.set('session-2', null);
+    for (let looks = 2; looks < TRIGGER_LATER_TO_SKIP; looks++) {
+      await w.tick(MINUTE);
+      expect(status(w)['#2']).toEqual(['waiting', null]);
+    }
+    await w.tick(MINUTE);
+    expect(status(w)['#2']).toEqual(['skipped', "couldn't look at it again: Couldn't reach GitHub"]);
+  });
+
+  it("without a waiting list, one gh can't answer about leaves room for what is new", async () => {
+    const w = world();
+    w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // #1 waits again (its session failed to start, say), and gh can't answer about it.
+    w.store.setStatus(w.store.events()[0]!.id, 'waiting');
+    w.sessions.clear();
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '1' ? { code: 1, stdout: '', stderr: 'dial tcp: lookup api.github.com: no such host', missing: false } : null);
+    await w.tick();
+    expect(status(w)['#1']).toEqual(['waiting', null]);
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick();
+    expect(status(w)['#2']).toEqual(['started', null]);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
   });
 });
 

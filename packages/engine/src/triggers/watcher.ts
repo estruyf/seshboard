@@ -145,6 +145,12 @@ type Answer = { items: SourceItem[]; branch: string | null; full: boolean };
  */
 export const DONE_QUIET_MS = 10_000;
 
+/**
+ * How many looks again in a row gh may leave unanswered (offline, a server error) before a waiting event is skipped
+ * with the last reason. Until then it keeps its place, but never holds the line: the next in line starts meanwhile.
+ */
+export const TRIGGER_LATER_TO_SKIP = 5;
+
 /** Triggers settings when the watcher has none (tests, and before the engine gives them). */
 const TRIGGER_SETTINGS_DEFAULT = TriggerSettings.parse({});
 
@@ -178,6 +184,13 @@ export class TriggerWatcher {
   private readonly releasing = new Set<string>();
   /** Events being started, so each starts once. */
   private readonly starting = new Set<string>();
+  /** Waiting events whose last looks again gh left unanswered: how many in a row. */
+  private readonly unanswered = new Map<string, number>();
+  /**
+   * Events gh couldn't look at again in this pass: they keep waiting, and the next in line gets their slot. Asked once
+   * a pass, so a trigger without a waiting list (advanced twice a pass) doesn't count two in a row at once.
+   */
+  private readonly passedOver = new Set<string>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
   private budget: Budget | null = null;
   /** The last usage guard answer per account (`usageKey`): above it (with why), or null. */
@@ -379,6 +392,7 @@ export class TriggerWatcher {
     await this.failedStarts();
     const budget = this.makeBudget(now);
     this.budget = budget;
+    this.passedOver.clear();
     for (const listed of this.deps.store.list()) {
       const forced = this.forced.delete(listed.id);
       // Read again: a check before it awaited gh, and a switch or a resume meanwhile may have changed it.
@@ -692,7 +706,8 @@ export class TriggerWatcher {
    */
   private async room(trigger: Trigger): Promise<number | null> {
     const events = this.deps.store.eventsOf(trigger.id).map((s) => s.event);
-    const waiting = events.filter((e) => e.status === 'waiting').length;
+    // One gh couldn't look at again keeps no room: it may never start, and what is new would never be recorded.
+    const waiting = events.filter((e) => e.status === 'waiting' && !this.unanswered.has(e.id)).length;
     const { own, give } = await this.slotsNow(trigger, events);
     if (trigger.waiting === 'none') return Math.max(0, give - waiting);
     if (give >= own) return null;
@@ -761,11 +776,15 @@ export class TriggerWatcher {
     return { n: budget.free, reason: `waits: ${budget.cap} at once across all triggers` };
   }
 
-  /** One round of `advance`; true when a start was skipped by its look, so the line moves on. */
+  /**
+   * One round of `advance`; true when a start was skipped by its look, or gh couldn't answer it (`passedOver`), so the
+   * line moves on.
+   */
   private async advanceOnce(trigger: Trigger): Promise<boolean> {
+    const { passedOver } = this;
     const { store } = this.deps;
     const events = store.eventsOf(trigger.id).map((s) => s.event);
-    const line = events.filter((e) => e.status === 'waiting' && !this.starting.has(e.id));
+    const line = events.filter((e) => e.status === 'waiting' && !this.starting.has(e.id) && !passedOver.has(e.id));
     if (!line.length) return false;
     // The limits over all triggers can leave fewer slots than its own `maxAtOnce` does: the rest waits, never skipped
     // (only a full `maxAtOnce` of its own skips past `maxWaiting`). Without a waiting list nothing is skipped for want
@@ -796,6 +815,10 @@ export class TriggerWatcher {
     for (const event of plan.start) {
       const result = await this.startOne(trigger, store.event(event.id)?.event ?? event, { lookAgain: !justFound.has(event.id) });
       if (result === 'gone') gone = true;
+      if (result === 'later') {
+        passedOver.add(event.id);
+        gone = true;
+      }
       if ((result === 'started' || result === 'queued') && this.budget) {
         this.budget.free--;
         this.budget.startsLeft--;
@@ -889,13 +912,24 @@ export class TriggerWatcher {
       if (options.lookAgain) {
         const looked = await this.lookAgain(trigger, event);
         if (looked.kind === 'gone') {
+          this.unanswered.delete(event.id);
           await this.skipGone(trigger, event, looked.reason);
           return 'gone';
         }
         if (looked.kind === 'later') {
-          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again: ${looked.reason}${options.byHand ? '; starting it as it is' : '; it keeps waiting'}`);
-          if (!options.byHand) return 'later';
+          const times = (this.unanswered.get(event.id) ?? 0) + 1;
+          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again (${times} in a row): ${looked.reason}${options.byHand ? '; starting it as it is' : times >= TRIGGER_LATER_TO_SKIP ? '; skipping it' : '; it keeps waiting'}`);
+          if (!options.byHand) {
+            if (times < TRIGGER_LATER_TO_SKIP) {
+              this.unanswered.set(event.id, times);
+              return 'later';
+            }
+            this.unanswered.delete(event.id);
+            await this.skipGone(trigger, event, `couldn't look at it again: ${looked.reason}`);
+            return 'gone';
+          }
         } else event = looked.event;
+        this.unanswered.delete(event.id);
       }
       if (trigger.start.kind === 'pipeline') return (await this.startRun(trigger, trigger.start, event)) ? 'started' : 'later';
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
@@ -940,28 +974,30 @@ export class TriggerWatcher {
 
   /**
    * Reads an event's item again: whether it still fits the trigger (`fits`, with the event as it is now), no longer
-   * does (`gone`, with why), or gh couldn't say (`later`).
+   * does (`gone`, with why: also when gh says it isn't there any more), or gh couldn't say (`later`).
    */
   private async lookAgain(trigger: Trigger, event: TriggerEvent): Promise<{ kind: 'fits'; event: TriggerEvent } | { kind: 'gone'; reason: string } | { kind: 'later'; reason: string }> {
     const { store } = this.deps;
     const root = trigger.projectRoot;
     const login = async (who: string | null) => (who === '@me' ? await this.account(root).then((a) => (a.ok ? a.value.login : null)) : null);
     const fits = (found: ReturnType<typeof toEvent>) => ({ kind: 'fits' as const, event: store.refreshEvent(event.id, found) ?? event });
+    // Deleted, transferred or renamed: asking again won't bring it back.
+    const unanswered = (failure: { message: string; notFound?: boolean }) => (failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message });
     if (event.kind === 'issue' && trigger.source.kind === 'issues') {
       const issue = await readIssueNow(this.deps.gh, root, Number(event.fields.number));
-      if (!issue.ok) return { kind: 'later', reason: issue.message };
+      if (!issue.ok) return unanswered(issue);
       const reason = issueGone(trigger, event, issue.value, await login(trigger.source.assignee));
       return reason ? { kind: 'gone', reason } : fits(toEvent(trigger, issue.value));
     }
     if (event.kind === 'pr' && trigger.source.kind === 'reviews') {
       const pr = await readPullRequestNow(this.deps.gh, root, Number(event.fields.number));
-      if (!pr.ok) return { kind: 'later', reason: pr.message };
+      if (!pr.ok) return unanswered(pr);
       const reason = prGone(trigger, event, pr.value, await login(trigger.source.reviewer));
       return reason ? { kind: 'gone', reason } : fits(toEvent(trigger, pr.value));
     }
     if (event.kind === 'ci' && event.fields.branch && event.fields.workflow) {
       const latest = await readLatestRun(this.deps.gh, root, event.fields.branch, event.fields.workflow);
-      if (!latest.ok) return { kind: 'later', reason: latest.message };
+      if (!latest.ok) return unanswered(latest);
       const reason = runGone(event, latest.value);
       if (reason) return { kind: 'gone', reason };
       // The same failure (or a re-run that failed again): its run as it is now, for the log.

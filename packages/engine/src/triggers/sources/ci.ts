@@ -37,24 +37,31 @@ export interface LatestRun extends CiRunItem {
   conclusion: string;
 }
 
+/** How many of a branch's latest runs (all workflows) are read to find a workflow's latest finished one. */
+const LATEST_RUNS = 50;
+
 /**
  * The latest finished run of a workflow on a branch, read again before a waiting failure starts: still that failure,
- * passed on a re-run, or a later run (that passed, or failed again). Null when the branch has none.
+ * passed on a re-run, or a later run (that passed, or failed again). Null when none of the branch's latest runs is
+ * one of it. The branch's runs are read and matched by `workflowName`, as `readFailedRuns` does: `--workflow` fails
+ * outright for a workflow that was renamed or deleted, and would hold the failure for good.
  */
 export async function readLatestRun(gh: GhRun, root: string, branch: string, workflow: string): Promise<SourceRead<LatestRun | null>> {
-  const result = await gh(['run', 'list', '--branch', branch, '--workflow', workflow, '--json', `${RUN_FIELDS},status,conclusion`, '--limit', '10'], root, 20_000);
+  const result = await gh(['run', 'list', '--branch', branch, '--json', `${RUN_FIELDS},status,conclusion`, '--limit', String(LATEST_RUNS)], root, 20_000);
   if (result.code !== 0 || result.missing) return readFailure(result);
   const raw = json(result.stdout);
   if (!Array.isArray(raw)) return { ok: false, message: "gh's answer didn't read", rateLimited: false };
+  const wanted = workflow.toLowerCase();
   for (const r of raw) {
     const run = r as Partial<CiRunItem> & { status?: unknown; conclusion?: unknown };
     if (!run || typeof run.databaseId !== 'number' || typeof run.headSha !== 'string' || run.status !== 'completed') continue;
+    if (typeof run.workflowName !== 'string' || run.workflowName.toLowerCase() !== wanted) continue;
     return {
       ok: true,
       value: {
         databaseId: run.databaseId,
         number: typeof run.number === 'number' ? run.number : undefined,
-        workflowName: typeof run.workflowName === 'string' ? run.workflowName : workflow,
+        workflowName: run.workflowName,
         headSha: run.headSha,
         headBranch: typeof run.headBranch === 'string' ? run.headBranch : branch,
         url: typeof run.url === 'string' ? run.url : '',
