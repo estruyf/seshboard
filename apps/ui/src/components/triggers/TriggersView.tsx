@@ -1,5 +1,5 @@
-import { ChevronDown, Pause, Play, Plus, RefreshCw, Settings, Trash2, X, Zap } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, Loader2, Pause, Play, Plus, RefreshCw, Settings, Trash2, X, Zap } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -116,10 +116,13 @@ export function TriggersView() {
     if (choices.length === 1) return newTrigger(choices[0]!.root);
     setMenu({ kind: 'new', x: rect.right - 260, y: rect.bottom + 4 });
   };
-  const run = async (work: Promise<unknown>) => {
-    await work.catch(() => {});
-    setSelected(new Set());
-  };
+  // One bulk action at a time: its button says what it is doing, and a second click (on any of them) waits for it.
+  const bulk = useBulkRun();
+  const run = (action: BulkAction, work: () => Promise<unknown>) =>
+    bulk.run(action, async () => {
+      // A Resume whose dialog was closed changed nothing: the selection stays for another try.
+      if ((await work().catch(() => undefined)) !== false) setSelected(new Set());
+    });
 
   const header = (
     <ViewHeader title="Triggers">
@@ -133,11 +136,11 @@ export function TriggersView() {
       </span>
       <div className="no-drag ml-auto flex shrink-0 items-center gap-2">
         {!global.on && global.offUntil !== null && (
-          <span className="text-ui text-muted @max-[860px]:hidden" data-triggers-back-on>
+          <span className="shrink-0 text-ui text-muted" data-triggers-back-on>
             {backOnLine(global.offUntil, now).replace(/^back on/, 'Back on')}
           </span>
         )}
-        <OffSwitch label="All triggers" framed on={global.on} onTurnOn={() => void turnTriggersOn({ kind: 'all' })} onTurnOff={(choice) => void turnTriggersOff({ kind: 'all' }, choice)} hook="triggers-all" />
+        <OffSwitch label="all triggers" framed on={global.on} onTurnOn={() => void turnTriggersOn({ kind: 'all' })} onTurnOff={(choice) => void turnTriggersOff({ kind: 'all' }, choice)} hook="triggers-all" />
         <Button variant="quiet" iconOnly icon={<Settings size={15} aria-hidden />} aria-label="Triggers settings" onClick={() => useSessions.getState().openSettings('triggers')} data-triggers-settings />
         <Button variant="primary" icon={<Plus size={13} aria-hidden />} disabled={listed.length === 0} onClick={(e) => openNewMenu(e.currentTarget.getBoundingClientRect())} data-triggers-new>
           New trigger
@@ -189,18 +192,18 @@ export function TriggersView() {
           </Checkbox>
           {picked.length > 0 && (
             <>
-              <Button size="sm" icon={<Pause size={12} aria-hidden />} onClick={() => void run(pauseTriggers(picked, { announce: true }))} data-triggers-bulk-pause>
+              <BulkButton action="pause" busy={bulk.busy} icon={<Pause size={12} aria-hidden />} onRun={() => run('pause', () => pauseTriggers(picked, { announce: true }))} hook="data-triggers-bulk-pause">
                 Pause
-              </Button>
-              <Button size="sm" icon={<Play size={12} aria-hidden />} onClick={() => void run(resumeTriggers(picked, { announce: true }))} data-triggers-bulk-resume>
+              </BulkButton>
+              <BulkButton action="resume" busy={bulk.busy} icon={<Play size={12} aria-hidden />} onRun={() => run('resume', () => resumeTriggers(picked, { announce: true }))} hook="data-triggers-bulk-resume">
                 Resume
-              </Button>
-              <Button size="sm" icon={<RefreshCw size={12} aria-hidden />} onClick={() => void run(checkTriggersNow(picked))} data-triggers-bulk-check>
+              </BulkButton>
+              <BulkButton action="check" busy={bulk.busy} icon={<RefreshCw size={12} aria-hidden />} onRun={() => run('check', () => checkTriggersNow(picked))} hook="data-triggers-bulk-check">
                 Check now
-              </Button>
-              <Button size="sm" variant="danger" icon={<Trash2 size={12} aria-hidden />} onClick={() => void run(deleteTriggers(picked))} data-triggers-bulk-delete>
+              </BulkButton>
+              <BulkButton action="delete" busy={bulk.busy} variant="danger" icon={<Trash2 size={12} aria-hidden />} onRun={() => run('delete', () => deleteTriggers(picked))} hook="data-triggers-bulk-delete">
                 Delete
-              </Button>
+              </BulkButton>
               <Button size="sm" variant="quiet" icon={<X size={12} aria-hidden />} onClick={() => setSelected(new Set())} className="ml-auto" data-triggers-bulk-clear>
                 Clear
               </Button>
@@ -303,6 +306,7 @@ function Group({ group, filtered, grouped, statsOf, ctxNow, renderRow }: { group
   const sw = useTriggers((s) => (group.root ? projectSwitch({ global: s.settings.switch, projects: s.projectSwitches }, group.root) : null));
   const { pause, resume } = bulkTargets(group.triggers);
   const buttons = !project || filtered;
+  const bulk = useBulkRun();
   return (
     <section className="rounded-xl border border-border bg-card" aria-label={group.label} data-triggers-group={group.key} data-triggers-grouped={grouped}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
@@ -320,17 +324,48 @@ function Group({ group, filtered, grouped, statsOf, ctxNow, renderRow }: { group
           </Button>
         )}
         {buttons && pause.length > 0 && (
-          <Button size="sm" icon={<Pause size={11} aria-hidden />} onClick={() => void pauseTriggers(pause, { announce: true })} data-triggers-pause-all>
+          <BulkButton action="pause" busy={bulk.busy} icon={<Pause size={11} aria-hidden />} onRun={() => bulk.run('pause', () => pauseTriggers(pause, { announce: true }))} hook="data-triggers-pause-all">
             Pause all ({pause.length})
-          </Button>
+          </BulkButton>
         )}
         {buttons && resume.length > 0 && (
-          <Button size="sm" icon={<Play size={11} aria-hidden />} onClick={() => void resumeTriggers(resume, { announce: true })} data-triggers-resume-all>
+          <BulkButton action="resume" busy={bulk.busy} icon={<Play size={11} aria-hidden />} onRun={() => bulk.run('resume', () => resumeTriggers(resume, { announce: true }))} hook="data-triggers-resume-all">
             Resume all ({resume.length})
-          </Button>
+          </BulkButton>
         )}
       </div>
       <div className="grid gap-0.5 px-1 pb-1.5">{group.triggers.map(renderRow)}</div>
     </section>
+  );
+}
+
+type BulkAction = 'pause' | 'resume' | 'check' | 'delete';
+const DOING: Record<BulkAction, string> = { pause: 'Pausing…', resume: 'Resuming…', check: 'Checking…', delete: 'Deleting…' };
+
+/** Runs one bulk action at a time: `busy` is the one running, and a call while it runs is ignored. */
+function useBulkRun(): { busy: BulkAction | null; run(action: BulkAction, work: () => Promise<unknown>): Promise<void> } {
+  const [busy, setBusy] = useState<BulkAction | null>(null);
+  const running = useRef(false);
+  const run = async (action: BulkAction, work: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(action);
+    try {
+      await work().catch(() => {});
+    } finally {
+      running.current = false;
+      setBusy(null);
+    }
+  };
+  return { busy, run };
+}
+
+/** A bulk action's button: while it runs, a spinner and what it is doing ("Resuming…"); while any runs, it waits. */
+function BulkButton({ action, busy, icon, variant, onRun, hook, children }: { action: BulkAction; busy: BulkAction | null; icon: ReactNode; variant?: 'danger'; onRun(): void; hook: string; children: ReactNode }) {
+  const mine = busy === action;
+  return (
+    <Button size="sm" variant={variant} icon={mine ? <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden /> : icon} aria-busy={mine || undefined} aria-disabled={busy !== null || undefined} onClick={() => void onRun()} {...{ [hook]: true }}>
+      {mine ? DOING[action] : children}
+    </Button>
   );
 }

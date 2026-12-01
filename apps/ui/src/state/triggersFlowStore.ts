@@ -54,15 +54,18 @@ interface FlowState {
   turnOn: TurnOnRequest | null;
   projectOff: ProjectOffRequest | null;
   schedules: SchedulesRequest | null;
+  /** Turning schedules on is under way (asking the engine what came due, or switching): the switch shows it and waits. */
+  schedulesBusy: boolean;
   /** Places that got "Only this trigger" a moment ago (`QUIET_MS`), so they are not asked again. UI memory only. */
   quiet: QuietWindows;
 }
 
-export const useTriggersFlow = create<FlowState>()(() => ({ turnOn: null, projectOff: null, schedules: null, quiet: new Map() }));
+export const useTriggersFlow = create<FlowState>()(() => ({ turnOn: null, projectOff: null, schedules: null, schedulesBusy: false, quiet: new Map() }));
 
 export const setTurnOn = (turnOn: TurnOnRequest | null) => useTriggersFlow.setState({ turnOn });
 export const setProjectOff = (projectOff: ProjectOffRequest | null) => useTriggersFlow.setState({ projectOff });
 export const setSchedulesRequest = (schedules: SchedulesRequest | null) => useTriggersFlow.setState({ schedules });
+export const setSchedulesBusy = (schedulesBusy: boolean) => useTriggersFlow.setState({ schedulesBusy });
 
 /** Fills in what a look found, once it answers (only while that dialog is still the one open). */
 export function fillLook(request: TurnOnRequest, look: TriggerLookResult | null): void {

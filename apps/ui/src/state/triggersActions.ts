@@ -34,6 +34,7 @@ import {
   fillLook,
   makeQuiet,
   setProjectOff,
+  setSchedulesBusy,
   setSchedulesRequest,
   setTurnOn,
   useTriggersFlow,
@@ -543,7 +544,21 @@ export async function turnSchedulesOff(choice: OffChoice): Promise<void> {
  * setting is Run it; Run selected runs those, Skip all runs none. Closing the dialog leaves them off.
  */
 export async function turnSchedulesOn(): Promise<boolean> {
+  // One at a time: a second click (or the palette) while the first asks or turns them on does nothing.
+  const flow = useTriggersFlow.getState();
+  if (flow.schedules || flow.schedulesBusy) return false;
+  try {
+    return await askAndTurnSchedulesOn();
+  } finally {
+    setSchedulesBusy(false);
+  }
+}
+
+/** The work of `turnSchedulesOn`: busy while it asks the engine, not while its dialog waits for you. */
+
+async function askAndTurnSchedulesOn(): Promise<boolean> {
   let found: ResultOf<Contract, 'schedules.dueWhileOff'> | null = null;
+  setSchedulesBusy(true);
   try {
     found = await clientNow().call('schedules.dueWhileOff', {});
   } catch {
@@ -551,6 +566,7 @@ export async function turnSchedulesOn(): Promise<boolean> {
   }
   let run: string[] | undefined;
   if (found && found.due.length > 0) {
+    setSchedulesBusy(false);
     const answer = await new Promise<string[] | null>((resolve) => {
       setSchedulesRequest({
         offSince: found.offSince,
@@ -568,6 +584,7 @@ export async function turnSchedulesOn(): Promise<boolean> {
     }
     run = answer;
   }
+  setSchedulesBusy(true);
   try {
     await callSetSchedulesSwitch(true, run ? { run } : {});
     return true;
