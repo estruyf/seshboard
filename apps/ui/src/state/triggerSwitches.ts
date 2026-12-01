@@ -14,6 +14,8 @@ export const DEFAULT_TRIGGER_SETTINGS: TriggerSettings = {
   switch: SWITCH_ON,
   whenOnAgain: 'ask',
   maxAtOnce: null,
+  highSlots: 0,
+  projectOrder: [],
   maxStartsPerDay: null,
   activeHours: null,
   usageGuardPercent: null,
