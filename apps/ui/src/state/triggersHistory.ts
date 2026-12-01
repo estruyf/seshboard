@@ -1,4 +1,4 @@
-import type { Trigger, TriggerSave, TriggerVersion, TriggerVersionBy } from '@seshboard/protocol/client';
+import { DEFAULT_STATE_LABELS, TRIGGER_DEFAULTS, type Trigger, type TriggerSave, type TriggerVersion, type TriggerVersionBy } from '@seshboard/protocol/client';
 import { diffFields, fieldsOf, type DescribeContext, type FieldChange, type FieldKey, type TriggerFields } from './triggersDuplicate.ts';
 
 // Undo and history for triggers, without React or the stores: what an Undo saves, what a version of a trigger says about
@@ -6,15 +6,16 @@ import { diffFields, fieldsOf, type DescribeContext, type FieldChange, type Fiel
 
 // --- What a saved version holds, as fields ----------------------------------------------------------------------------
 
-/** What a version leaves out is what the engine fills in on every save (the defaults of the trigger's schema). */
-const DEFAULT_LABELS = { on: false, working: 'seshboard: working', needsInput: 'seshboard: needs input', prOpen: 'seshboard: pr open', reviewed: 'seshboard: reviewed', failed: 'seshboard: failed' } as const;
-const DEFAULT_DRAFT: Trigger['draft'] = { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' };
+/** What a version leaves out is what the engine fills in on every save: the defaults of the trigger's schema, from the protocol. */
+const DEFAULT_LABELS = { on: false, ...DEFAULT_STATE_LABELS };
+const DEFAULT_DRAFT: Trigger['draft'] = { ...TRIGGER_DEFAULTS.draft };
+const SOURCE = TRIGGER_DEFAULTS.source;
 
 /** A saved source with the defaults of its schema filled in. */
 function sourceOfSave(source: TriggerSave['source']): Trigger['source'] {
-  if (source.kind === 'ci') return { kind: 'ci', branch: source.branch ?? null, workflows: source.workflows ?? [] };
-  if (source.kind === 'issues') return { kind: 'issues', label: source.label ?? null, assignee: source.assignee ?? null, collaboratorsOnly: source.collaboratorsOnly ?? true };
-  return { kind: 'reviews', label: source.label ?? null, reviewer: source.reviewer === undefined ? '@me' : source.reviewer, collaboratorsOnly: source.collaboratorsOnly ?? true };
+  if (source.kind === 'ci') return { kind: 'ci', branch: source.branch ?? SOURCE.branch, workflows: source.workflows ?? [...SOURCE.workflows] };
+  if (source.kind === 'issues') return { kind: 'issues', label: source.label ?? SOURCE.label, assignee: source.assignee ?? SOURCE.assignee, collaboratorsOnly: source.collaboratorsOnly ?? SOURCE.collaboratorsOnly };
+  return { kind: 'reviews', label: source.label ?? SOURCE.label, reviewer: source.reviewer === undefined ? SOURCE.reviewer : source.reviewer, collaboratorsOnly: source.collaboratorsOnly ?? SOURCE.collaboratorsOnly };
 }
 
 /** A saved trigger (`TriggerSave`, with its defaults left out) as the fields the diff compares. */
@@ -27,11 +28,11 @@ export function fieldsOfSave(save: TriggerSave): TriggerFields {
     start: start.kind === 'session' ? start : { kind: 'pipeline', pipelineId: start.pipelineId, unattended: start.unattended ?? false, autoPush: start.autoPush ?? false },
     draft: { ...DEFAULT_DRAFT, ...save.draft },
     paused: save.paused ?? false,
-    priority: save.priority ?? 'normal',
-    maxAtOnce: save.maxAtOnce ?? 3,
-    waiting: save.waiting ?? 'list',
-    maxWaiting: save.maxWaiting ?? 10,
-    intervalMinutes: save.intervalMinutes ?? 5,
+    priority: save.priority ?? TRIGGER_DEFAULTS.priority,
+    maxAtOnce: save.maxAtOnce ?? TRIGGER_DEFAULTS.maxAtOnce,
+    waiting: save.waiting ?? TRIGGER_DEFAULTS.waiting,
+    maxWaiting: save.maxWaiting ?? TRIGGER_DEFAULTS.maxWaiting,
+    intervalMinutes: save.intervalMinutes ?? TRIGGER_DEFAULTS.intervalMinutes,
     stateLabels: { ...DEFAULT_LABELS, ...save.stateLabels },
     assignOnPickUp: save.assignOnPickUp ?? false,
     doneWhenFinished: save.doneWhenFinished ?? false,
@@ -44,18 +45,59 @@ const LABELS_ONLY: DescribeContext = { profileName: (id) => id ?? '', pipelineNa
 /** The names of the fields that differ between two triggers, in the diff's order. */
 export const changedLabels = (before: TriggerFields, after: TriggerFields): string[] => diffFields(before, after, LABELS_ONLY).map((c) => c.label);
 
+/** Whether two triggers differ in anything but their switch (a pause or resume is not an edit). */
+export const differsBeyondSwitch = (a: Trigger, b: Trigger): boolean => diffFields(fieldsOf(a), fieldsOf(b), LABELS_ONLY).some((c) => c.key !== ('paused' satisfies FieldKey));
+
 // --- Undo --------------------------------------------------------------------------------------------------------------
 
+/** What an Undo says when the trigger is not as the save left it: an agent, a sync or a second save changed it since. */
+export const UNDO_CHANGED_LINE = 'It changed since. Use History… to go back.';
+export const UNDO_GONE_LINE = 'It was deleted.';
+/** What an Undo says when the trigger is paused and was not before the change: the Undo never resumes or pauses it. */
+export const UNDO_PAUSED_LINE = 'It stays paused.';
+
 /**
- * What an Undo saves to put a trigger back as it was: the fields it had, with the switch as it is now (an Undo never
- * pauses or resumes anything). `copyLink`: the copy link as it was too, for a sync, which changes it.
+ * What an Undo saves to put a trigger back as it was: the fields it had, with the switch as it is now in `live` (an Undo
+ * never pauses or resumes anything: the engine reads `paused: false` on a paused trigger as a resume). `copyLink`: the
+ * copy link as it was too, for a sync, which changes it.
  */
-export function undoSaveOf(before: Trigger, now: Pick<Trigger, 'paused'>, options: { copyLink?: boolean } = {}): TriggerSave {
-  return { id: before.id, projectRoot: before.projectRoot, ...fieldsOf(before), paused: now.paused, ...(options.copyLink ? { copiedFrom: before.copiedFrom } : {}) };
+export function undoSaveOf(before: Trigger, live: Pick<Trigger, 'paused'>, options: { copyLink?: boolean } = {}): TriggerSave {
+  return { id: before.id, projectRoot: before.projectRoot, ...fieldsOf(before), paused: live.paused, ...(options.copyLink ? { copiedFrom: before.copiedFrom } : {}) };
+}
+
+/** What an Undo does, decided when it is clicked from the trigger as it is then (`live`, undefined once it is deleted). */
+export type UndoPlan = { kind: 'gone' } | { kind: 'changed' } | { kind: 'save'; save: TriggerSave; staysPaused: boolean };
+
+/**
+ * `before` is the trigger before the change, `saved` what the change left, `live` what it is now. Nothing is put back
+ * over edits made since (the switch aside): the person goes to History… instead.
+ */
+export function undoPlan(before: Trigger, saved: Trigger, live: Trigger | undefined, options: { copyLink?: boolean } = {}): UndoPlan {
+  if (!live) return { kind: 'gone' };
+  if (differsBeyondSwitch(saved, live)) return { kind: 'changed' };
+  return { kind: 'save', save: undoSaveOf(before, live, options), staysPaused: live.paused && !before.paused };
 }
 
 /** Whether a save changed anything a person can see (the fields, not the checks): a save that did not has nothing to undo. */
 export const savedSomething = (before: Trigger, after: Trigger): boolean => changedLabels(fieldsOf(before), fieldsOf(after)).length > 0;
+
+/**
+ * The copies Undo after Duplicate to… may delete: still there, unchanged since they were saved and still paused. The
+ * others (resumed, edited, synced) stay; one that is gone already is in neither list.
+ */
+export function splitCopies(saved: readonly Trigger[], live: readonly Trigger[]): { remove: Trigger[]; keep: Trigger[] } {
+  const remove: Trigger[] = [];
+  const keep: Trigger[] = [];
+  for (const copy of saved) {
+    const now = live.find((t) => t.id === copy.id);
+    if (!now) continue;
+    (now.paused && !differsBeyondSwitch(copy, now) ? remove : keep).push(now);
+  }
+  return { remove, keep };
+}
+
+/** The line after such an Undo, when some copies stay: "1 copy changed since and stays." */
+export const copiesStayLine = (n: number): string => `${n === 1 ? '1 copy changed' : `${n} copies changed`} since and ${n === 1 ? 'stays' : 'stay'}.`;
 
 // --- A version's line --------------------------------------------------------------------------------------------------
 
@@ -109,6 +151,9 @@ export function versionRows(versions: readonly TriggerVersion[], now: number): V
     };
   });
 }
+
+/** One line for a picked version, which a screen reader reads when the pick moves: "Version from today 14:02, by you. Changed prompt and priority." */
+export const versionSummary = (row: Pick<VersionRow, 'when' | 'by' | 'line'>): string => `Version from ${row.when.toLowerCase()}, by ${row.by.toLowerCase()}. ${row.line}.`;
 
 // --- Restore -----------------------------------------------------------------------------------------------------------
 

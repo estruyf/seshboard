@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Trigger, TriggerSave, TriggerVersion } from '@seshboard/protocol/client';
 import { engineConnection } from '../engine/connection.ts';
 import { toast } from './toastStore.ts';
-import { restoredLine, savedSomething, undoSaveOf } from './triggersHistory.ts';
+import { copiesStayLine, restoredLine, savedSomething, splitCopies, undoPlan, UNDO_CHANGED_LINE, UNDO_GONE_LINE, UNDO_PAUSED_LINE } from './triggersHistory.ts';
 import { saveTrigger, useTriggers } from './triggersStore.ts';
 
 // Undo after a save, and a trigger's history. The rules (what an Undo saves, what a version says) are in
@@ -29,11 +29,19 @@ export async function loadHistory(id: string): Promise<TriggerVersion[]> {
 }
 
 /**
- * Puts a trigger back as it was before a change: saves the fields it had (the switch stays as it is now). `copyLink`:
- * the copy link too, for a sync. Says so in a toast when it fails (an Undo has no dialog to say it in).
+ * Puts a trigger back as it was before a change, when its Undo is clicked: from the trigger as it is then. It saves the
+ * fields it had with the switch as it is now (never a resume), and does nothing over edits made since (an agent, a sync,
+ * a second save): the toast sends you to History… instead. `copyLink`: the copy link too, for a sync. Says what it did
+ * in a toast when it fails or holds back (an Undo has no dialog to say it in).
  */
-export function putBack(before: Trigger, now: Pick<Trigger, 'paused'>, options: { copyLink?: boolean } = {}): void {
-  void saveTrigger(undoSaveOf(before, now, options)).catch((e) => void toast(`Couldn't put it back: ${reason(e)}`));
+export function putBack(before: Trigger, saved: Trigger, options: { copyLink?: boolean } = {}): void {
+  const plan = undoPlan(before, saved, useTriggers.getState().triggers.find((t) => t.id === before.id), options);
+  if (plan.kind === 'gone') return void toast(UNDO_GONE_LINE);
+  if (plan.kind === 'changed') return void toast(UNDO_CHANGED_LINE, { data: { 'data-trigger-undo-changed-toast': true } });
+  void saveTrigger(plan.save).then(
+    () => plan.staysPaused && void toast(UNDO_PAUSED_LINE),
+    (e) => void toast(`Couldn't put it back: ${reason(e)}`),
+  );
 }
 
 /**
@@ -54,11 +62,21 @@ export async function restoreVersion(trigger: Trigger, version: TriggerVersion):
   return restored;
 }
 
-/** Deletes the copies a Duplicate to… made (its Undo), each with its events: they are new, so nothing else goes with them. */
-export function deleteCopies(copies: readonly Pick<Trigger, 'id'>[]): void {
-  const client = clientNow();
-  void Promise.allSettled(copies.map((c) => client.call('triggers.delete', { id: c.id }))).then((results) => {
-    const bad = results.filter((r) => r.status === 'rejected');
-    if (bad.length > 0) toast(`Couldn't remove ${bad.length === 1 ? 'one copy' : `${bad.length} copies`}: ${reason((bad[0] as PromiseRejectedResult).reason)}`);
-  });
+/**
+ * Deletes the copies a Duplicate to… made (its Undo), as they are when it is clicked: only the ones that are unchanged
+ * since and still paused. A copy you resumed, edited or synced stays, and the toast says so. Any failure is a toast too.
+ */
+export function deleteCopies(saved: readonly Trigger[]): void {
+  void (async () => {
+    try {
+      const client = clientNow();
+      const { remove, keep } = splitCopies(saved, useTriggers.getState().triggers);
+      const results = await Promise.allSettled(remove.map((c) => client.call('triggers.delete', { id: c.id })));
+      const bad = results.filter((r) => r.status === 'rejected');
+      if (bad.length > 0) toast(`Couldn't remove ${bad.length === 1 ? 'one copy' : `${bad.length} copies`}: ${reason((bad[0] as PromiseRejectedResult).reason)}`);
+      if (keep.length > 0) toast(copiesStayLine(keep.length), { data: { 'data-trigger-copies-stay-toast': true } });
+    } catch (e) {
+      toast(`Couldn't remove the copies: ${reason(e)}`);
+    }
+  })();
 }

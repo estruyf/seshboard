@@ -1,50 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import type { Trigger, TriggerVersion } from '@seshboard/protocol/client';
-import { byLabel, changedLabels, changedLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, undoSaveOf, versionRows, whenLine } from './triggersHistory.ts';
+// The schema itself (with zod, so only a test imports it): the fixtures below are what it makes of a minimal trigger, so a default that changes fails here.
+import { Trigger as TriggerSchema } from '@seshboard/protocol';
+import { byLabel, changedLabels, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
 import { fieldsOf, type DescribeContext } from './triggersDuplicate.ts';
 
-const trigger = (over: Partial<Trigger> = {}): Trigger => ({
-  id: 't1',
-  projectRoot: '/dev/seshboard',
-  name: 'Issues for you',
-  source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: true },
-  prompt: 'Work on {{event.title}}',
-  start: { kind: 'session' },
-  draft: { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' },
-  maxAtOnce: 3,
-  waiting: 'list',
-  maxWaiting: 10,
-  priority: 'normal',
-  intervalMinutes: 5,
-  stateLabels: { on: false, working: 'seshboard: working', needsInput: 'seshboard: needs input', prOpen: 'seshboard: pr open', reviewed: 'seshboard: reviewed', failed: 'seshboard: failed' },
-  assignOnPickUp: false,
-  doneWhenFinished: false,
-  copiedFrom: null,
-  paused: false,
-  pausedReason: null,
-  failures: 0,
-  lastError: null,
-  blockedUntil: null,
-  lastCheckedAt: null,
-  seededAt: null,
-  createdAt: 1000,
-  updatedAt: 2000,
-  ...over,
-});
+const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you', source: { kind: 'issues', label: 'seshboard', assignee: '@me' }, prompt: 'Work on {{event.title}}', createdAt: 1000, updatedAt: 2000 } as const;
+
+/** A trigger as the engine makes one: the schema's own defaults for everything a save leaves out. */
+const trigger = (over: Partial<Trigger> = {}): Trigger => ({ ...TriggerSchema.parse(MINIMAL), ...over });
 
 const saveOf = (t: Trigger): TriggerVersion['trigger'] => ({ id: t.id, projectRoot: t.projectRoot, ...fieldsOf(t) });
 const version = (id: string, at: number, t: Trigger, by: TriggerVersion['by'] = 'you'): TriggerVersion => ({ id, triggerId: t.id, at, by, trigger: saveOf(t) });
 const ctx: DescribeContext = { profileName: (id) => id ?? 'Default account', pipelineName: () => null, modelName: (m) => m, login: null };
 
 describe('a saved version as fields', () => {
-  it('fills in what a save leaves out, so it compares equal to the trigger it came from', () => {
-    const t = trigger();
-    expect(fieldsOfSave({ projectRoot: t.projectRoot, name: t.name, source: t.source, prompt: t.prompt })).toEqual(fieldsOf(t));
-    expect(fieldsOfSave(saveOf(t))).toEqual(fieldsOf(t));
+  it('fills in what a save leaves out exactly as the schema does', () => {
+    expect(fieldsOfSave({ projectRoot: MINIMAL.projectRoot, name: MINIMAL.name, source: MINIMAL.source, prompt: MINIMAL.prompt })).toEqual(fieldsOf(trigger()));
+    expect(fieldsOfSave(saveOf(trigger()))).toEqual(fieldsOf(trigger()));
   });
 
-  it('keeps a pipeline start with its switches, defaulting them to off', () => {
-    expect(fieldsOfSave({ ...saveOf(trigger()), start: { kind: 'pipeline', pipelineId: 'p1' } }).start).toEqual({ kind: 'pipeline', pipelineId: 'p1', unattended: false, autoPush: false });
+  it('does the same for every kind of source and for a pipeline start', () => {
+    const sources = [{ kind: 'ci' }, { kind: 'issues', label: 'x' }, { kind: 'reviews' }] as const;
+    for (const source of sources) {
+      const parsed = TriggerSchema.parse({ ...MINIMAL, source });
+      expect(fieldsOfSave({ projectRoot: MINIMAL.projectRoot, name: MINIMAL.name, source, prompt: MINIMAL.prompt })).toEqual(fieldsOf(parsed));
+    }
+    const start = { kind: 'pipeline', pipelineId: 'p1' } as const;
+    expect(fieldsOfSave({ projectRoot: MINIMAL.projectRoot, name: MINIMAL.name, source: MINIMAL.source, prompt: MINIMAL.prompt, start })).toEqual(fieldsOf(TriggerSchema.parse({ ...MINIMAL, start })));
   });
 });
 
@@ -66,6 +49,61 @@ describe('Undo', () => {
     expect(savedSomething(trigger(), trigger({ updatedAt: 9000 }))).toBe(false);
     expect(savedSomething(trigger(), trigger({ prompt: 'New' }))).toBe(true);
   });
+
+  const before = trigger({ prompt: 'Old' });
+  const saved = trigger({ prompt: 'New' });
+
+  it('saves the old fields over what the save left', () => {
+    const plan = undoPlan(before, saved, saved);
+    expect(plan).toMatchObject({ kind: 'save', staysPaused: false });
+    expect(plan.kind === 'save' && plan.save).toMatchObject({ prompt: 'Old', paused: false });
+  });
+
+  it('reads the switch from the trigger as it is when Undo is clicked, so it never resumes one paused since', () => {
+    const pausedSince = trigger({ prompt: 'New', paused: true });
+    const plan = undoPlan(before, saved, pausedSince);
+    expect(plan.kind === 'save' && plan.save.paused).toBe(true);
+    expect(plan).toMatchObject({ staysPaused: true });
+  });
+
+  it('keeps a copy a sync paused paused, and says so only then', () => {
+    const syncedAndPaused = trigger({ prompt: 'New', paused: true });
+    expect(undoPlan(trigger({ prompt: 'Old', paused: false }), syncedAndPaused, syncedAndPaused, { copyLink: true })).toMatchObject({ kind: 'save', staysPaused: true });
+    expect(undoPlan(trigger({ prompt: 'Old', paused: true }), syncedAndPaused, syncedAndPaused)).toMatchObject({ kind: 'save', staysPaused: false });
+  });
+
+  it('does nothing over edits made since, whatever made them', () => {
+    expect(undoPlan(before, saved, trigger({ prompt: 'Third' }))).toEqual({ kind: 'changed' });
+    expect(undoPlan(before, saved, trigger({ prompt: 'New', priority: 'high' }))).toEqual({ kind: 'changed' });
+    // Only its switch changed: that is not an edit.
+    expect(undoPlan(before, saved, trigger({ prompt: 'New', paused: true })).kind).toBe('save');
+  });
+
+  it('does nothing for a trigger that is deleted', () => {
+    expect(undoPlan(before, saved, undefined)).toEqual({ kind: 'gone' });
+  });
+});
+
+describe('Undo after Duplicate to…', () => {
+  const copy = (id: string, over: Partial<Trigger> = {}) => trigger({ id, paused: true, ...over });
+
+  it('removes the copies that are unchanged and still paused', () => {
+    const made = [copy('a'), copy('b')];
+    expect(splitCopies(made, made).remove.map((t) => t.id)).toEqual(['a', 'b']);
+  });
+
+  it('keeps a copy that was resumed or edited since, and skips one that is gone', () => {
+    const made = [copy('a'), copy('b'), copy('c'), copy('d')];
+    const live = [copy('a'), copy('b', { paused: false }), copy('c', { prompt: 'Edited' })];
+    const { remove, keep } = splitCopies(made, live);
+    expect(remove.map((t) => t.id)).toEqual(['a']);
+    expect(keep.map((t) => t.id)).toEqual(['b', 'c']);
+  });
+
+  it('says how many stay', () => {
+    expect(copiesStayLine(1)).toBe('1 copy changed since and stays.');
+    expect(copiesStayLine(3)).toBe('3 copies changed since and stay.');
+  });
 });
 
 describe('a version line', () => {
@@ -79,6 +117,11 @@ describe('a version line', () => {
     expect(whenLine(new Date(2026, 10, 30, 23, 59).getTime(), now)).toBe('Yesterday 23:59');
     expect(whenLine(new Date(2026, 10, 12, 8, 0).getTime(), now)).toBe('12 Nov 08:00');
     expect(whenLine(new Date(2025, 0, 3, 8, 0).getTime(), now)).toBe('3 Jan 2025 08:00');
+  });
+
+  it('sums up a picked version in one line', () => {
+    expect(versionSummary({ when: 'Today 14:02', by: 'You', line: 'Changed prompt and priority' })).toBe('Version from today 14:02, by you. Changed prompt and priority.');
+    expect(versionSummary({ when: 'Yesterday 09:10', by: 'An agent', line: 'Earliest version kept' })).toBe('Version from yesterday 09:10, by an agent. Earliest version kept.');
   });
 
   it('says what changed in a few words', () => {

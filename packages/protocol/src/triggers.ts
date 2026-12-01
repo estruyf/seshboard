@@ -65,6 +65,21 @@ export const STATE_LABEL_DESCRIPTIONS: Record<StateLabelKey, string> = {
   failed: 'Seshboard: the session working on this stopped',
 };
 
+/**
+ * What a trigger's fields are when a save leaves them out. The schema (`triggerSchema.ts`) takes its defaults from here,
+ * and the UI reads a saved version with them, so the two cannot drift apart.
+ */
+export const TRIGGER_DEFAULTS = {
+  maxAtOnce: 3,
+  waiting: 'list',
+  maxWaiting: 10,
+  priority: 'normal',
+  intervalMinutes: 5,
+  /** A source's own defaults (the schema fills in what each kind leaves out). */
+  source: { branch: null, workflows: [], label: null, assignee: null, reviewer: '@me', collaboratorsOnly: true },
+  draft: { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' },
+} as const;
+
 /** What a trigger's numbers can be. */
 export const TRIGGER_LIMITS = {
   atOnce: { min: 1, max: 10 },
