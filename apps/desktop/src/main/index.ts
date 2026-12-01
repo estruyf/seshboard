@@ -13619,7 +13619,7 @@ async function withSwitchProject(win: BrowserWindow, body: (ctx: SwitchCtx) => P
     },
   };
   try {
-    // The turn-on question is asked (the default) unless a step says otherwise.
+    // The steps answer the turn-on question (Ask; the default is Start) unless a step says otherwise.
     await client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
     return await body(ctx);
   } finally {
@@ -13844,6 +13844,48 @@ async function runTriggerWaitingListStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Escape');
     if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
     return `ok: a trigger made with the defaults is on No waiting list; Keep a waiting list took the stepper from ${value} to ${value + 1} and down to ${value - 1} and stayed picked; nothing was saved`;
+  });
+}
+
+/**
+ * The editor's After a pause or time off: a trigger starts on Use the default, Skip it is saved and read back from the
+ * engine, and the editor opens again with Limits unfolded on Skip it.
+ */
+async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke switch: after a pause', true);
+    await c.click('[data-triggers-nav]');
+    const more = `[data-triggers-view] [data-trigger-row="${id}"] [data-trigger-more]`;
+    const editor = '[data-trigger-editor]';
+    const edit = async (): Promise<string | null> => {
+      if (!(await c.wait(`!!document.querySelector('${more}')`, 8_000))) return 'the Triggers view did not list the trigger';
+      await c.click(more);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      return (await c.wait(`!!document.querySelector('${editor} [data-trigger-section="limits"]')`, 4_000)) ? null : 'Edit… did not open the editor';
+    };
+    const choice = (value: string) => `${editor} [data-trigger-after-pause-choice="${value}"]`;
+    const opened = await edit();
+    if (opened) return opened;
+    // On the default, Limits may be folded: its line has nothing to say about it.
+    if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) await c.click(`${editor} [data-trigger-section-change="limits"]`);
+    if (!(await c.wait(`document.querySelector('${choice('default')}')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'a trigger saved without a choice does not start on Use the default';
+    const said = await c.text(`${editor} [data-trigger-after-pause]`);
+    if (!/Triggers settings decide: now /.test(said)) return `Use the default does not say what the default is now ("${said}")`;
+    await c.click(choice('skip'));
+    if (!(await c.wait(`document.querySelector('${choice('skip')}')?.getAttribute('aria-checked') === 'true'`, 2_000))) return 'Skip it did not get picked';
+    await c.click(`${editor} [data-trigger-save]`);
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'Save did not close the editor';
+    const saved = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+    if (saved?.afterPause !== 'skip') return `the engine has afterPause "${saved?.afterPause}", not "skip"`;
+    // Its own choice opens Limits by itself.
+    const again = await edit();
+    if (again) return again;
+    if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) return 'Limits stayed folded for a trigger with its own choice';
+    if (!(await c.wait(`document.querySelector('${choice('skip')}')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'the editor did not open on Skip it';
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
+    return `ok: a new trigger was on Use the default ("${said}"); Skip it was saved and the engine has afterPause "skip"; Edit… opened Limits by itself on Skip it`;
   });
 }
 
@@ -18056,6 +18098,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("triggers switches: a project's switch off, a paused trigger asks, Only this trigger then turns the next on with a toast and no dialog", () => runTriggersProjectSwitchStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the Schedules switch in Upcoming off, a schedule comes due, Turn on lists it and Skip all runs nothing', () => runSchedulesSwitchStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s After a pause or time off saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.
