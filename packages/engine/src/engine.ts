@@ -1506,7 +1506,7 @@ export function createEngine(options: EngineOptions): Engine {
     session: (id) => sessions.get(id) ?? hostSession(id),
     defaults: (root) => projects.defaultsOf(root),
     profileDefaults: (profileId) => profiles.defaultsOf(profileId),
-    globals: () => currentGlobalModel(),
+    globals: () => ({ ...currentGlobalModel(), permissionMode: globalPermissionMode }),
     inRepo: (folder) => !!resolver.resolve(folder).gitDir,
     agents: orchestratorAgents,
     hold: (draft) => scheduleHold(draft),
