@@ -58,6 +58,7 @@ import { useTriggersSync } from './state/triggersStore.ts';
 import { usePipelinesSync } from './state/pipelinesStore.ts';
 import { useOrchestratorSync } from './state/orchestratorStore.ts';
 import { TriggerEditorHost } from './components/triggers/TriggerEditor.tsx';
+import { TriggersDialogs } from './components/triggers/TriggersDialogs.tsx';
 import { ApprovalEditorHost } from './components/approval/ApprovalEditorHost.tsx';
 import { useCatchUpSync } from './state/useCatchUpSync.ts';
 import { useLooseEndsSync } from './state/looseEndsStore.ts';
@@ -109,6 +110,7 @@ import { useSessionViewHandoff } from './state/useSessionViewSync.ts';
 import { isMinimalKey, matches, type ShortcutId } from './lib/shortcuts.ts';
 import { ShortcutsSheet } from './components/shortcuts/ShortcutsSheet.tsx';
 import { UpcomingView } from './components/upcoming/UpcomingView.tsx';
+import { TriggersView } from './components/triggers/TriggersView.tsx';
 import { ActivityView } from './components/activity/ActivityView.tsx';
 import { SelectionMenu } from './components/SelectionMenu.tsx';
 import { openUpcoming } from './state/upcomingStore.ts';
@@ -329,6 +331,8 @@ export function App() {
           <NewSessionView />
         ) : behind === 'upcoming' ? (
           <UpcomingView />
+        ) : behind === 'triggers' ? (
+          <TriggersView />
         ) : behind === 'browser' ? (
           <BrowserView />
         ) : behind === 'activity' ? (
@@ -359,6 +363,7 @@ export function App() {
       <RunTreeDialogs />
       <FilePreviewDialog />
       <TriggerEditorHost />
+      <TriggersDialogs />
       <ApprovalEditorHost />
       <AddContextDialogHost />
       <UnsentList />
