@@ -3,6 +3,8 @@ import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
+  AutomationSwitch,
+  TriggerSettings,
   SKIM_MARKS_PROMPT,
   ORCHESTRATOR_TOKEN_ENV,
   writeStub,
@@ -2436,7 +2438,8 @@ export function createEngine(options: EngineOptions): Engine {
   let scheduleClockOffset = 0;
   const scheduleNow = () => Date.now() + scheduleClockOffset;
   const schedules = new ScheduleStore(cache.db, scheduleNow);
-  const schedulesBroadcast = () => broadcast('schedules.changed', { schedules: schedules.list(), sessions: schedules.sessions() });
+  // The schedules switch is a stand-in (always on) until the engine part of the Triggers view stores it.
+  const schedulesBroadcast = () => broadcast('schedules.changed', { schedules: schedules.list(), sessions: schedules.sessions(), switch: AutomationSwitch.parse({}) });
   /**
    * Runs' titles ("Review open pull requests · Mon 19 Oct"), set the way Rename does once the session has a transcript to
    * write it to: a new session has none until Claude Code writes its first message.
@@ -2505,7 +2508,8 @@ export function createEngine(options: EngineOptions): Engine {
 
   // --- Event triggers (#180) -----------------------------------------------------------------------------------------
   const triggers = new TriggerStore(cache.db, scheduleNow);
-  const triggersState = () => ({ triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
+  // Settings and switches are stand-ins (defaults) until the engine part of the Triggers view stores them.
+  const triggersState = () => ({ settings: TriggerSettings.parse({}), projectSwitches: [], triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
   /**
    * What the smoke test's stand-in starts got (`stubQueueStarts` only), a JSON line each in the data folder, since it
@@ -4863,7 +4867,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
       return { sessionId: await startQueuedOrStub(item) };
     },
-    'schedules.list': () => ({ schedules: schedules.list(), sessions: schedules.sessions() }),
+    'schedules.list': () => ({ schedules: schedules.list(), sessions: schedules.sessions(), switch: AutomationSwitch.parse({}) }),
     'schedules.save': ({ schedule: input }) => {
       if (input.id && !schedules.get(input.id)) throw new RpcError('NOT_FOUND', 'That schedule was deleted');
       const schedule = schedules.save(input);
@@ -4934,6 +4938,22 @@ export function createEngine(options: EngineOptions): Engine {
       triggersBroadcast();
       if (!paused) void triggerWatcher?.checkNow(id);
       return { trigger };
+    },
+    // Stand-ins until the engine part of the Triggers view lands.
+    'triggers.setSwitch': () => {
+      throw new RpcError('INVALID', 'Not built yet');
+    },
+    'triggers.look': () => {
+      throw new RpcError('INVALID', 'Not built yet');
+    },
+    'triggers.saveSettings': () => {
+      throw new RpcError('INVALID', 'Not built yet');
+    },
+    'schedules.setSwitch': () => {
+      throw new RpcError('INVALID', 'Not built yet');
+    },
+    'schedules.dueWhileOff': () => {
+      throw new RpcError('INVALID', 'Not built yet');
     },
     'triggers.checkNow': async ({ id }) => {
       const before = triggers.get(id);
