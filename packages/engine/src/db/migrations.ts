@@ -1147,4 +1147,16 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE triggers ADD COLUMN copied_from TEXT;
   `,
+  // v75: A trigger's history: its last saved versions, each the fields as saved (`trigger_json`, a TriggerSave) with who
+  // saved it (`made_by`: you, agent, sync, import, restore). User data like the trigger itself: it survives a cache rebuild.
+  `
+  CREATE TABLE trigger_versions (
+    id           TEXT PRIMARY KEY,
+    trigger_id   TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    made_by      TEXT NOT NULL,
+    trigger_json TEXT NOT NULL
+  );
+  CREATE INDEX trigger_versions_trigger ON trigger_versions (trigger_id, at);
+  `,
 ];

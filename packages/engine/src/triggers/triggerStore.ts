@@ -5,15 +5,18 @@ import {
   StateLabels,
   Trigger,
   TRIGGER_EVENTS_KEPT,
+  TRIGGER_VERSIONS_KEPT,
   TriggerDraft,
   TriggerEvent,
   TriggerSave,
   TriggerSession,
   TriggerSource,
   TriggerStart,
+  TriggerVersion,
   type FoundEvent,
   type SeenState,
   type TriggerEventStatus,
+  type TriggerVersionBy,
 } from '@seshboard/protocol';
 
 interface Row {
@@ -66,6 +69,40 @@ interface EventRow {
   created_at: number;
   started_at: number | null;
   item_at: number | null;
+}
+
+interface VersionRow {
+  id: string;
+  trigger_id: string;
+  at: number;
+  made_by: string;
+  trigger_json: string;
+}
+
+/**
+ * A trigger as a version keeps it: what you choose, without what Seshboard keeps about its checks. Built field by
+ * field, so two versions with the same choices compare as the same text.
+ */
+export function versionFields(trigger: Trigger): TriggerSave {
+  return {
+    id: trigger.id,
+    projectRoot: trigger.projectRoot,
+    name: trigger.name,
+    source: trigger.source,
+    prompt: trigger.prompt,
+    start: trigger.start,
+    draft: trigger.draft,
+    maxAtOnce: trigger.maxAtOnce,
+    waiting: trigger.waiting,
+    maxWaiting: trigger.maxWaiting,
+    priority: trigger.priority,
+    intervalMinutes: trigger.intervalMinutes,
+    stateLabels: trigger.stateLabels,
+    assignOnPickUp: trigger.assignOnPickUp,
+    doneWhenFinished: trigger.doneWhenFinished,
+    copiedFrom: trigger.copiedFrom,
+    paused: trigger.paused,
+  };
 }
 
 /** An event with what Claude gets to read about it, which the windows don't need. */
@@ -127,6 +164,16 @@ export class TriggerStore {
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM triggers WHERE id = ?'),
+      removeVersions: db.prepare('DELETE FROM trigger_versions WHERE trigger_id = ?'),
+      versionsOf: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY at DESC, rowid DESC'),
+      allVersions: db.prepare('SELECT * FROM trigger_versions ORDER BY trigger_id, at DESC, rowid DESC'),
+      version: db.prepare('SELECT * FROM trigger_versions WHERE id = ?'),
+      newestVersion: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY at DESC, rowid DESC LIMIT 1'),
+      addVersion: db.prepare('INSERT OR IGNORE INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)'),
+      pruneVersions: db.prepare(`
+        DELETE FROM trigger_versions WHERE trigger_id = ? AND id NOT IN (
+          SELECT id FROM trigger_versions WHERE trigger_id = ? ORDER BY at DESC, rowid DESC LIMIT ?
+        )`),
       removeEvents: db.prepare('DELETE FROM trigger_events WHERE trigger_id = ?'),
       events: db.prepare('SELECT * FROM trigger_events ORDER BY created_at, rowid'),
       eventsOf: db.prepare('SELECT * FROM trigger_events WHERE trigger_id = ? ORDER BY created_at, rowid'),
@@ -193,7 +240,7 @@ export class TriggerStore {
    * without `waiting` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers settings), else a list. One
    * without `priority` keeps its own; a new one is Normal. One without `copiedFrom` keeps its own; a new one is no copy.
    */
-  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting'] } = {}): Trigger {
+  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting'] } = {}, by: TriggerVersionBy | null = 'you'): Trigger {
     const parsed = TriggerSave.parse(input);
     const before = parsed.id ? this.get(parsed.id) : null;
     const now = this.now();
@@ -217,7 +264,54 @@ export class TriggerStore {
       updatedAt: now,
     });
     this.write(trigger, fresh ? null : this.seen(trigger.id));
+    if (by) this.recordVersion(trigger.id, by);
     return trigger;
+  }
+
+  /**
+   * Keeps the trigger as it is now as a version in its history, with who made it. Nothing when it is gone, or when its
+   * choices are the same as the newest version's (a save that changed nothing). Only the last `TRIGGER_VERSIONS_KEPT`
+   * stay. Null when nothing was recorded.
+   */
+  recordVersion(id: string, by: TriggerVersionBy): TriggerVersion | null {
+    const trigger = this.get(id);
+    if (!trigger) return null;
+    const fields = JSON.stringify(versionFields(trigger));
+    const newest = this.statements.newestVersion.get(id) as unknown as VersionRow | undefined;
+    if (newest?.trigger_json === fields) return null;
+    const versionId = randomUUID();
+    this.statements.addVersion.run(versionId, id, this.now(), by, fields);
+    this.statements.pruneVersions.run(id, id, TRIGGER_VERSIONS_KEPT);
+    return this.version(versionId);
+  }
+
+  /** A trigger's versions, newest first. */
+  history(id: string): TriggerVersion[] {
+    return (this.statements.versionsOf.all(id) as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
+  }
+
+  /** Every trigger's versions (for a backup), each trigger's newest first. */
+  allVersions(): TriggerVersion[] {
+    return (this.statements.allVersions.all() as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
+  }
+
+  version(id: string): TriggerVersion | null {
+    const row = this.statements.version.get(id) as unknown as VersionRow | undefined;
+    return row ? toVersion(row) : null;
+  }
+
+  /**
+   * Puts versions back (Undo of a delete, a backup's history) for triggers that are here: those already kept stay, and
+   * each trigger keeps its newest `TRIGGER_VERSIONS_KEPT`.
+   */
+  addVersions(versions: readonly TriggerVersion[]): void {
+    const touched = new Set<string>();
+    for (const v of versions) {
+      if (!this.statements.one.get(v.triggerId)) continue;
+      this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify({ ...v.trigger, id: v.triggerId }));
+      touched.add(v.triggerId);
+    }
+    for (const id of touched) this.statements.pruneVersions.run(id, id, TRIGGER_VERSIONS_KEPT);
   }
 
   /** Puts a deleted trigger back as it was (Undo), with its events; it looks again before it starts anything. */
@@ -311,10 +405,11 @@ export class TriggerStore {
     this.statements.blocked.run(at, message.slice(0, 300), until, id);
   }
 
-  /** Deletes a trigger and its events. The sessions it started keep their bolt and their line. */
+  /** Deletes a trigger, its events and its history. The sessions it started keep their bolt and their line. */
   remove(id: string): void {
     this.statements.remove.run(id);
     this.statements.removeEvents.run(id);
+    this.statements.removeVersions.run(id);
   }
 
   /** Every event, oldest first: the last `TRIGGER_EVENTS_KEPT` of each trigger and everything waiting. */
@@ -448,6 +543,12 @@ export class TriggerStore {
 
 /** Fields as stored: each value within what the schema takes. */
 const clipFields = (fields: Record<string, string>) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v).slice(0, 2000)]));
+
+/** A row as a version; null for one a newer build wrote differently, skipped rather than failing the whole history. */
+function toVersion(row: VersionRow): TriggerVersion | null {
+  const parsed = TriggerVersion.safeParse({ id: row.id, triggerId: row.trigger_id, at: row.at, by: row.made_by, trigger: safeJson(row.trigger_json) });
+  return parsed.success ? parsed.data : null;
+}
 
 /** A row as a trigger; null for one a newer build wrote differently, skipped rather than failing the whole list. */
 function toTrigger(row: Row): Trigger | null {
