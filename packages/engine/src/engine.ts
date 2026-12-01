@@ -2287,13 +2287,16 @@ export function createEngine(options: EngineOptions): Engine {
    */
   const lookAgainQueued = async (item: LaterItem): Promise<LaterItem> => {
     const looked = await triggerWatcher?.beforeQueuedStart(item.id);
-    if (!looked) return item;
+    // Removed (or started another way) while gh was asked: it doesn't start.
+    const still = later.get(item.id);
+    if (!still) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
+    if (!looked) return still;
     if ('skip' in looked) {
       later.remove(item.id);
       laterChanged();
       throw new RpcError('INVALID', `Not started: it ${looked.skip}`);
     }
-    return { ...item, prompt: looked.prompt, pullRequest: looked.pullRequest ? { ...looked.pullRequest, fork: looked.pullRequest.fork ?? false } : null };
+    return { ...still, prompt: looked.prompt, pullRequest: looked.pullRequest ? { ...looked.pullRequest, fork: looked.pullRequest.fork ?? false } : null };
   };
   /** Starts a queued item, as Start does and as an item that starts by itself does. */
   const startQueued = async (queued: LaterItem) => {
@@ -2344,6 +2347,8 @@ export function createEngine(options: EngineOptions): Engine {
     limitOf: queueLimit,
     focus: () => ({ limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() }),
     start: startQueuedOrStub,
+    // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
+    held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
     changed: laterBroadcast,
     started: (event) => broadcast('later.autoStarted', event),
     skipped: (event) => broadcast('later.autoSkipped', event),
@@ -2677,8 +2682,11 @@ export function createEngine(options: EngineOptions): Engine {
     changed: schedulesBroadcast,
     ran: (runs) => broadcast('schedules.ran', { runs }),
     // Triggers share the schedules' timer: every tick (at least once a minute, on wake, after a clock jump) checks
-    // the triggers that are due.
-    tick: () => void triggerWatcher?.check(),
+    // the triggers that are due. The queue looks too: a trigger's held item may start once active hours begin.
+    tick: () => {
+      void triggerWatcher?.check();
+      void autoStarter?.check();
+    },
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.
@@ -4971,7 +4979,10 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.setSwitch': ({ scope, on, offUntil, onResume }) => {
       if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
       if (!on && offUntil !== undefined && offUntil !== null && offUntil <= scheduleNow()) throw new RpcError('INVALID', 'Pick a time still to come');
-      return { switch: triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume) };
+      const value = triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume);
+      // A trigger's item held in the queue may start now.
+      if (on) void autoStarter?.check();
+      return { switch: value };
     },
     'triggers.look': async ({ scope }) => {
       if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
@@ -4998,6 +5009,7 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.saveSettings': ({ settings: change }) => {
       const settings = automation.saveTriggerSettings(change);
       triggersBroadcast();
+      void autoStarter?.check();
       // A higher limit or a wider window may let waiting events start now.
       void triggerWatcher?.check();
       return { settings };

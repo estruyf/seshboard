@@ -33,6 +33,8 @@ function world(options: { focusLimit?: number | null } = {}) {
   const started: AutoStarted[] = [];
   const skipped: AutoSkipped[] = [];
   const focus = { limit: options.focusLimit ?? null, count: 0 };
+  /** Items something outside the queue holds (a trigger's while its triggers are off). */
+  const holding = new Set<string>();
   let limit: UsageLimitHit | null = null;
   let next = 0;
   let starter: QueueAutoStarter | null = null;
@@ -43,6 +45,7 @@ function world(options: { focusLimit?: number | null } = {}) {
       projectName: () => 'web',
       limitOf: () => limit,
       focus: () => focus,
+      held: (item) => holding.has(item.id),
       start: async (item: LaterItem) => {
         // As `later.start`: the session starts working, and the item leaves the queue.
         await new Promise((r) => setTimeout(r, 5));
@@ -62,6 +65,7 @@ function world(options: { focusLimit?: number | null } = {}) {
     started,
     skipped,
     focus,
+    holding,
     get starter() {
       return starter ?? make();
     },
@@ -253,6 +257,20 @@ describe('starting queued items by themselves', () => {
     expect(w.started).toEqual([]);
     // Another session is read: a slot frees, and the session in the same project still works.
     w.focus.count = 2;
+    await w.starter.check();
+    expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
+  });
+
+  it('keeps an item held from outside (its triggers are off) and starts it once that lets go', async () => {
+    const w = world({ focusLimit: 3 });
+    w.focus.count = 3;
+    const item = w.queue('Fix #7', { kind: 'slot' });
+    await w.starter.check();
+    w.holding.add(item.id);
+    w.focus.count = 0;
+    await w.starter.check();
+    expect(w.started).toEqual([]);
+    w.holding.delete(item.id);
     await w.starter.check();
     expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
   });

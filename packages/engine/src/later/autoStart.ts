@@ -30,6 +30,11 @@ export interface AutoStartDeps {
   focus(): { limit: number | null; count: number };
   /** Starts the item the way Start does (`later.start`): the session is created and the item leaves the queue. */
   start(item: LaterItem): Promise<string>;
+  /**
+   * Whether something outside the queue holds a ready item for now (a trigger's item while its triggers are off): it
+   * stays armed and starts by itself once this lets go.
+   */
+  held?(item: LaterItem): boolean;
   /** Outcomes or holds changed: the windows should hear the queue again. */
   changed(): void;
   started(event: AutoStarted): void;
@@ -221,6 +226,7 @@ export class QueueAutoStarter {
 
     const held = new Set<string>();
     for (const entry of ready) {
+      if (this.deps.held?.(entry.item)) continue;
       // Counted again before each start: the one started before it counts now.
       const focus = this.deps.focus();
       if (focus.limit !== null && focus.count >= focus.limit) {

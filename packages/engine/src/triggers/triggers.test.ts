@@ -100,6 +100,8 @@ function world(initial: FakeState = {}) {
   const prs = new Map<string, { number: number; url: string }>();
   const started: Array<{ draft: LaterDraft; title: string; id: string }> = [];
   const queued: LaterDraft[] = [];
+  /** How often the windows were told triggers changed. */
+  const changes = { n: 0 };
   /** When each queued item went on the queue. */
   const queuedTimes = new Map<string, number>();
   const notices: TriggerNotice[] = [];
@@ -155,7 +157,7 @@ function world(initial: FakeState = {}) {
       return id;
     },
     projectName: () => 'app',
-    changed: () => {},
+    changed: () => void changes.n++,
     notify: (n) => notices.push(...n),
     log: () => {},
     now: () => now,
@@ -183,6 +185,7 @@ function world(initial: FakeState = {}) {
     queued,
     notices,
     holds,
+    changes,
     usage,
     pipelines,
     runs,
@@ -1546,5 +1549,44 @@ describe('held back by a limit over all triggers', () => {
     w.fake.write((s) => s.issues!.push(issue(2)));
     await w.tick(24 * 60 * MINUTE);
     expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
+  });
+});
+
+describe('switches reach the windows and the queue', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+
+  it('tells the windows when a time off ends by itself', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, false, w.now() + 10 * MINUTE);
+    const before = w.changes.n;
+    await w.tick(11 * MINUTE);
+    expect(w.automation.projectSwitches()).toEqual([]);
+    expect(w.changes.n).toBeGreaterThan(before);
+  });
+
+  it('holds a trigger\'s queued item while its triggers are off, outside active hours or above the usage guard', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.watcher.queuedHeld('item-1')).toBe(false);
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, false);
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, true, null, 'start');
+    w.automation.saveTriggerSettings({ activeHours: { days: [(new Date(w.now()).getDay() + 1) % 7], from: '00:00', to: '00:00' } });
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    w.automation.saveTriggerSettings({ activeHours: null, usageGuardPercent: 80 });
+    w.usage.above = 'its weekly limit is at 85%';
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick();
+    expect(w.watcher.queuedHeld('item-1')).toBe(true);
+    w.usage.above = null;
+    await w.tick();
+    expect(w.watcher.queuedHeld('item-1')).toBe(false);
+    expect(w.watcher.queuedHeld('not-a-trigger-item')).toBe(false);
   });
 });

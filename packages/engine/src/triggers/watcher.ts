@@ -289,6 +289,21 @@ export class TriggerWatcher {
   }
 
   /**
+   * Whether a trigger's item held in the queue must stay held: its trigger is off (any switch), it is outside active
+   * hours, or its account was above the usage guard at the last look. It starts by itself once it may; Start by hand
+   * still starts it. False for an item that isn't a trigger's.
+   */
+  queuedHeld(itemId: string): boolean {
+    const stored = this.deps.store.eventOfItem(itemId);
+    const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
+    if (!stored || !trigger || stored.event.status !== 'queued') return false;
+    if (!this.runs(trigger)) return true;
+    const settings = this.settings();
+    if (!inActiveHours(settings.activeHours, this.now())) return true;
+    return settings.usageGuardPercent !== null && !!this.usageAbove.get(usageKey(trigger));
+  }
+
+  /**
    * Looks again at a trigger's event that waited in the queue (the focus or usage limit held it), just before the
    * queue starts it, since that can be hours later. One that no longer fits is skipped with why (`skip`: the queue
    * drops the item instead of starting it). One that fits starts with what the item says now: the prompt and the
@@ -397,15 +412,20 @@ export class TriggerWatcher {
   private endTimedOff(now: number): void {
     const automation = this.deps.automation;
     if (!automation) return;
+    let ended = false;
     if (switchEnded(automation.globalSwitch(), now)) {
       this.applySwitch({ kind: 'all' }, true, null);
       this.deps.log('info', 'Triggers: all triggers are on again (their time off ended)');
+      ended = true;
     }
     for (const { root, switch: value } of automation.projectSwitches()) {
       if (!switchEnded(value, now)) continue;
       this.applySwitch({ kind: 'project', root }, true, null);
       this.deps.log('info', `Triggers: the triggers of ${this.deps.projectName(root)} are on again (their time off ended)`);
+      ended = true;
     }
+    // The windows hear it at once: a pass only tells them when triggers or events changed.
+    if (ended) this.deps.changed();
   }
 
   /**
