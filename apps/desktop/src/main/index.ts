@@ -18,7 +18,7 @@ import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts, type TrayTriggers } from './menuBar.ts';
+import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -905,12 +905,14 @@ let tray: Tray | null = null;
 /** What the icon says now, for its right-click menu. */
 let trayCounts: MenuBarCounts = { working: 0, needsYou: 0 };
 /** The switch over all triggers, for its submenu: kept as the engine says it (`triggers.changed`). */
-let trayTriggers: TrayTriggers = { on: true, offUntil: null };
-/** Says the Triggers label again when "off until 14:00" has passed, and at midnight (a menu on Linux is built once, not at each click). */
+let trayTriggers: TraySwitch = { on: true, offUntil: null };
+/** The switch over all schedules, for its submenu: kept as the engine says it (`schedules.changed`). */
+let traySchedules: TraySwitch = { on: true, offUntil: null };
+/** Says the labels again at midnight while one is off until a later day (a menu on Linux is built once, not at each click). */
 let trayRefresh: NodeJS.Timeout | undefined;
 function scheduleTrayRefresh(): void {
   clearTimeout(trayRefresh);
-  const at = nextTrayRefresh(trayTriggers, Date.now());
+  const at = nextTrayRefresh([trayTriggers, traySchedules], Date.now());
   if (at === null) return;
   // A timer holds at most about 24 days; a week is the most a timed off reaches.
   trayRefresh = setTimeout(() => {
@@ -968,24 +970,26 @@ nativeTheme.on('updated', () => menuBar.refresh());
 // Reduce motion and the Dock's file are read when the animation starts, so a change of appearance asks it to look again.
 nativeTheme.on('updated', () => dockActivity.refresh());
 
-/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, Pause notifications, Quit. */
+/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Pause notifications, Quit. */
 function trayContextMenu(): Menu {
   const paused = (preferences.get().notificationsPausedUntil ?? 0) > Date.now();
   return Menu.buildFromTemplate(
-    trayMenu(trayCounts, paused, trayTriggers).map((item): MenuItemConstructorOptions => {
+    trayMenu(trayCounts, paused, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
       if (item.kind === 'line') return { label: item.label, enabled: false };
       if (item.kind === 'separator') return { type: 'separator' };
-      if (item.kind === 'triggers') {
+      if (item.kind === 'triggers' || item.kind === 'schedules') {
+        const what = item.kind;
+        const set = what === 'triggers' ? notifier.setTriggersSwitch.bind(notifier) : notifier.setSchedulesSwitch.bind(notifier);
         return {
           label: item.label,
           submenu: item.choices.map((choice) => ({
             label: choice.label,
-            // Turning on sends nothing for what came in: Triggers settings decide.
+            // Turning on sends nothing for what came in: Triggers settings decide, and each schedule follows its Missed setting.
             click: () =>
-              void notifier.setTriggersSwitch(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => {
-                console.error('[main] triggers switch failed', error.message);
+              void set(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => {
+                console.error(`[main] ${what} switch failed`, error.message);
                 // The menu has closed: say it didn't work, as a notification.
-                if (Notification.isSupported()) new Notification({ title: 'Seshboard', body: `Couldn't ${choice.id === 'on' ? 'turn triggers on' : 'turn triggers off'}: ${error.message}` }).show();
+                if (Notification.isSupported()) new Notification({ title: 'Seshboard', body: `Couldn't turn ${what} ${choice.id === 'on' ? 'on' : 'off'}: ${error.message}` }).show();
               }),
           })),
         };
@@ -18305,9 +18309,17 @@ app.whenReady().then(() => {
       },
     },
     openTriggers: (root) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'project', root, tab: 'triggers' } satisfies MainWindowRequest),
-    // The menu bar's menu says whether triggers are on; on Linux it is the only menu, so it is made again with each change.
+    // The menu bar's menu says whether triggers and schedules are on; on Linux it is the only menu, so it is made again
+    // when a switch changes (not at every change of the triggers or schedules, which say their switch each time).
     triggersSwitch: (state) => {
+      if (sameSwitch(trayTriggers, state)) return;
       trayTriggers = state;
+      scheduleTrayRefresh();
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    },
+    schedulesSwitch: (state) => {
+      if (sameSwitch(traySchedules, state)) return;
+      traySchedules = state;
       scheduleTrayRefresh();
       if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
     },
