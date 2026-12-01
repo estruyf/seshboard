@@ -1106,6 +1106,59 @@ describe('switches', () => {
     expect(w.started.map((s) => s.title)).toEqual(['#7 Issue 7']);
   });
 
+  it('starts nothing once turned off in the middle of a pass, and looks again at what was found before it starts later', async () => {
+    // Without a waiting list: switched off while its check reads gh, what got a slot isn't started after the check.
+    const w = world();
+    w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    w.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'list') w.automation.setGlobalSwitch(false);
+      return null;
+    };
+    await w.tick();
+    w.intercept.answer = null;
+    expect(w.started).toEqual([]);
+    expect(w.store.events().map((e) => [e.key, e.status])).toEqual([['#1', 'waiting']]);
+    // On again: what was found then is looked at again before it starts, since it waited.
+    w.fake.write((s) => (s.issues![0]!.title = 'Issue 1, renamed'));
+    w.fake.clearCalls();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
+    await w.tick(MINUTE);
+    expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'view' && c[2] === '1')).toBe(true);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1, renamed']);
+
+    // With a waiting list: switched off while the next in line is looked at again, it keeps waiting.
+    const v = world();
+    v.save({ ...issues, maxAtOnce: 1 });
+    await v.watcher.check();
+    v.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await v.tick();
+    v.sessions.set('session-1', null);
+    v.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'view') v.automation.setProjectSwitch(v.dir, false);
+      return null;
+    };
+    await v.tick(MINUTE);
+    expect(v.started).toHaveLength(1);
+    expect(v.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
+  });
+
+  it('starts nothing for a trigger deleted in the middle of a pass', async () => {
+    const w = world();
+    const t = w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    w.sessions.set('session-1', null);
+    w.intercept.answer = (args) => {
+      if (args[0] === 'issue' && args[1] === 'view') w.store.remove(t.id);
+      return null;
+    };
+    await w.tick(MINUTE);
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1']);
+  });
+
   it('resumes one trigger with Start or Skip', async () => {
     for (const choice of ['skip', 'start'] as const) {
       const w = world();

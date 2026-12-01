@@ -176,6 +176,8 @@ export class TriggerWatcher {
   private readonly forced = new Set<string>();
   /** Events found by the last check of each trigger: picked up (labels, a notification) when they get a slot or wait. */
   private readonly fresh = new Set<string>();
+  /** Events a check recorded in this pass: what gh said a moment ago, so they start without a look again. */
+  private readonly foundNow = new Set<string>();
   /** How the last turn of each triggered session ended, for its state label. */
   private readonly outcomes = new Map<string, 'clean' | 'error' | 'stopped'>();
   /** Triggers whose state labels the repository has (made this run). */
@@ -393,6 +395,7 @@ export class TriggerWatcher {
     const budget = this.makeBudget(now);
     this.budget = budget;
     this.passedOver.clear();
+    this.foundNow.clear();
     for (const listed of this.deps.store.list()) {
       const forced = this.forced.delete(listed.id);
       // Read again: a check before it awaited gh, and a switch or a resume meanwhile may have changed it.
@@ -403,8 +406,10 @@ export class TriggerWatcher {
       // Outside active hours only Check now looks (what it finds waits for the window).
       if (!forced && (!budget.inHours || !triggerDue(trigger, now))) continue;
       await this.checkOne(trigger);
-      // Without a waiting list, what got a slot starts now, before another trigger's line can take the slot.
-      if (trigger.waiting === 'none') await this.advance(trigger);
+      // Without a waiting list, what got a slot starts now, before another trigger's line can take the slot. Read
+      // again: the check awaited gh, and the trigger may have been switched off or deleted meanwhile.
+      const checked = this.deps.store.get(trigger.id);
+      if (checked?.waiting === 'none' && this.runs(checked)) await this.advance(checked);
     }
     for (const listed of this.deps.store.list()) {
       const trigger = this.deps.store.get(listed.id);
@@ -412,6 +417,8 @@ export class TriggerWatcher {
       if (trigger && this.runs(trigger)) await this.advance(trigger);
     }
     this.budget = null;
+    // What gh said is only fresh in this pass: one that waits now (its trigger went off meanwhile) is looked at again.
+    this.foundNow.clear();
     await this.syncLabels();
     // After the labels: a review's pull request says reviewed before its session's Done takes the working label off.
     this.finishDone();
@@ -566,7 +573,11 @@ export class TriggerWatcher {
     }
     for (const skip of found.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason);
     // A millisecond apart, so events of one check keep their order (oldest first) in the line for a slot.
-    found.events.forEach((event, i) => this.fresh.add(store.addEvent(trigger.id, event, 'waiting', null, at + i).id));
+    found.events.forEach((event, i) => {
+      const id = store.addEvent(trigger.id, event, 'waiting', null, at + i).id;
+      this.fresh.add(id);
+      this.foundNow.add(id);
+    });
     store.checked(trigger.id, { at, seen: found.seen });
     if (found.events.length || found.skipped.length) this.deps.log('info', `Triggers: “${trigger.name}” found ${found.events.length} new, skipped ${found.skipped.length}`);
     if (trigger.source.kind === 'issues') await this.followAssignees(trigger, items as IssueItem[]);
@@ -806,14 +817,17 @@ export class TriggerWatcher {
       store.setStatus(event.id, 'skipped', { reason: waitingFullReason(trigger.maxWaiting) });
       this.fresh.delete(event.id);
     }
-    // Found by this check: what gh said a moment ago, so no need to ask again before it starts.
-    const justFound = new Set(plan.start.filter((e) => this.fresh.has(e.id)).map((e) => e.id));
+    // Found by a check in this pass: what gh said a moment ago, so no need to ask again before it starts.
+    const justFound = new Set(plan.start.filter((e) => this.foundNow.has(e.id)).map((e) => e.id));
     for (const event of [...plan.start, ...plan.wait]) {
       if (this.fresh.delete(event.id)) await this.pickUp(trigger, event);
     }
     let gone = false;
     for (const event of plan.start) {
-      const result = await this.startOne(trigger, store.event(event.id)?.event ?? event, { lookAgain: !justFound.has(event.id) });
+      // Gone with its trigger meanwhile (deleted): nothing starts, not even from what it said before.
+      const current = store.event(event.id)?.event;
+      if (!current) continue;
+      const result = await this.startOne(trigger, current, { lookAgain: !justFound.has(event.id) });
       if (result === 'gone') gone = true;
       if (result === 'later') {
         passedOver.add(event.id);
@@ -904,7 +918,7 @@ export class TriggerWatcher {
    * it starts as it is).
    */
   private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
-    if (this.starting.has(waiting.id) || waiting.status !== 'waiting') return;
+    if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(trigger, !!options.byHand)) return;
     const { store } = this.deps;
     this.starting.add(waiting.id);
     let event = waiting;
@@ -931,9 +945,14 @@ export class TriggerWatcher {
         } else event = looked.event;
         this.unanswered.delete(event.id);
       }
-      if (trigger.start.kind === 'pipeline') return (await this.startRun(trigger, trigger.start, event)) ? 'started' : 'later';
+      if (trigger.start.kind === 'pipeline') {
+        const run = await this.startRun(trigger, trigger.start, event, !!options.byHand);
+        return run === null ? undefined : run ? 'started' : 'later';
+      }
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
       const prompt = triggerPrompt(trigger.prompt, event, await this.context(trigger, event));
+      // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone).
+      if (!this.mayStart(trigger, !!options.byHand)) return;
       const draft: LaterDraft = {
         cwd: trigger.projectRoot,
         prompt,
@@ -970,6 +989,15 @@ export class TriggerWatcher {
     } finally {
       this.starting.delete(event.id);
     }
+  }
+
+  /**
+   * Whether an event of the trigger may start now: the trigger is still there and runs (no switch off, not paused).
+   * Started by hand, it only has to be there. Read from the store, since a switch or a delete may have come meanwhile.
+   */
+  private mayStart(trigger: Pick<Trigger, 'id'>, byHand: boolean): boolean {
+    const current = this.deps.store.get(trigger.id);
+    return !!current && (byHand || this.runs(current));
   }
 
   /**
@@ -1038,14 +1066,16 @@ export class TriggerWatcher {
   /**
    * Starts a pipeline run for an event: the trigger's prompt, filled in, is its task, and what it read about the event
    * goes to the first step as context. A pipeline that no longer fits pauses the trigger; the event keeps waiting.
+   * Null when the trigger was switched off or deleted while the context was read: nothing started.
    */
-  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent): Promise<boolean> {
+  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent, byHand: boolean): Promise<boolean | null> {
     if (this.pipelineGone(trigger)) {
       this.deps.changed();
       return false;
     }
     const task = fillTriggerPrompt(trigger.prompt, event).trim();
     const context = triggerContextBlock(event, await this.context(trigger, event));
+    if (!this.mayStart(trigger, byHand)) return null;
     const title = triggerSessionTitle(event);
     const runId = await this.deps.startRun({ pipelineId: start.pipelineId, projectRoot: trigger.projectRoot, profileId: trigger.draft.profileId, task, title, context, unattended: start.unattended, autoPush: start.autoPush });
     const started = this.deps.store.setStatus(event.id, 'started', { runId, startedAt: this.now() });
