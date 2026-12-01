@@ -373,6 +373,8 @@ export class RemoteHub {
   private generation = 0;
   private changeTimer: ReturnType<typeof setTimeout> | undefined;
   private automationTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A list for `automation.changed` is being built: until it is sent, a phone's `automation.get` doesn't say what was sent. */
+  private automationReading = false;
   /** The last `automation.changed` sent, so one that says nothing new isn't sent again. */
   private lastAutomation = '';
   private lastSessions = '';
@@ -453,7 +455,11 @@ export class RemoteHub {
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
       handlers: (device) => this.handlers(device),
-      onConnections: () => this.statusChanged(),
+      onConnections: () => {
+        // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
+        if (this.server.connectionCount() === 0) this.lastAutomation = '';
+        this.statusChanged();
+      },
       onBlocked: () => this.blockedChanged(),
     });
   }
@@ -660,9 +666,11 @@ export class RemoteHub {
     if (!this.options.automation || !this.server.listening || this.automationTimer || this.server.connectionCount() === 0) return;
     this.automationTimer = setTimeout(() => {
       this.automationTimer = undefined;
-      if (this.server.connectionCount() === 0) return;
-      void this.options.automation?.read().then(
+      if (this.server.connectionCount() === 0 || !this.options.automation) return;
+      this.automationReading = true;
+      void this.options.automation.read().then(
         (automation) => {
+          this.automationReading = false;
           // The same shape as `automation.get` gives: one that doesn't fit isn't sent, and is in the log.
           const checked = RemoteAutomation.safeParse(automation);
           if (!checked.success) return this.log('warn', `Remote: the triggers list doesn't fit what phones read: ${checked.error.issues[0]?.message ?? 'unknown'}`);
@@ -671,7 +679,7 @@ export class RemoteHub {
           this.lastAutomation = json;
           this.server.each((rpc) => rpc.emit('automation.changed', checked.data));
         },
-        () => {},
+        () => void (this.automationReading = false),
       );
     }, 300);
   }
@@ -724,6 +732,7 @@ export class RemoteHub {
     clearTimeout(this.changeTimer);
     clearTimeout(this.automationTimer);
     this.automationTimer = undefined;
+    this.lastAutomation = '';
     clearTimeout(this.blockTimer);
     this.pairing.cancel();
     this.stopListening();
@@ -1444,7 +1453,15 @@ export class RemoteHub {
         return {};
       },
       'theme.get': () => ({ theme: this.theme }),
-      'automation.get': async () => (await this.options.automation?.read()) ?? { triggers: [], triggersSwitch: { on: true, offSince: null, offUntil: null }, schedulesSwitch: { on: true, offSince: null, offUntil: null }, schedules: 0 },
+      'automation.get': async () => {
+        const automation = await this.options.automation?.read();
+        if (!automation) return { triggers: [], triggersSwitch: { on: true, offSince: null, offUntil: null }, schedulesSwitch: { on: true, offSince: null, offUntil: null }, schedules: 0 };
+        // What this phone has now, so a change that ends where it started isn't sent again. Not while a change is on its
+        // way to the phones: one of them may still have the list before it.
+        const checked = RemoteAutomation.safeParse(automation);
+        if (checked.success && !this.automationTimer && !this.automationReading) this.lastAutomation = JSON.stringify(checked.data);
+        return automation;
+      },
       'automation.setTriggerPaused': async ({ id, paused }) => {
         const automation = this.options.automation;
         if (!automation) return {};

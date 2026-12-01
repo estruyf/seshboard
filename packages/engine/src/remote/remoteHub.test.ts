@@ -109,7 +109,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean } = {}) {
+async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number } } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -224,7 +224,7 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
     queue: (root, prompt, choice) => (queued.push({ root, prompt, choice }), { id: 'later-1' }),
     automation: {
       read: async () => (automationReads++, {
-        triggers: [...(options.imported ? [{ id: 'imp', name: 'Imported one', project: 'Web', source: 'issues' as const, paused: true, pausedReason: 'Imported. Check it, then resume', failures: 0, lastError: null, blockedUntil: null, held: null }] : []), { id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, held: null }],
+        triggers: [...(options.imported ? [{ id: 'imp', name: 'Imported one', project: 'Web', source: 'issues' as const, paused: true, pausedReason: 'Imported. Check it, then resume', failures: 0, lastError: null, blockedUntil: null, held: null }] : []), { id: 't1', name: 'CI fails on main', project: 'Web', source: 'ci', paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, held: null }, ...Array.from({ length: options.extraTriggers?.n ?? 0 }, (_, i) => ({ id: `x${i}`, name: `Extra ${i}`, project: 'Web', source: 'ci' as const, paused: false, pausedReason: null, failures: 0, lastError: null, blockedUntil: null, held: null }))],
         triggersSwitch: { on: true, offSince: null, offUntil: null },
         schedulesSwitch: { on: false, offSince: 1, offUntil: 99 },
         schedules: 2,
@@ -336,7 +336,14 @@ async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN) {
   const connected = await handshake(port, 'connect', phone, link.enginePublicKey, undefined, origin);
   const remote = client<RemoteContract>(connected.frames, connected.session!);
   await remote.call('hello', { client: { version: '1' } });
-  return { remote, connected };
+  /** The same phone connects again, as after it was put away. */
+  const reconnect = async () => {
+    const again = await handshake(port, 'connect', phone, link.enginePublicKey, undefined, origin);
+    const remote = client<RemoteContract>(again.frames, again.session!);
+    await remote.call('hello', { client: { version: '1' } });
+    return { remote, connected: again };
+  };
+  return { remote, connected, reconnect };
 }
 
 /** Seshboard's updater as main would send it, `status` with what goes with it. */
@@ -882,6 +889,38 @@ describe('Remote hub', () => {
     await new Promise((resolve) => setTimeout(resolve, 450));
     expect(reads()).toBe(2);
     expect(heard).toEqual([1]);
+  });
+
+  it('tells a phone that connects again about a change back to a list it heard before it went away', async () => {
+    const extra = { n: 0 };
+    const { hub, port, on } = await setup({ extraTriggers: extra });
+    await on();
+    const first = await pair(hub, port);
+    expect((await first.remote.call('automation.get', {})).triggers).toHaveLength(1);
+    const heard: number[] = [];
+    first.remote.on('automation.changed', (a) => heard.push(a.triggers.length));
+    extra.n = 1;
+    hub.automationChanged();
+    await until(() => heard.length === 1);
+    expect(heard).toEqual([2]);
+    // The phone goes away, and the list goes back to one trigger while nobody is connected.
+    first.connected.ws.close();
+    await until(() => hub.status().connections.length === 0);
+    extra.n = 0;
+    hub.automationChanged();
+    const { remote } = await first.reconnect();
+    expect((await remote.call('automation.get', {})).triggers).toHaveLength(1);
+    const again: number[] = [];
+    remote.on('automation.changed', (a) => again.push(a.triggers.length));
+    // Two triggers again: the list sent before it went away, but news to this phone.
+    extra.n = 1;
+    hub.automationChanged();
+    await until(() => again.length === 1);
+    expect(again).toEqual([2]);
+    // A list it just asked for is not sent again.
+    hub.automationChanged();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(again).toEqual([2]);
   });
 
   it('answers token usage for the profile signed in to an account, with projects by id and name and never their folder', async () => {
