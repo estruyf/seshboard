@@ -967,7 +967,7 @@ describe('engine over a MessagePort', () => {
 
     const trigger = { projectRoot: join(dataDir, 'web'), name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}} in web.', paused: false };
     const fit = await client.call('triggers.fit', { trigger, targetRoot: target });
-    expect(fit).toEqual({ proposal: { prompt: 'Fix {{event.title}} in api.' }, notes: [], inputTokens: 700, outputTokens: 30 });
+    expect(fit).toEqual({ proposal: { prompt: 'Fix {{event.title}} in api.' }, notes: [expect.stringMatching(/^Couldn’t check that the label “seshboard” is in api/)], inputTokens: 700, outputTokens: 30 });
     // In the home folder, on the small model; no session started or kept.
     expect(created).toEqual([{ cwd: homedir(), model: 'haiku', permissionMode: 'default' }]);
     expect((await client.call('hosts.list', {})).hosts).toEqual([]);

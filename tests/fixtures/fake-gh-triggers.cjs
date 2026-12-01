@@ -9,7 +9,7 @@
  *     (listed oldest first, or newest first with sort:created-desc in --search),
  *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion }] (newest
  *     first; a run is a finished failure unless it says otherwise), logs: { [runId]: text },
- *   labels: [name], collaborators, workflows: [name],
+ *   labels: [name], collaborators, workflows: [name], branches: [name] (the default branch when not set),
  *   prs: [{ number, title, body, labels: [name], reviewers: [login], author, association, headRefName, baseRefName,
  *     headRefOid, fork, headOwner, draft, closed, merged, teams: [slug], updatedAt, comments: [{ author, body }],
  *     reviews: [{ author, state, body }] }] }
@@ -84,6 +84,12 @@ const [a, b] = argv;
 if (a === 'repo' && b === 'view') out({ nameWithOwner: repo, defaultBranchRef: { name: state.defaultBranch || 'main' } });
 else if (a === 'api' && b === 'user') out(state.login || 'estruyf');
 else if (a === 'api' && /collaborators/.test(b || '')) out(String(state.collaborators ?? 1));
+// A branch of the repository (Fit with AI checks one): `branches` lists them, the default branch when not set.
+else if (a === 'api' && /\/branches\//.test(b || '')) {
+  const name = decodeURIComponent(b.slice(b.indexOf('/branches/') + '/branches/'.length));
+  if ((state.branches || [state.defaultBranch || 'main']).includes(name)) out(name);
+  else fail('gh: Branch not found (HTTP 404)');
+}
 else if (a === 'api' && b === 'graphql') {
   const query = argv[argv.indexOf('-f') + 1] || '';
   const repository = {};

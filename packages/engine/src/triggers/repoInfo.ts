@@ -5,15 +5,49 @@ import { readCollaborators } from './sources/issues.ts';
 
 /** Labels read for a repository: enough for any repository a trigger watches, without a long gh call. */
 export const REPO_LABELS_MAX = 200;
+/** Labels and workflows Fit with AI reads to check names against: a repository with more is checked only so far. */
+export const FIT_LIST_MAX = 1_000;
+
+/** A list read from the repository; `complete` is false when it reached the limit, so a name not in it may still exist. */
+export interface RepoList {
+  names: string[];
+  complete: boolean;
+}
+
+/** The names in gh's JSON list, once each; null when it doesn't read. */
+function namesIn(stdout: string): string[] | null {
+  const raw = json(stdout);
+  if (!Array.isArray(raw)) return null;
+  return [...new Set(raw.flatMap((l) => (typeof (l as { name?: unknown })?.name === 'string' ? [(l as { name: string }).name] : [])))];
+}
+
+/** The repository's label names, up to `limit`; null when gh can't tell (which is not the same as no labels). */
+export async function readLabelList(gh: GhRun, root: string, limit: number): Promise<RepoList | null> {
+  const result = await gh(['label', 'list', '--json', 'name', '--limit', String(limit)], root, 15_000);
+  if (result.code !== 0 || result.missing) return null;
+  const names = namesIn(result.stdout);
+  return names ? { names: names.slice(0, limit), complete: names.length < limit } : null;
+}
+
+/** The repository's workflow names, up to `limit`; null when gh can't tell. */
+export async function readWorkflowList(gh: GhRun, root: string, limit: number): Promise<RepoList | null> {
+  const result = await gh(['workflow', 'list', '--all', '--json', 'name', '--limit', String(limit)], root, 15_000);
+  if (result.code !== 0 || result.missing) return null;
+  const names = namesIn(result.stdout);
+  return names ? { names: names.slice(0, limit), complete: names.length < limit } : null;
+}
+
+/** Whether the repository has this branch; null when gh can't tell (signed out, offline). */
+export async function branchExists(gh: GhRun, root: string, branch: string): Promise<boolean | null> {
+  const path = branch.split('/').map(encodeURIComponent).join('/');
+  const result = await gh(['api', `repos/{owner}/{repo}/branches/${path}`, '--jq', '.name'], root, 15_000);
+  if (result.code === 0 && !result.missing) return true;
+  return /HTTP 404|Branch not found/i.test(`${result.stderr}\n${result.stdout}`) ? false : null;
+}
 
 /** The repository's label names (the first `REPO_LABELS_MAX`); empty when gh can't tell. */
 export async function readLabels(gh: GhRun, root: string): Promise<string[]> {
-  const result = await gh(['label', 'list', '--json', 'name', '--limit', String(REPO_LABELS_MAX)], root, 15_000);
-  if (result.code !== 0 || result.missing) return [];
-  const raw = json(result.stdout);
-  if (!Array.isArray(raw)) return [];
-  const names = raw.flatMap((l) => (typeof (l as { name?: unknown })?.name === 'string' ? [(l as { name: string }).name] : []));
-  return [...new Set(names)].slice(0, REPO_LABELS_MAX);
+  return (await readLabelList(gh, root, REPO_LABELS_MAX))?.names ?? [];
 }
 
 /**
@@ -33,4 +67,22 @@ export async function readRepoInfo(gh: GhRun, root: string): Promise<TriggerRepo
     collaborators,
     problem: login.ok ? null : login.message,
   };
+}
+
+/** The repository as Fit with AI checks against it: a list that wasn't read is null, never empty. */
+export interface FitRepo {
+  repo: string | null;
+  defaultBranch: string | null;
+  /** Why the repository couldn't be read; null when it was. */
+  problem: string | null;
+  labels: RepoList | null;
+  workflows: RepoList | null;
+}
+
+/** Reads the repository for Fit with AI: its default branch, and its labels and workflows up to `FIT_LIST_MAX`. */
+export async function readFitRepo(gh: GhRun, root: string): Promise<FitRepo> {
+  const repo = await readRepo(gh, root);
+  if (!repo.ok) return { repo: null, defaultBranch: null, problem: repo.message, labels: null, workflows: null };
+  const [labels, workflows] = await Promise.all([readLabelList(gh, root, FIT_LIST_MAX), readWorkflowList(gh, root, FIT_LIST_MAX)]);
+  return { repo: repo.value.repo, defaultBranch: repo.value.defaultBranch, problem: null, labels, workflows };
 }

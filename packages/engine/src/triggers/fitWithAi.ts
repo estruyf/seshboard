@@ -1,7 +1,8 @@
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { fenceFor, isSameOrInside, TriggerFitProposal, TriggerSave, type LogLevel, type TriggerRepoInfo } from '@seshboard/protocol';
+import { fenceFor, isSameOrInside, TriggerFitProposal, TriggerSave, type LogLevel } from '@seshboard/protocol';
+import type { FitRepo, RepoList } from './repoInfo.ts';
 import type { AskResult, AskUsage } from '../host/sideQuestions.ts';
 
 /*
@@ -29,7 +30,10 @@ export interface FitTarget {
   readme: { file: string; text: string } | null;
   /** AGENTS.md, else CLAUDE.md. */
   instructions: { file: string; text: string } | null;
-  repo: TriggerRepoInfo;
+  /** Its repository: the default branch, and the labels and workflows (null: not read, which isn't none). */
+  repo: FitRepo;
+  /** Whether its repository has this branch; null when gh can't tell. */
+  branchExists(branch: string): Promise<boolean | null>;
   /** The pipelines the project can run. */
   pipelines: ReadonlyArray<{ id: string; name: string }>;
 }
@@ -111,7 +115,7 @@ Answer with one JSON object and nothing else. Put in only the fields that must c
 - "prompt": rewrite only what belongs to the old project (its name, paths, commands, branches, tools) so it fits the target. Keep placeholders such as {{event.title}} exactly as they are. Keep its language, tone and length.
 - "branch" (CI triggers only): the target's branch to watch, or null for its default branch.
 - "workflows" (CI triggers only): workflow names from the target's list only. An empty list watches all of them.
-- "label" (issues and review triggers only): one label from the target's list only, or null for none.
+- "label" (issues and review triggers only): one label from the target's list only.
 - "pipelineId" (only when the trigger starts a pipeline): the id of the target's pipeline that does the same job.
 - "name": only when the name mentions the old project.
 
@@ -141,8 +145,11 @@ export function fitPrompt(input: FitInput): string {
     project: target.name,
     repository: target.repo.repo,
     defaultBranch: target.repo.defaultBranch,
-    workflows: target.repo.workflows,
-    labels: target.repo.labels ?? [],
+    // Null: couldn't be read. A list cut off at its limit says so.
+    workflows: target.repo.workflows?.names ?? null,
+    ...(target.repo.workflows && !target.repo.workflows.complete ? { moreWorkflows: true } : {}),
+    labels: target.repo.labels?.names ?? null,
+    ...(target.repo.labels && !target.repo.labels.complete ? { moreLabels: true } : {}),
     pipelines: target.pipelines.map((p) => ({ id: p.id, name: p.name })),
     ...(target.repo.problem ? { problem: target.repo.problem } : {}),
   };
@@ -186,12 +193,26 @@ const findIn = (list: readonly string[], name: string) => list.find((item) => it
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Whether a name is in a list read from the repository: in it (in its own spelling), not in it, or can't tell. */
+type Found = { found: 'yes'; name: string } | { found: 'no' } | { found: 'unknown' };
+
+function lookUp(list: RepoList | null, name: string): Found {
+  if (!list) return { found: 'unknown' };
+  const inList = findIn(list.names, name);
+  if (inList) return { found: 'yes', name: inList };
+  // A list cut off at its limit: the name may be further on.
+  return list.complete ? { found: 'no' } : { found: 'unknown' };
+}
+
 /**
  * Checks the helper's answer and makes it a proposal: only the fields that change, parsed as `TriggerFitProposal`, and
- * the trigger with them parsed as `TriggerSave`. A label, workflow or pipeline the target doesn't have is dropped and
- * named in the notes (the trigger keeps its own). Throws `FitError` for an answer that can't be used, never a half one.
+ * the trigger with them parsed as `TriggerSave`. The trigger as it would be is checked against the target, also what the
+ * answer left alone: a label, workflow, branch or pipeline the target doesn't have is named in the notes (one the answer
+ * proposed is dropped, and the trigger keeps its own). A filter the trigger has (its label, its workflows) is never taken
+ * off, so a copy never starts more than the original. Throws `FitError` for an answer that can't be used, never a half
+ * one.
  */
-export function checkFitAnswer(text: string | null, input: FitInput): FitResult {
+export async function checkFitAnswer(text: string | null, input: FitInput): Promise<FitResult> {
   if (!text?.trim()) throw new FitError('Claude had nothing to answer. Try again, or pick another model.');
   const answer = FitAnswer.safeParse(jsonIn(text));
   if (!answer.success) throw new FitError('Claude’s answer didn’t read as a trigger. Try again, or pick another model.');
@@ -200,45 +221,130 @@ export function checkFitAnswer(text: string | null, input: FitInput): FitResult 
   const where = target.repo.repo ?? target.name;
   const why = target.repo.problem ? ` (${target.repo.problem})` : '';
   const notes: string[] = [];
-  const note = (text: string) => notes.length < NOTES_MAX && notes.push(text.length > NOTE_LENGTH ? `${text.slice(0, NOTE_LENGTH - 1)}…` : text);
+  const note = (text: string) => {
+    const clipped = text.length > NOTE_LENGTH ? `${text.slice(0, NOTE_LENGTH - 1)}…` : text;
+    if (notes.length < NOTES_MAX && !notes.includes(clipped)) notes.push(clipped);
+  };
+  /** The kinds of which a proposed name was dropped: the trigger's own that isn't there either is said so. */
+  const dropped = new Set<string>();
+  const either = (kind: string) => (dropped.has(kind) ? ' either' : '');
+  const unchecked = (what: string, name: string) => note(`Couldn’t check that the ${what} “${name}” is in ${where}${why}.`);
   const fit = answer.data;
   const proposal: Record<string, unknown> = {};
 
   if (fit.name !== undefined && fit.name.trim() && fit.name.trim() !== trigger.name) proposal.name = fit.name.trim();
   if (fit.prompt !== undefined && fit.prompt.trim() && fit.prompt.trim() !== trigger.prompt) proposal.prompt = fit.prompt.trim();
 
+  // Only the fields the answer may change: an assignee, a reviewer or "collaborators only" stays as the trigger has it.
   const source = { ...trigger.source } as Record<string, unknown>;
-  // Workflows and labels are checked against the repository's lists; an empty list is one gh couldn't read.
-  const workflows = target.repo.workflows;
-  const labels = target.repo.labels ?? [];
   if (trigger.source.kind === 'ci') {
-    if (fit.branch !== undefined) source.branch = fit.branch?.trim() || null;
-    if (fit.workflows !== undefined) {
-      const wanted = fit.workflows.map((w) => w.trim()).filter(Boolean);
-      if (!workflows.length) {
-        source.workflows = wanted;
-        if (wanted.length) note(`Couldn’t read the workflows of ${where}${why}, so they weren’t checked.`);
-      } else {
-        const known = wanted.flatMap((w) => findIn(workflows, w) ?? []);
-        for (const w of wanted) if (!findIn(workflows, w)) note(`No workflow called “${w}” in ${where}, so it was left out.`);
-        // All of them unknown: keep the trigger's own rather than watch every workflow.
-        if (known.length || !wanted.length) source.workflows = [...new Set(known)];
+    // The branch: the proposed one when it is there, else the trigger's own, else the target's default branch.
+    const branches = new Map<string, boolean | null>();
+    const exists = async (name: string) => {
+      if (!branches.has(name)) branches.set(name, await target.branchExists(name));
+      return branches.get(name)!;
+    };
+    const own = trigger.source.branch;
+    let branch = own;
+    let proposed = false;
+    const wanted = fit.branch === undefined ? own : fit.branch?.trim() || null;
+    if (wanted !== own) {
+      const there = wanted === null ? true : await exists(wanted);
+      if (there === false) {
+        dropped.add('branch');
+        note(`No branch “${wanted}” in ${where}, so it was left out.`);
+      }
+      else {
+        branch = wanted;
+        proposed = true;
+        if (there === null) unchecked('branch', wanted!);
       }
     }
-  } else if (fit.label !== undefined) {
-    const label = fit.label?.trim() || null;
-    if (label === null || !labels.length) {
-      source.label = label;
-      if (label !== null && label !== trigger.source.label) note(`Couldn’t read the labels of ${where}${why}, so “${label}” wasn’t checked.`);
-    } else if (findIn(labels, label)) source.label = findIn(labels, label);
-    else note(`No label called “${label}” in ${where}, so the trigger keeps “${trigger.source.label ?? 'none'}”.`);
+    if (!proposed && branch !== null) {
+      const there = await exists(branch);
+      if (there === false) {
+        note(`The branch “${branch}” the trigger watches isn’t in ${where}${either('branch')}, so it watches the default branch${target.repo.defaultBranch ? ` (${target.repo.defaultBranch})` : ''}.`);
+        branch = null;
+      } else if (there === null) unchecked('branch', branch);
+    }
+    source.branch = branch;
+
+    // The workflows: the proposed ones that are there; never none for some (that would watch all of them).
+    const ownFlows = trigger.source.workflows;
+    let flows = ownFlows;
+    let checked = false;
+    if (fit.workflows !== undefined) {
+      const wantedFlows = [...new Set(fit.workflows.map((w) => w.trim()).filter(Boolean))];
+      if (!wantedFlows.length && ownFlows.length) note(`Fit with AI can’t take the workflow filter off, so the trigger keeps ${ownFlows.map((w) => `“${w}”`).join(', ')}.`);
+      else if (!same(wantedFlows, ownFlows)) {
+        const kept: string[] = [];
+        for (const w of wantedFlows) {
+          const found = lookUp(target.repo.workflows, w);
+          if (found.found === 'no') {
+            dropped.add('workflow');
+            note(`No workflow called “${w}” in ${where}, so it was left out.`);
+          }
+          else {
+            kept.push(found.found === 'yes' ? found.name : w);
+            if (found.found === 'unknown') unchecked('workflow', w);
+          }
+        }
+        if (kept.length) {
+          flows = [...new Set(kept)];
+          checked = true;
+        }
+      }
+    }
+    if (!checked) {
+      flows = ownFlows.map((w) => {
+        const found = lookUp(target.repo.workflows, w);
+        if (found.found === 'no') note(`The workflow “${w}” the trigger keeps isn’t in ${where}${either('workflow')}. Pick one that is.`);
+        if (found.found === 'unknown') unchecked('workflow', w);
+        return found.found === 'yes' ? found.name : w;
+      });
+    }
+    source.workflows = flows;
+  } else {
+    // The label: the proposed one when it is there; never none when the trigger has one.
+    const own = trigger.source.label;
+    let label = own;
+    let checked = false;
+    if (fit.label !== undefined) {
+      const wanted = fit.label?.trim() || null;
+      if (wanted === null) {
+        if (own !== null) note(`Fit with AI can’t take the label filter off, so the trigger keeps “${own}”.`);
+      } else if (wanted !== own) {
+        const found = lookUp(target.repo.labels, wanted);
+        if (found.found === 'no') {
+          dropped.add('label');
+          note(`No label called “${wanted}” in ${where}, so it was left out.`);
+        }
+        else {
+          label = found.found === 'yes' ? found.name : wanted;
+          checked = true;
+          if (found.found === 'unknown') unchecked('label', wanted);
+        }
+      }
+    }
+    if (!checked && label !== null) {
+      const found = lookUp(target.repo.labels, label);
+      if (found.found === 'no') note(`The label “${label}” the trigger keeps isn’t in ${where}${either('label')}. Pick one that is.`);
+      else if (found.found === 'unknown') unchecked('label', label);
+      else label = found.name;
+    }
+    source.label = label;
   }
   if (!same(source, trigger.source)) proposal.source = source;
 
-  if (trigger.start.kind === 'pipeline' && fit.pipelineId) {
-    const pipeline = target.pipelines.find((p) => p.id === fit.pipelineId);
-    if (!pipeline) note(`${target.name} has no pipeline “${fit.pipelineId}”, so the trigger keeps its own.`);
-    else if (pipeline.id !== trigger.start.pipelineId) proposal.start = { ...trigger.start, pipelineId: pipeline.id };
+  if (trigger.start.kind === 'pipeline') {
+    const own = trigger.start.pipelineId;
+    let pipelineId = own;
+    if (fit.pipelineId && fit.pipelineId !== own) {
+      if (target.pipelines.some((p) => p.id === fit.pipelineId)) pipelineId = fit.pipelineId;
+      else note(`${target.name} has no pipeline “${fit.pipelineId}”, so it was left out.`);
+    }
+    if (pipelineId === own && !target.pipelines.some((p) => p.id === own)) note(`${target.name} can’t run the pipeline “${input.from.pipelineName ?? own}” the trigger starts. Pick one of its own.`);
+    if (pipelineId !== own) proposal.start = { ...trigger.start, pipelineId };
   }
 
   const parsed = TriggerFitProposal.safeParse(proposal);
@@ -260,11 +366,12 @@ export function stubFitAnswer(input: FitInput): string {
   const answer: Record<string, unknown> = {};
   if (rename(trigger.name) !== trigger.name) answer.name = rename(trigger.name);
   if (rename(trigger.prompt) !== trigger.prompt) answer.prompt = rename(trigger.prompt);
-  const labels = target.repo.labels ?? [];
+  const labels = target.repo.labels?.names ?? [];
   if (trigger.source.kind !== 'ci' && trigger.source.label && labels.length && !findIn(labels, trigger.source.label)) answer.label = labels[0];
-  if (trigger.source.kind === 'ci' && trigger.source.workflows.length && target.repo.workflows.length) {
-    const known = trigger.source.workflows.filter((w) => findIn(target.repo.workflows, w));
-    if (known.length !== trigger.source.workflows.length) answer.workflows = known.length ? known : [target.repo.workflows[0]];
+  const workflows = target.repo.workflows?.names ?? [];
+  if (trigger.source.kind === 'ci' && trigger.source.workflows.length && workflows.length) {
+    const known = trigger.source.workflows.filter((w) => findIn(workflows, w));
+    if (known.length !== trigger.source.workflows.length) answer.workflows = known.length ? known : [workflows[0]];
   }
   if (trigger.start.kind === 'pipeline' && target.pipelines.length && !target.pipelines.some((p) => p.id === (trigger.start as { pipelineId: string }).pipelineId)) answer.pipelineId = target.pipelines[0]!.id;
   return JSON.stringify(answer);
@@ -286,7 +393,7 @@ export interface FitDeps {
  * they were spent), and checks the answer. Throws `FitError` with a message for people when there is no usable answer.
  */
 export async function fitTrigger(deps: FitDeps, input: FitInput, pick: { profileId: string; model: string }): Promise<FitResult & { inputTokens: number; outputTokens: number }> {
-  if (deps.stub) return { ...checkFitAnswer(stubFitAnswer(input), input), inputTokens: 0, outputTokens: 0 };
+  if (deps.stub) return { ...(await checkFitAnswer(stubFitAnswer(input), input)), inputTokens: 0, outputTokens: 0 };
   let result: AskResult;
   try {
     result = await deps.ask({ profileId: pick.profileId, model: pick.model, system: FIT_SYSTEM_PROMPT, prompt: fitPrompt(input), timeoutMs: deps.timeoutMs ?? FIT_TIMEOUT_MS });
@@ -303,5 +410,5 @@ export async function fitTrigger(deps: FitDeps, input: FitInput, pick: { profile
   const inputTokens = result.usage.reduce((n, u) => n + u.tokens.input + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
   const outputTokens = result.usage.reduce((n, u) => n + u.tokens.output, 0);
   if (!result.answer?.trim() && result.error) throw new FitError(result.error);
-  return { ...checkFitAnswer(result.answer, input), inputTokens, outputTokens };
+  return { ...(await checkFitAnswer(result.answer, input)), inputTokens, outputTokens };
 }

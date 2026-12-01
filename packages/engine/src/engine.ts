@@ -145,7 +145,7 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
-import { readRepoInfo } from './triggers/repoInfo.ts';
+import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
 import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
@@ -3988,7 +3988,8 @@ export function createEngine(options: EngineOptions): Engine {
       target: {
         name: projectName(targetRoot),
         ...readProjectDocs(targetRoot),
-        repo: await triggerRepoInfo(targetRoot),
+        repo: await readFitRepo(ghIn, targetRoot),
+        branchExists: (branch: string) => branchExists(ghIn, targetRoot, branch),
         pipelines: pipelineStore.forProject(targetRoot).map((p) => ({ id: p.id, name: p.name })),
       },
     };
