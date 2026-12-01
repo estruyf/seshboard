@@ -15,6 +15,7 @@ import {
   matches,
   modelOf,
   orderedProjects,
+  placeShown,
   projectRows,
   readView,
   rowStats,
@@ -233,6 +234,19 @@ describe('sorting', () => {
     expect(orderedProjects(['/dev/acme', '/dev/docs', '/dev/acme', '/dev/api'], ['/dev/gone', '/dev/docs'], name)).toEqual(['/dev/docs', '/dev/acme', '/dev/api']);
     expect(orderedProjects(['/dev/docs', '/dev/acme'], [], name)).toEqual(['/dev/acme', '/dev/docs']);
     expect(orderedProjects([], ['/dev/docs'], name)).toEqual([]);
+  });
+});
+
+describe('saving a new project order', () => {
+  it('keeps what is stored but not shown where it is, and puts the shown ones in their new order', () => {
+    expect(placeShown(['gone', 'docs', 'acme'], ['api', 'docs', 'acme'])).toEqual(['gone', 'api', 'docs', 'acme']);
+    expect(placeShown(['docs', 'gone', 'acme'], ['acme', 'docs'])).toEqual(['acme', 'gone', 'docs']);
+    expect(placeShown(['docs', 'acme', 'gone'], ['acme', 'docs'])).toEqual(['acme', 'docs', 'gone']);
+  });
+
+  it('is the shown order when nothing else is stored', () => {
+    expect(placeShown([], ['b', 'a'])).toEqual(['b', 'a']);
+    expect(placeShown(['x'], [])).toEqual(['x']);
   });
 });
 

@@ -307,6 +307,22 @@ export function orderedProjects(roots: readonly string[], projectOrder: readonly
   return [...new Set(roots)].sort(compareProjects({ projectOrder, projectName }));
 }
 
+/**
+ * The order to save after the projects shown were reordered: `shown` is their new order. Entries of the stored order that
+ * aren't shown (a project with no trigger now, or one that is gone) keep the place they have, and the shown ones fill
+ * the other places in their new order.
+ */
+export function placeShown(stored: readonly string[], shown: readonly string[]): string[] {
+  const showing = new Set(shown);
+  const total = stored.filter((root) => !showing.has(root)).length + shown.length;
+  const out: Array<string | undefined> = Array.from({ length: total }, () => undefined);
+  stored.forEach((root, at) => {
+    if (!showing.has(root)) out[at] = root;
+  });
+  const queue = [...shown];
+  return out.map((root) => root ?? queue.shift()!);
+}
+
 /** Triggers sorted: by priority, by name, or by a number (largest first) with the name breaking ties and never-started ones last. */
 export function sortTriggers(triggers: readonly Trigger[], sortBy: SortBy, stats: (trigger: Trigger) => RowStats, ctx: Pick<ListContext, 'projectOrder' | 'projectName'>): Trigger[] {
   const byName = (a: Trigger, b: Trigger) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
