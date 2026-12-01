@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { defaultRuns, dueLine, lookLine, projectOffCopy, schedulesOffTitle, turnOnTitle } from '../../state/triggerSwitches.ts';
+import { defaultRuns, dueLine, lookLine, projectOffCopy, schedulesOffTitle, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
 import { useTriggersFlow, type DueSchedule, type OffPlace, type ProjectOffRequest, type SchedulesRequest, type TurnOnRequest } from '../../state/triggersFlowStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -25,6 +25,7 @@ function turnOnHeading(request: TurnOnRequest): string {
   const { subject } = request;
   if (subject.kind === 'all') return turnOnTitle({ kind: 'all' }, request.offForMs);
   if (subject.kind === 'project') return turnOnTitle({ kind: 'project', name: subject.name }, request.offForMs);
+  if (subject.kind === 'places') return `Triggers of ${subject.names.join(', ')} were off`;
   const [first] = subject.triggers;
   return subject.triggers.length === 1 ? `${first!.name} was paused` : `${subject.triggers.length} triggers were paused`;
 }
@@ -84,7 +85,7 @@ function TurnOnDialog({ request }: { request: TurnOnRequest }) {
 /** "4 of these are in projects whose triggers are off: Seshboard, Hunkdory." For a bulk Resume. */
 function severalOff(places: OffPlace[], total: number): string {
   const all = places.some((p) => p.kind === 'all');
-  const count = all ? total : places.reduce((n, p) => n + (p.kind === 'project' ? p.count : 0), 0);
+  const count = all ? total : places.reduce((n, p) => n + p.count, 0);
   return `${count} of these ${all ? 'are under switches that are off' : 'are in projects whose triggers are off'}: ${places.map(placeName).join(', ')}.`;
 }
 
@@ -98,7 +99,8 @@ const placeName = (place: OffPlace) => (place.kind === 'all' ? 'all triggers' : 
 function ProjectOffDialog({ request }: { request: ProjectOffRequest }) {
   const { places, triggers } = request;
   const single = places.length === 1 ? places[0]! : null;
-  const names = triggers.map((t) => t.name);
+  // Only the triggers under that switch: the others are in projects that are on.
+  const names = single ? underPlace(single, triggers).map((t) => t.name) : [];
   const copy = single ? projectOffCopy(single.kind === 'all' ? { kind: 'all' } : { kind: 'project', name: single.name }, names) : null;
   return (
     <Dialog

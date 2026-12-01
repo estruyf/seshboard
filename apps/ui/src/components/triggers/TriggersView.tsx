@@ -183,10 +183,10 @@ export function TriggersView() {
           <span className="mr-1 font-medium" data-triggers-bulk-count>
             {picked.length} selected
           </span>
-          <Button size="sm" icon={<Pause size={12} aria-hidden />} onClick={() => void run(pauseTriggers(picked))} data-triggers-bulk-pause>
+          <Button size="sm" icon={<Pause size={12} aria-hidden />} onClick={() => void run(pauseTriggers(picked, { announce: true }))} data-triggers-bulk-pause>
             Pause
           </Button>
-          <Button size="sm" icon={<Play size={12} aria-hidden />} onClick={() => void run(resumeTriggers(picked))} data-triggers-bulk-resume>
+          <Button size="sm" icon={<Play size={12} aria-hidden />} onClick={() => void run(resumeTriggers(picked, { announce: true }))} data-triggers-bulk-resume>
             Resume
           </Button>
           <Button size="sm" icon={<RefreshCw size={12} aria-hidden />} onClick={() => void run(checkTriggersNow(picked))} data-triggers-bulk-check>
@@ -314,12 +314,12 @@ function Group({ group, filtered, grouped, statsOf, ctxNow, renderRow }: { group
           </Button>
         )}
         {buttons && pause.length > 0 && (
-          <Button size="sm" icon={<Pause size={11} aria-hidden />} onClick={() => void pauseTriggers(pause)} data-triggers-pause-all>
+          <Button size="sm" icon={<Pause size={11} aria-hidden />} onClick={() => void pauseTriggers(pause, { announce: true })} data-triggers-pause-all>
             Pause all ({pause.length})
           </Button>
         )}
         {buttons && resume.length > 0 && (
-          <Button size="sm" icon={<Play size={11} aria-hidden />} onClick={() => void resumeTriggers(resume)} data-triggers-resume-all>
+          <Button size="sm" icon={<Play size={11} aria-hidden />} onClick={() => void resumeTriggers(resume, { announce: true })} data-triggers-resume-all>
             Resume all ({resume.length})
           </Button>
         )}

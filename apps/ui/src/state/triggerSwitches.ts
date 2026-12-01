@@ -255,21 +255,52 @@ export function endQuiet(windows: QuietWindows, key: string): QuietWindows {
   return next;
 }
 
+/** A switch that is off over some of the triggers being turned on, and how many of them are under it. */
+export type OffAsk = { kind: 'all'; count: number } | { kind: 'project'; root: string; count: number };
+
+/** A switch, as the triggers under it are told apart: all triggers, or one project's. */
+export type PlaceRef = { kind: 'all' } | { kind: 'project'; root: string };
+
+/** The triggers under a switch: all of them for all triggers, those of the project for a project's. */
+export const underPlace = <T extends Pick<Trigger, 'projectRoot'>>(place: PlaceRef, triggers: readonly T[]): T[] => (place.kind === 'all' ? [...triggers] : triggers.filter((t) => t.projectRoot === place.root));
+
+/** The triggers under any of the switches (each once). */
+export function underAny<T extends Pick<Trigger, 'projectRoot'>>(places: readonly PlaceRef[], triggers: readonly T[]): T[] {
+  if (places.some((p) => p.kind === 'all')) return [...triggers];
+  const roots = new Set(places.flatMap((p) => (p.kind === 'project' ? [p.root] : [])));
+  return triggers.filter((t) => roots.has(t.projectRoot));
+}
+
 /**
  * What the higher switches say about turning on `triggers` (one, or a bulk Resume): the switches that are off among
- * them, global first. A switch that is quiet (answered "Only this trigger" a moment ago) is left out and listed in `quiet`.
+ * them, global first, each with how many of the triggers are under it (all of them for all triggers). A switch that is
+ * quiet (answered "Only this trigger" a moment ago) is listed in `quiet` instead, with its count.
  */
-export function offAmong(triggers: readonly Pick<Trigger, 'projectRoot'>[], state: SwitchState, windows: QuietWindows, now: number): { asks: Array<{ kind: 'all' } | { kind: 'project'; root: string; count: number }>; quiet: Array<{ kind: 'all' } | { kind: 'project'; root: string }> } {
-  const asks: Array<{ kind: 'all' } | { kind: 'project'; root: string; count: number }> = [];
-  const quiet: Array<{ kind: 'all' } | { kind: 'project'; root: string }> = [];
-  if (!state.global.on && triggers.length > 0) (isQuiet(windows, QUIET_ALL, now) ? quiet : asks).push({ kind: 'all' });
+export function offAmong(triggers: readonly Pick<Trigger, 'projectRoot'>[], state: SwitchState, windows: QuietWindows, now: number): { asks: OffAsk[]; quiet: OffAsk[] } {
+  const asks: OffAsk[] = [];
+  const quiet: OffAsk[] = [];
+  if (!state.global.on && triggers.length > 0) (isQuiet(windows, QUIET_ALL, now) ? quiet : asks).push({ kind: 'all', count: triggers.length });
   const counts = new Map<string, number>();
   for (const trigger of triggers) if (!projectSwitch(state, trigger.projectRoot).on) counts.set(trigger.projectRoot, (counts.get(trigger.projectRoot) ?? 0) + 1);
-  for (const [root, count] of counts) {
-    if (isQuiet(windows, root, now)) quiet.push({ kind: 'project', root });
-    else asks.push({ kind: 'project', root, count });
-  }
+  for (const [root, count] of counts) (isQuiet(windows, root, now) ? quiet : asks).push({ kind: 'project', root, count });
   return { asks, quiet };
+}
+
+/**
+ * What Undo does after a Resume: it pauses again the triggers you had paused. One Seshboard paused (gh signed out) stays
+ * resumed: its next check pauses it again if the problem is still there.
+ */
+export function splitUndoResume<T extends Pick<Trigger, 'paused' | 'pausedReason'>>(resumed: readonly T[]): { again: T[]; kept: T[] } {
+  return { again: resumed.filter((t) => !pausedBySeshboard(t)), kept: resumed.filter((t) => pausedBySeshboard(t)) };
+}
+
+/** The line after such an Undo, only when something stays resumed: "2 paused again. 1 paused by Seshboard stays on." */
+export const undoResumeNote = (again: number, kept: number): string | null => (kept > 0 ? `${again} paused again. ${kept} paused by Seshboard stays on.` : null);
+
+/** What undoing a turn-off puts back: the switch as it was, on, or off until the same time. */
+export function undoOff(before: AutomationSwitch): { on: boolean; offUntil?: number | null; onResume?: 'start' } {
+  // It was on a moment ago: what came in since is kept, so the next check finds it.
+  return before.on ? { on: true, onResume: 'start' } : { on: false, offUntil: before.offUntil };
 }
 
 /** The project-off dialog's title and sentence for one trigger or several. */
@@ -297,9 +328,20 @@ export function schedulesOffTitle(offSince: number | null, now: number): string 
   return `Schedules were off from ${from} to ${clock(now)}`;
 }
 
-/** One schedule of the dialog: "acme-store · due 09:00", or "due 3 times, runs once". */
+/** When a schedule came due: "09:00" today, "yesterday 09:00", "Mon 09:00" within the week, else the date. */
+export function dueClock(at: number, now: number): string {
+  const d = new Date(at);
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const days = dayDiff(at, now);
+  if (days === 0) return time;
+  if (days === -1) return `yesterday ${time}`;
+  if (days > -7) return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
+  return `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${time}`;
+}
+
+/** One schedule of the dialog: "acme-store · due 09:00", "due Mon 09:00", or "due 3 times, runs once". */
 export function dueLine(due: { count: number; firstDueAt: number }, project: string, now: number): string {
-  const when = due.count > 1 ? `due ${due.count} times, runs once` : `due ${untilClock(due.firstDueAt, now)}`;
+  const when = due.count > 1 ? `due ${due.count} times, runs once` : `due ${dueClock(due.firstDueAt, now)}`;
   return `${project} · ${when}`;
 }
 

@@ -6,6 +6,7 @@ import {
   countTriggers,
   defaultRuns,
   dueLine,
+  dueClock,
   durationWords,
   endQuiet,
   heldBy,
@@ -23,7 +24,12 @@ import {
   resumeFor,
   runState,
   schedulesOffTitle,
+  splitUndoResume,
   startQuiet,
+  undoOff,
+  undoResumeNote,
+  underAny,
+  underPlace,
   summaryParts,
   summaryText,
   SWITCH_ON,
@@ -202,16 +208,18 @@ describe('what a turn-on asks about', () => {
         { root: '/dev/pay', switch: off() },
       ],
     };
-    expect(offAmong([t(ACME), t(DOCS), t(DOCS), t('/dev/pay')], both, new Map(), NOW).asks).toEqual([{ kind: 'all' }, { kind: 'project', root: DOCS, count: 2 }, { kind: 'project', root: '/dev/pay', count: 1 }]);
+    // Global off counts every one of them; each project counts only its own triggers.
+    expect(offAmong([t(ACME), t(DOCS), t(DOCS), t('/dev/pay')], both, new Map(), NOW).asks).toEqual([{ kind: 'all', count: 4 }, { kind: 'project', root: DOCS, count: 2 }, { kind: 'project', root: '/dev/pay', count: 1 }]);
+    expect(offAmong([t(ACME), t(DOCS), t(DOCS)], docsOff, new Map(), NOW).asks).toEqual([{ kind: 'project', root: DOCS, count: 2 }]);
     expect(offAmong([t(DOCS)], docsOff, new Map(), NOW).asks).toEqual([{ kind: 'project', root: DOCS, count: 1 }]);
   });
 
   it('leaves out a place that is quiet, and says so', () => {
     const quiet = startQuiet(new Map(), DOCS, NOW);
-    expect(offAmong([t(DOCS)], docsOff, quiet, NOW + 1)).toEqual({ asks: [], quiet: [{ kind: 'project', root: DOCS }] });
+    expect(offAmong([t(DOCS), t(ACME)], docsOff, quiet, NOW + 1)).toEqual({ asks: [], quiet: [{ kind: 'project', root: DOCS, count: 1 }] });
     expect(offAmong([t(DOCS)], docsOff, quiet, NOW + QUIET_MS).asks).toHaveLength(1);
     const globalQuiet = startQuiet(new Map(), QUIET_ALL, NOW);
-    expect(offAmong([t(ACME)], allOff, globalQuiet, NOW + 1)).toEqual({ asks: [], quiet: [{ kind: 'all' }] });
+    expect(offAmong([t(ACME)], allOff, globalQuiet, NOW + 1)).toEqual({ asks: [], quiet: [{ kind: 'all', count: 1 }] });
   });
 
   it('words the dialog and the toast', () => {
@@ -243,5 +251,57 @@ describe('the schedules dialog', () => {
         { scheduleId: 'b', runByDefault: false },
       ]),
     ).toEqual(['a']);
+  });
+});
+
+describe('which triggers are under a switch', () => {
+  const list = [{ projectRoot: ACME }, { projectRoot: DOCS }, { projectRoot: DOCS }];
+
+  it('is all of them for all triggers, and the project\'s own for a project', () => {
+    expect(underPlace({ kind: 'all' }, list)).toHaveLength(3);
+    expect(underPlace({ kind: 'project', root: DOCS }, list)).toHaveLength(2);
+    expect(underPlace({ kind: 'project', root: '/dev/none' }, list)).toHaveLength(0);
+  });
+
+  it('lists the triggers under any of several switches once', () => {
+    expect(underAny([{ kind: 'project', root: DOCS }, { kind: 'project', root: ACME }], list)).toHaveLength(3);
+    expect(underAny([{ kind: 'project', root: DOCS }], list)).toHaveLength(2);
+    expect(underAny([{ kind: 'all' }, { kind: 'project', root: DOCS }], list)).toHaveLength(3);
+  });
+});
+
+describe('undoing a turn-off', () => {
+  it('turns it on again when it was on', () => {
+    expect(undoOff(SWITCH_ON)).toEqual({ on: true, onResume: 'start' });
+  });
+
+  it('puts back "off until 14:00" when it was off already (Change… to another time)', () => {
+    const until = new Date(2026, 11, 1, 14, 0).getTime();
+    expect(undoOff({ on: false, offSince: 5, offUntil: until })).toEqual({ on: false, offUntil: until });
+    expect(undoOff({ on: false, offSince: 5, offUntil: null })).toEqual({ on: false, offUntil: null });
+  });
+});
+
+describe('when a schedule came due', () => {
+  it('shows the day when it is not today', () => {
+    expect(dueClock(new Date(2026, 11, 1, 9, 0).getTime(), NOW)).toBe('09:00');
+    expect(dueClock(new Date(2026, 10, 30, 9, 0).getTime(), NOW)).toBe('yesterday 09:00');
+    const monday = new Date(2026, 10, 27, 9, 0);
+    expect(dueClock(monday.getTime(), NOW)).toBe(`${monday.toLocaleDateString(undefined, { weekday: 'short' })} 09:00`);
+    expect(dueLine({ count: 1, firstDueAt: new Date(2026, 10, 30, 9, 0).getTime() }, 'acme-store', NOW)).toBe('acme-store \u00b7 due yesterday 09:00');
+  });
+});
+
+describe('undoing a resume', () => {
+  it('pauses again the triggers you paused, and leaves the ones Seshboard paused resumed', () => {
+    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true })];
+    const { again, kept } = splitUndoResume(list);
+    expect(again.map((t) => t.id)).toEqual(['a', 'c']);
+    expect(kept.map((t) => t.id)).toEqual(['b']);
+  });
+
+  it('says so only when something stays on', () => {
+    expect(undoResumeNote(2, 1)).toBe('2 paused again. 1 paused by Seshboard stays on.');
+    expect(undoResumeNote(3, 0)).toBeNull();
   });
 });

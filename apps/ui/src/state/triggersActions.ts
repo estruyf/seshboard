@@ -11,9 +11,16 @@ import {
   projectSwitch,
   quietToastText,
   resumeFor,
+  splitUndoResume,
+  underAny,
+  underPlace,
+  undoOff,
+  undoResumeNote,
   untilClock,
   QUIET_ALL,
+  type OffAsk,
   type OffChoice,
+  type PlaceRef,
   type SwitchState,
 } from './triggerSwitches.ts';
 import {
@@ -79,18 +86,40 @@ export async function saveTriggerSettings(settings: ParamsOf<Contract, 'triggers
 
 // --- Off ---------------------------------------------------------------------------------------------------------------
 
-/** Turns all triggers, or a project's, off for a while (or until you turn them on), with an Undo. */
-export async function turnTriggersOff(scope: SwitchScope, choice: OffChoice): Promise<void> {
-  const now = Date.now();
+/** A turn-off that went through: when it ends by itself, and how to put the switch back exactly as it was. */
+interface TurnedOff {
+  until: number | null;
+  undo(): Promise<void>;
+}
+
+/** Turns a triggers switch off; null when it failed (and said so). */
+async function switchTriggersOff(scope: SwitchScope, choice: OffChoice, now: number): Promise<TurnedOff | null> {
+  const state = switchState();
+  const before = scope.kind === 'all' ? state.global : projectSwitch(state, scope.root);
   const until = offUntilFor(choice, now);
   try {
     await callSetSwitch(scope, false, { offUntil: until });
   } catch (error) {
-    return failed('turn them off')(error);
+    failed('turn them off')(error);
+    return null;
   }
+  return {
+    until,
+    undo: async () => {
+      const back = undoOff(before);
+      await callSetSwitch(scope, back.on, back.on ? { onResume: back.onResume } : { offUntil: back.offUntil });
+    },
+  };
+}
+
+/** Turns all triggers, or a project's, off for a while (or until you turn them on); Undo puts the switch back as it was. */
+export async function turnTriggersOff(scope: SwitchScope, choice: OffChoice): Promise<void> {
+  const now = Date.now();
+  const off = await switchTriggersOff(scope, choice, now);
+  if (!off) return;
   const what = scope.kind === 'all' ? 'All triggers are off' : `Triggers of ${projectNameOf(scope.root)} are off`;
-  toast(until === null ? what : `${what} until ${untilClock(until, now)}`, {
-    undo: () => void callSetSwitch(scope, true, { onResume: 'start' }).catch(failed('turn them on again')),
+  toast(off.until === null ? what : `${what} until ${untilClock(off.until, now)}`, {
+    undo: () => void off.undo().catch(failed('put it back')),
     data: { 'data-triggers-off-toast': true },
   });
 }
@@ -171,7 +200,9 @@ export async function turnTriggersOn(scope: SwitchScope): Promise<TurnedOn> {
 // --- Resume ------------------------------------------------------------------------------------------------------------
 
 /** The places a bulk Resume would sit under, with their names. */
-const placesOf = (asks: ReturnType<typeof offAmong>['asks']): OffPlace[] => asks.map((a) => (a.kind === 'all' ? a : { ...a, name: projectNameOf(a.root) }));
+const placesOf = (asks: OffAsk[]): OffPlace[] => asks.map((a) => (a.kind === 'all' ? a : { ...a, name: projectNameOf(a.root) }));
+
+const refOf = (place: OffAsk | OffPlace): PlaceRef => (place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root });
 
 function askProjectOff(places: OffPlace[], triggers: Trigger[]): Promise<ProjectOffAnswer | null> {
   if (useTriggersFlow.getState().projectOff) return Promise.resolve(null);
@@ -187,19 +218,53 @@ function askProjectOff(places: OffPlace[], triggers: Trigger[]): Promise<Project
   );
 }
 
-/** The toast after "Only this trigger", and for each turn-on while that place is quiet: it runs once they are on. */
-function quietToast(places: Array<{ kind: 'all' } | { kind: 'project'; root: string }>, count: number): void {
+/**
+ * Turns several switches on with one question (not one each): what happens with what came in meanwhile is asked once and
+ * the one answer goes to every switch. Closing the question changes nothing.
+ */
+export async function turnTriggersOnMany(scopes: readonly SwitchScope[]): Promise<boolean> {
+  if (scopes.length === 1) return (await turnTriggersOn(scopes[0]!)).on;
+  const settings = useTriggers.getState().settings;
+  let choice = resumeFor(settings.whenOnAgain);
+  if (asksOnTurnOn(settings.whenOnAgain)) {
+    const names = scopes.map((scope) => (scope.kind === 'all' ? 'all triggers' : projectNameOf(scope.root)));
+    const answer = await askTurnOn(
+      { kind: 'places', names },
+      null,
+      scopes.map((scope) => () => clientNow().call('triggers.look', { scope })),
+    );
+    if (!answer) return false;
+    choice = answer.choice;
+    if (answer.remember) void saveTriggerSettings({ whenOnAgain: answer.choice }).catch(failed('save that'));
+  }
+  for (const scope of scopes) {
+    try {
+      await callSetSwitch(scope, true, choice ? { onResume: choice } : {});
+    } catch (error) {
+      failed('turn them on')(error);
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The toast after "Only this trigger", and for each turn-on while that place is quiet: they run once their switch is on.
+ * It counts the triggers resumed under the switches it names, not every one resumed.
+ */
+function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[]): void {
+  const under = underAny(places, resumed);
+  if (under.length === 0) return;
   const [first] = places;
-  if (!first) return;
-  const single = places.length === 1;
-  toast(single ? quietToastText(first.kind === 'all' ? { kind: 'all' } : { kind: 'project', name: projectNameOf(first.root) }, count) : `${count === 1 ? 'It runs' : 'They run'} when their projects' triggers are on`, {
+  const single = places.length === 1 ? first! : null;
+  const text = single
+    ? quietToastText(single.kind === 'all' ? { kind: 'all' } : { kind: 'project', name: projectNameOf(single.root) }, underPlace(single, resumed).length)
+    : `${under.length === 1 ? 'It runs' : 'They run'} when their projects' triggers are on`;
+  toast(text, {
     actions: [
       {
         label: 'Turn them on',
-        onSelect: () =>
-          void (async () => {
-            for (const place of places) if (!(await turnTriggersOn(place)).on) return;
-          })(),
+        onSelect: () => void turnTriggersOnMany(places.map((p): SwitchScope => (p.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: p.root }))),
         data: { 'data-triggers-quiet-turn-on': true },
       },
     ],
@@ -208,47 +273,48 @@ function quietToast(places: Array<{ kind: 'all' } | { kind: 'project'; root: str
   });
 }
 
+/** `announce`: the action was Pause all, Resume all or a bulk one, so it says what it did, with an Undo (any count). */
+export interface BulkOptions {
+  announce?: boolean;
+}
+
 /**
  * Resumes triggers (one, or the selected ones). One that sits under a switch that is off asks first: turn that switch
  * on too, or only these triggers (then that place stays quiet for ten minutes and a toast says when they run). Then,
- * with Ask in Triggers settings, one question for what came in while they were paused.
+ * with Ask in Triggers settings, one question for what came in while they were paused, and its one answer goes to every
+ * switch and trigger this turns on. Nothing changes until both are answered: closing either leaves everything as it was.
  */
-export async function resumeTriggers(triggers: readonly Trigger[]): Promise<void> {
+export async function resumeTriggers(triggers: readonly Trigger[], options: BulkOptions = {}): Promise<void> {
   const paused = triggers.filter((t) => t.paused);
   if (paused.length === 0) return;
   const { asks, quiet } = offAmong(paused, switchState(), useTriggersFlow.getState().quiet, Date.now());
-  let choice: 'start' | 'skip' | undefined;
-  let waiting: Array<{ kind: 'all' } | { kind: 'project'; root: string }> = [...quiet];
+  let turnOn: OffAsk[] = [];
+  let waiting: OffAsk[] = [...quiet];
   if (asks.length > 0) {
-    const places = placesOf(asks);
-    const answer = await askProjectOff(places, paused);
+    const answer = await askProjectOff(placesOf(asks), paused);
     if (!answer) return;
-    if (answer === 'turn-on') {
-      // Each place asks its own question; its answer is the one for these triggers too.
-      for (const place of places) {
-        const done = await turnTriggersOn(place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root });
-        if (!done.on) return;
-        choice ??= done.choice;
-      }
-    } else {
-      for (const place of places) makeQuiet(place.kind === 'all' ? QUIET_ALL : place.root);
-      waiting = [...waiting, ...places.map((p): { kind: 'all' } | { kind: 'project'; root: string } => (p.kind === 'all' ? p : { kind: 'project', root: p.root }))];
-    }
+    if (answer === 'turn-on') turnOn = asks;
+    else waiting = [...waiting, ...asks];
   }
-  if (choice === undefined) {
-    const settings = useTriggers.getState().settings;
-    if (asksOnTurnOn(settings.whenOnAgain)) {
-      const subject: TurnOnSubject = { kind: 'triggers', triggers: paused };
-      const answer = await askTurnOn(
-        subject,
-        null,
-        paused.map((t) => () => clientNow().call('triggers.look', { scope: { kind: 'trigger', id: t.id } })),
-      );
-      if (!answer) return;
-      choice = answer.choice;
-      if (answer.remember) void saveTriggerSettings({ whenOnAgain: answer.choice }).catch(failed('save that'));
-    } else {
-      choice = resumeFor(settings.whenOnAgain);
+  const settings = useTriggers.getState().settings;
+  let choice = resumeFor(settings.whenOnAgain);
+  if (asksOnTurnOn(settings.whenOnAgain)) {
+    const answer = await askTurnOn(
+      { kind: 'triggers', triggers: paused },
+      null,
+      paused.map((t) => () => clientNow().call('triggers.look', { scope: { kind: 'trigger', id: t.id } })),
+    );
+    if (!answer) return;
+    choice = answer.choice;
+    if (answer.remember) void saveTriggerSettings({ whenOnAgain: answer.choice }).catch(failed('save that'));
+  }
+  // Both questions are answered: now it changes.
+  for (const place of asks) if (!turnOn.includes(place)) makeQuiet(place.kind === 'all' ? QUIET_ALL : place.root);
+  for (const place of turnOn) {
+    try {
+      await callSetSwitch(place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root }, true, choice ? { onResume: choice } : {});
+    } catch (error) {
+      return failed('turn them on')(error);
     }
   }
   const results = await Promise.allSettled(paused.map((t) => setTriggerPaused(t, false, choice)));
@@ -256,19 +322,30 @@ export async function resumeTriggers(triggers: readonly Trigger[]): Promise<void
   if (failures.length > 0) failed(paused.length === 1 ? 'resume it' : `resume ${failures.length} of ${paused.length}`)(failures[0]);
   const resumed = paused.filter((_, i) => results[i]!.status === 'fulfilled');
   if (resumed.length === 0) return;
-  if (waiting.length > 0) quietToast(waiting, resumed.length);
-  else if (resumed.length > 1) toast(`Resumed ${resumed.length} triggers`, { undo: () => void Promise.allSettled(resumed.map((t) => setTriggerPaused(t, true))), data: { 'data-triggers-resumed-toast': true } });
+  quietToast(waiting.map(refOf), resumed);
+  if (options.announce) {
+    // Undo pauses again what you had paused; one Seshboard paused stays resumed (its next check pauses it again if the problem is still there).
+    const { again, kept } = splitUndoResume(resumed);
+    toast(resumed.length === 1 ? `Resumed ${resumed[0]!.name}` : `Resumed ${resumed.length} triggers`, {
+      undo: () =>
+        void Promise.allSettled(again.map((t) => setTriggerPaused(t, true))).then(() => {
+          const note = undoResumeNote(again.length, kept.length);
+          if (note) toast(note);
+        }),
+      data: { 'data-triggers-resumed-toast': true },
+    });
+  }
 }
 
-/** Pauses triggers (one, or the selected ones); more than one says so with an Undo. */
-export async function pauseTriggers(triggers: readonly Trigger[]): Promise<void> {
+/** Pauses triggers (one, or the selected ones); with `announce`, any count says so with an Undo that resumes them. */
+export async function pauseTriggers(triggers: readonly Trigger[], options: BulkOptions = {}): Promise<void> {
   const running = triggers.filter((t) => !t.paused);
   if (running.length === 0) return;
   const results = await Promise.allSettled(running.map((t) => setTriggerPaused(t, true)));
   const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
   if (failures.length > 0) failed(running.length === 1 ? 'pause it' : `pause ${failures.length} of ${running.length}`)(failures[0]);
   const done = running.filter((_, i) => results[i]!.status === 'fulfilled');
-  if (done.length > 1) toast(`Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start'))), data: { 'data-triggers-paused-toast': true } });
+  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start'))), data: { 'data-triggers-paused-toast': true } });
 }
 
 /** Checks the selected triggers now: one toast for all of them, saying what the checks found. */
@@ -326,17 +403,26 @@ async function callSetSchedulesSwitch(on: boolean, extra: { offUntil?: number | 
   useSchedules.setState({ switch: sw });
 }
 
-/** Turns all schedules off for a while (or until you turn them on); each schedule's own pause stays. */
-export async function turnSchedulesOff(choice: OffChoice): Promise<void> {
-  const now = Date.now();
+/** Turns the schedules switch off; null when it failed (and said so). */
+async function switchSchedulesOff(choice: OffChoice, now: number): Promise<TurnedOff | null> {
+  const before = useSchedules.getState().switch;
   const until = offUntilFor(choice, now);
   try {
     await callSetSchedulesSwitch(false, { offUntil: until });
   } catch (error) {
-    return failed('turn schedules off')(error);
+    failed('turn schedules off')(error);
+    return null;
   }
-  toast(until === null ? 'All schedules are off' : `All schedules are off until ${untilClock(until, now)}`, {
-    undo: () => void callSetSchedulesSwitch(true).catch(failed('turn schedules on again')),
+  return { until, undo: () => (before.on ? callSetSchedulesSwitch(true) : callSetSchedulesSwitch(false, { offUntil: before.offUntil })) };
+}
+
+/** Turns all schedules off for a while (or until you turn them on); each schedule's own pause stays. Undo puts the switch back as it was. */
+export async function turnSchedulesOff(choice: OffChoice): Promise<void> {
+  const now = Date.now();
+  const off = await switchSchedulesOff(choice, now);
+  if (!off) return;
+  toast(off.until === null ? 'All schedules are off' : `All schedules are off until ${untilClock(off.until, now)}`, {
+    undo: () => void off.undo().catch(failed('put it back')),
     data: { 'data-schedules-off-toast': true },
   });
 }
@@ -376,7 +462,16 @@ export async function turnSchedulesOn(): Promise<boolean> {
   }
 }
 
-/** Both switches off at once (the palette's Turn all automation off). */
+/**
+ * Both switches off at once (the palette's Turn all automation off). Only a switch that is on changes (one already off
+ * for a while keeps its time), and one Undo puts each back as it was.
+ */
 export async function turnAllAutomationOff(): Promise<void> {
-  await Promise.all([turnTriggersOff({ kind: 'all' }, 'manual'), turnSchedulesOff('manual')]);
+  const now = Date.now();
+  const triggersOn = useTriggers.getState().settings.switch.on;
+  const schedulesOn = useSchedules.getState().switch.on;
+  const done = (await Promise.all([triggersOn ? switchTriggersOff({ kind: 'all' }, 'manual', now) : null, schedulesOn ? switchSchedulesOff('manual', now) : null])).filter((d): d is TurnedOff => d !== null);
+  if (done.length === 0) return;
+  const what = triggersOn && schedulesOn ? 'All triggers and schedules are off' : triggersOn ? 'All triggers are off' : 'All schedules are off';
+  toast(what, { undo: () => void Promise.all(done.map((d) => d.undo())).catch(failed('put them back')), data: { 'data-automation-off-toast': true } });
 }
