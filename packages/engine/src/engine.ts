@@ -624,6 +624,8 @@ export function createEngine(options: EngineOptions): Engine {
   /** What each session is writing now, so a view that starts watching mid-reply gets it whole. */
   const streamBlocks = new Map<string, StreamBlock>();
   const broadcast: RpcServer<Contract>['emit'] = (name, payload) => {
+    // The phones list triggers and the switches (`automation.get`): they hear when either changes.
+    if (name === 'triggers.changed' || name === 'schedules.changed') remote?.automationChanged();
     if (name === 'session.stream') {
       // Only to the views that show the session's streaming text: about 30 a second while a reply streams.
       const { sessionId } = payload as StreamDelta;
@@ -3508,6 +3510,38 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
+      // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
+      automation: {
+        read: async () => {
+          const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
+          const off = new Set(t.projectSwitches.filter((p) => !p.switch.on).map((p) => p.root));
+          const names = new Map(listProjects().map((p) => [p.root, p.name]));
+          return {
+            triggers: t.triggers.map((trigger) => ({
+              id: trigger.id,
+              name: trigger.name,
+              project: names.get(trigger.projectRoot) ?? basename(trigger.projectRoot),
+              source: trigger.source.kind,
+              paused: trigger.paused,
+              pausedReason: trigger.pausedReason,
+              failures: trigger.failures,
+              lastError: trigger.lastError,
+              blockedUntil: trigger.blockedUntil,
+              lastCheckedAt: trigger.lastCheckedAt,
+              held: !t.settings.switch.on ? ('all' as const) : off.has(trigger.projectRoot) ? ('project' as const) : null,
+            })),
+            triggersSwitch: t.settings.switch,
+            schedulesSwitch: s.switch,
+            schedules: s.schedules.length,
+          };
+        },
+        setTriggerPaused: async (id, paused) => void (await callRpc!('triggers.setPaused', { id, paused })),
+        setSwitch: async (what, on, offUntil) =>
+          void (what === 'triggers'
+            ? await callRpc!('triggers.setSwitch', { scope: { kind: 'all' }, on, ...(on ? {} : { offUntil }) })
+            : await callRpc!('schedules.setSwitch', { on, ...(on ? {} : { offUntil }) })),
+      },
       orchestrators: () => orchestrator.infos(),
       startedChildren: () => orchestrator.startedChildren(),
       archiveAfterDays: () => retention.archiveAfterDays,

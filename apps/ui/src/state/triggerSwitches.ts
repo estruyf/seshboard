@@ -1,4 +1,7 @@
-import type { AutomationSwitch, ProjectTriggerSwitch, Trigger, TriggerLookResult, TriggerSettings, TurnOnChoice } from '@seshboard/protocol/client';
+import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+
+// The words and rules the Triggers view shares with the tray and the phone are in `packages/protocol/src/automationSwitch.ts`.
+export { backOnLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pausedBySeshboard, untilClock, type OffChoice };
 
 // The three switches of a trigger (all triggers, its project's, its own), what they say about a trigger, and the rules
 // of the dialogs that ask when one goes on. Without React or the stores, so they are tested on their own.
@@ -33,12 +36,6 @@ export function heldBy(state: SwitchState, root: string): Held {
   return projectSwitch(state, root).on ? null : { kind: 'project', root };
 }
 
-/** Whether the reason a trigger is paused is Seshboard's (not yours, and not an import's note). */
-export const pausedBySeshboard = (trigger: Pick<Trigger, 'paused' | 'pausedReason'>): boolean => trigger.paused && !!trigger.pausedReason && !/^imported/i.test(trigger.pausedReason);
-
-/** "gh is signed out." as "gh is signed out". */
-const bare = (reason: string) => reason.replace(/\.$/, '');
-
 /** What a trigger is doing: running, paused, or held by a higher switch (its own switch stays as set). */
 export type TriggerRunState = 'running' | 'paused' | 'off-all' | 'off-project';
 
@@ -54,26 +51,8 @@ export function runState(trigger: Pick<Trigger, 'paused' | 'projectRoot'>, state
  * off", "Paused" or "Paused by Seshboard: gh is signed out". Null while it runs.
  */
 export function whyNotRunning(trigger: Pick<Trigger, 'paused' | 'pausedReason' | 'projectRoot'>, state: SwitchState): string | null {
-  switch (runState(trigger, state)) {
-    case 'running':
-      return null;
-    case 'off-all':
-      return 'Off: all triggers are off';
-    case 'off-project':
-      return 'Off: triggers of this project are off';
-    case 'paused':
-      if (pausedBySeshboard(trigger)) return `Paused by Seshboard: ${bare(trigger.pausedReason!)}`;
-      return trigger.pausedReason ? `Paused: ${bare(trigger.pausedReason)}` : 'Paused';
-  }
-}
-
-/** Why a trigger needs you: Seshboard paused it, its checks fail, or GitHub asked it to slow down. Null when it doesn't. */
-export function needsYouReason(trigger: Pick<Trigger, 'paused' | 'pausedReason' | 'failures' | 'lastError' | 'blockedUntil'>, now: number): string | null {
-  if (pausedBySeshboard(trigger)) return `Paused by Seshboard: ${bare(trigger.pausedReason!)}`;
-  if (trigger.paused) return null;
-  if (trigger.failures > 0) return `The last ${trigger.failures === 1 ? 'check' : `${trigger.failures} checks`} failed${trigger.lastError ? `: ${bare(trigger.lastError)}` : ''}`;
-  if (trigger.blockedUntil !== null && trigger.blockedUntil > now) return 'GitHub asked to slow down';
-  return null;
+  const held = heldBy(state, trigger.projectRoot);
+  return triggerHoldLine(trigger, held === null ? null : held.kind);
 }
 
 /** How many triggers are in each state, for the summary line, the rail and the sidebar's counts. */
@@ -140,51 +119,6 @@ export function railTip(counts: Counts, global: AutomationSwitch, now: number): 
 }
 
 // --- Off for a while ---------------------------------------------------------------------------------------------
-
-/** The choices of the "off for a while" menu. */
-export type OffChoice = 'hour' | 'tomorrow' | 'manual';
-export const OFF_CHOICES: ReadonlyArray<{ value: OffChoice; label: string }> = [
-  { value: 'hour', label: 'Off for 1 hour' },
-  { value: 'tomorrow', label: 'Off until tomorrow morning' },
-  { value: 'manual', label: 'Off until I turn it on' },
-];
-
-/** The morning "until tomorrow morning" ends at, local time. */
-export const MORNING_HOUR = 8;
-
-/** When a choice turns the switch on by itself; null: only you do. Before 6 in the morning, "tomorrow morning" is this one. */
-export function offUntilFor(choice: OffChoice, now: number): number | null {
-  if (choice === 'manual') return null;
-  if (choice === 'hour') return now + 3_600_000;
-  const morning = new Date(now);
-  morning.setHours(MORNING_HOUR, 0, 0, 0);
-  if (new Date(now).getHours() >= 6 || morning.getTime() <= now) morning.setDate(morning.getDate() + 1);
-  return morning.getTime();
-}
-
-const pad = (n: number) => String(n).padStart(2, '0');
-const dayDiff = (at: number, now: number) => {
-  const a = new Date(at);
-  const n = new Date(now);
-  return Math.round((Date.UTC(a.getFullYear(), a.getMonth(), a.getDate()) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 86_400_000);
-};
-
-/** "14:00" today, "tomorrow 08:00", else "Mon 08:00". */
-export function untilClock(at: number, now: number): string {
-  const d = new Date(at);
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const days = dayDiff(at, now);
-  if (days <= 0) return time;
-  if (days === 1) return `tomorrow ${time}`;
-  return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
-}
-
-/** "back on at 14:00", "back on tomorrow 08:00" or, with nobody to turn it on by itself, "until you turn it on". */
-export function backOnLine(offUntil: number | null, now: number): string {
-  if (offUntil === null) return 'until you turn it on';
-  const when = untilClock(offUntil, now);
-  return /^\d/.test(when) ? `back on at ${when}` : `back on ${when}`;
-}
 
 /** How long, in words for a dialog: "a few minutes", "12 minutes", "3 hours", "2 days". */
 export function durationWords(ms: number): string {
