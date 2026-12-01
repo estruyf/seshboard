@@ -73,7 +73,7 @@ export function TriggersTab({ root }: { root: string }) {
           </Button>
         </div>
       ) : (
-        <div className="grid gap-0.5 rounded-xl border border-border bg-card p-1" data-triggers-rows>
+        <div className="@container grid gap-0.5 rounded-xl border border-border bg-card p-1" data-triggers-rows>
           {triggers.map((trigger) => (
             <div key={trigger.id}>
               <TriggerRow

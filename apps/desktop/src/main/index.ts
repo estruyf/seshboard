@@ -4501,8 +4501,8 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  // 22 with Canvases (#384).
-  if (pageCount !== 22) return `the menu lists ${pageCount} pages, not 22`;
+  // 22 with Canvases (#384), 23 with Triggers.
+  if (pageCount !== 23) return `the menu lists ${pageCount} pages, not 23`;
 
   // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);
@@ -13633,6 +13633,22 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-event]')?.dataset.triggerEventStatus === 'started' && /^Issue 2, Smoke issue two, /.test(${card}.querySelector('[data-trigger-event]').getAttribute('aria-label') ?? '')`, 5_000))) return 'the card did not show the started event';
     await shot(win, 'triggers-tab.png');
 
+    // The Triggers view, from the rail: its header with the summary and the global switch, the project's group with its
+    // switch, and the trigger as a row whose click opens the same card. Read-only: nothing is switched here.
+    if (!(await js("!!document.querySelector('[data-triggers-nav]')"))) return 'the rail has no Triggers item';
+    await js("document.querySelector('[data-triggers-nav]').click()");
+    const triggersView = "document.querySelector('[data-triggers-view]')";
+    if (!(await waitInPage(win, `${triggersView}?.querySelector('[data-view-title]')?.innerText === 'Triggers' && /^\\d+ on/.test(${triggersView}.querySelector('[data-triggers-summary]')?.innerText ?? '') && ${triggersView}.querySelector('[data-off-switch="triggers-all"] [role=switch]')?.getAttribute('aria-checked') === 'true' && !!${triggersView}.querySelector('[data-triggers-settings]')`, 5_000))) return "the rail's Triggers did not open the view with its title, the summary (N on) and the switch for all triggers";
+    if (!(await js("document.querySelector('[data-triggers-nav]')?.getAttribute('aria-current') === 'page'"))) return 'the Triggers item was not selected on the rail';
+    const viewRow = `${triggersView}.querySelector('[data-triggers-group="${folder}"] [data-trigger-row]')`;
+    if (!(await waitInPage(win, `!!${viewRow} && ${viewRow}.dataset.triggerState === 'running' && !!${triggersView}.querySelector('[data-triggers-group="${folder}"] [data-off-switch="triggers-project"] [role=switch]') && ${viewRow}.querySelector('[data-trigger-row-status]')?.innerText.includes('checked')`, 5_000))) return "the view did not list the trigger as a running row in its project's group, with the project switch and its status";
+    if (!(await js(`${viewRow}.querySelector('[data-trigger-row-starts]')?.innerText.includes('Claude Code')`))) return 'the row does not say what it starts with';
+    await js(`${viewRow}.querySelector('[data-trigger-row-toggle]').click()`);
+    if (!(await waitInPage(win, `!!${triggersView}.querySelector('[data-trigger-card]')`, 3_000))) return 'a click on the row did not open its card';
+    await shot(win, 'triggers-view.png');
+    sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
+    if (!(await waitInPage(win, `${expandRows} && !!${card}`, 5_000))) return 'the Triggers tab did not come back with the trigger';
+
     // Paused: a new issue starts nothing.
     await js(`${card}.querySelector('[data-trigger-switch]').click()`);
     if (!(await waitInPage(win, `${card}?.dataset.triggerPaused === 'true' && ${card}.querySelector('[data-trigger-paused-reason]')?.innerText === 'Paused by you.'`, 3_000))) return 'the switch did not pause the trigger';
@@ -13640,7 +13656,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     clock(6 * 60_000);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     if (starts().length !== startsBefore + 1) return 'a paused trigger started a session';
-    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, paused it started nothing';
+    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
   } finally {
     // The trigger and the project go again, and the fake's repository with them.
     if (await js(`!!${card}`)) {
@@ -17730,7 +17746,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
-  await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
   await step('triggers: a trigger that starts a pipeline, from Run as and Start when…, starts one run with the issue as its task and the bolt on its run row', () => runTriggerPipelineStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));

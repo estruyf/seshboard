@@ -13,7 +13,7 @@ import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 
-/** The columns of the wide layout (the view is at least this wide): trigger, starts with, status. */
+/** The columns of the wide layout (the nearest `@container`, the view or the tab's list, is at least this wide): trigger, starts with, status. */
 export const ROW_WIDE = '@min-[900px]:grid @min-[900px]:grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_minmax(0,1.8fr)] @min-[900px]:items-center @min-[900px]:gap-3';
 
 /** The numbers the row shows for a trigger, from its events and this window's sessions. */
@@ -65,7 +65,7 @@ export function TriggerRow({
 
   return (
     <div
-      className={`@container flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-border/45 ${needs ? 'bg-caution/10' : ''} ${expanded ? 'bg-border/30' : ''}`}
+      className={`flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-border/45 ${needs ? 'bg-caution/10' : ''} ${expanded ? 'bg-border/30' : ''}`}
       data-trigger-row={trigger.id}
       data-trigger-state={state}
       data-trigger-needs-you={needs || undefined}

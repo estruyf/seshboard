@@ -10,7 +10,7 @@ const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScri
 const STATE = "document.querySelector('[data-sidebar]')?.dataset.sidebarState";
 const RAIL = 'nav[aria-label="Views"]';
 const item = (id: string) => `document.querySelector('${RAIL} [data-nav-item="${id}"]')`;
-const DEFAULT_ORDER = ['home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running'];
+const DEFAULT_ORDER = ['home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running'];
 
 /** What the steps need from main. */
 export interface NavRailSmoke {
@@ -152,7 +152,7 @@ export async function runNavRailLayoutStep(win: BrowserWindow, deps: NavRailSmok
   if (rail.width !== 52) return `the nav rail is ${rail.width}px wide, not 52`;
   if (!rail.first || !rail.last) return 'the nav rail does not start with New session and end with Settings';
   const expected = DEFAULT_ORDER.filter((id) => rail.items.includes(id));
-  if (JSON.stringify(rail.items) !== JSON.stringify(expected) || !['home', 'sessions', 'upcoming', 'activity', 'projects'].every((id) => rail.items.includes(id))) return `the items are not in the default order (${rail.items.join(', ')})`;
+  if (JSON.stringify(rail.items) !== JSON.stringify(expected) || !['home', 'sessions', 'upcoming', 'triggers', 'activity', 'projects'].every((id) => rail.items.includes(id))) return `the items are not in the default order (${rail.items.join(', ')})`;
 
   // A stand-in that needs you: its count on Sessions.
   const folder = deps.tempFolder();
