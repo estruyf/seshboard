@@ -1063,29 +1063,37 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       ...(has('pipelines') && stores.pipelines ? file.pipelines!.flatMap((raw) => (typeof (raw as { id?: unknown } | null)?.id === 'string' ? [(raw as { id: string }).id] : [])) : []),
     ]);
     const pipelineHere = (id: string) => isBuiltInPipeline(id) || pipelinesHere.has(id);
-    // A copy keeps its link to its original when the original is here or in the file (ids travel as they are). A file
-    // that is the whole list drops a link to one that is neither; device sync brings one trigger at a time, so the
-    // original may come after its copy and the link stays.
-    const triggersKnown = new Set([...current.keys(), ...file.triggers!.flatMap((raw) => (typeof (raw as { id?: unknown } | null)?.id === 'string' ? [(raw as { id: string }).id] : []))]);
-    for (const [index, raw] of file.triggers!.entries()) {
+    // Each of the file's triggers read once: what it would be here, or why it is skipped.
+    const read = file.triggers!.map((raw, index) => {
       const from = typeof (raw as { projectRoot?: unknown } | null)?.projectRoot === 'string' ? (raw as { projectRoot: string }).projectRoot : null;
       const root = from === null ? null : locate(from);
       const at = Date.now();
       const parsed = Trigger.safeParse({ createdAt: at, updatedAt: at, ...(raw as object), projectRoot: root ?? from, paused: true, pausedReason: IMPORTED_TRIGGER, failures: 0, lastError: null, blockedUntil: null, lastCheckedAt: null, seededAt: null });
       const name = (raw as { name?: unknown })?.name;
       const label = parsed.success ? parsed.data.name : typeof name === 'string' ? name : `Trigger ${index + 1}`;
-      if (!parsed.success || root === null) {
-        note('triggers', label, 'skip', from !== null && root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
+      const skip =
+        !parsed.success || root === null
+          ? from !== null && root === null
+            ? `folder not found on ${THIS_COMPUTER}`
+            : 'not readable'
+          : parsed.data.start.kind === 'pipeline' && !pipelineHere(parsed.data.start.pipelineId)
+            ? `its pipeline isn’t on ${THIS_COMPUTER}`
+            : null;
+      return { raw, label, skip, trigger: parsed.success ? parsed.data : null };
+    });
+    // A copy keeps its link to its original only when the original is there after the import: one the file brings, or
+    // one of yours the import doesn't take out (ids travel as they are). Device sync brings one trigger at a time, so
+    // the original may come after its copy and the link stays.
+    const triggersAfter = new Set([...read.flatMap((r) => (r.skip === null && r.trigger ? [r.trigger.id] : [])), ...(removeUnlisted ? [] : current.keys())]);
+    for (const { raw, label, skip, trigger } of read) {
+      if (skip !== null || !trigger) {
+        note('triggers', label, 'skip', skip ?? 'not readable');
         continue;
       }
-      if (parsed.data.start.kind === 'pipeline' && !pipelineHere(parsed.data.start.pipelineId)) {
-        note('triggers', label, 'skip', `its pipeline isn’t on ${THIS_COMPUTER}`);
-        continue;
-      }
-      const existing = current.get(parsed.data.id);
+      const existing = current.get(trigger.id);
       // A file from before copies keeps the link this one has.
-      const copiedFrom = raw && typeof raw === 'object' && !('copiedFrom' in raw) && existing ? existing.copiedFrom : parsed.data.copiedFrom;
-      const incoming: Trigger = { ...parsed.data, copiedFrom: copiedFrom && !options.keepUnlisted && !triggersKnown.has(copiedFrom.triggerId) ? null : copiedFrom };
+      const copiedFrom = raw && typeof raw === 'object' && !('copiedFrom' in raw) && existing ? existing.copiedFrom : trigger.copiedFrom;
+      const incoming: Trigger = { ...trigger, copiedFrom: copiedFrom && !options.keepUnlisted && !triggersAfter.has(copiedFrom.triggerId) ? null : copiedFrom };
       if (seen.has(incoming.id)) continue;
       seen.add(incoming.id);
       if (!existing) {

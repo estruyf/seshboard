@@ -293,6 +293,24 @@ describe('settings export and import', () => {
     planImport(alone.stores, onlyCopy, ALL).apply();
     expect(alone.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
 
+    // The original is here, but Replace with a file without it takes it out: the link goes too.
+    const replaced = mac();
+    planImport(replaced.stores, file, ALL).apply();
+    planImport(replaced.stores, onlyCopy, { ...ALL, mode: 'replace' }).apply();
+    expect(replaced.stores.triggers!.get(original.id)).toBeNull();
+    expect(replaced.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+    // Merge keeps the original here, so the link stays.
+    const merged = mac();
+    planImport(merged.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === original.id) }, ALL).apply();
+    planImport(merged.stores, onlyCopy, ALL).apply();
+    expect(merged.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+    // The file has the original, but it is skipped here (its folder isn't on this computer): the link goes.
+    const skipped = mac();
+    const elsewhere = file.triggers!.map((t) => ((t as { id: string }).id === original.id ? { ...(t as object), projectRoot: join(tempDir(), 'not-here') } : t));
+    planImport(skipped.stores, { ...file, triggers: elsewhere }, ALL).apply();
+    expect(skipped.stores.triggers!.get(original.id)).toBeNull();
+    expect(skipped.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+
     // Device sync brings the copy before its original: the link stays.
     const synced = mac();
     planImport(synced.stores, onlyCopy, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true }).apply();
