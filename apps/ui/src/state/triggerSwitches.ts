@@ -192,6 +192,17 @@ export function effectiveAfterPause(trigger: { afterPause?: TriggerAfterPause },
   return ownAfterPause(trigger) ?? answer ?? (whenOnAgain === 'skip' ? 'skip' : 'start');
 }
 
+/**
+ * The triggers that run once the `turningOn` switches are on and `resuming` are resumed, by the engine's rule: not
+ * paused, and all three switches on. What a turn-on's answer can reach, and what its "own choice" line counts.
+ */
+export function runAfter<T extends Pick<Trigger, 'id' | 'paused' | 'projectRoot'>>(triggers: readonly T[], state: SwitchState, turningOn: readonly PlaceRef[], resuming: ReadonlySet<string> = new Set()): T[] {
+  const allOn = state.global.on || turningOn.some((p) => p.kind === 'all');
+  if (!allOn) return [];
+  const projectOn = (root: string) => projectSwitch(state, root).on || turningOn.some((p) => p.kind === 'project' && p.root === root);
+  return triggers.filter((t) => (!t.paused || resuming.has(t.id)) && projectOn(t.projectRoot));
+}
+
 /** Whether a turn-on question decides anything: some trigger it reaches is on the default. None: it isn't asked. */
 export const questionDecides = (reached: ReadonlyArray<{ afterPause?: TriggerAfterPause }>): boolean => reached.some((t) => ownAfterPause(t) === null);
 
