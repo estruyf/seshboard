@@ -63,7 +63,8 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
  * One computer's triggers and schedules: the switch over all triggers and the one over all schedules (off for 1 hour,
  * until tomorrow morning, or until you turn them on), then every trigger with its own Pause and Resume and why it
  * doesn't run, in the computer's words. Turning on never shows a dialog: nothing is sent for what came in meanwhile or
- * what came due, so the computer's Triggers settings decide (Ask skips) and each schedule follows its own Missed setting.
+ * what came due, so each trigger's own choice, else the computer's Triggers settings, decide (Ask starts) and each
+ * schedule follows its own Missed setting.
  */
 function ComputerAutomation({ computer, label }: { computer: AutomationComputer & { client: NonNullable<Client> }; label: boolean }) {
   const now = useNow();

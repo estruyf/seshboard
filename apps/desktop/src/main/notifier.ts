@@ -271,7 +271,8 @@ export class Notifier {
 
   /**
    * Turns all triggers on, or off until a time (null: until they are turned on). Turning on sends no `onResume`, so
-   * Triggers settings decide what happens with what came in meanwhile (Ask skips: nobody can answer from a menu).
+   * each trigger's own choice and then Triggers settings decide what happens with what came in meanwhile (Ask starts:
+   * nobody can answer from a menu, and nothing is skipped unless someone asked).
    */
   async setTriggersSwitch(on: boolean, offUntil: number | null = null): Promise<void> {
     if (!this.client) throw new Error('Not connected to the engine yet');

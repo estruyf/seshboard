@@ -208,7 +208,8 @@ export interface RemoteHubOptions {
   /**
    * The triggers and the switches over triggers and schedules, and what flips them (`automation.*`). The phone never
    * answers the questions a switch going on asks: `setSwitch` and `setTriggerPaused` send no `onResume` and no `run`, so
-   * Triggers settings decide. Left out (tests): the phone lists nothing.
+   * each trigger's own choice and then Triggers settings decide (Ask starts, since nobody can answer). Left out (tests):
+   * the phone lists nothing.
    */
   automation?: {
     read(): Promise<RemoteAutomation>;
