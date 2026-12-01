@@ -4918,7 +4918,13 @@ export function createEngine(options: EngineOptions): Engine {
     'later.start': async ({ id }) => {
       const item = later.get(id);
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
-      return { sessionId: await startQueuedOrStub(item) };
+      try {
+        return { sessionId: await startQueuedOrStub(item) };
+      } finally {
+        // The queue's own start of it was refused meanwhile (ItemStartingAlready): if this one failed, it starts by
+        // itself now, not at the next tick.
+        void autoStarter?.check();
+      }
     },
     'schedules.list': () => schedulesState(),
     'schedules.save': ({ schedule: input }) => {
