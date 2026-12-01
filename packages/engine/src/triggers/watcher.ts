@@ -223,6 +223,10 @@ export class TriggerWatcher {
   private readonly labelsReady = new Set<string>();
   /** Events whose work ended by hand (the session archived or deleted, the queued item removed): their state label comes off. */
   private readonly releasing = new Set<string>();
+  /** When the pass that runs began: its checks count for the beat it was due for, however long the pass takes. */
+  private passAt: number | null = null;
+  /** A check of this pass was rate limited: no more look-ups in it (`lookUp`), they would only meet the limit too. */
+  private rateLimited = false;
   /** The last time an event a check found was given, so the next check's come after it. */
   private stamp = 0;
   /** Events being started, so each starts once. */
@@ -469,6 +473,8 @@ export class TriggerWatcher {
    */
   private async pass(): Promise<void> {
     const now = this.now();
+    this.passAt = now;
+    this.rateLimited = false;
     const before = this.snapshot();
     this.endTimedOff(now);
     // First, so a check in this pass already knows which state labels Seshboard took off.
@@ -492,6 +498,7 @@ export class TriggerWatcher {
     }
     await this.fill(found, checked);
     this.budget = null;
+    this.passAt = null;
     await this.syncLabels();
     // After the labels: a review's pull request says reviewed before its session's Done takes the working label off.
     this.finishDone();
@@ -518,6 +525,10 @@ export class TriggerWatcher {
     while (line.length) {
       line.sort(order.events);
       const place = line.shift()!;
+      // Read again: a start before it awaited gh, and a switch, a pause or a delete meanwhile stops its starts. What
+      // waits stays as it is; what was just found isn't recorded, so it is found again once the trigger runs.
+      const current = this.deps.store.get(place.trigger.id);
+      if (!current || !this.runs(current)) continue;
       const lane = lanes.get(place.trigger.id)!;
       if (lane.own <= 0) {
         lane.rest.push(place);
@@ -533,6 +544,7 @@ export class TriggerWatcher {
       if (capRoom(budget, { all: budget.busy, shared: budget.shared }, place.trigger.priority) === 1) {
         const above = await this.lookUp(place.trigger, lanes, checked);
         for (const trigger of above) {
+          if (this.rateLimited) break;
           checked.add(trigger.id);
           await this.checkOne(trigger, found);
           line.push(...this.join(trigger, found, lanes));
@@ -564,6 +576,7 @@ export class TriggerWatcher {
     const budget = this.budget!;
     const order = this.order();
     const now = this.now();
+    if (this.rateLimited) return [];
     const highKeeps = budget.cap !== null && Math.min(budget.highSlots, budget.cap) > 0 && trigger.priority !== 'high';
     const above: Trigger[] = [];
     for (const other of [...store.list()].sort(order.triggers)) {
@@ -632,15 +645,19 @@ export class TriggerWatcher {
    * skipped, as before. Without a waiting list what was just found isn't recorded: the next check finds it again.
    */
   private async settle(lane: Lane): Promise<void> {
-    const { trigger } = lane;
     const { store } = this.deps;
+    // Switched off, paused or deleted during the pass: nothing of it is touched, nothing new is recorded.
+    const trigger = store.get(lane.trigger.id);
+    if (!trigger || !this.runs(trigger)) return;
     const heldBack = lane.own > 0;
     const why = heldBack ? lane.held : null;
     const rest = [...lane.rest].sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     let taken = 0;
     for (const place of rest) {
-      const event = place.waiting;
-      if (event) {
+      if (place.waiting) {
+        // As it is now: a start by hand (Start now) or a queue meanwhile may have moved it on.
+        const event = store.event(place.id)?.event;
+        if (!event || event.status !== 'waiting' || this.starting.has(event.id)) continue;
         if (trigger.waiting === 'list' && !heldBack && taken >= trigger.maxWaiting) {
           store.setStatus(event.id, 'skipped', { reason: waitingFullReason(trigger.maxWaiting) });
           continue;
@@ -773,7 +790,8 @@ export class TriggerWatcher {
    */
   private async checkOne(trigger: Trigger, found: Map<string, Found[]>): Promise<void> {
     const { store } = this.deps;
-    const at = this.now();
+    // A pass that runs past a beat records its checks at its start, so the beat they were due for counts, not the next.
+    const at = Math.min(this.now(), this.passAt ?? Infinity);
     if (!this.deps.folderExists(trigger.projectRoot)) {
       this.pause(trigger, 'Folder not found');
       return;
@@ -923,6 +941,7 @@ export class TriggerWatcher {
 
   private failed(trigger: Trigger, failure: { message: string; rateLimited: boolean }, at: number): void {
     if (failure.rateLimited) {
+      this.rateLimited = true;
       this.deps.store.blocked(trigger.id, at, at + TRIGGER_RATE_LIMIT_MS, failure.message);
       this.deps.log('warn', `Triggers: “${trigger.name}” was rate limited; no checks for an hour`);
       return;
