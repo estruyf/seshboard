@@ -4294,13 +4294,19 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'transcript.get': async ({ sessionId }) => ({ sessionId, messages: await transcripts.read(sessionId) }),
-    'transcript.subagent': async ({ sessionId, toolUseId }) => {
+    'transcript.subagent': async ({ sessionId, toolUseId, agentId: workflowAgent }) => {
       // Another provider's subagent is in the session's own events, by the tool call that started it.
       const adapter = providerAdapterOf(sessionId);
       if (adapter) {
         const found = adapter.subagent ? await adapter.subagent(sessionId, toolUseId) : { agentType: null, messages: [] };
         const sink = transcripts.images.sink(sessionId);
         return { agentId: found.messages.length ? toolUseId : null, agentType: found.agentType, messages: found.messages.map((m) => normaliseMessage(m, sink)) };
+      }
+      // A workflow's agent is named by its id (its transcript sits under subagents/workflows/<run>/, which the SDK finds).
+      if (workflowAgent) {
+        if (!source.subagentMessages) return { agentId: workflowAgent, agentType: null, messages: [] };
+        const sink = transcripts.images.sink(sessionId);
+        return { agentId: workflowAgent, agentType: null, messages: (await source.subagentMessages(sessionId, workflowAgent)).map((m) => normaliseMessage(m, sink)) };
       }
       // Each subagent leaves agent-<id>.meta.json next to its transcript, naming the tool call that started it.
       const transcript = sessions.pathFor(sessionId);

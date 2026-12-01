@@ -4,7 +4,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -109,6 +109,7 @@ import { usingLabel, workingLabel } from './workingLabel.ts';
 import { BackgroundTaskList } from './BackgroundTaskList.tsx';
 import { agentForTask } from './agentRuns.ts';
 import { useAgentRuns } from './useAgentRuns.ts';
+import { workflowForTask, workflowKey } from '../agents/workflowView.ts';
 import { useMarkRead } from './useMarkRead.ts';
 import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
@@ -441,6 +442,9 @@ function useGitChanges(cwd: string | null, base: ChangesBase, activity: string, 
 const NO_FEATURES: readonly ProviderFeature[] = [];
 const NO_MESSAGES: ReadonlySet<string> = new Set();
 
+
+/** No workflows: one array, so the panel's props stay the same between renders. */
+const EMPTY_WORKFLOWS: WorkflowRun[] = [];
 export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
@@ -603,7 +607,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const rightWidth = useRightPanel((s) => s.width);
   const setRightWidth = useRightPanel((s) => s.setWidth);
   // Agents joins them: the agents Claude started in this session, with the running ones counted on their tab.
-  const { agents, running: agentsRunning } = useAgentRuns(items, live !== null);
+  const { agents, running: agentsOnly } = useAgentRuns(items, live !== null);
+  const workflows = activeHost?.workflows ?? EMPTY_WORKFLOWS;
+  // A running workflow counts as one: its own agents show inside it.
+  const agentsRunning = agentsOnly + workflows.filter((run) => run.status === 'running').length;
   const agentsState = useSessionAgents(sessionId);
   // Their open state is per session, so unlike Changes (one flag for the window) they stay when another pane is focused.
   const showAgents = agentsState.open;
@@ -2115,7 +2122,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           extra={minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : undefined}
           actions={actionsMenu}
           cwd={cwd}
-          agents={{ total: agents.length, running: agentsRunning }}
+          agents={{ total: agents.length + workflows.length, running: agentsRunning }}
           onAgents={() => openAgents(sessionId)}
           commands={{ total: backgroundCommands.length, running: commandsRunning }}
           onCommands={() => openCommands(sessionId)}
@@ -2488,6 +2495,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       onStop={stopTask}
                       agentFor={(task) => agentForTask(task, agents)}
                       onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
+                      workflowFor={(task) => workflowForTask(task, workflows)}
+                      onOpenWorkflow={(run) => openAgents(sessionId, workflowKey(run.taskId))}
                       commandFor={(task) => commandForTask(task, backgroundCommands)}
                       onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
                     />
@@ -2690,6 +2699,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             runs={agents}
             tokens={agentTokens}
             tasks={backgroundTasks}
+            workflows={workflows}
             picked={agentsState.picked}
             onPick={(agent) => pickAgent(sessionId, agent)}
             onStop={stopTask}
