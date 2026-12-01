@@ -1882,7 +1882,7 @@ describe('priority and one line', () => {
     expect(w.watcher.heldByOwnSettings('item-1')).toBe(true);
   });
 
-  it('says which queued items the cap holds: a trigger\'s queued event and a schedule\'s run, nothing else', async () => {
+  it('says which queued items the cap holds, with a cap set: a trigger\'s queued event and a schedule\'s run, nothing else', async () => {
     const w = world();
     w.save(issues);
     await w.watcher.check();
@@ -1890,6 +1890,9 @@ describe('priority and one line', () => {
     w.fake.write((s) => s.issues!.push(issue(1)));
     await w.tick();
     w.scheduleRuns.held = ['schedule-item'];
+    // Without a cap, nothing is the cap's.
+    expect([w.watcher.capsItem('item-1'), w.watcher.capsItem('schedule-item')]).toEqual([false, false]);
+    w.automation.saveTriggerSettings({ maxAtOnce: 3 });
     expect([w.watcher.capsItem('item-1'), w.watcher.capsItem('schedule-item'), w.watcher.capsItem('yours')]).toEqual([true, true, false]);
   });
 

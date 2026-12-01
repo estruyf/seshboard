@@ -513,10 +513,12 @@ export class TriggerWatcher {
   }
 
   /**
-   * Whether the cap over all triggers holds a queued item: a schedule's run, or a trigger's event, that waits in the
-   * queue. After a restart the queue arms these again (`QueueAutoStarter`): nothing else would start them.
+   * Whether the cap over all triggers holds a queued item: a cap is set, and the item is a schedule's run or a trigger's
+   * event that waits in the queue. After a restart the queue arms these again (`QueueAutoStarter`): nothing else would
+   * start them. Without a cap, nothing is the cap's to start.
    */
   capsItem(itemId: string): boolean {
+    if (this.settings().maxAtOnce === null) return false;
     if ((this.deps.scheduleRuns?.().held ?? []).includes(itemId)) return true;
     return this.deps.store.eventOfItem(itemId)?.event.status === 'queued';
   }
