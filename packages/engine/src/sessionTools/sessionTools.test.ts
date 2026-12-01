@@ -335,9 +335,18 @@ describe('the other saves', () => {
 
   it('lists each trigger with its priority and its choice after a pause', async () => {
     const { tools, triggers } = setup();
-    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip' } as unknown as Trigger);
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
     const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
-    expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip' });
+    expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
+  });
+
+  it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {
+    const { tools, asks, triggers } = setup();
+    triggers.push({ id: 'copy', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, copiedFrom: { triggerId: 'o1', at: 5 } } as unknown as Trigger);
+    const copyLine = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'Copy of')?.detail ?? null;
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', prompt: 'Fix it now' } });
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: null } });
+    expect([copyLine(0), copyLine(1)]).toEqual([null, 'no longer a copy of another trigger']);
   });
 });
 
