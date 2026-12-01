@@ -76,6 +76,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'appIcons.ts',
   'appUpdate.ts',
   'autoModel.ts',
+  'automationSwitch.ts',
   'backupConstants.ts',
   'bridge.ts',
   'browserProfiles.ts',
