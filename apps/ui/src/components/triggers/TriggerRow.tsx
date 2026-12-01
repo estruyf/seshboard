@@ -100,11 +100,13 @@ export function TriggerRow({
         >
           {onToggle && <ChevronRight size={12} className={`shrink-0 text-faint transition-transform ${expanded ? 'rotate-90' : ''}`} aria-hidden />}
           <span className={`grid min-w-0 gap-px ${dim}`}>
-            <span className="truncate text-ui font-medium text-text" data-trigger-row-name>
-              {trigger.name}
-              {showProject && <span className="font-normal text-muted"> · {ctx.projectName(trigger.projectRoot)}</span>}
-              {/* Where there are no columns (narrow, or Upcoming's card), only a priority that isn't Normal says so, after the name. */}
-              {priority !== 'normal' && <PriorityChip priority={priority} className={`ml-2 align-[1px] ${compact ? '' : '@min-[900px]:hidden'}`} data-trigger-row-priority-inline />}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate text-ui font-medium text-text" data-trigger-row-name>
+                {trigger.name}
+                {showProject && <span className="font-normal text-muted"> · {ctx.projectName(trigger.projectRoot)}</span>}
+              </span>
+              {/* Where there are no columns (narrow, or Upcoming's card), only a priority that isn't Normal says so, after the name, which gives way to it. */}
+              {priority !== 'normal' && <PriorityChip priority={priority} className={compact ? '' : '@min-[900px]:hidden'} data-trigger-row-priority-inline />}
             </span>
             <span className="truncate text-meta text-muted" data-trigger-row-watch>
               {watchLine(trigger, ctx.login(trigger.projectRoot))}
