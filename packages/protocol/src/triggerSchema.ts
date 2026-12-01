@@ -180,7 +180,10 @@ export const TriggerSave = Trigger.omit({
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
   /** Left out: a new trigger is Normal, a changed one keeps its own. */
-  priority: z.enum(['high', 'normal', 'low']).optional(),
+  priority: z
+    .enum(['high', 'normal', 'low'])
+    .optional()
+    .describe('Which trigger goes first when slots or starts are short: "high", "normal" (a new trigger\'s) or "low". Leave out to keep what it has.'),
   /** Left out: a new trigger is no copy, a changed one keeps its own. */
   copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().optional(),
   /** Left out: a new trigger gets `default`, a changed one keeps its own. */

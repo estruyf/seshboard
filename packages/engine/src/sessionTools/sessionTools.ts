@@ -649,6 +649,10 @@ export class SessionTools {
       source: t.source,
       start: t.start,
       prompt: t.prompt,
+      priority: t.priority,
+      afterPause: t.afterPause,
+      // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
+      copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,
       pausedReason: t.pausedReason,
       lastError: t.lastError,

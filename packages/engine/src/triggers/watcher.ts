@@ -251,6 +251,8 @@ export class TriggerWatcher {
   private stamp = 0;
   /** Events being started, so each starts once. */
   private readonly starting = new Set<string>();
+  /** Those of them the line starts: the cap counts them through `reserving` already. */
+  private readonly lineStarting = new Set<string>();
   /** Waiting events whose last looks again gh left unanswered for a reason about the item: how many in a row. */
   private readonly unanswered = new Map<string, number>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
@@ -430,14 +432,26 @@ export class TriggerWatcher {
     const { store } = this.deps;
     let all = this.reserving.all + (this.deps.scheduleRuns?.().busy ?? 0);
     let shared = this.reserving.shared;
-    for (const trigger of store.list()) {
-      const n = store.eventsOf(trigger.id).filter(({ event }) => this.eventBusy(event) || this.starting.has(event.id)).length;
-      all += n;
-      if (trigger.priority !== 'high') shared += n;
+    // Read lightly (no event parsed whole): this runs at every start of the line, and for each queued item's turn.
+    const high = new Set(store.list().flatMap((t) => (t.priority === 'high' ? [t.id] : [])));
+    const count = (triggerId: string) => {
+      all++;
+      if (!high.has(triggerId)) shared++;
+    };
+    for (const ref of store.startedRefs()) if (this.eventBusy({ status: 'started', ...ref })) count(ref.triggerId);
+    // A start on its way by hand (a start of the line counts once, through `reserving`); one already started is above.
+    for (const id of this.starting) {
+      if (this.lineStarting.has(id)) continue;
+      const stored = store.event(id)?.event;
+      if (stored && !this.eventBusy(stored)) count(stored.triggerId);
     }
+    // An item ahead counts only when the cap has room for it then, for its own priority: one the cap itself holds (a
+    // Normal one at the slots kept for High) takes no slot, so it doesn't keep High out.
+    const limits = { cap: this.settings().maxAtOnce, highSlots: this.settings().highSlots };
     for (const item of this.capQueue()) {
       if (item.id === before) break;
       if (!item.ready) continue;
+      if (capRoom(limits, { all, shared }, item.high ? 'high' : 'normal') <= 0) continue;
       all++;
       if (!item.high) shared++;
     }
@@ -489,6 +503,24 @@ export class TriggerWatcher {
       .catch(() => null)
       .then((reason) => this.usageAbove.set(key, { reason, at }))
       .finally(() => this.usageAsking.delete(key));
+  }
+
+  /** Whether a trigger's own settings hold its queued item (a switch, active hours, the usage guard); false for any other item. */
+  heldByOwnSettings(itemId: string): boolean {
+    const stored = this.deps.store.eventOfItem(itemId);
+    const trigger = stored?.event.status === 'queued' ? this.deps.store.get(stored.event.triggerId) : null;
+    return !!trigger && this.heldByTriggers(trigger);
+  }
+
+  /**
+   * Whether the cap over all triggers holds a queued item: a cap is set, and the item is a schedule's run or a trigger's
+   * event that waits in the queue. After a restart the queue arms these again (`QueueAutoStarter`): nothing else would
+   * start them. Without a cap, nothing is the cap's to start.
+   */
+  capsItem(itemId: string): boolean {
+    if (this.settings().maxAtOnce === null) return false;
+    if ((this.deps.scheduleRuns?.().held ?? []).includes(itemId)) return true;
+    return this.deps.store.eventOfItem(itemId)?.event.status === 'queued';
   }
 
   /**
@@ -607,6 +639,14 @@ export class TriggerWatcher {
       await this.checkOne(trigger, found);
     }
     await this.fill(found, checked);
+    // A trigger that doesn't run (paused, switched off) has no part in the line: a limit over all triggers isn't why
+    // what it has waits any more.
+    for (const trigger of this.deps.store.list()) {
+      if (this.runs(trigger)) continue;
+      for (const { event } of this.deps.store.eventsOf(trigger.id)) {
+        if (event.status === 'waiting' && event.reason?.startsWith('waits:')) this.deps.store.setStatus(event.id, 'waiting', { reason: null });
+      }
+    }
     this.budget = null;
     this.passAt = null;
     await this.syncLabels();
@@ -639,20 +679,22 @@ export class TriggerWatcher {
       // waits stays as it is; what was just found isn't recorded, so it is found again once the trigger runs.
       const current = this.deps.store.get(place.trigger.id);
       if (!current || !this.runs(current)) continue;
+      // What follows uses the trigger as it is now (its priority, its prompt, its account), not the line's copy.
+      const live: Place = { ...place, trigger: current };
       const lane = lanes.get(place.trigger.id)!;
       if (lane.own <= 0) {
         lane.rest.push(place);
         continue;
       }
-      const allowed = await this.allowance(place.trigger);
+      const allowed = await this.allowance(live.trigger);
       if (allowed.n <= 0) {
         lane.held = allowed.reason;
         lane.rest.push(place);
         continue;
       }
       const budget = this.budget!;
-      if (budget.cap !== null && capRoom(budget, this.capCounts(), place.trigger.priority) === 1) {
-        const above = await this.lookUp(place.trigger, lanes, checked);
+      if (budget.cap !== null && capRoom(budget, this.capCounts(), live.trigger.priority) === 1) {
+        const above = await this.lookUp(live.trigger, lanes, checked);
         for (const trigger of above) {
           if (this.rateLimited) break;
           checked.add(trigger.id);
@@ -666,12 +708,12 @@ export class TriggerWatcher {
         }
       }
       // Counted against the cap from now on, also while its start awaits gh: a schedule's run meanwhile sees it.
-      const high = place.trigger.priority === 'high';
+      const high = live.trigger.priority === 'high';
       this.reserving.all++;
       if (!high) this.reserving.shared++;
       let result: Awaited<ReturnType<TriggerWatcher['startPlace']>>;
       try {
-        result = await this.startPlace(place);
+        result = await this.startPlace(live);
       } finally {
         this.reserving.all--;
         if (!high) this.reserving.shared--;
@@ -757,14 +799,14 @@ export class TriggerWatcher {
     if (place.waiting) {
       // Gone meanwhile (its trigger deleted): nothing starts, not even from what it said before.
       const current = this.deps.store.event(place.id)?.event;
-      return current ? this.startOne(trigger, current, { lookAgain: true }) : undefined;
+      return current ? this.startOne(trigger, current, { lookAgain: true, line: true }) : undefined;
     }
     // The allowance and look-ups before it awaited: switched off or deleted meanwhile, nothing is recorded or picked up.
     if (!this.mayStart(trigger, false)) return;
     const event = this.record(place, 'waiting');
     await this.pickUp(trigger, event);
     // Found by this check: what gh said a moment ago, so no need to ask again before it starts.
-    return this.startOne(trigger, this.deps.store.event(event.id)?.event ?? event, { lookAgain: false });
+    return this.startOne(trigger, this.deps.store.event(event.id)?.event ?? event, { lookAgain: false, line: true });
   }
 
   /**
@@ -1154,7 +1196,7 @@ export class TriggerWatcher {
   }
 
   /** Whether the session or run that works on a started event is busy. */
-  private eventBusy(event: TriggerEvent): boolean {
+  private eventBusy(event: Pick<TriggerEvent, 'status' | 'runId' | 'sessionId'>): boolean {
     if (event.status !== 'started') return false;
     if (event.runId) {
       const state = this.deps.run(event.runId);
@@ -1221,10 +1263,13 @@ export class TriggerWatcher {
    * starts with what the item says now, and one gh couldn't answer about waits for the next pass (started by hand,
    * it starts as it is).
    */
-  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
-    if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(trigger, !!options.byHand)) return;
+  private async startOne(saved: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean; line?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
+    if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(saved, !!options.byHand)) return;
+    // The trigger as it is saved now: a prompt or an account changed since the caller read it is the one that starts.
+    let trigger = this.deps.store.get(saved.id) ?? saved;
     const { store } = this.deps;
     this.starting.add(waiting.id);
+    if (options.line) this.lineStarting.add(waiting.id);
     let event = waiting;
     try {
       if (options.lookAgain) {
@@ -1255,9 +1300,13 @@ export class TriggerWatcher {
         return run === null ? undefined : run ? 'started' : 'later';
       }
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
-      const prompt = triggerPrompt(trigger.prompt, event, await this.context(trigger, event));
-      // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone).
+      const context = await this.context(trigger, event);
+      // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone); changed
+      // meanwhile, it starts as it is saved now.
       if (!this.mayStart(trigger, !!options.byHand)) return;
+      trigger = this.deps.store.get(trigger.id) ?? trigger;
+      if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
+      const prompt = triggerPrompt(trigger.prompt, event, context);
       const draft: LaterDraft = {
         cwd: trigger.projectRoot,
         prompt,
@@ -1294,6 +1343,7 @@ export class TriggerWatcher {
       return 'failed';
     } finally {
       this.starting.delete(event.id);
+      this.lineStarting.delete(event.id);
     }
   }
 
@@ -1322,8 +1372,11 @@ export class TriggerWatcher {
     const fits = (found: ReturnType<typeof toEvent>) => ({ kind: 'fits' as const, event: store.refreshEvent(event.id, found) ?? event });
     // Deleted, transferred or renamed: asking again won't bring it back.
     // Offline, gh missing or signed out, or a rate limit says nothing about the item: it never counts towards skipping it.
-    const unanswered = (failure: { message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean }) =>
-      failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message, aboutItem: !failure.rateLimited && !failure.unreachable };
+    const unanswered = (failure: { message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean }) => {
+      // A rate limit here too means no more look-ups in this pass (`lookUp`): they would only meet it.
+      if (failure.rateLimited) this.rateLimited = true;
+      return failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message, aboutItem: !failure.rateLimited && !failure.unreachable };
+    };
     if (event.kind === 'issue' && trigger.source.kind === 'issues') {
       const issue = await readIssueNow(this.deps.gh, root, Number(event.fields.number));
       if (!issue.ok) return unanswered(issue);

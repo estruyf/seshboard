@@ -5,12 +5,10 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useStartableProfiles } from '../../state/providersStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { toast } from '../../state/toastStore.ts';
-import { createPatchQueue } from '../../state/patchQueue.ts';
 import { backOnLine, capPatch, clampHighSlots, highSlotsMax } from '../../state/triggerSwitches.ts';
 import { fitSelection } from '../../state/triggersDuplicate.ts';
 import { loadFitProfiles, useTriggersCopy } from '../../state/triggersCopyStore.ts';
-import { latestTriggerSettings, queueTriggerSettings, saveTriggerSettings, turnTriggersOff, turnTriggersOn, useTriggerSettingsLocal } from '../../state/triggersActions.ts';
+import { latestTriggerSettings, queueTriggerSettings, turnTriggersOff, turnTriggersOn, useTriggerSettingsLocal } from '../../state/triggersActions.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { WAITING_CHOICES, waitingChoice, waitingFields, type WaitingChoice } from '../../state/triggers.ts';
 import { PROFILE_DOT } from '../profiles/ProfileBadge.tsx';
@@ -140,8 +138,8 @@ export function TriggersSettings() {
 
       <Card title="Limits" hook="limits">
         <OptionalLimit
-          label="Most at once across all triggers"
-          detail="Each trigger's own limit still holds."
+          label="Most at once across triggers and schedules"
+          detail="Each trigger's own limit still holds. A schedule counts as High and waits in the queue when it's full. Run now still starts it."
           value={settings.maxAtOnce}
           min={1}
           max={50}

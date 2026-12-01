@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react';
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { basename } from '../../lib/format.ts';
-import { matches } from '../../lib/shortcuts.ts';
+import { comboPresses, matches, shortcutById } from '../../lib/shortcuts.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { orderedProjects, placeShown } from '../../state/triggersList.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
@@ -9,6 +9,9 @@ import { moveActionId } from '../actions/actionPills.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { Button } from '../ui/Button.tsx';
+
+/** ⌥↑ and ⌥↓ from the registry, for the arrows' tooltips and `aria-keyshortcuts`. */
+const [MOVE_UP_KEYS, MOVE_DOWN_KEYS] = shortcutById('triggers.project-move').keys.map((combo) => comboPresses(combo)[0]!);
 
 /**
  * The projects that have triggers, in priority order (Settings › Triggers): drag a row, move it with the arrows, or
@@ -80,8 +83,8 @@ export function TriggersProjectOrder({ order, onChange }: { order: readonly stri
               <ProjectIcon project={projects.get(root)} root={root} size={16} />
               <span className="min-w-0 flex-1 truncate text-ui text-text">{name}</span>
               <span className="shrink-0 text-meta text-muted">{count === 1 ? '1 trigger' : `${count} triggers`}</span>
-              <Button variant="quiet" size="sm" iconOnly icon={<ArrowUp size={13} aria-hidden />} aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => step(root, 'up')} data-triggers-project-up />
-              <Button variant="quiet" size="sm" iconOnly icon={<ArrowDown size={13} aria-hidden />} aria-label={`Move ${name} down`} disabled={i === roots.length - 1} onClick={() => step(root, 'down')} data-triggers-project-down />
+              <Button variant="quiet" size="sm" iconOnly icon={<ArrowUp size={13} aria-hidden />} aria-label={`Move ${name} up`} kbd={MOVE_UP_KEYS} disabled={i === 0} onClick={() => step(root, 'up')} data-triggers-project-up />
+              <Button variant="quiet" size="sm" iconOnly icon={<ArrowDown size={13} aria-hidden />} aria-label={`Move ${name} down`} kbd={MOVE_DOWN_KEYS} disabled={i === roots.length - 1} onClick={() => step(root, 'down')} data-triggers-project-down />
               {mark && <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-ink ${mark === 'before' ? '-top-px' : '-bottom-px'}`} data-triggers-project-drop={mark} />}
             </li>
           );

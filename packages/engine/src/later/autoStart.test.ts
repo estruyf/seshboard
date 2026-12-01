@@ -37,6 +37,10 @@ function world(options: { focusLimit?: number | null } = {}) {
   const holding = new Set<string>();
   /** Items being started by hand right now: the queue's own start of them is refused. */
   const startingByHand = new Set<string>();
+  /** Items the cap over all triggers holds (schedule runs, triggers' events). */
+  const capItems = new Set<string>();
+  /** The cap can't tell yet (the triggers aren't up). */
+  const capUnknown = { value: false };
   let limit: UsageLimitHit | null = null;
   let next = 0;
   let starter: QueueAutoStarter | null = null;
@@ -48,6 +52,7 @@ function world(options: { focusLimit?: number | null } = {}) {
       limitOf: () => limit,
       focus: () => focus,
       held: (item) => holding.has(item.id),
+      capHeld: (item) => (capUnknown.value ? null : capItems.has(item.id)),
       start: async (item: LaterItem) => {
         if (startingByHand.has(item.id)) throw new ItemStartingAlready();
         // As `later.start`: the session starts working, and the item leaves the queue.
@@ -70,6 +75,8 @@ function world(options: { focusLimit?: number | null } = {}) {
     focus,
     holding,
     startingByHand,
+    capItems,
+    capUnknown,
     get starter() {
       return starter ?? make();
     },
@@ -294,16 +301,50 @@ describe('starting queued items by themselves', () => {
     expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
   });
 
-  it('starts an item that waits for a free slot after a restart, once a slot is free; one with auto start off stays', async () => {
+  it('says which items would start but for the focus limit: not one that waits on a session still working', async () => {
     const w = world({ focusLimit: 3 });
+    w.run('fix-login', 'Fix login');
     w.focus.count = 3;
-    const item = w.queue('Review the next pull request', { kind: 'slot' });
-    const mine = w.queue('Mine to start', { kind: 'slot' }, false);
-    // Quit while it waited: the new engine knows nothing of it but what the queue says.
+    const after = w.queue('After Fix login', { kind: 'session', sessionId: 'fix-login' });
+    const slot = w.queue('When a slot is free', { kind: 'slot' });
+    expect([...w.starter.readyButForFocus()]).toEqual([slot.id]);
+    await w.finish('fix-login');
+    expect([...w.starter.readyButForFocus()].sort()).toEqual([after.id, slot.id].sort());
+  });
+
+  it('does not start an item that waits for a free slot at launch, before it was seen waiting', async () => {
+    const w = world({ focusLimit: 3 });
+    w.focus.count = 1;
+    w.queue('Review the next pull request', { kind: 'slot' });
+    // Quit while it waited, and a slot is free at launch: a prompt from another run doesn't start by itself.
     w.relaunch();
     await w.starter.check();
     expect(w.started).toEqual([]);
+  });
+
+  it('asks again whether the cap holds an item while it can\'t tell yet (the triggers aren\'t up)', async () => {
+    const w = world({ focusLimit: 3 });
+    const item = w.queue('A schedule run the cap held', { kind: 'slot' });
+    w.capItems.add(item.id);
+    w.capUnknown.value = true;
     w.focus.count = 1;
+    w.relaunch();
+    await w.starter.check();
+    expect(w.started).toEqual([]);
+    w.capUnknown.value = false;
+    await w.starter.check();
+    expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
+  });
+
+  it('starts an item the cap holds after a restart, once a slot is free; one with auto start off stays', async () => {
+    const w = world({ focusLimit: 3 });
+    const item = w.queue('A schedule run the cap held', { kind: 'slot' });
+    const mine = w.queue('Mine to start', { kind: 'slot' }, false);
+    w.capItems.add(item.id);
+    w.capItems.add(mine.id);
+    // Quit while it waited; a slot is free at launch.
+    w.focus.count = 1;
+    w.relaunch();
     await w.starter.check();
     expect(w.started.map((s) => s.itemId)).toEqual([item.id]);
     expect(w.store.list().map((i) => i.id)).toEqual([mine.id]);
