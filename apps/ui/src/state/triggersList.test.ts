@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
+import { triggerOrder, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import {
   bulkTargets,
   cardNews,
@@ -113,8 +113,10 @@ describe('what a row says', () => {
     ];
     const held = rowStats(trigger(), events, () => false, NOW);
     expect(held.waitReason).toBe('waits: 6 at once across all triggers');
-    expect(statusParts(trigger(), { ...stats(), waiting: 3, waitReason: held.waitReason }, switches, NOW).map((p) => p.text)).toEqual(['checked 2m ago', 'idle', '3 waiting', 'waits: 6 at once across all triggers']);
-    expect(rowStats(trigger(), [events[2]!], () => false, NOW).waitReason).toBeNull();  });
+    // The row says it after "3 waiting", so without the "waits: " the event's own line has.
+    expect(statusParts(trigger(), { ...stats(), waiting: 3, waitReason: held.waitReason }, switches, NOW).map((p) => p.text)).toEqual(['checked 2m ago', 'idle', '3 waiting', '6 at once across all triggers']);
+    expect(rowStats(trigger(), [events[2]!], () => false, NOW).waitReason).toBeNull();
+  });
 
   it('writes the status: checked, busy, waiting', () => {
     expect(statusParts(trigger(), stats({ busy: 1, waiting: 2 }), switches, NOW)).toEqual([{ text: 'checked 2m ago' }, { text: '1 of 3 busy' }, { text: '2 waiting', link: 'waiting' }]);
@@ -228,6 +230,16 @@ describe('sorting', () => {
     expect(ids()).toEqual(['h-acme-a', 'h-acme-b', 'h-docs', 'n-acme', 'n-docs', 'l-acme']);
     // Docs first once the project order says so; the priority still comes before it.
     expect(ids({ projectOrder: [DOCS] })).toEqual(['h-docs', 'h-acme-a', 'h-acme-b', 'n-docs', 'n-acme', 'l-acme']);
+  });
+
+  it("lists two Normal triggers of one project in the engine's order: the oldest first, whatever their names", () => {
+    const older = trigger({ id: 'z', name: 'Zed', createdAt: 100 });
+    const newer = trigger({ id: 'a', name: 'Alpha', createdAt: 200 });
+    expect(sortTriggers([newer, older], 'priority', () => stats(), ctx()).map((t) => t.id)).toEqual(['z', 'a']);
+    const engine = triggerOrder({ projectOrder: [], projectName: (root) => root });
+    expect([newer, older].sort(engine.triggers).map((t) => t.id)).toEqual(['z', 'a']);
+    // The same age: the name breaks the tie.
+    expect(sortTriggers([trigger({ id: 'b', name: 'B', createdAt: 5 }), trigger({ id: 'c', name: 'A', createdAt: 5 })], 'priority', () => stats(), ctx()).map((t) => t.id)).toEqual(['c', 'b']);
   });
 
   it('takes a trigger without a priority as Normal', () => {

@@ -1,4 +1,4 @@
-import { effectiveMaxAtOnce, PROVIDER_NAMES, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
+import { effectiveMaxAtOnce, PROVIDER_NAMES, triggerOrder, type SessionProvider, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import { checkedLine, PRIORITIES, PRIORITY_NAME, priorityOf, priorityRank, waitReason } from './triggers.ts';
 import { heldBy, needsYouReason, pausedBySeshboard, runState, whyNotRunning, type SwitchState } from './triggerSwitches.ts';
 
@@ -250,7 +250,7 @@ export interface StatusPart {
  * needs you says what is wrong.
  */
 export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchState, now: number): StatusPart[] {
-  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
+  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason.replace(/^waits: /, '') }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
   const why = whyNotRunning(trigger, state);
   const needs = needsYouReason(trigger, now);
   if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];
@@ -293,25 +293,22 @@ export function matches(trigger: Trigger, filter: TriggersFilter, ctx: ListConte
 }
 
 /**
- * Two projects in priority order: the ones in Triggers settings' order first, the rest after them by name. The same order
- * the engine uses when something is short.
+ * Two projects in priority order: the ones in Triggers settings' order first, the rest after them by name. The engine's
+ * own order (`triggerOrder` in the protocol), so the list never disagrees with what goes first when something is short.
  */
 export function compareProjects(ctx: Pick<ListContext, 'projectOrder' | 'projectName'>): (a: string, b: string) => number {
-  const place = (root: string) => {
-    const at = ctx.projectOrder.indexOf(root);
-    return at === -1 ? Number.POSITIVE_INFINITY : at;
-  };
-  return (a, b) => {
-    const [x, y] = [place(a), place(b)];
-    if (x !== y) return x < y ? -1 : 1;
-    return ctx.projectName(a).localeCompare(ctx.projectName(b)) || a.localeCompare(b);
-  };
+  const { rank } = triggerOrder(ctx);
+  // Two triggers of the same priority compare by their projects alone.
+  return (a, b) => rank({ id: '', projectRoot: a, createdAt: 0 }, { id: '', projectRoot: b, createdAt: 0 });
 }
 
-/** Triggers in the order they go first: High, Normal, Low, then the project order, then by name. */
+/**
+ * Triggers in the order they go first, as the engine has it (`triggerOrder`): High, Normal, Low, then the project order,
+ * then the oldest; the name only breaks what is still a tie.
+ */
 export function comparePriority(ctx: Pick<ListContext, 'projectOrder' | 'projectName'>): (a: Trigger, b: Trigger) => number {
-  const byProject = compareProjects(ctx);
-  return (a, b) => priorityRank(priorityOf(a)) - priorityRank(priorityOf(b)) || byProject(a.projectRoot, b.projectRoot) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  const order = triggerOrder(ctx);
+  return (a, b) => order.triggers(a, b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
 
 /**
