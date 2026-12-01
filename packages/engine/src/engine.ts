@@ -2530,6 +2530,7 @@ export function createEngine(options: EngineOptions): Engine {
   };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
+    automation,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -4934,16 +4935,18 @@ export function createEngine(options: EngineOptions): Engine {
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
     },
-    'triggers.setPaused': ({ id, paused }) => {
-      const trigger = triggers.setPaused(id, paused);
+    'triggers.setPaused': ({ id, paused, onResume }) => {
+      // Resumed without a choice (an agent, the phone): Triggers settings say, where Ask skips.
+      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'skip');
       if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggersBroadcast();
       if (!paused) void triggerWatcher?.checkNow(id);
       return { trigger };
     },
-    // Stand-ins until the engine part of the Triggers view lands.
-    'triggers.setSwitch': () => {
-      throw new RpcError('INVALID', 'Not built yet');
+    'triggers.setSwitch': ({ scope, on, offUntil, onResume }) => {
+      if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
+      if (!on && offUntil !== undefined && offUntil !== null && offUntil <= scheduleNow()) throw new RpcError('INVALID', 'Pick a time still to come');
+      return { switch: triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume) };
     },
     'triggers.look': () => {
       throw new RpcError('INVALID', 'Not built yet');
@@ -4965,6 +4968,8 @@ export function createEngine(options: EngineOptions): Engine {
       const before = triggers.get(id);
       if (!before) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       if (before.paused) throw new RpcError('INVALID', 'Resume the trigger first');
+      const offBy = triggerWatcher?.offBy(before) ?? null;
+      if (offBy) throw new RpcError('INVALID', offBy === 'all' ? 'All triggers are off. Turn them on first' : 'The triggers of this project are off. Turn them on first');
       const known = new Set(triggers.eventsOf(id).map((e) => e.event.id));
       await triggerWatcher?.checkNow(id);
       const found = triggers.eventsOf(id).filter((e) => !known.has(e.event.id)).length;

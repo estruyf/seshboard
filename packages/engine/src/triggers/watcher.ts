@@ -30,11 +30,15 @@ import {
   type PrItem,
   type SourceItem,
   type Trigger,
+  type AutomationSwitch,
   type TriggerContext,
   type TriggerEvent,
   type TriggerNotice,
+  TriggerSettings,
+  type TriggerSwitchScope,
   type TriggerWorkState,
 } from '@seshboard/protocol';
+import { switchEnded, type AutomationSettingsStore } from './automationSettings.ts';
 import { GITHUB_CACHE_MS } from '../git/github.ts';
 import type { RunHold } from '../schedules/scheduler.ts';
 import { readFailedLog, readFailedRuns } from './sources/ci.ts';
@@ -45,6 +49,11 @@ import type { TriggerStore } from './triggerStore.ts';
 
 export interface TriggerWatcherDeps {
   store: TriggerStore;
+  /**
+   * Triggers settings and the switches for all triggers and each project's: a trigger runs only when both are on and
+   * it isn't paused itself. Without it, everything is on and nothing is capped.
+   */
+  automation?: AutomationSettingsStore;
   /** Runs gh in a project's folder. */
   gh: GhRun;
   folderExists(root: string): boolean;
@@ -100,6 +109,9 @@ type Answer = { items: SourceItem[]; branch: string | null };
  */
 export const DONE_QUIET_MS = 10_000;
 
+/** Triggers settings when the watcher has none (tests, and before the engine gives them). */
+const TRIGGER_SETTINGS_DEFAULT = TriggerSettings.parse({});
+
 /** How long the gh account and a project's default branch are kept. */
 const ACCOUNT_MS = 60 * 60_000;
 
@@ -138,6 +150,35 @@ export class TriggerWatcher {
   private doneTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: TriggerWatcherDeps) {}
+
+  /**
+   * Turns all triggers, or one project's, on or off; a trigger's own pause is never changed. Turned on, `onResume`
+   * says what happens with what came in while it was off (left out: Triggers settings, where Ask skips).
+   */
+  setSwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null = null, onResume?: 'start' | 'skip'): AutomationSwitch {
+    const value = this.applySwitch(scope, on, offUntil, onResume);
+    this.deps.changed();
+    if (on) void this.check();
+    return value;
+  }
+
+  /** What `onResume` comes to when nobody chose: Triggers settings' `whenOnAgain`, where Ask skips (nobody answers). */
+  resumeChoice(onResume?: 'start' | 'skip'): 'start' | 'skip' {
+    return onResume ?? (this.settings().whenOnAgain === 'start' ? 'start' : 'skip');
+  }
+
+  /** Whether a trigger runs now: it isn't paused, and neither all triggers nor its project's are off. */
+  runs(trigger: Pick<Trigger, 'paused' | 'projectRoot'>): boolean {
+    return !trigger.paused && this.offBy(trigger) === null;
+  }
+
+  /** Which higher switch keeps a trigger from running: all triggers, its project's, or none. */
+  offBy(trigger: Pick<Trigger, 'projectRoot'>): 'all' | 'project' | null {
+    const automation = this.deps.automation;
+    if (!automation) return null;
+    if (!automation.globalSwitch().on) return 'all';
+    return automation.projectSwitch(trigger.projectRoot).on ? null : 'project';
+  }
 
   /** Looks at every trigger that is due, starts what fits, and moves state labels on. Calls made meanwhile fold into one more. */
   check(): Promise<void> {
@@ -252,22 +293,64 @@ export class TriggerWatcher {
   private async pass(): Promise<void> {
     const now = this.now();
     const before = this.snapshot();
+    this.endTimedOff(now);
     // First, so a check in this pass already knows which state labels Seshboard took off.
     await this.releaseLabels();
     await this.failedStarts();
     for (const trigger of this.deps.store.list()) {
       const forced = this.forced.delete(trigger.id);
-      if (trigger.paused || this.pipelineGone(trigger)) continue;
+      // Off (all triggers, its project's, or its own): no checks, no gh calls.
+      if (!this.runs(trigger) || this.pipelineGone(trigger)) continue;
       if (!forced && !triggerDue(trigger, now)) continue;
       await this.checkOne(trigger);
     }
     for (const trigger of this.deps.store.list()) {
-      if (!trigger.paused) await this.advance(trigger);
+      // Off: nothing starts; what waits stays as it is.
+      if (this.runs(trigger)) await this.advance(trigger);
     }
     await this.syncLabels();
     // After the labels: a review's pull request says reviewed before its session's Done takes the working label off.
     this.finishDone();
     if (this.snapshot() !== before) this.deps.changed();
+  }
+
+  private settings(): TriggerSettings {
+    return this.deps.automation?.triggerSettings() ?? TRIGGER_SETTINGS_DEFAULT;
+  }
+
+  /** Switches that were off for a while and whose time came go on by themselves, as Triggers settings say. */
+  private endTimedOff(now: number): void {
+    const automation = this.deps.automation;
+    if (!automation) return;
+    if (switchEnded(automation.globalSwitch(), now)) {
+      this.applySwitch({ kind: 'all' }, true, null);
+      this.deps.log('info', 'Triggers: all triggers are on again (their time off ended)');
+    }
+    for (const { root, switch: value } of automation.projectSwitches()) {
+      if (!switchEnded(value, now)) continue;
+      this.applySwitch({ kind: 'project', root }, true, null);
+      this.deps.log('info', `Triggers: the triggers of ${this.deps.projectName(root)} are on again (their time off ended)`);
+    }
+  }
+
+  /**
+   * Flips a switch. Turned on, the triggers it lets run again either keep what they saw before (`start`: the next
+   * check finds what came in meanwhile, oldest first) or look again first (`skip`: what is there is marked as seen).
+   * A trigger another switch still keeps off is left for that switch's turn-on.
+   */
+  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip'): AutomationSwitch {
+    const automation = this.deps.automation;
+    if (!automation) throw new Error('Triggers settings are not available');
+    const before = scope.kind === 'all' ? automation.globalSwitch() : automation.projectSwitch(scope.root);
+    const after = scope.kind === 'all' ? automation.setGlobalSwitch(on, offUntil) : automation.setProjectSwitch(scope.root, on, offUntil);
+    if (!on || before.on) return after;
+    if (this.resumeChoice(onResume) === 'skip') {
+      for (const trigger of this.deps.store.list()) {
+        if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
+        if (this.runs(trigger)) this.deps.store.reseed(trigger.id);
+      }
+    }
+    return after;
   }
 
   /**

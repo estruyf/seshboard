@@ -108,9 +108,12 @@ export type SourceItem = CiRunItem | IssueItem | PrItem;
 const isIssue = (item: SourceItem): item is IssueItem => 'number' in item && 'assignees' in item;
 const isPr = (item: SourceItem): item is PrItem => 'headRefName' in item && !('databaseId' in item);
 
+/** GitHub's search term for oldest first: with more matches than a check reads, the oldest are the ones it sees. */
+export const OLDEST_FIRST = 'sort:created-asc';
+
 /**
  * The arguments of `gh issue list` for an issues trigger: open issues with its label, assigned to its assignee
- * (`@me` is gh's own account), as JSON. GitHub does the filtering.
+ * (`@me` is gh's own account), oldest first, as JSON. GitHub does the filtering.
  */
 export function issueQuery(trigger: { source: TriggerSource }): string[] {
   const source = trigger.source;
@@ -122,6 +125,8 @@ export function issueQuery(trigger: { source: TriggerSource }): string[] {
     'open',
     ...(source.label ? ['--label', source.label] : []),
     ...(source.assignee ? ['--assignee', source.assignee] : []),
+    '--search',
+    OLDEST_FIRST,
     '--json',
     ISSUE_FIELDS,
     '--limit',
@@ -135,12 +140,13 @@ const quoted = (value: string) => `"${value.replace(/"/g, '')}"`;
 /**
  * The arguments of `gh pr list` for a reviews trigger: open pull requests, not drafts, that ask its reviewer for a
  * review (`@me` is gh's own account; a request to one of their teams counts), with its label, as JSON. One search, so
- * GitHub does the filtering. A review takes the request off, so a pull request leaves the answer until it asks again.
+ * GitHub does the filtering, oldest first. A review takes the request off, so a pull request leaves the answer until it
+ * asks again.
  */
 export function reviewQuery(trigger: { source: TriggerSource }): string[] {
   const source = trigger.source;
   if (source.kind !== 'reviews') throw new Error('Not a reviews trigger');
-  const terms = ['draft:false', ...(source.reviewer ? [`review-requested:${source.reviewer}`] : []), ...(source.label ? [`label:${quoted(source.label)}`] : [])];
+  const terms = ['draft:false', ...(source.reviewer ? [`review-requested:${source.reviewer}`] : []), ...(source.label ? [`label:${quoted(source.label)}`] : []), OLDEST_FIRST];
   return ['pr', 'list', '--state', 'open', '--search', terms.join(' '), '--json', PR_FIELDS, '--limit', String(TRIGGER_ISSUE_LIMIT)];
 }
 

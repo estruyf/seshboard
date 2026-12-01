@@ -9,6 +9,7 @@ import { builtInPipelines } from '../pipelines/pipelineStore.ts';
 import type { RunHold } from '../schedules/scheduler.ts';
 import { removeDir } from '../util/removeDir.ts';
 import type { GhRun } from './sources/gh.ts';
+import { AutomationSettingsStore } from './automationSettings.ts';
 import { TriggerStore } from './triggerStore.ts';
 import { DONE_QUIET_MS, TriggerWatcher } from './watcher.ts';
 
@@ -84,6 +85,7 @@ function world(initial: FakeState = {}) {
   databases.push(db);
   let now = START;
   const store = new TriggerStore(db, () => now);
+  const automation = new AutomationSettingsStore(db, () => now);
   const gh: GhRun = (args, cwd, timeout) => runGh({ file: process.execPath, args: [FAKE_GH] }, args, { cwd, env: { FAKE_GH_TRIGGERS: ghFile }, timeout });
   const sessions = new Map<string, 'working' | 'waiting' | null>();
   /** Sessions that failed before Claude Code started, with why. */
@@ -104,6 +106,7 @@ function world(initial: FakeState = {}) {
   const doneTargets: Array<Parameters<NonNullable<ConstructorParameters<typeof TriggerWatcher>[0]['markDone']>>[0]> = [];
   const watcher = new TriggerWatcher({
     store,
+    automation,
     gh,
     folderExists: () => true,
     sessionState: (id) => sessions.get(id) ?? null,
@@ -154,6 +157,7 @@ function world(initial: FakeState = {}) {
   return {
     dir,
     store,
+    automation,
     watcher,
     sessions,
     failures,
@@ -997,5 +1001,98 @@ describe('moving finished work to Done', () => {
     const t = w.save({ source: { kind: 'ci' }, doneWhenFinished: true });
     expect(w.store.get(t.id)?.doneWhenFinished).toBe(true);
     expect(w.store.get(w.save({ id: t.id, source: { kind: 'ci' } }).id)?.doneWhenFinished).toBe(false);
+  });
+});
+
+describe('switches', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+
+  it('off for all triggers or a project: no gh calls and no starts, waiting events stay, and a trigger\'s own pause is untouched', async () => {
+    const w = world();
+    const t = w.save({ ...issues, maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    w.sessions.set('session-1', null);
+    w.fake.write((s) => s.issues!.push(issue(3)));
+    w.fake.clearCalls();
+    await w.tick();
+    await w.watcher.checkNow(t.id);
+    expect(w.fake.calls()).toEqual([]);
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events().find((e) => e.key === '#2')!.status).toBe('waiting');
+    expect(w.store.get(t.id)!.paused).toBe(false);
+    expect(w.watcher.offBy(t)).toBe('all');
+
+    // All on, the project off: still nothing.
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, false);
+    await w.tick();
+    expect(w.fake.calls()).toEqual([]);
+    expect(w.watcher.offBy(t)).toBe('project');
+    expect(w.automation.projectSwitches()).toMatchObject([{ root: w.dir, switch: { on: false } }]);
+
+    // On again with Start: the waiting one starts first, then what came in meanwhile.
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, true, null, 'start');
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    expect(w.store.events().find((e) => e.key === '#3')!.status).toBe('waiting');
+  });
+
+  it('turning on with Skip marks what came in meanwhile as seen; Start keeps it to start, oldest first', async () => {
+    for (const choice of ['skip', 'start'] as const) {
+      const w = world();
+      w.save(issues);
+      await w.watcher.check();
+      w.watcher.setSwitch({ kind: 'all' }, false);
+      w.fake.write((s) => s.issues!.push(issue(5), issue(4)));
+      await w.tick();
+      w.watcher.setSwitch({ kind: 'all' }, true, null, choice);
+      await w.tick();
+      expect(w.started.map((s) => s.title)).toEqual(choice === 'start' ? ['#4 Issue 4', '#5 Issue 5'] : []);
+      // The search asks for the oldest first, so the oldest aren't cut off by the limit.
+      expect(w.fake.calls().some((c) => c[0] === 'issue' && c[1] === 'list' && c.includes('--search') && c[c.indexOf('--search') + 1] === 'sort:created-asc')).toBe(true);
+    }
+  });
+
+  it('goes on by itself when its time off ends, as Triggers settings say (Ask skips)', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false, w.now() + 30 * MINUTE);
+    w.fake.write((s) => s.issues!.push(issue(6)));
+    w.fake.clearCalls();
+    await w.tick(20 * MINUTE);
+    expect(w.fake.calls()).toEqual([]);
+    await w.tick(11 * MINUTE);
+    expect(w.automation.globalSwitch()).toEqual({ on: true, offSince: null, offUntil: null });
+    expect(w.fake.calls().length).toBeGreaterThan(0);
+    await w.tick();
+    expect(w.started).toEqual([]);
+
+    // With Start in settings, a project's time off ending starts what came in.
+    w.automation.saveTriggerSettings({ whenOnAgain: 'start' });
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, false, w.now() + 10 * MINUTE);
+    w.fake.write((s) => s.issues!.push(issue(7)));
+    await w.tick(11 * MINUTE);
+    expect(w.automation.projectSwitches()).toEqual([]);
+    expect(w.started.map((s) => s.title)).toEqual(['#7 Issue 7']);
+  });
+
+  it('resumes one trigger with Start or Skip', async () => {
+    for (const choice of ['skip', 'start'] as const) {
+      const w = world();
+      const t = w.save(issues);
+      await w.watcher.check();
+      w.store.setPaused(t.id, true);
+      w.fake.write((s) => s.issues!.push(issue(8)));
+      await w.tick();
+      w.store.setPaused(t.id, false, null, choice);
+      await w.tick();
+      expect(w.started.map((s) => s.title)).toEqual(choice === 'start' ? ['#8 Issue 8'] : []);
+    }
   });
 });

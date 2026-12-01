@@ -60,7 +60,7 @@ const run = (id: number, workflow: string, sha: string, extra: Partial<CiRunItem
 
 describe('issueQuery', () => {
   it('asks for open issues with the label only', () => {
-    expect(issueQuery(trigger({ kind: 'issues', label: 'seshboard' }))).toEqual(['issue', 'list', '--state', 'open', '--label', 'seshboard', '--json', 'number,title,url,labels,assignees,author,body,updatedAt', '--limit', '100']);
+    expect(issueQuery(trigger({ kind: 'issues', label: 'seshboard' }))).toEqual(['issue', 'list', '--state', 'open', '--label', 'seshboard', '--search', 'sort:created-asc', '--json', 'number,title,url,labels,assignees,author,body,updatedAt', '--limit', '100']);
   });
 
   it('asks for issues assigned to the gh account only', () => {
@@ -389,9 +389,9 @@ describe('reviews for you', () => {
   const reviews = (extra: Record<string, unknown> = {}) => trigger({ kind: 'reviews', ...extra });
 
   it('asks for open pull requests, not drafts, that want your review, in one search', () => {
-    expect(reviewQuery(reviews())).toEqual(['pr', 'list', '--state', 'open', '--search', 'draft:false review-requested:@me', '--json', expect.stringContaining('headRefName'), '--limit', '100']);
-    expect(reviewQuery(reviews({ reviewer: null, label: 'needs review' }))[5]).toBe('draft:false label:"needs review"');
-    expect(reviewQuery(reviews({ reviewer: 'mara-k', label: 'ui' }))[5]).toBe('draft:false review-requested:mara-k label:"ui"');
+    expect(reviewQuery(reviews())).toEqual(['pr', 'list', '--state', 'open', '--search', 'draft:false review-requested:@me sort:created-asc', '--json', expect.stringContaining('headRefName'), '--limit', '100']);
+    expect(reviewQuery(reviews({ reviewer: null, label: 'needs review' }))[5]).toBe('draft:false label:"needs review" sort:created-asc');
+    expect(reviewQuery(reviews({ reviewer: 'mara-k', label: 'ui' }))[5]).toBe('draft:false review-requested:mara-k label:"ui" sort:created-asc');
     expect(() => reviewQuery(trigger({ kind: 'ci' }))).toThrow();
   });
 
