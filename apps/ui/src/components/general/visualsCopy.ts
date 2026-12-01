@@ -18,5 +18,9 @@ export const SITE_ACTIONS_DETAIL =
 export const BROWSER_SCRIPTS_DETAIL =
   'The agent can also run scripts in its page, such as a call to the site’s API with your login, and read the page’s requests and their responses. Pages on this computer need no approval. Other sites ask first, apart from the sites you allow, which can then read tokens and change data as you. For sessions you start or resume after you change it.';
 
+/** Settings › Browser › Search, shared with Settings search. */
+export const BROWSER_SEARCH_DETAIL =
+  'Pick an engine, and words you type in the address bar open its results, in a session’s Browser panel and the Browser view. Off, the address bar takes only addresses.';
+
 /** Settings › General › New sessions › Allow browser previews, shared with Settings search. */
 export const WEB_PREVIEW_DETAIL = 'When a session runs a dev server, show its page in a Web tab beside the conversation. Only addresses on this computer open there.';

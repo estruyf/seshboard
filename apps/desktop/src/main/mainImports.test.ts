@@ -79,6 +79,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'backupConstants.ts',
   'bridge.ts',
   'browserProfiles.ts',
+  'browserSearch.ts',
   'browserSites.ts',
   'canvasIcon.ts',
   'canvasPrefs.ts',
