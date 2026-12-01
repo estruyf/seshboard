@@ -2571,6 +2571,7 @@ export function createEngine(options: EngineOptions): Engine {
     // A pull request the session opened, or one on its branch that is still open or merged.
     sessionPr: (id) => linkStore.prsOf(id).find((pr) => pr.state !== 'closed') ?? null,
     queued: (itemId) => !!later.get(itemId),
+    queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
     // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
     // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).

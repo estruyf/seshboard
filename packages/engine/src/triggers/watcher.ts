@@ -83,6 +83,8 @@ export interface TriggerWatcherDeps {
   sessionPr(sessionId: string): { number: number; url: string } | null;
   /** The queued item an event became is still on the queue. */
   queued(itemId: string): boolean;
+  /** When that item went on the queue, for the starts per day; null when it isn't known. */
+  queuedAt?(itemId: string): number | null;
   /** Why a session can't start now (the focus limit, or its profile's usage limit), or null when it can. */
   hold(draft: LaterDraft): RunHold | null;
   /**
@@ -116,6 +118,8 @@ export interface TriggerWatcherDeps {
 interface Budget {
   /** Slots left under the cap across all triggers. */
   free: number;
+  /** The cap across all triggers; null: none. */
+  cap: number | null;
   /** Starts left today. */
   startsLeft: number;
   inHours: boolean;
@@ -125,6 +129,9 @@ interface Budget {
   /** Accounts whose guard was logged in this pass. */
   told: Set<string>;
 }
+
+/** Whose usage guard answer it is: the trigger's profile and project (a project may have its own profile). */
+const usageKey = (trigger: Pick<Trigger, 'draft' | 'projectRoot'>) => `${trigger.draft.profileId ?? ''}\u0000${trigger.projectRoot}`;
 
 /**
  * What a check read from its source. `full`: the list was longer than a check reads (both ends were read), so an item
@@ -173,6 +180,8 @@ export class TriggerWatcher {
   private readonly starting = new Set<string>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
   private budget: Budget | null = null;
+  /** The last usage guard answer per account (`usageKey`): above it (with why), or null. */
+  private readonly usageAbove = new Map<string, string | null>();
   /** gh's answers to reads, for a minute (Check now asks again). */
   private readonly reads = new Map<string, { at: number; result: Awaited<ReturnType<GhRun>> }>();
   private readonly accounts = new Map<string, { at: number; login: string | null; defaultBranch: string | null }>();
@@ -511,13 +520,15 @@ export class TriggerWatcher {
       // Only both ends of a long list were read: what is in its middle stays seen, so it isn't new when it shows again.
       for (const [key, state] of Object.entries(store.seen(trigger.id))) if (!(key in found.seen)) found.seen[key] = state;
     }
-    if (trigger.waiting === 'none') {
-      // No waiting list: only what gets a slot now is recorded (as seen, and waiting for the start that follows in this
-      // pass). The rest isn't marked as seen, so the next check finds it again if it still matches, oldest first.
-      const room = await this.room(trigger);
+    // No waiting list: only what gets a slot now is recorded (as seen, and waiting for the start that follows in this
+    // pass). With a list that a limit over all triggers holds back (not its own `maxAtOnce`), what doesn't fit in the
+    // list either is never skipped. Either way the rest isn't marked as seen, so the next check finds it again if it
+    // still matches, oldest first.
+    const room = await this.room(trigger);
+    if (room !== null) {
       const left = found.events.splice(room);
       for (const event of left) delete found.seen[event.key];
-      if (left.length) this.deps.log('info', `Triggers: “${trigger.name}” left ${left.length} for its next check (no slot, no waiting list)`);
+      if (left.length) this.deps.log('info', `Triggers: “${trigger.name}” left ${left.length} for its next check (no room)`);
     }
     for (const skip of found.skipped) store.addEvent(trigger.id, skip, 'skipped', skip.reason);
     // A millisecond apart, so events of one check keep their order (oldest first) in the line for a slot.
@@ -655,14 +666,28 @@ export class TriggerWatcher {
   }
 
   /**
-   * How many new events of a trigger could start now: its free slots under `maxAtOnce`, after what already waits for
-   * one.
+   * How many of a check's new events may be recorded, or null for all of them. Without a waiting list: what can start
+   * now, after what already waits. With one that a limit over all triggers holds back: what can start now plus the
+   * room left in the list. With one whose own `maxAtOnce` is full: all (the list skips past `maxWaiting`, as before).
    */
-  private async room(trigger: Trigger): Promise<number> {
+  private async room(trigger: Trigger): Promise<number | null> {
     const events = this.deps.store.eventsOf(trigger.id).map((s) => s.event);
     const waiting = events.filter((e) => e.status === 'waiting').length;
-    const own = Math.max(0, effectiveMaxAtOnce(trigger) - this.busy(events) - waiting);
-    return own === 0 ? 0 : Math.min(own, await this.allowance(trigger));
+    const { own, give } = await this.slotsNow(trigger, events);
+    if (trigger.waiting === 'none') return Math.max(0, give - waiting);
+    if (give >= own) return null;
+    return Math.max(0, give + trigger.maxWaiting - waiting);
+  }
+
+  /**
+   * A trigger's free slots under its own `maxAtOnce` (`own`), how many of them the limits over all triggers give it
+   * now (`give`), and why they give fewer (`reason`, for the events that wait).
+   */
+  private async slotsNow(trigger: Trigger, events: readonly TriggerEvent[]): Promise<{ own: number; give: number; reason: string | null }> {
+    const own = Math.max(0, effectiveMaxAtOnce(trigger) - this.busy(events));
+    if (own === 0) return { own, give: 0, reason: null };
+    const allowed = await this.allowance(trigger);
+    return allowed.n >= own ? { own, give: own, reason: null } : { own, give: allowed.n, reason: allowed.reason };
   }
 
   /**
@@ -679,36 +704,41 @@ export class TriggerWatcher {
     }
     let startsLeft = Infinity;
     if (settings.maxStartsPerDay !== null) {
-      // Held in the queue counts as started: it took its place today.
-      const held = store.events().filter((e) => e.status === 'queued' && e.itemId && this.deps.queued(e.itemId)).length;
-      startsLeft = Math.max(0, settings.maxStartsPerDay - store.startsSince(localDayStart(now)) - held);
+      // Held in the queue today counts as started: it took its place today. One held since an earlier day counts on
+      // the day it starts, as a started session, not on every day it waits.
+      const dayStart = localDayStart(now);
+      const held = store.events().filter((e) => e.status === 'queued' && e.itemId && this.deps.queued(e.itemId) && (this.deps.queuedAt?.(e.itemId) ?? now) >= dayStart).length;
+      startsLeft = Math.max(0, settings.maxStartsPerDay - store.startsSince(dayStart) - held);
     }
-    return { free, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
+    return { free, cap: settings.maxAtOnce, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
   }
 
   /**
    * How many more a trigger may start in this pass under the limits over all triggers: none outside active hours or
    * above the usage guard of its account, else what the cap across triggers and the starts per day leave.
    */
-  private async allowance(trigger: Trigger): Promise<number> {
+  private async allowance(trigger: Trigger): Promise<{ n: number; reason: string | null }> {
     const budget = this.budget;
-    if (!budget) return Infinity;
-    if (!budget.inHours) return 0;
+    if (!budget) return { n: Infinity, reason: null };
+    if (!budget.inHours) return { n: 0, reason: 'waits: outside active hours' };
     if (budget.usageGuard !== null && this.deps.usageAbove) {
-      const key = `${trigger.draft.profileId ?? ''}\u0000${trigger.projectRoot}`;
+      const key = usageKey(trigger);
       let above = budget.usage.get(key);
       if (!above) {
         above = this.deps.usageAbove({ profileId: trigger.draft.profileId, cwd: trigger.projectRoot }, budget.usageGuard).catch(() => null);
         budget.usage.set(key, above);
       }
       const reason = await above;
+      // Kept past the pass: the queue asks whether a trigger's held item may start (`queuedHeld`).
+      this.usageAbove.set(key, reason);
       if (reason) {
         if (!budget.told.has(key)) this.deps.log('info', `Triggers: “${trigger.name}” starts nothing new: ${reason} (usage guard ${budget.usageGuard}%)`);
         budget.told.add(key);
-        return 0;
+        return { n: 0, reason: `waits: usage above ${budget.usageGuard}%` };
       }
     }
-    return Math.min(budget.free, budget.startsLeft);
+    if (budget.startsLeft < budget.free) return { n: budget.startsLeft, reason: 'waits: day limit reached' };
+    return { n: budget.free, reason: `waits: ${budget.cap} at once across all triggers` };
   }
 
   /** One round of `advance`; true when a start was skipped by its look, so the line moves on. */
@@ -717,13 +747,18 @@ export class TriggerWatcher {
     const events = store.eventsOf(trigger.id).map((s) => s.event);
     const line = events.filter((e) => e.status === 'waiting' && !this.starting.has(e.id));
     if (!line.length) return false;
-    // Without a waiting list nothing is skipped for want of room: what waits there was recorded with a slot (or under a
-    // waiting list before), and starts when a slot frees.
-    // The limits over all triggers can leave fewer slots than its own `maxAtOnce` does: the rest waits.
+    // The limits over all triggers can leave fewer slots than its own `maxAtOnce` does: the rest waits, never skipped
+    // (only a full `maxAtOnce` of its own skips past `maxWaiting`). Without a waiting list nothing is skipped for want
+    // of room either: what waits there was recorded with a slot (or under a waiting list before).
     const atOnce = effectiveMaxAtOnce(trigger);
-    const own = Math.max(0, atOnce - this.busy(events));
-    const give = own === 0 ? 0 : Math.min(own, await this.allowance(trigger));
-    const plan = slots(trigger.waiting === 'none' ? { ...trigger, maxWaiting: Number.MAX_SAFE_INTEGER } : trigger, atOnce - give, line);
+    const { own, give, reason } = await this.slotsNow(trigger, events);
+    const heldBack = give < own;
+    const plan = slots(trigger.waiting === 'none' || heldBack ? { ...trigger, maxWaiting: Number.MAX_SAFE_INTEGER } : trigger, atOnce - give, line);
+    // Why what doesn't start waits, when a limit over all triggers is why; the reason goes once that limit lets go.
+    for (const event of plan.wait) {
+      const why = heldBack ? reason : null;
+      if (event.reason !== why && (why !== null || event.reason?.startsWith('waits:'))) store.setStatus(event.id, 'waiting', { reason: why });
+    }
     for (const event of plan.replaced) {
       store.setStatus(event.id, 'replaced', { reason: `a newer failure of ${event.fields.workflow || 'the workflow'} took its place` });
       this.fresh.delete(event.id);

@@ -100,6 +100,8 @@ function world(initial: FakeState = {}) {
   const prs = new Map<string, { number: number; url: string }>();
   const started: Array<{ draft: LaterDraft; title: string; id: string }> = [];
   const queued: LaterDraft[] = [];
+  /** When each queued item went on the queue. */
+  const queuedTimes = new Map<string, number>();
   const notices: TriggerNotice[] = [];
   const holds: { next: RunHold | null } = { next: null };
   /** What the usage guard says of every account: above it (with why), or not. */
@@ -127,6 +129,7 @@ function world(initial: FakeState = {}) {
     },
     sessionPr: (id) => prs.get(id) ?? null,
     queued: () => true,
+    queuedAt: (id) => queuedTimes.get(id) ?? null,
     hold: () => holds.next,
     usageAbove: async () => {
       usage.asked++;
@@ -140,6 +143,7 @@ function world(initial: FakeState = {}) {
     },
     queue: (draft) => {
       queued.push(draft);
+      queuedTimes.set(`item-${queued.length}`, now);
       return `item-${queued.length}`;
     },
     pipeline: (id) => pipelines.get(id) ?? null,
@@ -1496,5 +1500,51 @@ describe('never twice, and Skip from the moment it went on', () => {
     await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
     expect(w.store.skipBefore(t.id)).toBeNull();
+  });
+});
+
+describe('held back by a limit over all triggers', () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+
+  it('never skips what only a limit over all triggers holds back, says why it waits, and leaves what doesn\'t fit in the list for later', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 1 });
+    const t = w.save({ ...issues, maxAtOnce: 3, maxWaiting: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3), issue(4)));
+    await w.tick();
+    expect(w.store.events().map((e) => [e.key, e.status, e.reason])).toEqual([
+      ['#1', 'started', null],
+      ['#2', 'waiting', 'waits: 1 at once across all triggers'],
+    ]);
+    expect(Object.keys(w.store.seen(t.id)).sort()).toEqual(['#1', '#2']);
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.store.events().map((e) => [e.key, e.status, e.reason])).toEqual([
+      ['#1', 'started', null],
+      ['#2', 'started', null],
+      ['#3', 'waiting', 'waits: 1 at once across all triggers'],
+    ]);
+    // The cap goes: the reason goes with it.
+    w.automation.saveTriggerSettings({ maxAtOnce: null });
+    w.sessions.set('session-2', null);
+    w.sessions.set('session-3', 'working');
+    await w.tick(MINUTE);
+    expect(w.store.events().find((e) => e.key === '#3')).toMatchObject({ status: 'started', reason: null });
+  });
+
+  it('counts an item held in the queue since an earlier day on the day it starts, not again today', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxStartsPerDay: 1 });
+    w.save(issues);
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    expect(w.queued).toHaveLength(1);
+    w.holds.next = null;
+    w.fake.write((s) => s.issues!.push(issue(2)));
+    await w.tick(24 * 60 * MINUTE);
+    expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
   });
 });
