@@ -1,5 +1,5 @@
 import { createPatch } from 'diff';
-import { copiedFieldsHash, stateLabelKeys, type CopiedFields, type StateLabels, type Trigger, type TriggerFitProfile, type TriggerFitProposal, type TriggerRepoInfo, type TriggerSave, type TriggerSource, type TriggerStart } from '@seshboard/protocol/client';
+import { branchOfBase, copiedFieldsHash, isBranchBase, stateLabelKeys, type CopiedFields, type WorktreeBase, type StateLabels, type Trigger, type TriggerFitProfile, type TriggerFitProposal, type TriggerRepoInfo, type TriggerSave, type TriggerSource, type TriggerStart } from '@seshboard/protocol/client';
 import { MODE_LABEL } from '../lib/modes.ts';
 import { parseUnifiedDiff, type UnifiedRow } from '../lib/unifiedDiff.ts';
 import { AFTER_PAUSE_CHOICES, sharedRepoWarning, waitingChoice, WAITING_CHOICES } from './triggers.ts';
@@ -50,9 +50,9 @@ export function copyToProject(trigger: Trigger, targetRoot: string, now: number)
 
 /** Something the trigger uses that the target project doesn't have. */
 export interface FitCheck {
-  /** `label`, `branch`, `pipeline` or `workflow:<name>`. */
+  /** `label`, `branch`, `base`, `pipeline` or `workflow:<name>`. */
   id: string;
-  kind: 'label' | 'workflow' | 'branch' | 'pipeline';
+  kind: 'label' | 'workflow' | 'branch' | 'base' | 'pipeline';
   /** "The label `seshboard` doesn't exist in hunkdory". */
   message: string;
   /** What it is now (a label, a workflow, a branch, a pipeline id). */
@@ -63,6 +63,8 @@ export interface FitCheck {
   initial: string;
   /** `initial` was chosen for you (a pipeline's same-named one, or a session): it still needs a look. */
   autoPicked: boolean;
+  /** GitHub's list couldn't be read, so nothing is known to pick from: the check only says so. */
+  unread?: boolean;
 }
 
 /** Why the target's repository can't be read, in words; null when it can. */
@@ -70,13 +72,28 @@ export const repoProblem = (info: TriggerRepoInfo | null): string | null => (inf
 
 const lower = (s: string) => s.trim().toLowerCase();
 
+/** The branch a worktree base names, without a remote's name (`origin/dev` is `dev`); null for `fresh` and `head`. */
+export function baseBranch(base: WorktreeBase): string | null {
+  if (!isBranchBase(base)) return null;
+  const remote = /^refs\/remotes\/[^/]+\/(.+)$/.exec(base);
+  return remote ? remote[1]! : base.slice('refs/heads/'.length);
+}
+
+/** Where a new worktree starts, in words: "the default branch", "the project's current branch", "dev". */
+export function baseWords(base: WorktreeBase): string {
+  if (base === 'fresh') return 'the default branch';
+  if (base === 'head') return "the project's current branch";
+  return isBranchBase(base) ? branchOfBase(base) : String(base);
+}
+
 /**
- * What the trigger uses that the target doesn't have: a label, a workflow, a branch, a pipeline, each with the choices
- * that do exist there. GitHub's answers are only checked when the target's repo info has none missing (a repository gh
- * can't read says why instead). A branch is only a hint: Seshboard knows the default branch, not all of them.
+ * What the trigger uses that the target doesn't have: a label, a workflow, a branch, the branch new worktrees start
+ * from, a pipeline, each with the choices that do exist there. GitHub's answers are only checked when the target's repo
+ * info has none missing (a repository gh can't read says why instead). A branch is only a hint: Seshboard knows the
+ * default branch, not all of them.
  */
 export function checkAgainstTarget(
-  fields: Pick<TriggerFields, 'source' | 'start'>,
+  fields: Pick<TriggerFields, 'source' | 'start'> & { draft?: Pick<TriggerFields['draft'], 'workspace' | 'baseRef'> },
   info: TriggerRepoInfo | null,
   targetName: string,
   pipelines: { target: ReadonlyArray<{ id: string; name: string }>; nameOf(id: string): string | null },
@@ -84,12 +101,20 @@ export function checkAgainstTarget(
   const checks: FitCheck[] = [];
   const { source, start } = fields;
   if (info && !repoProblem(info)) {
+    // An engine from before these fields read every list in full, as far as it said: no field means read and complete.
+    const labelsRead = info.labelsRead ?? true;
+    const labelsComplete = info.labelsComplete ?? true;
+    const workflowsRead = info.workflowsRead ?? true;
+    const workflowsComplete = info.workflowsComplete ?? true;
     const label = source.kind === 'ci' ? null : source.label;
-    if (label && !info.labels.some((l) => lower(l) === lower(label))) {
+    if (label && !labelsRead) {
+      checks.push({ id: 'label', kind: 'label', message: `Couldn't check the labels in ${targetName}. Check that ${label} exists there.`, value: label, choices: [], initial: label, autoPicked: false, unread: true });
+    } else if (label && !info.labels.some((l) => lower(l) === lower(label))) {
       checks.push({
         id: 'label',
         kind: 'label',
-        message: `The label ${label} doesn't exist in ${targetName}.`,
+        // A list cut at its limit may not hold it: that is no proof it doesn't exist.
+        message: labelsComplete ? `The label ${label} doesn't exist in ${targetName}.` : `Couldn't check the label ${label} in ${targetName}: it has more labels than Seshboard reads.`,
         value: label,
         choices: info.labels.map((l) => ({ value: l, label: l })),
         initial: label,
@@ -97,12 +122,15 @@ export function checkAgainstTarget(
       });
     }
     if (source.kind === 'ci') {
-      for (const workflow of source.workflows) {
+      if (!workflowsRead && source.workflows.length > 0) {
+        checks.push({ id: 'workflows', kind: 'workflow', message: `Couldn't check the workflows in ${targetName}. Check that ${source.workflows.join(', ')} ${source.workflows.length === 1 ? 'exists' : 'exist'} there.`, value: source.workflows.join(', '), choices: [], initial: source.workflows.join(', '), autoPicked: false, unread: true });
+      }
+      for (const workflow of workflowsRead ? source.workflows : []) {
         if (info.workflows.some((w) => lower(w) === lower(workflow))) continue;
         checks.push({
           id: `workflow:${workflow}`,
           kind: 'workflow',
-          message: `No workflow called ${workflow} in ${targetName}.`,
+          message: workflowsComplete ? `No workflow called ${workflow} in ${targetName}.` : `Couldn't check the workflow ${workflow} in ${targetName}: it has more workflows than Seshboard reads.`,
           value: workflow,
           choices: info.workflows.map((w) => ({ value: w, label: w })),
           initial: workflow,
@@ -120,6 +148,20 @@ export function checkAgainstTarget(
           autoPicked: false,
         });
       }
+    }
+    // A session in a new worktree that starts from a named branch: the same hint, with the default branch to fall back to.
+    const base = fields.draft && start.kind === 'session' && fields.draft.workspace === 'worktree' ? fields.draft.baseRef : null;
+    const branch = base ? baseBranch(base) : null;
+    if (base && branch && info.defaultBranch && branch !== info.defaultBranch) {
+      checks.push({
+        id: 'base',
+        kind: 'base',
+        message: `New worktrees start from ${branch}. ${targetName}'s default branch is ${info.defaultBranch}: check that ${branch} exists there.`,
+        value: base,
+        choices: [{ value: 'fresh', label: `${info.defaultBranch} (default branch)` }],
+        initial: base,
+        autoPicked: false,
+      });
     }
   }
   if (start.kind === 'pipeline' && !pipelines.target.some((p) => p.id === start.pipelineId)) {
@@ -147,21 +189,43 @@ export const needsLook = (check: FitCheck, picks: Record<string, string>): boole
 /** Whether a check is still as the trigger has it (nothing picked from what exists there). */
 export const isUnresolved = (check: FitCheck, picks: Record<string, string>): boolean => (picks[check.id] ?? check.initial) === check.value;
 
-/** The fields with each pick made: a label, workflows, a branch, a pipeline or a session in its place. */
-export function applyPicks(fields: TriggerFields, checks: readonly FitCheck[], picks: Record<string, string>): TriggerFields {
-  let { source, start } = fields;
+/**
+ * The fields with each pick made: a label, workflows, a branch, a pipeline or a session in its place. With `only`, just
+ * the checks it names (the picks you made), so what you didn't pick is left as it is.
+ */
+export function applyPicks(fields: TriggerFields, checks: readonly FitCheck[], picks: Record<string, string>, only?: ReadonlySet<string>): TriggerFields {
+  let { source, start, draft } = fields;
   for (const check of checks) {
+    // Nothing to pick from where the list couldn't be read: the trigger stays as it is.
+    if ((only && !only.has(check.id)) || check.unread) continue;
     const pick = picks[check.id] ?? check.initial;
     if (check.kind === 'label' && source.kind !== 'ci') source = { ...source, label: pick };
     else if (check.kind === 'branch' && source.kind === 'ci') source = { ...source, branch: pick };
     else if (check.kind === 'workflow' && source.kind === 'ci') {
       const name = check.id.slice('workflow:'.length);
-      source = { ...source, workflows: [...new Set(source.workflows.map((w) => (w === name ? pick : w)))] };
+      // Fit with AI may have renamed the list: a pick you made still goes in.
+      const workflows = source.workflows.includes(name) ? source.workflows.map((w) => (w === name ? pick : w)) : only ? [...source.workflows, pick] : source.workflows;
+      source = { ...source, workflows: [...new Set(workflows)] };
     } else if (check.kind === 'pipeline') {
       start = pick === '' ? { kind: 'session' } : start.kind === 'pipeline' ? { ...start, pipelineId: pick } : start;
-    }
+    } else if (check.kind === 'base') draft = { ...draft, baseRef: pick as WorktreeBase };
   }
-  return { ...fields, source, start };
+  return { ...fields, source, start, draft };
+}
+
+/**
+ * What the copy gets from the original, the picks and Fit with AI. `base` is the original with every pick made (the
+ * defaults and yours): what Fit with AI was sent, and what its rewrite is compared against, so a change it makes to a
+ * pick made before it ran shows as a diff row (unticked, like every AI change; ticking it takes Fit's value). `incoming`
+ * is its rewrite over the base, with the picks made after it ran (`afterFit`) applied again on top: only those win over
+ * its answer, and the diff row shows them.
+ */
+export function fittedFields(original: TriggerFields, checks: readonly FitCheck[], picks: Record<string, string>, afterFit: Record<string, string>, proposal: TriggerFitProposal | null): { base: TriggerFields; incoming: TriggerFields; aiKeys: FieldKey[] } {
+  const base = applyPicks(fieldsOf(original), checks, picks);
+  const incoming = applyPicks(overlayProposal(base, proposal), checks, { ...picks, ...afterFit }, new Set(Object.keys(afterFit)));
+  // What still differs from the picks came from Fit with AI.
+  const aiKeys = FIT_KEYS.filter((key) => stable(FIELDS[key].get(base)) !== stable(FIELDS[key].get(incoming)));
+  return { base, incoming, aiKeys };
 }
 
 // --- The diff between two triggers ------------------------------------------------------------------------------------
@@ -178,6 +242,12 @@ export const UNTICKED_BY_DEFAULT: readonly FieldKey[] = ['name', 'paused', 'prio
 
 /** Whether Sync from… ticks a field that differs, before you change it. */
 export const defaultTicked = (key: FieldKey): boolean => !UNTICKED_BY_DEFAULT.includes(key);
+
+/**
+ * Whether a change is ticked, in Duplicate to… and Sync from… alike: what you ticked, else unticked for anything Fit with
+ * AI wrote (nobody has read it yet), else Sync's default.
+ */
+export const isTicked = (key: FieldKey, fromAi: boolean, ticks: Partial<Record<FieldKey, boolean>>): boolean => ticks[key] ?? (!fromAi && defaultTicked(key));
 
 /** Words for a value: names for ids (profiles, pipelines) come from the stores. */
 export interface DescribeContext {
@@ -236,7 +306,7 @@ const FIELDS: Record<FieldKey, FieldDef> = {
   effort: { label: 'Effort', ...draftField('effort'), describe: (f) => f.draft.effort ?? 'Default effort' },
   mode: { label: 'Mode', ...draftField('permissionMode'), describe: (f) => MODE_LABEL[f.draft.permissionMode] },
   workspace: { label: 'Workspace', ...draftField('workspace'), describe: (f) => (f.draft.workspace === 'worktree' ? 'New worktree' : 'Project folder') },
-  baseRef: { label: 'Worktree base', ...draftField('baseRef'), describe: (f) => (typeof f.draft.baseRef === 'string' ? f.draft.baseRef : JSON.stringify(f.draft.baseRef)) },
+  baseRef: { label: 'Worktree base', ...draftField('baseRef'), describe: (f) => baseWords(f.draft.baseRef) },
   assignOnPickUp: { label: 'Assign to me', ...topField('assignOnPickUp'), describe: (f) => (f.assignOnPickUp ? 'On' : 'Off') },
   doneWhenFinished: { label: 'Done when finished', ...topField('doneWhenFinished'), describe: (f) => (f.doneWhenFinished ? 'On' : 'Off') },
   // Only what shows counts: names that are not used (labels off, or those of the other source) are no difference.
@@ -330,12 +400,20 @@ export function buildDuplicate(
   original: Trigger,
   targetRoot: string,
   now: number,
-  options: { checks: readonly FitCheck[]; picks: Record<string, string>; proposal: TriggerFitProposal | null; accepted: ReadonlySet<FieldKey>; info: TriggerRepoInfo | null },
+  options: { checks: readonly FitCheck[]; picks: Record<string, string>; afterFit?: Record<string, string>; proposal: TriggerFitProposal | null; accepted: ReadonlySet<FieldKey>; info: TriggerRepoInfo | null },
 ): { save: TriggerSave; fields: TriggerFields; pausedBecause: string | null } {
-  const base = applyPicks(fieldsOf(original), options.checks, options.picks);
-  const proposed = overlayProposal(base, options.proposal);
-  const fields = { ...takeFields(base, proposed, FIT_KEYS.filter((key) => options.accepted.has(key))), paused: true };
+  const { base, incoming } = fittedFields(original, options.checks, options.picks, options.afterFit ?? {}, options.proposal);
+  const fields = { ...takeFields(base, incoming, FIT_KEYS.filter((key) => options.accepted.has(key))), paused: true };
   return { save: toSave(fields, targetRoot, copiedFromOf(original, now)), fields, pausedBecause: repoProblem(options.info) };
+}
+
+/**
+ * The ticked projects that are still in the list: one removed, or whose folder is gone, is dropped. The same array when
+ * nothing left, so a React state update can skip it.
+ */
+export function stillListed(selected: string[], listed: readonly string[]): string[] {
+  const roots = new Set(listed);
+  return selected.every((root) => roots.has(root)) ? selected : selected.filter((root) => roots.has(root));
 }
 
 /** What a duplicate's toast says: where the copies went (they start paused), and what failed and why. */
@@ -352,11 +430,17 @@ export function duplicatedLine(originalName: string, done: ReadonlyArray<{ name:
 /** What a card says about a copy that waits for you: never resumed, not paused by a problem. Null for any other trigger. */
 export const copyPausedLine = (t: Pick<Trigger, 'copiedFrom' | 'paused' | 'pausedReason' | 'lastCheckedAt'>): string | null => (t.copiedFrom && t.paused && !t.pausedReason && t.lastCheckedAt === null ? 'Paused. Check it, then resume.' : null);
 
-/** The lines the dialog shows for what a copy will do, so nothing that runs is hidden: its switch, what it starts and the mode. */
-export function willDo(fields: Pick<TriggerFields, 'paused' | 'start' | 'draft'>, pipelineName: (id: string) => string | null): Array<{ key: 'switch' | 'starts' | 'mode'; label: string; value: string }> {
+/**
+ * The lines the dialog shows for what a copy will do, so nothing that runs is hidden: its switch, what it starts, where
+ * a session works (and the branch a new worktree starts from), and the mode.
+ */
+export function willDo(fields: Pick<TriggerFields, 'paused' | 'start' | 'draft'>, pipelineName: (id: string) => string | null): Array<{ key: 'switch' | 'starts' | 'workspace' | 'mode'; label: string; value: string }> {
+  // A pipeline's steps say where they work.
+  const session = fields.start.kind === 'session';
   return [
     { key: 'switch', label: 'Switch', value: fields.paused ? 'Paused. Check it, then resume.' : 'On' },
     { key: 'starts', label: 'Starts', value: describeStart(fields.start, pipelineName) },
+    ...(session ? [{ key: 'workspace' as const, label: 'Works in', value: fields.draft.workspace === 'worktree' ? `A new worktree from ${baseWords(fields.draft.baseRef)}` : 'The project folder' }] : []),
     { key: 'mode', label: 'Mode', value: MODE_LABEL[fields.draft.permissionMode] },
   ];
 }
@@ -368,6 +452,16 @@ export function targetWarning(source: TriggerSource, info: TriggerRepoInfo | nul
   return sharedRepoWarning({ kind: source.kind, which: source.label && who ? 'both' : who ? 'assignee' : 'label', label: source.label ?? '' }, info.repo, info.collaborators);
 }
 
+/**
+ * A target that is a clone of the original's own GitHub repository: both triggers would watch the same repository.
+ * Null when the repositories differ, or either is unknown.
+ */
+export function sameRepoWarning(source: Pick<TriggerSource, 'kind'>, originRepo: string | null, targetRepo: string | null, targetName: string): string | null {
+  if (!originRepo || !targetRepo || originRepo.toLowerCase() !== targetRepo.toLowerCase()) return null;
+  const what = source.kind === 'ci' ? 'failed runs' : source.kind === 'reviews' ? 'review requests' : 'issues';
+  return `${targetName} is a clone of ${originRepo} too. Both would pick up the same ${what}.`;
+}
+
 // --- Sync from… -------------------------------------------------------------------------------------------------------
 
 /**
@@ -377,14 +471,16 @@ export function targetWarning(source: TriggerSource, info: TriggerRepoInfo | nul
 export function syncPlan(
   copy: Trigger,
   original: Trigger,
-  options: { checks: readonly FitCheck[]; picks: Record<string, string>; proposal: TriggerFitProposal | null; ticks: Partial<Record<FieldKey, boolean>> },
+  options: { checks: readonly FitCheck[]; picks: Record<string, string>; afterFit?: Record<string, string>; proposal: TriggerFitProposal | null; ticks: Partial<Record<FieldKey, boolean>> },
   ctx: DescribeContext,
 ): { incoming: TriggerFields; changes: Array<FieldChange & { ticked: boolean; fromAi: boolean }> } {
-  const base = applyPicks(fieldsOf(original), options.checks, options.picks);
-  const incoming = overlayProposal(base, options.proposal);
-  const aiKeys = new Set(proposalKeys(base, options.proposal));
-  const changes = diffFields(copy, incoming, ctx).map((c) => ({ ...c, ticked: options.ticks[c.key] ?? defaultTicked(c.key), fromAi: aiKeys.has(c.key) }));
-  return { incoming, changes };
+  const fitted = fittedFields(original, options.checks, options.picks, options.afterFit ?? {}, options.proposal);
+  const aiKeys = new Set(fitted.aiKeys);
+  // Sync never changes the copy's switch: resuming goes through Resume, which asks what to do with what came in.
+  const changes = diffFields(copy, fitted.incoming, ctx)
+    .filter((c) => c.key !== 'paused')
+    .map((c) => ({ ...c, ticked: isTicked(c.key, aiKeys.has(c.key), options.ticks), fromAi: aiKeys.has(c.key) }));
+  return { incoming: fitted.incoming, changes };
 }
 
 /**
@@ -396,8 +492,18 @@ export function buildSync(copy: Trigger, original: Trigger, incoming: TriggerFie
   return toSave(options.pause ? { ...fields, paused: true } : fields, copy.projectRoot, copiedFromOf(original, now), copy.id);
 }
 
-/** Whether a sync takes a prompt Fit with AI wrote: that needs a look before the copy runs. */
-export const takesAiPrompt = (changes: ReadonlyArray<{ key: FieldKey; ticked: boolean; fromAi: boolean }>): boolean => changes.some((c) => c.key === 'prompt' && c.ticked && c.fromAi);
+/** The fields a sync takes that Fit with AI wrote: any of them needs a look before the copy runs, so the copy is paused. */
+export const takenFromAi = (changes: ReadonlyArray<{ key: FieldKey; ticked: boolean; fromAi: boolean }>): FieldKey[] => changes.filter((c) => c.ticked && c.fromAi).map((c) => c.key);
+
+const AI_FIELD_WORDS: Partial<Record<FieldKey, string>> = { name: 'the name', prompt: 'the prompt', source: 'what it watches', start: 'what it starts' };
+
+/** "Fit with AI wrote the prompt and what it watches. The copy is paused. Check it, then resume." Null when it took none. */
+export function aiTakenLine(keys: readonly FieldKey[]): string | null {
+  if (keys.length === 0) return null;
+  const words = keys.map((key) => AI_FIELD_WORDS[key] ?? FIELDS[key].label.toLowerCase());
+  const list = words.length === 1 ? words[0]! : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+  return `Fit with AI wrote ${list}. The copy is paused. Check it, then resume.`;
+}
 
 // --- Copies -----------------------------------------------------------------------------------------------------------
 
@@ -487,15 +593,17 @@ export function fitSelection(
 
 /**
  * What the checks are set to when a copy is synced: where the copy already has something that exists in its project (the
- * label or branch it was fitted to, a pipeline it runs), that stays picked, so syncing doesn't undo the fitting.
+ * label or branch it was fitted to, the branch its worktrees start from, a pipeline it runs), that stays picked, so
+ * syncing doesn't undo the fitting.
  */
-export function syncPicks(checks: readonly FitCheck[], copy: Pick<TriggerFields, 'source' | 'start'>, original: Pick<TriggerFields, 'source'>): Record<string, string> {
+export function syncPicks(checks: readonly FitCheck[], copy: Pick<TriggerFields, 'source' | 'start'> & { draft?: Pick<TriggerFields['draft'], 'baseRef'> }, original: Pick<TriggerFields, 'source'>): Record<string, string> {
   const picks = initialPicks(checks);
   for (const check of checks) {
     const has = (value: string | null | undefined): value is string => !!value && check.choices.some((c) => c.value === value);
     if (check.kind === 'label' && copy.source.kind !== 'ci' && has(copy.source.label)) picks[check.id] = copy.source.label;
     else if (check.kind === 'branch' && copy.source.kind === 'ci' && has(copy.source.branch)) picks[check.id] = copy.source.branch;
     else if (check.kind === 'pipeline' && copy.start.kind === 'pipeline' && has(copy.start.pipelineId)) picks[check.id] = copy.start.pipelineId;
+    else if (check.kind === 'base' && has(copy.draft?.baseRef)) picks[check.id] = copy.draft!.baseRef;
     else if (check.kind === 'workflow' && copy.source.kind === 'ci') {
       // The workflow at the same place in the copy's list is the one it was fitted to; else the first of its own that exists there.
       const at = original.source.kind === 'ci' ? original.source.workflows.indexOf(check.value) : -1;
@@ -515,9 +623,11 @@ const bySentence = (text: string): string => `${text.replace(/([.!?])[ \t]+/g, '
 
 /**
  * A prompt change as rows (`parseUnifiedDiff`'s): sentence by sentence (and line by line), removed text and added text,
- * with a line of context around each. Hunk headers are left out.
+ * with two sentences of context around each. Hunk headers are left out; where sentences are left out between two
+ * changes, a "…" row says so.
  */
 export function promptDiffRows(before: string, after: string): Array<Exclude<UnifiedRow, { kind: 'hunk' }>> {
   const patch = createPatch('prompt', bySentence(before), bySentence(after), '', '', { context: 2 });
-  return parseUnifiedDiff(patch).filter((row): row is Exclude<UnifiedRow, { kind: 'hunk' }> => row.kind !== 'hunk');
+  let hunks = 0;
+  return parseUnifiedDiff(patch).flatMap((row): Array<Exclude<UnifiedRow, { kind: 'hunk' }>> => (row.kind !== 'hunk' ? [row] : hunks++ > 0 ? [{ kind: 'note', text: '…' }] : []));
 }

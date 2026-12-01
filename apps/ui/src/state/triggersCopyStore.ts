@@ -7,7 +7,7 @@ import { deleteCopies } from './triggersHistoryStore.ts';
 import { loadRepoInfo, saveTrigger, useTriggers } from './triggersStore.ts';
 
 // Duplicate to… and Sync from…: which dialog is open, what Fit with AI can run on, and the calls the dialogs make.
-// The rules are in `triggersDuplicate.ts`; `TriggersCopyDialogs` shows the dialogs.
+// The rules are in `triggersDuplicate.ts`; `DuplicateDialogHost` and `SyncDialogHost` (mounted with `TriggersDialogs`) show the dialogs.
 
 interface CopyState {
   /** The trigger being duplicated. */

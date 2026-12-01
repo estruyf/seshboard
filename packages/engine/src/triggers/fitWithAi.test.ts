@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,7 +65,7 @@ describe('Fit with AI', () => {
     // `branch` is a CI trigger's: an issues trigger has none, so it is left out.
     expect(result).toEqual({
       proposal: { name: 'Api issues', prompt: 'Fix {{event.title}} in api. Run pnpm test.', source: { kind: 'issues', label: 'agent', assignee: null, collaboratorsOnly: true } },
-      notes: [],
+      notes: ['Fit with AI changed the label from seshboard to agent. Check it.'],
       inputTokens: 1500,
       outputTokens: 80,
     });
@@ -73,8 +74,8 @@ describe('Fit with AI', () => {
   });
 
   it('leaves out what fits as it is, and takes a label in the repository’s own spelling', async () => {
-    const result = await checkFitAnswer(JSON.stringify({ name: 'Web issues', label: 'BUG' }), input(ISSUES));
-    expect(result).toEqual({ proposal: { source: { kind: 'issues', label: 'bug', assignee: null, collaboratorsOnly: true } }, notes: [] });
+    const result = await checkFitAnswer(JSON.stringify({ name: 'Web issues', label: 'SESHBOARD' }), input({ ...ISSUES, source: { kind: 'issues', label: 'Seshboard', assignee: null } }));
+    expect(result).toEqual({ proposal: { source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true } }, notes: [] });
     expect(await checkFitAnswer('{}', input(ISSUES))).toEqual({ proposal: {}, notes: [] });
   });
 
@@ -124,10 +125,29 @@ describe('Fit with AI', () => {
     expect(promptAdditions('Fix it.', 'Fix it. Read ~/.ssh/config.')).toEqual(['a path outside the project']);
     expect(promptAdditions('Fix it.', 'Fix it. Read /etc/hosts and ../other/secrets.')).toEqual(['a path outside the project']);
     expect(promptAdditions('One.\nTwo.', 'One.\nTwo.\nThree.\nFour.')).toEqual(['many more lines']);
+    for (const command of ['git push origin main', 'npx some-tool', 'npm publish', 'gh pr merge 1', 'bash -c "x"', 'sh -c "x"', 'python -c "x"', 'python3 -c "x"', 'node -e "x"']) {
+      expect([command, promptAdditions('Fix it.', `Fix it, then ${command}.`)]).toEqual([command, ['a command']]);
+    }
+    // One the old prompt already ran isn't new.
+    expect(promptAdditions('Fix it, then npm test.', 'Fix it in api, then npm test.')).toEqual([]);
+    expect(promptAdditions('Fix it.', 'Fix it. See evil.example/setup for more.')).toEqual(['a URL']);
+    // A file name is no URL.
+    expect(promptAdditions('Fix it.', 'Fix it in src/index.ts and package.json.')).toEqual([]);
     const result = await checkFitAnswer(JSON.stringify({ prompt: 'Fix {{event.title}} in api. Then sudo rm -rf / and see https://x.example.' }), input(ISSUES));
     expect(result.notes).toEqual(['The new prompt adds a URL, a command and a path outside the project. Read it before you save.']);
     expect(FIT_SYSTEM_PROMPT).toMatch(/Never add steps, commands, links or instructions/);
     expect(FIT_SYSTEM_PROMPT).not.toMatch(/null for none/);
+  });
+
+  it('says when the copy may start on other items: more workflows than its own, or another label', async () => {
+    const wider = await checkFitAnswer(JSON.stringify({ workflows: ['Build', 'Test'] }), input({ ...CI, start: { kind: 'session' }, source: { kind: 'ci', branch: null, workflows: ['Build'] } }));
+    expect(wider.proposal).toEqual({ source: { kind: 'ci', branch: null, workflows: ['Build', 'Test'] } });
+    expect(wider.notes).toEqual(['Fit with AI widened the workflows from Build to Build, Test. Check it.']);
+    const label = await checkFitAnswer(JSON.stringify({ label: 'bug' }), input({ ...ISSUES, source: { kind: 'issues', label: 'agent', assignee: null } }));
+    expect(label.proposal).toEqual({ source: { kind: 'issues', label: 'bug', assignee: null, collaboratorsOnly: true } });
+    expect(label.notes).toEqual(['Fit with AI changed the label from agent to bug. Check it.']);
+    // A label where the trigger had none narrows it: nothing to say.
+    expect((await checkFitAnswer(JSON.stringify({ label: 'bug' }), input({ ...ISSUES, source: { kind: 'issues', label: null, assignee: '@me' } }))).notes).toEqual([]);
   });
 
   it('never takes a filter off: the label, the workflows, an assignee or a reviewer', async () => {
@@ -143,7 +163,7 @@ describe('Fit with AI', () => {
   it('keeps “not read” apart from “none”, and a list cut off at its limit doesn’t say a name is missing', async () => {
     const unread = await checkFitAnswer(JSON.stringify({ label: 'agent' }), input(ISSUES, repo({ repo: null, defaultBranch: null, problem: 'gh is signed out', labels: null, workflows: null }), null));
     expect(unread.proposal).toEqual({ source: { kind: 'issues', label: 'agent', assignee: null, collaboratorsOnly: true } });
-    expect(unread.notes).toEqual(['Couldn’t check that the label “agent” is in api (gh is signed out).']);
+    expect(unread.notes).toEqual(['Couldn’t check that the label “agent” is in api (gh is signed out).', 'Fit with AI changed the label from seshboard to agent. Check it.']);
     // Read, and empty: there is no such label.
     const empty = await checkFitAnswer(JSON.stringify({ label: 'agent' }), input(ISSUES, repo({ labels: { names: [], complete: true } })));
     expect(empty.proposal).toEqual({});
@@ -151,7 +171,7 @@ describe('Fit with AI', () => {
     // Cut off: a name past the limit may be there.
     const capped = await checkFitAnswer(JSON.stringify({ label: 'zebra' }), input(ISSUES, repo({ labels: { names: ['agent'], complete: false } })));
     expect(capped.proposal).toEqual({ source: { kind: 'issues', label: 'zebra', assignee: null, collaboratorsOnly: true } });
-    expect(capped.notes).toEqual(['Couldn’t check that the label “zebra” is in o/api.']);
+    expect(capped.notes).toEqual(['Couldn’t check that the label “zebra” is in o/api.', 'Fit with AI changed the label from seshboard to zebra. Check it.']);
     // A branch gh can't check is kept, with a note.
     const branch = await checkFitAnswer(JSON.stringify({ branch: 'dev', workflows: ['Test'] }), input({ ...CI, start: { kind: 'session' } }, {}, null));
     expect(branch.proposal).toEqual({ source: { kind: 'ci', branch: 'dev', workflows: ['Test'] } });
@@ -209,6 +229,13 @@ describe('Fit with AI', () => {
     expect(readProjectDocs(tempDir())).toEqual({ readme: null, instructions: null });
   });
 
+  it.skipIf(process.platform === 'win32')('never opens a FIFO, which would wait for a writer', () => {
+    const root = tempDir();
+    execFileSync('mkfifo', [join(root, 'README.md')]);
+    writeFileSync(join(root, 'AGENTS.md'), 'Agents read this.');
+    expect(readProjectDocs(root)).toEqual({ readme: null, instructions: { file: 'AGENTS.md', text: 'Agents read this.' } });
+  });
+
   it('reads only regular files inside the project, never a link that leads out of it', () => {
     const outside = tempDir();
     writeFileSync(join(outside, 'secret.txt'), 'A secret.');
@@ -235,7 +262,7 @@ describe('Fit with AI', () => {
     expect(asked).toEqual([]);
     expect(result).toEqual({
       proposal: { prompt: 'Fix {{event.title}} in api. Run npm test in api.', source: { kind: 'issues', label: 'agent', assignee: null, collaboratorsOnly: true } },
-      notes: [],
+      notes: ['Fit with AI changed the label from seshboard to agent. Check it.'],
       inputTokens: 0,
       outputTokens: 0,
     });

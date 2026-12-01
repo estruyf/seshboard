@@ -74,15 +74,18 @@ export function CheckRows({ checks, picks, onPick, hook }: { checks: readonly Fi
               {check.message}
               {picked !== undefined && <strong className="font-medium"> Picked: {picked}. Check it.</strong>}
             </span>
-            <Select<string>
-              label={`Pick for ${check.kind}`}
-              className={`${FIELD} h-7 px-2 text-ui`}
-              value={value}
-              menuWidth={220}
-              onChange={(next) => onPick(check.id, next)}
-              options={[...keep, ...check.choices]}
-              dataAttrs={{ 'data-fit-check-pick': check.kind }}
-            />
+            {/* A list that couldn't be read has nothing to pick from. */}
+            {!check.unread && (
+              <Select<string>
+                label={`Pick for ${check.kind}`}
+                className={`${FIELD} h-7 px-2 text-ui`}
+                value={value}
+                menuWidth={220}
+                onChange={(next) => onPick(check.id, next)}
+                options={[...keep, ...check.choices]}
+                dataAttrs={{ 'data-fit-check-pick': check.kind }}
+              />
+            )}
           </li>
         );
       })}

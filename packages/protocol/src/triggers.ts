@@ -24,13 +24,40 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/** The keys of each part a copy follows, by name: a key added to a part later (or one an older version kept) doesn't change the hash until it is listed here. */
+const HASHED_DRAFT_KEYS = ['profileId', 'model', 'effort', 'permissionMode', 'workspace', 'baseRef'] as const;
+const HASHED_SOURCE_KEYS: Record<string, readonly string[]> = {
+  ci: ['kind', 'branch', 'workflows'],
+  issues: ['kind', 'label', 'assignee', 'collaboratorsOnly'],
+  reviews: ['kind', 'label', 'reviewer', 'collaboratorsOnly'],
+};
+const HASHED_START_KEYS: Record<string, readonly string[]> = {
+  session: ['kind'],
+  pipeline: ['kind', 'pipelineId', 'unattended', 'autoPush'],
+};
+
+/** Only the named keys of a part; an unknown kind keeps its kind alone. */
+function picked(value: unknown, keys: readonly string[]): unknown {
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(keys.map((k) => [k, (value as Record<string, unknown>)[k]]));
+}
+
 /**
  * A hash of the fields Sync from… copies (`CopiedFields`), to tell whether an original changed in a way its copies
- * should follow: a pause, a rename, a new priority or limit changes nothing here. Not a secret: a short fingerprint
- * (cyrb53, two 32-bit halves in hex) that every part of Seshboard computes the same way.
+ * should follow: a pause, a rename, a new priority or limit changes nothing here. Only the keys listed above count, so
+ * a field added to a part later doesn't make every copy look behind. Not a secret: a short fingerprint (cyrb53, two
+ * 32-bit halves in hex) that every part of Seshboard computes the same way.
  */
 export function copiedFieldsHash(fields: CopiedFields): string {
-  const text = stableJson({ prompt: fields.prompt, source: fields.source, start: fields.start, draft: fields.draft, assignOnPickUp: fields.assignOnPickUp, doneWhenFinished: fields.doneWhenFinished });
+  const kindOf = (value: unknown) => String((value as { kind?: unknown } | null | undefined)?.kind ?? '');
+  const text = stableJson({
+    prompt: fields.prompt,
+    source: picked(fields.source, HASHED_SOURCE_KEYS[kindOf(fields.source)] ?? ['kind']),
+    start: picked(fields.start, HASHED_START_KEYS[kindOf(fields.start)] ?? ['kind']),
+    draft: picked(fields.draft, HASHED_DRAFT_KEYS),
+    assignOnPickUp: fields.assignOnPickUp,
+    doneWhenFinished: fields.doneWhenFinished,
+  });
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {

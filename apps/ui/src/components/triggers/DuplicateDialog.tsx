@@ -1,3 +1,4 @@
+import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { triggerProblem, type ProjectInfo, type Trigger, type TriggerSave } from '@seshboard/protocol/client';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -7,13 +8,13 @@ import {
   checkAgainstTarget,
   copiesOf,
   diffFields,
-  fieldsOf,
+  fittedFields,
   initialPicks,
-  applyPicks,
-  overlayProposal,
-  proposalKeys,
+  isTicked,
   copiedFromOf,
   repoProblem,
+  sameRepoWarning,
+  stillListed,
   targetWarning,
   toSave,
   willDo,
@@ -61,8 +62,9 @@ const SEARCH_FROM = 8;
 
 /**
  * Pick one or more projects. Each gets a copy fitted without AI first (what doesn't exist there is marked, with a pick
- * from what does), and optionally Fit with AI, which shows a diff per field to tick before anything is saved (its prompt
- * starts unticked). Every copy is saved paused, and the dialog shows what it will start so nothing that runs is hidden.
+ * from what does), and optionally Fit with AI, which shows a diff per field to tick before anything is saved (each
+ * starts unticked: nobody has read it yet). Every copy is saved paused, and the dialog shows what it will start so
+ * nothing that runs is hidden.
  */
 function DuplicateDialog({ trigger }: { trigger: Trigger }) {
   const listed = useProjects((s) => s.listed);
@@ -78,6 +80,13 @@ function DuplicateDialog({ trigger }: { trigger: Trigger }) {
   const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
   const projects = useMemo(() => targetsFor(listed, trigger.projectRoot), [listed, trigger.projectRoot]);
+  // The original's repository, to warn about a target that is a clone of the same one.
+  const originRepo = useTargetInfo(trigger.projectRoot).info?.repo ?? null;
+  // A ticked project that leaves the list (removed, or its folder is gone) is dropped, with what it would have saved.
+  useEffect(() => {
+    setSelected((s) => stillListed(s, projects.map((p) => p.root)));
+  }, [projects]);
+  const clearError = useCallback((root: string) => setErrors((e) => (root in e ? Object.fromEntries(Object.entries(e).filter(([r]) => r !== root)) : e)), []);
   const shown = projects.filter((p) => !query.trim() || `${p.name} ${p.root}`.toLowerCase().includes(query.trim().toLowerCase()));
   const hasCopy = (root: string) => copiesOf(trigger, all).copies.some((c) => c.projectRoot === root);
   const onPlan = useCallback((root: string, plan: TargetPlan | null) => {
@@ -119,10 +128,10 @@ function DuplicateDialog({ trigger }: { trigger: Trigger }) {
       footerStart={blocked ? <span className="text-meta text-muted">{name(blocked.root)}: {blocked.reason}</span> : undefined}
       footer={
         <>
-          <Button onClick={closeDuplicate} disabled={saving} data-duplicate-cancel>
+          <Button kbd="Esc" onClick={closeDuplicate} disabled={saving} data-duplicate-cancel>
             Cancel
           </Button>
-          <Button variant="primary" disabled={selected.length === 0 || !!blocked || saving} aria-busy={saving || undefined} onClick={() => void save()} data-duplicate-save>
+          <Button variant="primary" kbd="⌘↵" icon={saving ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden /> : undefined} disabled={selected.length === 0 || !!blocked || saving} aria-busy={saving || undefined} onClick={() => void save()} data-duplicate-save>
             {saving ? 'Saving…' : selected.length <= 1 ? 'Duplicate' : `Duplicate to ${selected.length} projects`}
           </Button>
         </>
@@ -150,9 +159,10 @@ function DuplicateDialog({ trigger }: { trigger: Trigger }) {
 
         <FitIntro choice={choice} />
 
-        {selected.map((root) => (
-          <DuplicateTarget key={root} original={trigger} project={projects.find((p) => p.root === root)!} choice={choice} onPlan={onPlan} error={errors[root] ?? null} />
-        ))}
+        {selected.map((root) => {
+          const project = projects.find((p) => p.root === root);
+          return project ? <DuplicateTarget key={root} original={trigger} project={project} originRepo={originRepo} choice={choice} onPlan={onPlan} onEdit={clearError} error={errors[root] ?? null} /> : null;
+        })}
       </div>
     </Dialog>
   );
@@ -166,7 +176,7 @@ function FitIntro({ choice }: { choice: FitChoice }) {
         <span className="text-ui font-medium text-text">Fit with AI</span>
         <span className="text-meta text-muted">Optional, and it costs a little. A short helper reads the project and rewrites the prompt, branch, workflows and labels for it. You see what it changes before anything is saved.</span>
       </div>
-      {choice.profiles && choice.profiles.length === 0 && <span className="text-meta text-muted">No profile can do this yet.</span>}
+      {choice.profiles && choice.profiles.length === 0 && <span className="text-meta text-muted">Fit with AI needs a Claude Code profile.</span>}
       {choice.failed && <span className="text-meta text-muted">Couldn't read the profiles it can run on.</span>}
       <FitPickers choice={choice} />
     </section>
@@ -174,36 +184,56 @@ function FitIntro({ choice }: { choice: FitChoice }) {
 }
 
 /** One project's copy: what is missing there, Fit with AI and its diff. Reports what it would save to the dialog. */
-function DuplicateTarget({ original, project, choice, onPlan, error }: { original: Trigger; project: ProjectInfo; choice: FitChoice; onPlan(root: string, plan: TargetPlan | null): void; error: string | null }) {
+function DuplicateTarget({
+  original,
+  project,
+  originRepo,
+  choice,
+  onPlan,
+  onEdit,
+  error,
+}: {
+  original: Trigger;
+  project: ProjectInfo;
+  originRepo: string | null;
+  choice: FitChoice;
+  onPlan(root: string, plan: TargetPlan | null): void;
+  /** A pick or a tick changed: an earlier "Couldn't save it" no longer says what Save would do. */
+  onEdit(root: string): void;
+  error: string | null;
+}) {
   const { root, name } = project;
   const { loading, info } = useTargetInfo(root);
   const pipelines = useTargetPipelines(root);
   const describe = useDescribeContext();
   const checks = useMemo(() => (loading ? [] : checkAgainstTarget(original, info, name, pipelines)), [loading, original, info, name, pipelines]);
   const [chosen, setChosen] = useState<Record<string, string>>({});
+  // The picks made after Fit with AI ran: only those win over its answer. One made before is what it was sent.
+  const [afterFit, setAfterFit] = useState<Record<string, string>>({});
   const picks = useMemo(() => ({ ...initialPicks(checks), ...chosen }), [checks, chosen]);
   const [ticks, setTicks] = useState<Partial<Record<FieldKey, boolean>>>({});
   const fit = useFitRun(choice);
   const proposal = fit.run.status === 'done' ? (fit.run.answer?.proposal ?? null) : null;
-  const base = useMemo(() => applyPicks(fieldsOf(original), checks, picks), [original, checks, picks]);
-  const keys = useMemo(() => proposalKeys(base, proposal), [base, proposal]);
-  const changes = useMemo(() => diffFields(base, overlayProposal(base, proposal), describe).filter((c) => keys.includes(c.key)), [base, proposal, describe, keys]);
-  // What Fit with AI wrote for the prompt is read first: that change starts unticked, the others ticked.
-  const tickedByDefault = (key: FieldKey) => ticks[key] ?? key !== 'prompt';
-  const accepted = useMemo(() => new Set(keys.filter((k) => ticks[k] ?? k !== 'prompt')), [keys, ticks]);
+  // The picks, Fit with AI over them, and a pick you made winning over its rewrite.
+  const { base, incoming, aiKeys } = useMemo(() => fittedFields(original, checks, picks, afterFit, proposal), [original, checks, picks, afterFit, proposal]);
+  const changes = useMemo(() => diffFields(base, incoming, describe).filter((c) => aiKeys.includes(c.key)), [base, incoming, describe, aiKeys]);
+  // Every change Fit with AI wrote starts unticked: nobody has read it yet.
+  const accepted = useMemo(() => new Set(aiKeys.filter((k) => isTicked(k, true, ticks))), [aiKeys, ticks]);
   const problem = repoProblem(info);
   const fitting = fit.run.status === 'running';
-  const built = useMemo(() => buildDuplicate(original, root, 0, { checks, picks, proposal, accepted, info }), [original, root, checks, picks, proposal, accepted, info]);
+  const built = useMemo(() => buildDuplicate(original, root, 0, { checks, picks, afterFit, proposal, accepted, info }), [original, root, checks, picks, afterFit, proposal, accepted, info]);
   const will = willDo(built.fields, describe.pipelineName);
   const warning = targetWarning(built.fields.source, info);
+  const sameRepo = sameRepoWarning(built.fields.source, originRepo, info?.repo ?? null, name);
 
   const plan = useMemo<TargetPlan>(() => {
     // The original as it is at the moment of Save, so the hash a copy keeps is of what it was made from.
-    const build = (now: number) => buildDuplicate(latestOf(original), root, now, { checks, picks, proposal, accepted, info });
+    const build = (now: number) => buildDuplicate(latestOf(original), root, now, { checks, picks, afterFit, proposal, accepted, info });
     const { fields } = built;
     const stop = loading ? 'Reading the project…' : fitting ? 'Fit with AI is running…' : triggerProblem({ name: fields.name, prompt: fields.prompt, source: fields.source, draft: { permissionMode: fields.draft.permissionMode }, start: fields.start });
     return { blocked: stop, build };
-  }, [original, root, checks, picks, proposal, accepted, info, loading, fitting, built]);
+  }, [original, root, checks, picks, afterFit, proposal, accepted, info, loading, fitting, built]);
+  const edited = () => onEdit(root);
   // Tell the dialog what this target would save, and take it back when the target goes.
   useEffect(() => {
     onPlan(root, plan);
@@ -213,6 +243,8 @@ function DuplicateTarget({ original, project, choice, onPlan, error }: { origina
   const runFit = () => {
     const sent: TriggerSave = toSave(base, root, copiedFromOf(original, Date.now()));
     setTicks({});
+    setAfterFit({});
+    edited();
     void fit.start(sent, root);
   };
 
@@ -234,8 +266,22 @@ function DuplicateTarget({ original, project, choice, onPlan, error }: { origina
           {warning}
         </Notice>
       )}
+      {sameRepo && (
+        <Notice tone="caution" data-duplicate-same-repo>
+          {sameRepo}
+        </Notice>
+      )}
       {error && <Notice tone="error">Couldn't save it: {error}</Notice>}
-      <CheckRows checks={checks} picks={picks} onPick={(id, value) => setChosen((c) => ({ ...c, [id]: value }))} hook={root} />
+      <CheckRows
+        checks={checks}
+        picks={picks}
+        onPick={(id, value) => {
+          setChosen((c) => ({ ...c, [id]: value }));
+          if (fit.run.status !== 'idle') setAfterFit((c) => ({ ...c, [id]: value }));
+          edited();
+        }}
+        hook={root}
+      />
       {!loading && checks.length === 0 && !problem && <p className="text-meta text-muted">It fits as it is.</p>}
       <dl className="grid gap-1 rounded-md bg-text/6 px-3 py-2" aria-label={`What the copy in ${name} will do`} data-copy-will={root}>
         {will.map((row) => (
@@ -245,11 +291,21 @@ function DuplicateTarget({ original, project, choice, onPlan, error }: { origina
           </div>
         ))}
       </dl>
-      <FitButton run={fit.run} noProfile={!choice.selection.profile} onRun={runFit} hook={root} />
+      <FitButton run={fit.run} noProfile={!choice.selection.profile} loadingProfiles={!choice.profiles && !choice.failed} onRun={runFit} hook={root} />
       {changes.length > 0 && (
         <ul className="grid gap-1" aria-label={`What Fit with AI changes for ${name}`} data-fit-changes={root}>
           {changes.map((c) => (
-            <ChangeRow key={c.key} change={c} ticked={tickedByDefault(c.key)} onToggle={(on) => setTicks((t) => ({ ...t, [c.key]: on }))} ai hook={root} />
+            <ChangeRow
+              key={c.key}
+              change={c}
+              ticked={isTicked(c.key, true, ticks)}
+              onToggle={(on) => {
+                setTicks((t) => ({ ...t, [c.key]: on }));
+                edited();
+              }}
+              ai
+              hook={root}
+            />
           ))}
         </ul>
       )}

@@ -262,6 +262,14 @@ export const TriggerRepoInfo = z.object({
   workflows: z.array(z.string()),
   /** The repository's labels, for Duplicate to… (a label the trigger uses may not exist there). */
   labels: z.array(z.string()).default([]),
+  /** Whether gh read the workflows: false when it couldn't (an empty list then says nothing). Left out by older engines. */
+  workflowsRead: z.boolean().optional(),
+  /** Whether the workflows are all of them: false when the list reached its limit, so a name not in it may still exist. */
+  workflowsComplete: z.boolean().optional(),
+  /** Whether gh read the labels: false when it couldn't, or timed out (an empty list then says nothing). */
+  labelsRead: z.boolean().optional(),
+  /** Whether the labels are all of them: false when the list reached its limit, so a label not in it may still exist. */
+  labelsComplete: z.boolean().optional(),
   /** People who can push; null when gh can't tell (you can't see them). */
   collaborators: z.number().int().nullable(),
   /** Why the rest is missing, in words; null when gh answered. */
@@ -352,8 +360,9 @@ export const TriggerSettings = z.object({
   /** No new starts above this share (percent) of the 5-hour or weekly limit of the trigger's account; null: off. */
   usageGuardPercent: z.number().int().min(1).max(100).nullable().default(null),
   /**
-   * Fit with AI's default: the profile (any provider that can answer one question) and model the helper runs on;
-   * null: Claude Code's built-in profile with a small model. The duplicate and sync dialogs can pick another.
+   * Fit with AI's default: the profile and model the helper runs on, a Claude Code profile only (another provider's,
+   * or one that is gone, falls back to the built-in one); null: Claude Code's built-in profile with a small model. The
+   * duplicate and sync dialogs can pick another Claude Code profile.
    */
   fitWithAi: z.object({ profileId: z.string().min(1).max(100).nullable().default(null), model: z.string().max(200).nullable().default(null) }).default({ profileId: null, model: null }),
   /** What a new trigger starts with. */
@@ -451,7 +460,7 @@ export const TriggerFitProposal = z.object({
 });
 export type TriggerFitProposal = z.infer<typeof TriggerFitProposal>;
 
-/** A profile Fit with AI can run on: its provider can answer one question without a session. */
+/** A profile Fit with AI can run on: Claude Code's profiles only, which can answer one question without a session. */
 export const TriggerFitProfile = z.object({
   profileId: z.string(),
   name: z.string(),

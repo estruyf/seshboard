@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { fenceFor, isSameOrInside, TriggerFitProposal, TriggerSave, type LogLevel } from '@seshboard/protocol';
@@ -62,6 +62,8 @@ function readStart(path: string, realRoot: string, max: number): string | null {
   try {
     // The real path, links resolved: a README that links to ~/.ssh/config is not the project's.
     if (!isSameOrInside(realpathSync(path), realRoot)) return null;
+    // Before it is opened: opening a FIFO waits for a writer, which would hold the engine.
+    if (!statSync(path).isFile()) return null;
     fd = openSync(path, 'r');
   } catch {
     return null;
@@ -193,10 +195,12 @@ const findIn = (list: readonly string[], name: string) => list.find((item) => it
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const URL_PATTERN = /\b(?:https?|ftp):\/\/[^\s<>"'`)]+|\bwww\.[^\s<>"'`)]+/gi;
+/** A URL: with a scheme, starting with www., or a bare host with a path (evil.example/x). */
+const URL_PATTERN = /\b(?:https?|ftp):\/\/[^\s<>"'`)]+|\bwww\.[^\s<>"'`)]+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s<>"'`)]*/gi;
 const CODE_PATTERN = /`[^`\n]+`|```/g;
-/** Commands that fetch, run or change things on the computer. */
-const COMMAND_PATTERN = /(?<![\w./~-])(?:curl|wget|sudo|chmod|chown|eval|powershell|iex|nc|ssh|scp)\b|\brm\s+-|\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/gi;
+/** Commands that fetch, run or change things on the computer, or push and publish from it. */
+const COMMAND_PATTERN =
+  /(?<![\w./~-])(?:curl|wget|sudo|chmod|chown|eval|powershell|iex|nc|ssh|scp|npx|npm|gh)\b|\bgit\s+push\b|\b(?:ba|z)?sh\s+-c\b|\bpython[0-9.]*\s+-c\b|\bnode\s+-e\b|\brm\s+-|\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/gi;
 /** A path outside the project: the home folder, an absolute path (the root too), or one that climbs out. */
 const PATH_PATTERN = /(?:^|[\s"'(=])(~[\\/][^\s"')]*|\/(?:[\w.-]+\/)*[\w.-]*|[A-Za-z]:\\[^\s"')]*|\.\.[\\/][^\s"')]*)/g;
 
@@ -243,8 +247,9 @@ function lookUp(list: RepoList | null, name: string): Found {
  * the trigger with them parsed as `TriggerSave`. The trigger as it would be is checked against the target, also what the
  * answer left alone: a label, workflow, branch or pipeline the target doesn't have is named in the notes (one the answer
  * proposed is dropped, and the trigger keeps its own). A filter the trigger has (its label, its workflows) is never taken
- * off, so a copy never starts more than the original. Throws `FitError` for an answer that can't be used, never a half
- * one.
+ * off. A change that may start a copy on other items than the original (more workflows than its own, another label) is
+ * kept, as the target may need it, and named in the notes to check. Throws `FitError` for an answer that can't be used,
+ * never a half one.
  */
 export async function checkFitAnswer(text: string | null, input: FitInput): Promise<FitResult> {
   if (!text?.trim()) throw new FitError('Claude had nothing to answer. Try again, or pick another model.');
@@ -330,6 +335,8 @@ export async function checkFitAnswer(text: string | null, input: FitInput): Prom
         if (kept.length) {
           flows = [...new Set(kept)];
           checked = true;
+          // More workflows than its own: the copy may start for runs the original never would.
+          if (ownFlows.length && flows.length > ownFlows.length) note(`Fit with AI widened the workflows from ${ownFlows.join(', ')} to ${flows.join(', ')}. Check it.`);
         }
       }
     }
@@ -361,6 +368,8 @@ export async function checkFitAnswer(text: string | null, input: FitInput): Prom
           label = found.found === 'yes' ? found.name : wanted;
           checked = true;
           if (found.found === 'unknown') unchecked('label', wanted);
+          // Another label: the copy starts on other issues or pull requests than the original.
+          if (own !== null && label.toLowerCase() !== own.toLowerCase()) note(`Fit with AI changed the label from ${own} to ${label}. Check it.`);
         }
       }
     }

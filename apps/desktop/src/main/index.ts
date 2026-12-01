@@ -13682,7 +13682,8 @@ async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
     await c.click('[role=menu] [data-triggers-all-off="hour"]');
     if (!(await on(false))) return 'Off for 1 hour did not turn the switch off';
     const backOn = `${view} [data-triggers-back-on]`;
-    if (!(await c.wait(`/^Back on at \\d\\d:\\d\\d$/.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `the header says "${await c.text(backOn)}", not "Back on at …"`;
+    // An hour after 23:00 is tomorrow: "Back on tomorrow 00:09".
+    if (!(await c.wait(`/^Back on (at|tomorrow) \\d\\d:\\d\\d$/.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `the header says "${await c.text(backOn)}", not "Back on at …"`;
     if (!(await c.wait(`!!document.querySelector('${view} [data-triggers-banner]') && document.querySelector('${row}')?.dataset.triggerState === 'off-all' && document.querySelector('${row} [data-trigger-row-status]')?.innerText.includes('Off: all triggers are off')`, 3_000))) return `the banner or the row did not say all triggers are off (row says "${await c.text(`${row} [data-trigger-row-status]`)}")`;
     if (!(await c.has('[data-nav-triggers-off="true"]'))) return 'the rail icon has no off mark';
     const first = await c.text(backOn);
@@ -13698,7 +13699,7 @@ async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
     await c.click(`${view} [data-triggers-all-while]`);
     await c.wait("!!document.querySelector('[role=menu] [data-triggers-all-off=\"hour\"]')", 2_000);
     await c.click('[role=menu] [data-triggers-all-off="hour"]');
-    if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(first)}`, 3_000)) && !(await c.wait(`/^Back on at /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return 'the second Off for 1 hour did not say when it is back on';
+    if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(first)}`, 3_000)) && !(await c.wait(`/^Back on (at|tomorrow) /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return 'the second Off for 1 hour did not say when it is back on';
     const hour = await c.text(backOn);
     await c.click(`${view} [data-triggers-change-off]`);
     if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-change=\"tomorrow\"]')", 2_000))) return 'Change… has no "until tomorrow morning"';
@@ -13996,8 +13997,8 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Duplicate to… and Sync from…, in the throwaway profile with the smoke's fake gh (whose labels are `other-label`, so the
- * trigger's `seshboard` label doesn't exist in the second project). A paused trigger is duplicated to a second project
- * without AI: the missing label is marked, a label that exists is picked, Duplicate saves the copy and the original says
+ * trigger's `seshboard` label doesn't exist in the second project). A trigger that is on is duplicated to a second project
+ * without AI: the missing label is marked, a label that exists is picked, Duplicate saves the copy (paused) and the original says
  * "1 copy". The original then changes (its prompt, and its priority, which Sync leaves unticked): it says "1 is behind",
  * and the copy's Sync from… lists both with the prompt ticked and the priority not. Syncing takes the prompt only and the
  * copy is in step again. Fit with AI is never called (it costs tokens). The copy, the second project and its folder are
