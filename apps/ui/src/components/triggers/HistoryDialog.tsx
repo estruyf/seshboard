@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { TriggerVersion } from '@seshboard/protocol/client';
+import { TRIGGER_VERSIONS_KEPT, type TriggerVersion } from '@seshboard/protocol/client';
 import { closeHistory, loadHistory, restoreVersion, useTriggersHistory } from '../../state/triggersHistoryStore.ts';
-import { firstToShow, restoreChanges, versionRows, whenLine } from '../../state/triggersHistory.ts';
+import { firstToShow, restoreChanges, versionRows, versionSummary } from '../../state/triggersHistory.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -86,7 +86,7 @@ function HistoryDialog({ id }: { id: string }) {
   return (
     <Dialog
       title={`History of ${trigger.name}`}
-      subtitle="Each save keeps a version. The last 20 are here."
+      subtitle={`Each save keeps a version. The last ${TRIGGER_VERSIONS_KEPT} are here.`}
       width="lg"
       // While it restores, Escape, Close and a click outside do nothing, so a failure is never lost with the dialog.
       onClose={restoring ? () => {} : closeHistory}
@@ -150,11 +150,15 @@ function HistoryDialog({ id }: { id: string }) {
                 })}
               </div>
 
-              <section className="grid min-w-0 flex-1 content-start gap-2" aria-label="What restoring it changes" aria-live="polite" data-history-changes>
+              <section className="grid min-w-0 flex-1 content-start gap-2" aria-label="What restoring it changes" data-history-changes>
+                {/* The one line a screen reader reads when the pick moves; the diff under it is read by going to it. */}
                 {shown && shownRow && (
-                  <p className="text-ui text-text">
-                    {changes.length === 0 ? `The version from ${whenLine(shown.at, now).toLowerCase()} is what the trigger is now.` : `Restoring the version from ${whenLine(shown.at, now).toLowerCase()} changes:`}
+                  <p className="text-ui font-medium text-text" aria-live="polite" data-history-summary>
+                    {versionSummary(shownRow)}
                   </p>
+                )}
+                {shown && (
+                  <p className="text-ui text-text">{changes.length === 0 ? 'It is what the trigger is now.' : 'Restoring it changes:'}</p>
                 )}
                 {changes.length > 0 && (
                   <ul className="grid gap-2">
