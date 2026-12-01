@@ -78,8 +78,8 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
 
   return (
     <Dialog
-      title={`Sync ${copy.name} from ${original.name}`}
-      subtitle={`The copy is in ${name}. The original is in ${projectName(original.projectRoot)}.${more > 0 ? ` ${more} more after this one.` : ''}`}
+      title={`Sync from ${original.name}`}
+      subtitle={`${copy.name} is in ${name}. The original is in ${projectName(original.projectRoot)}.${more > 0 ? ` ${more} more after this one.` : ''}`}
       width="lg"
       onClose={closeSync}
       onSubmit={() => void save()}
@@ -120,7 +120,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
           <FitButton run={fit.run} noProfile={!choice.selection.profile} onRun={runFit} hook={root} />
         </section>
 
-        {changes.length === 0 && !loading ? (
+        {loading ? null : changes.length === 0 ? (
           <Notice tone="success" data-sync-same>
             {copy.name} already matches {original.name}. Mark it as synced to clear "behind".
           </Notice>
@@ -131,7 +131,7 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
             ))}
           </ul>
         )}
-        {changes.length > 0 && <p className="text-meta text-muted">Its own name, switch, priority, limits and state labels stay unless you tick them.</p>}
+        {!loading && changes.length > 0 && <p className="text-meta text-muted">Its own name, switch, priority, limits and state labels stay unless you tick them.</p>}
       </div>
     </Dialog>
   );

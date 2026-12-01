@@ -7,6 +7,7 @@ import {
   checkAgainstTarget,
   copiesOf,
   copyParts,
+  copyStamp,
   copyToProject,
   defaultTicked,
   diffFields,
@@ -273,6 +274,16 @@ describe('a duplicate', () => {
     const { save, pausedBecause } = buildDuplicate(original, '/dev/hunkdory', 7000, { checks: [], picks: {}, proposal: null, accepted: new Set(), info: info({ problem: 'gh is signed out' }) });
     expect(save.paused).toBe(true);
     expect(pausedBecause).toBe('gh is signed out');
+  });
+});
+
+describe('when a copy counts as made', () => {
+  it('is now, but never before the original changed (the engine has its own clock)', () => {
+    expect(copyStamp(5000, trigger({ updatedAt: 2000 }))).toBe(5000);
+    expect(copyStamp(5000, trigger({ updatedAt: 9000 }))).toBe(9000);
+    const ahead = trigger({ id: 'o', updatedAt: 9000 });
+    expect(isBehind({ copiedFrom: copyToProject(ahead, '/x', 5000).copiedFrom! }, ahead)).toBe(false);
+    expect(buildSync(trigger({ id: 'c' }), ahead, fieldsOf(ahead), [], 5000).copiedFrom).toEqual({ triggerId: 'o', at: 9000 });
   });
 });
 

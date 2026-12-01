@@ -35,7 +35,7 @@ export function toSave(fields: TriggerFields, projectRoot: string, copiedFrom: {
  * No id, so saving makes a new trigger.
  */
 export function copyToProject(trigger: Trigger, targetRoot: string, now: number): TriggerSave {
-  return toSave(trigger, targetRoot, { triggerId: trigger.id, at: now });
+  return toSave(trigger, targetRoot, { triggerId: trigger.id, at: copyStamp(now, trigger) });
 }
 
 // --- What doesn't exist in the target ---------------------------------------------------------------------------------
@@ -310,7 +310,7 @@ export function buildDuplicate(
   const fields = takeFields(base, proposed, FIT_KEYS.filter((key) => options.accepted.has(key)));
   const problem = repoProblem(options.info);
   const final = { ...fields, paused: fields.paused || problem !== null };
-  return { save: toSave(final, targetRoot, { triggerId: original.id, at: now }), fields: final, pausedBecause: problem };
+  return { save: toSave(final, targetRoot, { triggerId: original.id, at: copyStamp(now, original) }), fields: final, pausedBecause: problem };
 }
 
 // --- Sync from… -------------------------------------------------------------------------------------------------------
@@ -334,10 +334,16 @@ export function syncPlan(
 
 /** What Sync from… saves: the copy with the ticked fields taken from the original, and a new date it was synced. */
 export function buildSync(copy: Trigger, original: Trigger, incoming: TriggerFields, ticked: Iterable<FieldKey>, now: number): TriggerSave {
-  return toSave(takeFields(fieldsOf(copy), incoming, ticked), copy.projectRoot, { triggerId: original.id, at: now }, copy.id);
+  return toSave(takeFields(fieldsOf(copy), incoming, ticked), copy.projectRoot, { triggerId: original.id, at: copyStamp(now, original) }, copy.id);
 }
 
 // --- Copies -----------------------------------------------------------------------------------------------------------
+
+/**
+ * When a copy counts as made or synced: now, but never before the original's last change (the engine stamps that with its
+ * own clock), so a copy made from the original as it is now is not behind it.
+ */
+export const copyStamp = (now: number, original: Pick<Trigger, 'updatedAt'>): number => Math.max(now, original.updatedAt);
 
 /** A copy whose original changed after the copy was made or last synced. */
 export const isBehind = (copy: Pick<Trigger, 'copiedFrom'>, original: Pick<Trigger, 'updatedAt'>): boolean => !!copy.copiedFrom && original.updatedAt > copy.copiedFrom.at;

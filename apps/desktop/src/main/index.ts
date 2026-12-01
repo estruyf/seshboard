@@ -14033,7 +14033,7 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
       if (!(await c.wait(`(document.querySelector('${sync} [data-change="prompt"] [data-change-incoming]')?.innerText ?? '').includes('changed')`, 2_000))) return "the diff does not show the original's new prompt";
       if (await c.has(`${sync} [data-change="name"]`)) return 'the name is listed although it is the same';
       await shot(win, 'trigger-sync.png');
-      if (!/^Sync 1 field$/.test((await c.text(`${sync} [data-sync-save]`)).trim())) return `the button says "${await c.text(`${sync} [data-sync-save]`)}", not "Sync 1 field"`;
+      if (!/^Sync 1 field$/.test((await c.text(`${sync} [data-sync-save]`)).trim())) return `the button says "${await c.text(`${sync} [data-sync-save]`)}", not "Sync 1 field" (listed: ${await c.js(`[...document.querySelectorAll('${sync} [data-change]')].map((e) => e.dataset.change + ':' + e.dataset.changeTicked).join(',')`)})`;
       await c.click(`${sync} [data-sync-save]`);
       if (!(await c.wait(`!document.querySelector('${sync}') && !!document.querySelector('[data-trigger-synced-toast]')`, 6_000))) return 'syncing did not close the dialog and say so in a toast';
       const synced = await copyOf();

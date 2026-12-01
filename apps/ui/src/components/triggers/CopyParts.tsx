@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Check } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BUILT_IN_PIPELINES, type TriggerRepoInfo } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
@@ -64,9 +64,11 @@ export function CheckRows({ checks, picks, onPick, hook }: { checks: readonly Fi
       {checks.map((check) => {
         const value = picks[check.id] ?? check.initial;
         const keep = check.kind !== 'pipeline' ? [{ value: check.value, label: `Keep ${check.value}` }] : [];
+        // A mark that has a pick from what exists there turns calm.
+        const resolved = !isUnresolved(check, picks);
         return (
-          <li key={check.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md bg-caution/10 px-3 py-2" data-fit-check={check.kind} data-fit-check-resolved={!isUnresolved(check, picks) || undefined}>
-            <AlertTriangle size={14} className="shrink-0 text-caution" aria-hidden />
+          <li key={check.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-3 py-2 ${resolved ? 'bg-ok/10' : 'bg-caution/10'}`} data-fit-check={check.kind} data-fit-check-resolved={resolved || undefined}>
+            {resolved ? <Check size={14} className="shrink-0 text-ok" aria-hidden /> : <AlertTriangle size={14} className="shrink-0 text-caution" aria-hidden />}
             <span className="min-w-0 flex-1 basis-56 text-ui text-text">{check.message}</span>
             <Select<string>
               label={`Pick for ${check.kind}`}
