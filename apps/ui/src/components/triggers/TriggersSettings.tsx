@@ -1,5 +1,5 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
-import { TRIGGER_LIMITS, type ActiveHours, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { BUILTIN_PROFILE_ID, TRIGGER_LIMITS, type ActiveHours, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
@@ -8,6 +8,8 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { createPatchQueue } from '../../state/patchQueue.ts';
 import { backOnLine, capPatch, clampHighSlots, highSlotsMax } from '../../state/triggerSwitches.ts';
+import { fitSelection } from '../../state/triggersDuplicate.ts';
+import { loadFitProfiles, useTriggersCopy } from '../../state/triggersCopyStore.ts';
 import { turnTriggersOff, turnTriggersOn, saveTriggerSettings } from '../../state/triggersActions.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { WAITING_CHOICES, waitingChoice, waitingFields, type WaitingChoice } from '../../state/triggers.ts';
@@ -112,6 +114,13 @@ export function TriggersSettings() {
   const setNew = (patch: Partial<TriggerSettings['newTriggers']>) => save({ newTriggers: { ...latest().newTriggers, ...patch } });
   const intervals = INTERVALS.includes(n.intervalMinutes) ? INTERVALS : [...INTERVALS, n.intervalMinutes].sort((a, b) => a - b);
   const now = Date.now();
+  const fitProfiles = useTriggersCopy((s) => s.fitProfiles);
+  useEffect(() => {
+    loadFitProfiles().catch(() => {});
+  }, []);
+  const fit = fitSelection(fitProfiles ?? [], settings.fitWithAi, {}, BUILTIN_PROFILE_ID);
+  const setFit = (patch: Partial<TriggerSettings['fitWithAi']>) => save({ fitWithAi: { ...latest().fitWithAi, ...patch } });
+  const fitModels = fit.profile ? [...new Set(['', ...fit.profile.models, ...(settings.fitWithAi.model ? [settings.fitWithAi.model] : [])])] : [''];
 
   return (
     <div className="grid gap-5" data-triggers-settings>
@@ -273,6 +282,33 @@ export function TriggersSettings() {
         </Row>
         <Row label="Done when finished" detail="What a trigger started goes to Done instead of To review.">
           <Switch checked={n.doneWhenFinished} label="Done when finished for new triggers" onChange={(doneWhenFinished) => setNew({ doneWhenFinished })} dataAttrs={{ 'data-new-done-when-finished': true }} />
+        </Row>
+      </Card>
+
+      <Card title="Fit with AI" hook="fit">
+        <p className="pb-3 text-meta text-muted">Duplicate to… and Sync from… can ask a short helper to rewrite a trigger for another project: its prompt, branch, workflows and labels. It costs a little, and you see what it changes before anything is saved. This is what it runs on; each dialog can pick another for one run.</p>
+        <Row label="Profile and model" detail={fitProfiles && fitProfiles.length === 0 ? 'No profile can do this yet.' : fit.profile ? `Default: ${fit.profile.name}, ${fit.profile.defaultModel ?? 'its own default model'}.` : undefined}>
+          {fitProfiles && fitProfiles.length > 1 && (
+            <Select<string>
+              label="Profile for Fit with AI"
+              className={`${FIELD} h-7 px-2 text-ui`}
+              value={settings.fitWithAi.profileId ?? ''}
+              // Another profile has other models: back to its default one.
+              onChange={(value) => setFit({ profileId: value || null, model: null })}
+              options={[{ value: '', label: 'Default profile' }, ...fitProfiles.map((p) => ({ value: p.profileId, label: p.name }))]}
+              dataAttrs={{ 'data-fit-settings-profile': true }}
+            />
+          )}
+          {fit.profile && (
+            <Select<string>
+              label="Model for Fit with AI"
+              className={`${FIELD} h-7 px-2 text-ui`}
+              value={settings.fitWithAi.model ?? ''}
+              onChange={(value) => setFit({ model: value || null })}
+              options={fitModels.map((m) => ({ value: m, label: m ? modelLabel(models, m) : 'Default model' }))}
+              dataAttrs={{ 'data-fit-settings-model': true }}
+            />
+          )}
         </Row>
       </Card>
 

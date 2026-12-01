@@ -623,6 +623,7 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'triggers-new-workspace', page: 'triggers', label: 'Workspace', detail: 'A new worktree lets several sessions run at once.', keywords: 'triggers new default worktree folder project', target: '[data-new-workspace]' },
     { id: 'triggers-new-state-labels', page: 'triggers', label: 'State labels', detail: 'Put a label on the issue or pull request while it works.', keywords: 'triggers new default labels working needs input', target: '[data-new-state-labels]' },
     { id: 'triggers-new-done', page: 'triggers', label: 'Done when finished', detail: 'What a trigger started goes to Done instead of To review.', keywords: 'triggers new default done review finish archive', target: '[data-new-done-when-finished]' },
+    { id: 'triggers-fit-with-ai', page: 'triggers', label: 'Fit with AI', detail: 'The profile and model that rewrite a trigger for another project in Duplicate to… and Sync from…. It costs a little.', keywords: 'triggers fit ai duplicate sync copy rewrite profile model haiku claude codex copilot helper', target: '[data-fit-settings-model]', fallback: '[data-triggers-settings-section="fit"]' },
 
     // VS Code
     {

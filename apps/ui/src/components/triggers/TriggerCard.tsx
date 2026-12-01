@@ -8,6 +8,8 @@ import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, priorityOf, PRIORITY_NAME, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
+import { copiesOf, copyPausedLine, originOf } from '../../state/triggersDuplicate.ts';
 import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu } from '../Menu.tsx';
@@ -16,6 +18,7 @@ import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
+import { useCopyParts } from './useCopyParts.ts';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 
@@ -47,7 +50,12 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
   const pill = statusPill(trigger, counts);
   const waiting = sorted.filter((e) => e.status === 'waiting');
   const source = trigger.source;
-  const paused = pausedLine(trigger);
+  // A copy that was never resumed says so: nothing it will do has been read yet.
+  const paused = copyPausedLine(trigger) ?? pausedLine(trigger);
+  const copyParts = useCopyParts(trigger);
+  const allTriggers = useTriggers((s) => s.triggers);
+  const behindCopies = copiesOf(trigger, allTriggers).behind;
+  const origin = originOf(trigger, allTriggers);
   /** Who the issues are assigned to, or whose review the pull requests ask for. */
   const who = source.kind === 'issues' ? source.assignee : source.kind === 'reviews' ? source.reviewer : null;
 
@@ -108,6 +116,26 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
                 </span>
               )}
               {meta.join(' · ')}
+            </p>
+          )}
+          {copyParts.length > 0 && (
+            <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-muted" data-trigger-copies>
+              {copyParts.map((part, i) => (
+                <span key={part.hook} className={part.tone === 'warn' ? 'text-caution' : ''} data-trigger-copy={part.hook}>
+                  {i > 0 && '· '}
+                  {part.text}
+                </span>
+              ))}
+              {behindCopies.length > 0 && (
+                <button type="button" className="text-link hover:underline" onClick={() => openSyncCopies(trigger)} data-trigger-sync-copies>
+                  Sync copies
+                </button>
+              )}
+              {origin.state === 'live' && origin.behind && (
+                <button type="button" className="text-link hover:underline" onClick={() => openSync(trigger)} data-trigger-sync-from>
+                  Sync from…
+                </button>
+              )}
             </p>
           )}
           {!trigger.paused && trigger.blockedUntil !== null && trigger.blockedUntil > now && (

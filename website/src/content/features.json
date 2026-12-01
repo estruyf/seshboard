@@ -5722,6 +5722,16 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-duplicate",
+      "name": "Duplicate to… and Sync from… in a trigger's ⋯ menu: copy a trigger to one or more projects with what doesn't exist there marked (a label, workflow, branch or pipeline) and a pick from what does, a copy that is always saved paused, with what it will start and its mode shown first, copies that remember their original (3 copies, 2 are behind), Sync from… with a diff per field to tick, and Sync copies on the original",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-fit-with-ai",
+      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-switches",
       "name": "Three switches over a trigger: all triggers, its project's and its own; off for 1 hour, until tomorrow morning or until you turn it on, with what each row says when it does not run",
       "page": "projects/triggers"
