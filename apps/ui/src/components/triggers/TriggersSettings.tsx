@@ -7,7 +7,7 @@ import { useStartableProfiles } from '../../state/providersStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { createPatchQueue } from '../../state/patchQueue.ts';
-import { backOnLine } from '../../state/triggerSwitches.ts';
+import { backOnLine, capPatch, clampHighSlots, highSlotsMax } from '../../state/triggerSwitches.ts';
 import { turnTriggersOff, turnTriggersOn, saveTriggerSettings } from '../../state/triggersActions.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
 import { WAITING_CHOICES, waitingChoice, waitingFields, type WaitingChoice } from '../../state/triggers.ts';
@@ -140,7 +140,7 @@ export function TriggersSettings() {
           max={50}
           fallback={6}
           hook="triggers-max-at-once"
-          onChange={(maxAtOnce) => save({ maxAtOnce })}
+          onChange={(maxAtOnce) => save(capPatch(maxAtOnce, latest().highSlots))}
         />
         <OptionalLimit label="Most starts per day" detail="All triggers together, by the local day." value={settings.maxStartsPerDay} min={1} max={1000} fallback={20} hook="triggers-max-per-day" onChange={(maxStartsPerDay) => save({ maxStartsPerDay })} />
         <Row label="Active hours" detail="Only check and start in this window.">
@@ -185,16 +185,25 @@ export function TriggersSettings() {
           <span className="block text-meta text-muted">The first project goes first. Projects you haven't placed come last, by name.</span>
           <TriggersProjectOrder order={settings.projectOrder} onChange={(projectOrder) => save({ projectOrder })} />
         </div>
-        <Row label="Keep slots for High" detail={settings.maxAtOnce === null ? 'Set Most at once first. There are no slots to keep without it.' : `Of the ${settings.maxAtOnce} at once, only High triggers can use these. Normal and Low share the rest.`}>
+        <Row
+          label="Keep slots for High"
+          detail={
+            settings.maxAtOnce === null
+              ? 'Set Most at once first. There are no slots to keep without it.'
+              : highSlotsMax(settings.maxAtOnce) === 0
+                ? 'Normal and Low keep at least one slot, so none can be kept with a limit of 1.'
+                : `Of the ${settings.maxAtOnce} at once, only High triggers can use these. Normal and Low keep at least one.`
+          }
+        >
           <Stepper
-            value={Math.min(settings.highSlots, settings.maxAtOnce ?? 0)}
+            value={clampHighSlots(settings.highSlots, settings.maxAtOnce)}
             min={0}
-            max={settings.maxAtOnce ?? 0}
+            max={highSlotsMax(settings.maxAtOnce)}
             onChange={(highSlots) => save({ highSlots })}
             label="Slots kept for High"
             less="Keep fewer slots"
             more="Keep more slots"
-            disabled={settings.maxAtOnce === null}
+            disabled={settings.maxAtOnce === null || highSlotsMax(settings.maxAtOnce) === 0}
             hook="triggers-high-slots"
           />
         </Row>
