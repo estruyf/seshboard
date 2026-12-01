@@ -26,6 +26,8 @@ import {
   schedulesOffTitle,
   splitUndoResume,
   startQuiet,
+  turnedElsewhereLine,
+  SCHEDULES_ELSEWHERE_LINE,
   undoOff,
   undoResumeNote,
   underAny,
@@ -303,5 +305,14 @@ describe('undoing a resume', () => {
   it('says so only when something stays on', () => {
     expect(undoResumeNote(2, 1)).toBe('2 paused again. 1 paused by Seshboard stays on.');
     expect(undoResumeNote(3, 0)).toBeNull();
+  });
+});
+
+describe('a switch turned on from another device while its dialog is open', () => {
+  it('says what happened with what came in, as Triggers settings decided it', () => {
+    expect(turnedElsewhereLine('ask')).toBe('Turned on from another device. What came in was skipped.');
+    expect(turnedElsewhereLine('skip')).toBe('Turned on from another device. What came in was skipped.');
+    expect(turnedElsewhereLine('start')).toBe('Turned on from another device. What came in starts, oldest first.');
+    expect(SCHEDULES_ELSEWHERE_LINE).toBe('Turned on from another device. Each schedule followed its own Missed setting.');
   });
 });

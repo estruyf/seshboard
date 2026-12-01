@@ -12,6 +12,8 @@ import {
   quietToastText,
   resumeFor,
   splitUndoResume,
+  turnedElsewhereLine,
+  SCHEDULES_ELSEWHERE_LINE,
   underAny,
   underPlace,
   undoOff,
@@ -63,6 +65,9 @@ export const switchState = (): SwitchState => {
 };
 
 export type SwitchScope = { kind: 'all' } | { kind: 'project'; root: string };
+
+/** Whether a triggers switch is on now, as the store has it (the engine's changes reach it as they happen). */
+const switchIsOn = (scope: SwitchScope): boolean => (scope.kind === 'all' ? useTriggers.getState().settings.switch.on : projectSwitch(switchState(), scope.root).on);
 
 const quietKey = (scope: SwitchScope) => (scope.kind === 'all' ? QUIET_ALL : scope.root);
 
@@ -185,6 +190,11 @@ export async function turnTriggersOn(scope: SwitchScope): Promise<TurnedOn> {
     const offForMs = sw.offSince === null ? null : Math.max(0, Date.now() - sw.offSince);
     const answer = await askTurnOn(subject, offForMs, [() => clientNow().call('triggers.look', { scope })]);
     if (!answer) return { on: false };
+    // The phone or the menu bar turned it on while this was open: nothing to answer, and nothing to send.
+    if (switchIsOn(scope)) {
+      toast(turnedElsewhereLine(settings.whenOnAgain), { data: { 'data-triggers-on-elsewhere': true } });
+      return { on: true };
+    }
     choice = answer.choice;
     if (answer.remember) void saveTriggerSettings({ whenOnAgain: answer.choice }).catch(failed('save that'));
   }
@@ -311,8 +321,11 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
   // Both questions are answered: now it changes.
   for (const place of asks) if (!turnOn.includes(place)) makeQuiet(place.kind === 'all' ? QUIET_ALL : place.root);
   for (const place of turnOn) {
+    const scope: SwitchScope = place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root };
+    // Turned on from another device while the questions were open: its answer was settings' to give.
+    if (switchIsOn(scope)) continue;
     try {
-      await callSetSwitch(place.kind === 'all' ? { kind: 'all' } : { kind: 'project', root: place.root }, true, choice ? { onResume: choice } : {});
+      await callSetSwitch(scope, true, choice ? { onResume: choice } : {});
     } catch (error) {
       return failed('turn them on')(error);
     }
@@ -451,6 +464,10 @@ export async function turnSchedulesOn(): Promise<boolean> {
       });
     });
     if (answer === null) return false;
+    if (useSchedules.getState().switch.on) {
+      toast(SCHEDULES_ELSEWHERE_LINE, { data: { 'data-schedules-on-elsewhere': true } });
+      return true;
+    }
     run = answer;
   }
   try {

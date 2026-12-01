@@ -162,6 +162,15 @@ export const asksOnTurnOn = (choice: TurnOnChoice): boolean => choice === 'ask';
 /** What `onResume` a settings choice sends when nobody is asked; `ask` has no answer here (the engine skips). */
 export const resumeFor = (choice: TurnOnChoice): 'start' | 'skip' | undefined => (choice === 'start' ? 'start' : choice === 'skip' ? 'skip' : undefined);
 
+/**
+ * What the toast says when a switch went on from another device (the phone, the menu bar) while its dialog was open: the
+ * answer is not needed, and what came in was dealt with as Triggers settings say (Ask skips, as nobody could answer).
+ */
+export const turnedElsewhereLine = (whenOnAgain: TurnOnChoice): string => `Turned on from another device. ${whenOnAgain === 'start' ? 'What came in starts, oldest first.' : 'What came in was skipped.'}`;
+
+/** The same for schedules: each follows its own Missed setting. */
+export const SCHEDULES_ELSEWHERE_LINE = 'Turned on from another device. Each schedule followed its own Missed setting.';
+
 // --- "Only this trigger": ten quiet minutes ------------------------------------------------------------------------------
 
 /** How long a project (or all triggers) is not asked about again after "Only this trigger". */

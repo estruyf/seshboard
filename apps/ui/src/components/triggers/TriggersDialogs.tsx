@@ -1,5 +1,8 @@
-import { useState } from 'react';
-import { defaultRuns, dueLine, lookLine, projectOffCopy, schedulesOffTitle, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
+import { useEffect, useState } from 'react';
+import { defaultRuns, dueLine, lookLine, projectOffCopy, projectSwitch, SCHEDULES_ELSEWHERE_LINE, schedulesOffTitle, turnedElsewhereLine, turnOnTitle, underPlace } from '../../state/triggerSwitches.ts';
+import { useSchedules } from '../../state/schedulesStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { useTriggers } from '../../state/triggersStore.ts';
 import { useTriggersFlow, type DueSchedule, type OffPlace, type ProjectOffRequest, type SchedulesRequest, type TurnOnRequest } from '../../state/triggersFlowStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -40,6 +43,15 @@ function TurnOnDialog({ request }: { request: TurnOnRequest }) {
   const [remember, setRemember] = useState(false);
   const found = lookLine(request.look);
   const resuming = request.subject.kind === 'triggers';
+  // Turned on from another device (the phone, the menu bar) while this is open: there is nothing left to answer.
+  const { subject } = request;
+  const whenOnAgain = useTriggers((t) => t.settings.whenOnAgain);
+  const stillOff = useTriggers((t) => (subject.kind === 'all' ? !t.settings.switch.on : subject.kind === 'project' ? !projectSwitch({ global: t.settings.switch, projects: t.projectSwitches }, subject.root).on : true));
+  useEffect(() => {
+    if (stillOff) return;
+    toast(turnedElsewhereLine(whenOnAgain), { data: { 'data-triggers-on-elsewhere': true } });
+    request.resolve(null);
+  }, [stillOff]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Dialog
       title={turnOnHeading(request)}
@@ -141,6 +153,12 @@ function ProjectOffDialog({ request }: { request: ProjectOffRequest }) {
 function SchedulesDialog({ request }: { request: SchedulesRequest }) {
   const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(defaultRuns(request.due)));
   const now = Date.now();
+  const switchOn = useSchedules((sc) => sc.switch.on);
+  useEffect(() => {
+    if (!switchOn) return;
+    toast(SCHEDULES_ELSEWHERE_LINE, { data: { 'data-schedules-on-elsewhere': true } });
+    request.resolve(null);
+  }, [switchOn]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = (id: string, on: boolean) =>
     setTicked((s) => {
       const next = new Set(s);
