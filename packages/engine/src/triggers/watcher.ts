@@ -3,6 +3,7 @@ import {
   blockingStateLabel,
   capReason,
   capRoom,
+  keptForHigh,
   eventKey,
   changedAt,
   effectiveMaxAtOnce,
@@ -577,7 +578,7 @@ export class TriggerWatcher {
     const order = this.order();
     const now = this.now();
     if (this.rateLimited) return [];
-    const highKeeps = budget.cap !== null && Math.min(budget.highSlots, budget.cap) > 0 && trigger.priority !== 'high';
+    const highKeeps = keptForHigh(budget) > 0 && trigger.priority !== 'high';
     const above: Trigger[] = [];
     for (const other of [...store.list()].sort(order.triggers)) {
       if (order.rank(other, trigger) >= 0) break;

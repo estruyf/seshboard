@@ -407,9 +407,10 @@ describe('capRoom', () => {
     expect(capReason(limits, { all: 6, shared: 4 })).toBe('waits: 6 at once across all triggers');
   });
 
-  it('does nothing without a cap, and never keeps more than the cap', () => {
+  it('does nothing without a cap, and always leaves Normal and Low a slot', () => {
     expect(capRoom({ cap: null, highSlots: 3 }, { all: 50, shared: 50 }, 'low')).toBe(Infinity);
-    expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'normal')).toBe(0);
+    expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'normal')).toBe(1);
+    expect(capRoom({ cap: 1, highSlots: 1 }, { all: 0, shared: 0 }, 'low')).toBe(1);
     expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'high')).toBe(2);
   });
 });
