@@ -977,6 +977,19 @@ describe('engine over a MessagePort', () => {
     await client.call('triggers.fit', { trigger, targetRoot: target });
     await client.call('triggers.fit', { trigger, targetRoot: target, model: 'opus' });
     expect(created.map((c) => c.model)).toEqual(['haiku', 'sonnet', 'opus']);
+    // The settings' model goes with the settings' profile: another profile runs Haiku unless the dialog picks a model.
+    const workDir = join(dataDir, 'work-claude');
+    mkdirSync(workDir);
+    const { id: work } = await client.call('profiles.add', { name: 'Work', color: 'blue', configDir: workDir, provider: 'claude' });
+    await client.call('triggers.fit', { trigger, targetRoot: target, profileId: work });
+    expect(created.at(-1)!.model).toBe('haiku');
+    const listed = (await client.call('triggers.fitProfiles', {})).profiles;
+    expect(listed.map((p) => [p.profileId, p.defaultModel])).toEqual([
+      ['default', 'sonnet'],
+      [work, 'haiku'],
+    ]);
+    expect(listed[0]!.models).toContain('sonnet');
+    expect(listed[0]!.models).not.toBe(listed[1]!.models);
     await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
     await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });

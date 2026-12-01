@@ -3965,20 +3965,33 @@ export function createEngine(options: EngineOptions): Engine {
    * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
    * (their driver's `ask`), not one question without a session, so they are left out until they can.
    */
+  const fitUsable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+  /**
+   * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku.
+   */
+  const fitDefaults = () => {
+    const settings = automation.triggerSettings().fitWithAi;
+    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
+    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? FIT_SMALL_MODEL) : FIT_SMALL_MODEL) };
+  };
   const fitProfiles = () => {
-    const models = [...new Set([FIT_SMALL_MODEL, ...hosts.listModels().map((m) => m.value)])];
+    const defaults = fitDefaults();
+    // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
+    const listed = hosts.listModels().map((m) => m.value);
     return profiles
       .snapshot()
       .profiles.filter((p) => p.provider === 'claude')
-      .map((p) => ({ profileId: p.id, name: p.name, provider: p.provider, defaultModel: FIT_SMALL_MODEL, models }));
+      .map((p) => {
+        const defaultModel = defaults.modelFor(p.id);
+        return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
+      });
   };
   /** Rewrites a trigger for another project with a short helper; nothing is saved. */
   const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
-    const defaults = automation.triggerSettings().fitWithAi;
-    const usable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
-    if (profileId && !usable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
-    // A default profile that is gone (or now another provider's) falls back to the built-in one.
-    const runOn = profileId ?? (defaults.profileId && usable(defaults.profileId) ? defaults.profileId : BUILTIN_PROFILE_ID);
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    const defaults = fitDefaults();
+    const runOn = profileId ?? defaults.profileId;
     if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
     const { projectRoot: fromRoot, start } = TriggerSave.parse(trigger);
     const projectName = (root: string) => listProjects().find((p) => p.root === root)?.name ?? basename(root);
@@ -4006,7 +4019,7 @@ export function createEngine(options: EngineOptions): Engine {
           log,
         },
         input,
-        { profileId: runOn, model: model ?? defaults.model ?? FIT_SMALL_MODEL },
+        { profileId: runOn, model: model ?? defaults.modelFor(runOn) },
       );
     } catch (error) {
       if (error instanceof FitError) {
