@@ -45,6 +45,8 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high', 'max'] }, { name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] }], activeModel: null } }),
     'callback/result': () => ({}),
     'session/title/update': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
+    'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
+    'session/rewind': () => ({ message: 'prompt two', restoreErrors: [], restoredPaths: ['/work/app/a.ts'], state: state(S).state, sessionLog: {} }),
   });
   const status: DriverStatus = { binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null };
   const answers: Array<{ request: unknown; decision: PermissionDecision }> = [];
@@ -217,6 +219,36 @@ describe('vibeDriver', () => {
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await session.rename!('A better name');
     expect(server.calls.at(-1)).toEqual({ method: 'session/title/update', params: { sessionId: S, title: 'A better name' } });
+    await session.close();
+  });
+
+  it('rewinds at a message: what would be restored first, then the message and its files, in place', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    // The dry run says what would change, without dropping anything.
+    const preview = await session.rewind!('t-9~e-9', true);
+    expect(preview).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind/read', params: { sessionId: S, entryId: 'e-9' } });
+    // The rewind drops the message and restores the files; nothing failed.
+    const done = await session.rewind!('t-9~e-9', false);
+    expect(done).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true } });
+    // A restore that fails is the error the card shows.
+    server.setHandler?.('session/rewind', () => ({ message: 'prompt', restoreErrors: ['/work/app/a.ts could not be restored'], restoredPaths: [], state: state(S).state, sessionLog: {} }));
+    const failed = await session.rewind!('t-9~e-9', false);
+    expect(failed.canRewind).toBe(true);
+    expect(failed.error).toBe('/work/app/a.ts could not be restored');
+    await session.close();
+  });
+
+  it('refuses a rewind while its turn runs', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('go', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    const refused = await session.rewind!('t-1~e-in', false);
+    expect(refused.canRewind).toBe(false);
+    expect(refused.error).toBe('Wait until it finishes, then rewind.');
     await session.close();
   });
 

@@ -10,6 +10,16 @@ import type { HistoryItem } from './vibeProtocol.ts';
 
 const uuidOf = (item: HistoryItem) => vibeItemId(String(item.turnId ?? ''), String(item.id ?? ''));
 
+/**
+ * The history entry a transcript message id (`vibeItemId`, as the transcript and the UI name it) came from: the part
+ * after the turn's, with the `~` Vibe's own ids never hold. What Edit and resend, Fork and Rewind send back to Vibe.
+ */
+export function vibeEntryIdOf(messageId: string): string {
+  const from = messageId.indexOf('~');
+  if (from < 0) throw new Error('Vibe can only fork at one of its own messages');
+  return messageId.slice(from + 1);
+}
+
 /** The user message whose turn a fork keeps: the turn of the message the person picked. */
 export function vibeForkAnchor(items: readonly HistoryItem[], messageId: string): HistoryItem {
   const picked = items.find((item) => uuidOf(item) === messageId);

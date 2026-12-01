@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { Capabilities, Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest } from '@seshboard/protocol';
+import type { Capabilities, Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, RewindResult } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
 import { vibeItemId } from './vibeEvents.ts';
+import { vibeEntryIdOf } from './vibeFork.ts';
 import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibePolicy } from './vibeModes.ts';
@@ -335,6 +336,17 @@ export function vibeDriver(options: VibeDriverOptions): ProviderDriver {
         async rename(title: string) {
           // Vibe takes a name for a running session; the list and a later read give it back.
           await server.request('session/title/update', { sessionId, title });
+        },
+        async rewind(messageId: string, dryRun: boolean): Promise<RewindResult> {
+          if (turnId) return { canRewind: false, error: 'Wait until it finishes, then rewind.', files: [], insertions: 0, deletions: 0 };
+          // Vibe rewinds at a user message: it and everything after is dropped, and the files those turns changed are
+          // restored. In place: it is the only kind of rewind Vibe serves (a fork is its non-in-place kind).
+          const entryId = vibeEntryIdOf(messageId);
+          if (dryRun) {            const what = await server.request('session/rewind/read', { sessionId, entryId });
+            return { canRewind: true, error: null, files: what.paths, insertions: 0, deletions: 0 };
+          }
+          const done = await server.request('session/rewind', { sessionId, entryId, restoreFiles: true, inplace: true });
+          return { canRewind: true, error: done.restoreErrors.length ? done.restoreErrors.join('\n') : null, files: done.restoredPaths, insertions: 0, deletions: 0 };
         },
         async mcp() {
           throw new Error('Vibe has no MCP servers to connect here');

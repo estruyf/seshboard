@@ -95,6 +95,14 @@ export interface Methods {
    * `session/list`. Its answer's `state.session.id` is the fork's id.
    */
   'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean }; result: { sourceSessionId: string; state: SessionState } };
+  /** What rewinding to one of your messages would restore (`hasFileChanges` and which paths). */
+  'session/rewind/read': { params: { sessionId: string; entryId: string }; result: { hasFileChanges: boolean; paths: string[] } };
+  /**
+   * Goes back to before one of your messages (`entryId`, a user message's): it and everything after is dropped, and
+   * with `restoreFiles` the files the dropped turns changed are restored. `inplace` keeps the session: the only way
+   * Vibe serves a rewind (`session/fork` is its non-in-place kind). `restoreErrors` names what couldn't be restored.
+   */
+  'session/rewind': { params: { sessionId: string; entryId: string; restoreFiles?: boolean; inplace?: boolean; stopBackgroundProcesses?: boolean }; result: { message: string; restoreErrors: string[]; restoredPaths: string[]; state: SessionState; sessionLog: unknown } };
   /** A card's answer, after `callback/call` was acknowledged. */
   'callback/result': { params: { sessionId: string; result: { callbackId: string; output: CallbackOutput } }; result: Record<string, unknown> };
 }
