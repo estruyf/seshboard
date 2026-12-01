@@ -144,9 +144,7 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
-import { readWorkflows } from './triggers/sources/ci.ts';
-import { readLogin, readRepo } from './triggers/sources/gh.ts';
-import { readCollaborators } from './triggers/sources/issues.ts';
+import { readRepoInfo } from './triggers/repoInfo.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
@@ -1683,11 +1681,6 @@ export function createEngine(options: EngineOptions): Engine {
       const working = new Set(hosts.list().hosts.filter((h) => h.state === 'running' || h.state === 'starting' || h.state === 'needs-you').map((h) => h.sessionId));
       return list.worktrees.filter((w) => !w.isMain && !w.isLocked && !w.missing && w.merged && w.uncommitted === 0 && !w.sessions.some((id) => working.has(id))).map((w) => ({ path: w.path, branch: w.branch }));
     },
-    labels: async (root) => {
-      const out = await ghIn(['label', 'list', '--json', 'name', '--limit', '200'], root);
-      if (out.code !== 0) return [];
-      return (JSON.parse(out.stdout) as Array<{ name: string }>).map((l) => l.name);
-    },
     now: () => Date.now(),
     log,
   });
@@ -2695,19 +2688,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (changed) triggersBroadcast();
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
-  const triggerRepoInfo = async (root: string) => {
-    const repo = await readRepo(ghIn, root);
-    if (!repo.ok) return { repo: null, login: null, defaultBranch: null, workflows: [], collaborators: null, problem: repo.message };
-    const [login, workflows, collaborators] = await Promise.all([readLogin(ghIn, root), readWorkflows(ghIn, root), readCollaborators(ghIn, root)]);
-    return {
-      repo: repo.value.repo,
-      login: login.ok ? login.value : null,
-      defaultBranch: repo.value.defaultBranch,
-      workflows: workflows.ok ? workflows.value : [],
-      collaborators,
-      problem: login.ok ? null : login.message,
-    };
-  };
+  const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
 
   const scheduler = new Scheduler({
     store: schedules,

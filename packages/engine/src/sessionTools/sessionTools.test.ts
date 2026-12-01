@@ -83,7 +83,6 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     runAction: async (_id, _root, _cwd, id) => (runs.push(id), { exitCode: 0, stopped: false, output: 'ok 12 tests' }),
     handOff: async () => 'next-1',
     mergedWorktrees: async () => [{ path: `${ROOT}/.claude/worktrees/done`, branch: 'done' }],
-    labels: async () => ['bug'],
     canvases: {
       list: () => [
         { id: 'notes', source: 'project', name: 'Notes', description: 'The notes', trusted: true, state: 'running', actions: [{ name: 'current', description: 'The open note' }] },

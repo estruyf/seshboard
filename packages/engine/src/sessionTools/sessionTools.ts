@@ -80,8 +80,6 @@ export interface SessionToolsDeps {
   handOff(parentId: string, cwd: string, prompt: string, title: string, profileId: string | null): Promise<string>;
   /** The worktrees of a project whose branches are merged, with nothing uncommitted and no session working in them. */
   mergedWorktrees(root: string): Promise<Array<{ path: string; branch: string | null }>>;
-  /** The repository's labels, for repo_info. */
-  labels(root: string): Promise<string[]>;
   /** The project's canvases (docs/canvases.md), from the session's folder. `open` also shows it in the session's panel. */
   canvases: {
     list(cwd: string): Array<{ id: string; source: 'project' | 'user'; name: string; description: string | null; trusted: boolean; state: string; actions: Array<{ name: string; description: string; input?: unknown }> | null }>;
@@ -684,8 +682,7 @@ export class SessionTools {
 
   private async repoInfo(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const project = this.project(sessionId, args);
-    const [info, labels] = await Promise.all([this.deps.call('triggers.repoInfo', { root: project.root }), this.deps.labels(project.root).catch(() => [])]);
-    return { text: json({ ...info, labels }) };
+    return { text: json(await this.deps.call('triggers.repoInfo', { root: project.root })) };
   }
 
   /** A trigger draft for this project, checked as `triggers.save` and the editor check it. */
