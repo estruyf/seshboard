@@ -88,8 +88,20 @@ const CANVAS_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const LOG_LINES = 200;
 /** A canvas no session has open stops after this long: opening it again within it is instant. */
 export const CANVAS_IDLE_MS = 5 * 60_000;
+/**
+ * Why a canvas's process ended. A signal Seshboard didn't send came from outside: another process stopped it (such as
+ * an agent's `pkill` for its own test copy), not the canvas.
+ */
+export function canvasExitText(stopped: boolean, code: number | null, signal: NodeJS.Signals | null): string {
+  if (stopped) return 'The canvas stopped.';
+  if (code === null && signal) return `Something outside Seshboard stopped the canvas (${signal}). Another process may have ended it; Try again starts it.`;
+  return `The canvas stopped by itself${code !== null ? ` (exit code ${code})` : ''}.`;
+}
+
 const DEFAULT_TIMEOUTS = { ready: 15_000, call: 30_000, idle: CANVAS_IDLE_MS };
 const LOG_TOLD_MS = 250;
+/** A canvas stopped from outside while its panel is on screen starts again, at most once in this time. */
+export const CANVAS_RESTART_GAP_MS = 60_000;
 
 const sha = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 
@@ -358,6 +370,8 @@ export class CanvasHost {
   private readonly lastLog = new Map<string, CanvasLogLine[]>();
   /** The canvases you stopped: no panel starts one by itself. */
   private readonly held = new Set<string>();
+  /** When each canvas last started again after something outside Seshboard stopped it. */
+  private readonly restarted = new Map<string, number>();
   /** Who has each canvas open: a window's connection, by the engine's own key for it. */
   private readonly viewers = new Map<string, Set<unknown>>();
   private readonly timeouts: { ready: number; call: number; idle: number };
@@ -993,21 +1007,27 @@ export class CanvasHost {
       if (message.ok) waiting.resolve(message.value);
       else waiting.reject(new CanvasError('FAILED', message.error));
     });
-    const ended = (why: string) => {
+    // `again`: its panel starts it again (it ends as stopped, not failed).
+    const ended = (why: string, again = false) => {
       clearTimeout(late);
       if (run.idle) clearTimeout(run.idle);
       if (this.running.get(key) !== run) return;
-      note(why, run.stopped ? 'info' : 'error', 'seshboard');
+      note(why, run.stopped ? 'info' : again ? 'warn' : 'error', 'seshboard');
       this.running.delete(key);
       const error = new CanvasError('FAILED', why);
       refused(error);
       this.settle(run, error);
-      if (!run.stopped) this.failed.set(key, { error: why, log: [...run.log] });
+      if (!run.stopped && !again) this.failed.set(key, { error: why, log: [...run.log] });
       else this.lastLog.set(key, [...run.log]);
       this.deps.changed(folder);
     };
     child.on('error', (error) => ended(`The canvas could not start: ${error.message}`));
-    child.on('exit', (code, signal) => ended(run.stopped ? 'The canvas stopped.' : `The canvas stopped by itself${code !== null ? ` (exit code ${code})` : signal ? ` (${signal})` : ''}.`));
+    child.on('exit', (code, signal) => {
+      // Stopped from outside while its panel is on screen: the panel starts it again, once a minute at most.
+      const again = !run.stopped && code === null && signal !== null && this.viewers.has(key) && Date.now() - (this.restarted.get(key) ?? -Infinity) >= CANVAS_RESTART_GAP_MS;
+      if (again) this.restarted.set(key, Date.now());
+      ended(again ? `Something outside Seshboard stopped the canvas (${signal}). Its panel is open, so it starts again.` : canvasExitText(run.stopped, code, signal), again);
+    });
     this.deps.changed(folder);
     return run;
   }
