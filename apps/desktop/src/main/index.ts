@@ -18,7 +18,7 @@ import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts, type TrayTriggers } from './menuBar.ts';
+import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -905,12 +905,14 @@ let tray: Tray | null = null;
 /** What the icon says now, for its right-click menu. */
 let trayCounts: MenuBarCounts = { working: 0, needsYou: 0 };
 /** The switch over all triggers, for its submenu: kept as the engine says it (`triggers.changed`). */
-let trayTriggers: TrayTriggers = { on: true, offUntil: null };
-/** Says the Triggers label again when "off until 14:00" has passed, and at midnight (a menu on Linux is built once, not at each click). */
+let trayTriggers: TraySwitch = { on: true, offUntil: null };
+/** The switch over all schedules, for its submenu: kept as the engine says it (`schedules.changed`). */
+let traySchedules: TraySwitch = { on: true, offUntil: null };
+/** Says the labels again at midnight while one is off until a later day (a menu on Linux is built once, not at each click). */
 let trayRefresh: NodeJS.Timeout | undefined;
 function scheduleTrayRefresh(): void {
   clearTimeout(trayRefresh);
-  const at = nextTrayRefresh(trayTriggers, Date.now());
+  const at = nextTrayRefresh([trayTriggers, traySchedules], Date.now());
   if (at === null) return;
   // A timer holds at most about 24 days; a week is the most a timed off reaches.
   trayRefresh = setTimeout(() => {
@@ -968,24 +970,26 @@ nativeTheme.on('updated', () => menuBar.refresh());
 // Reduce motion and the Dock's file are read when the animation starts, so a change of appearance asks it to look again.
 nativeTheme.on('updated', () => dockActivity.refresh());
 
-/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, Pause notifications, Quit. */
+/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Pause notifications, Quit. */
 function trayContextMenu(): Menu {
   const paused = (preferences.get().notificationsPausedUntil ?? 0) > Date.now();
   return Menu.buildFromTemplate(
-    trayMenu(trayCounts, paused, trayTriggers).map((item): MenuItemConstructorOptions => {
+    trayMenu(trayCounts, paused, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
       if (item.kind === 'line') return { label: item.label, enabled: false };
       if (item.kind === 'separator') return { type: 'separator' };
-      if (item.kind === 'triggers') {
+      if (item.kind === 'triggers' || item.kind === 'schedules') {
+        const what = item.kind;
+        const set = what === 'triggers' ? notifier.setTriggersSwitch.bind(notifier) : notifier.setSchedulesSwitch.bind(notifier);
         return {
           label: item.label,
           submenu: item.choices.map((choice) => ({
             label: choice.label,
-            // Turning on sends nothing for what came in: Triggers settings decide.
+            // Turning on sends nothing for what came in: Triggers settings decide, and each schedule follows its Missed setting.
             click: () =>
-              void notifier.setTriggersSwitch(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => {
-                console.error('[main] triggers switch failed', error.message);
+              void set(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => {
+                console.error(`[main] ${what} switch failed`, error.message);
                 // The menu has closed: say it didn't work, as a notification.
-                if (Notification.isSupported()) new Notification({ title: 'Seshboard', body: `Couldn't ${choice.id === 'on' ? 'turn triggers on' : 'turn triggers off'}: ${error.message}` }).show();
+                if (Notification.isSupported()) new Notification({ title: 'Seshboard', body: `Couldn't turn ${what} ${choice.id === 'on' ? 'on' : 'off'}: ${error.message}` }).show();
               }),
           })),
         };
@@ -13718,7 +13722,8 @@ async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
  * A project's switch off, from its group header in the Triggers view. Turning on one of its paused triggers asks (turn
  * the project's triggers on too, or only this trigger); Only this trigger lets the next trigger of the project be turned
  * on without asking, with a toast saying when it runs instead. "When turned on again" is Skip for the step, so the only
- * question is the project's.
+ * question is the project's. Then, with Ask, a third trigger with "Turn on <project>'s triggers too": the next question is
+ * the project's own (titled for it, not for the trigger), and its answer turns both on.
  */
 async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string> {
   return withSwitchProject(win, async (c) => {
@@ -13749,7 +13754,31 @@ async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string>
     await c.click(`${row(two)} [data-trigger-switch]`);
     if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && document.querySelectorAll('[data-triggers-quiet-toast]').length > ${toasts}`, 5_000))) return 'the second trigger was not turned on with a toast';
     if (await c.has('[data-triggers-project-off-dialog], [data-triggers-turn-on-dialog]')) return 'the second trigger asked again within the ten quiet minutes';
-    return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog`;
+
+    // A third one, with Ask, and "Turn on <project>'s triggers too".
+    await c.client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
+    const three = await c.trigger('Smoke switch: third', true);
+    if (!(await c.wait(`!!document.querySelector('${row(three)}')`, 8_000))) return 'the third trigger is not in the project group';
+    // The quiet ten minutes are the UI's: Turn on now ends them (the project goes on), then off again for the question.
+    await c.click(`${group} [data-triggers-project-turn-on]`);
+    if (await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000)) {
+      await c.click('[data-triggers-on-choice="skip"]');
+      await c.click('[data-triggers-turn-on-confirm]');
+    }
+    if (!(await c.wait(`document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return "the project's Turn on now did not turn it on";
+    await c.click(`${group} [data-off-switch="triggers-project"] [role=switch]`);
+    if (!(await c.wait(`!!document.querySelector('${group} [data-triggers-project-turn-on]')`, 5_000))) return "the project's switch did not go off the second time";
+    await c.click(`${row(three)} [data-trigger-switch]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-project-off-dialog]')", 3_000))) return 'turning on the third trigger did not ask about the project';
+    await c.click('[data-triggers-project-off-turn-on]');
+    if (!(await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000))) return 'Turn on the project too did not ask what to do with what came in';
+    const asked = await c.text('[data-triggers-turn-on-dialog] h2');
+    if (!/^Triggers of .+ were off/.test(asked)) return `after "too", the question is titled "${asked}", not for the project`;
+    await c.click('[data-triggers-on-choice="skip"]');
+    await c.click('[data-triggers-turn-on-confirm]');
+    if (!(await c.wait(`document.querySelector('${row(three)}')?.dataset.triggerState === 'running' && document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return `the project's answer did not turn on both the project and the trigger (state ${await c.js(`document.querySelector('${row(three)}')?.dataset.triggerState`)})`;
+    if (await c.has('[data-triggers-turn-on-dialog]')) return 'a second question came after the project\'s';
+    return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog; with "too", the question was the project's own ("${asked}") and its answer turned both on`;
   });
 }
 
@@ -18305,9 +18334,17 @@ app.whenReady().then(() => {
       },
     },
     openTriggers: (root) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'project', root, tab: 'triggers' } satisfies MainWindowRequest),
-    // The menu bar's menu says whether triggers are on; on Linux it is the only menu, so it is made again with each change.
+    // The menu bar's menu says whether triggers and schedules are on; on Linux it is the only menu, so it is made again
+    // when a switch changes (not at every change of the triggers or schedules, which say their switch each time).
     triggersSwitch: (state) => {
+      if (sameSwitch(trayTriggers, state)) return;
       trayTriggers = state;
+      scheduleTrayRefresh();
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    },
+    schedulesSwitch: (state) => {
+      if (sameSwitch(traySchedules, state)) return;
+      traySchedules = state;
       scheduleTrayRefresh();
       if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
     },

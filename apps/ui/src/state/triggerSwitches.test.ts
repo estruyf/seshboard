@@ -24,6 +24,8 @@ import {
   resumeFor,
   runState,
   schedulesOffTitle,
+  placesTitle,
+  resumeToastText,
   splitUndoResume,
   startQuiet,
   turnedElsewhereLine,
@@ -90,17 +92,21 @@ describe('the summary and the rail', () => {
   const list = [trigger({ id: 'a' }), trigger({ id: 'b' }), trigger({ id: 'c', paused: true }), trigger({ id: 'd', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'e', projectRoot: DOCS })];
 
   it('counts what runs, what is paused, what a switch holds and what needs you', () => {
-    expect(countTriggers(list, docsOff, NOW)).toEqual({ total: 5, on: 2, paused: 2, off: 1, needsYou: 1 });
-    expect(countTriggers([], on, NOW)).toEqual({ total: 0, on: 0, paused: 0, off: 0, needsYou: 0 });
+    expect(countTriggers(list, docsOff, NOW)).toEqual({ total: 5, on: 2, paused: 2, pausedByYou: 1, pausedBySeshboard: 1, off: 1, needsYou: 1 });
+    expect(countTriggers([], on, NOW)).toEqual({ total: 0, on: 0, paused: 0, pausedByYou: 0, pausedBySeshboard: 0, off: 0, needsYou: 0 });
+    // An import's pause waits for you, like your own.
+    expect(countTriggers([trigger({ paused: true, pausedReason: 'Imported. Check it, then resume.' })], on, NOW)).toMatchObject({ pausedByYou: 1, pausedBySeshboard: 0 });
   });
 
   it('writes the line under the title', () => {
     const counts = countTriggers(list, on, NOW);
-    expect(summaryText(summaryParts(counts, SWITCH_ON, NOW))).toBe('3 on · 2 paused · 1 needs you');
-    expect(summaryParts(counts, SWITCH_ON, NOW).at(-1)).toEqual({ text: '1 needs you', tone: 'warn' });
-    expect(summaryText(summaryParts(countTriggers(list, docsOff, NOW), SWITCH_ON, NOW))).toBe('2 on · 2 paused · 1 off · 1 needs you');
-    expect(summaryText(summaryParts(counts, off({ offUntil: new Date(2026, 11, 1, 14, 0).getTime() }), NOW))).toBe('All off · back on at 14:00');
-    expect(summaryText(summaryParts(countTriggers([], on, NOW), SWITCH_ON, NOW))).toBe('No triggers yet');
+    expect(summaryText(summaryParts(counts, SWITCH_ON))).toBe('3 on · 2 paused · 1 needs you');
+    expect(summaryParts(counts, SWITCH_ON).at(-1)).toEqual({ text: '1 needs you', tone: 'warn' });
+    expect(summaryText(summaryParts(countTriggers(list, docsOff, NOW), SWITCH_ON))).toBe('2 on · 2 paused · 1 off · 1 needs you');
+    expect(summaryText(summaryParts({ ...counts, needsYou: 3 }, SWITCH_ON))).toBe('3 on · 2 paused · 3 need you');
+    // When they are back on is said once, beside the switch, not here too.
+    expect(summaryText(summaryParts(counts, off({ offUntil: new Date(2026, 11, 1, 14, 0).getTime() })))).toBe('All off');
+    expect(summaryText(summaryParts(countTriggers([], on, NOW), SWITCH_ON))).toBe('No triggers yet');
   });
 
   it('marks the rail off while all triggers are off, and with a dot while one needs you', () => {
@@ -132,7 +138,7 @@ describe('off for a while', () => {
     expect(untilClock(new Date(2026, 11, 2, 8, 0).getTime(), NOW)).toBe('tomorrow 08:00');
     expect(backOnLine(new Date(2026, 11, 1, 14, 0).getTime(), NOW)).toBe('back on at 14:00');
     expect(backOnLine(new Date(2026, 11, 2, 8, 0).getTime(), NOW)).toBe('back on tomorrow 08:00');
-    expect(backOnLine(null, NOW)).toBe('until you turn it on');
+    expect(backOnLine(null, NOW)).toBe('until you turn them on');
   });
 
   it('says how long in words', () => {
@@ -295,16 +301,36 @@ describe('when a schedule came due', () => {
 });
 
 describe('undoing a resume', () => {
-  it('pauses again the triggers you paused, and leaves the ones Seshboard paused resumed', () => {
-    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true })];
+  const imported = trigger({ id: 'd', paused: true, pausedReason: 'Imported. Check it, then resume.' });
+
+  it('pauses again the triggers you paused, and leaves the ones Seshboard or an import paused resumed', () => {
+    const list = [trigger({ id: 'a', paused: true }), trigger({ id: 'b', paused: true, pausedReason: 'gh is signed out' }), trigger({ id: 'c', paused: true }), imported];
     const { again, kept } = splitUndoResume(list);
     expect(again.map((t) => t.id)).toEqual(['a', 'c']);
-    expect(kept.map((t) => t.id)).toEqual(['b']);
+    expect(kept.map((t) => t.id)).toEqual(['b', 'd']);
+  });
+
+  it('says in the toast that Undo only pauses again after Skip', () => {
+    expect(resumeToastText([{ name: 'CI on main' }], false)).toBe('Resumed CI on main');
+    expect(resumeToastText([{ name: 'CI on main' }], true)).toBe('Resumed CI on main. Undo pauses it again. What was skipped stays skipped.');
+    expect(resumeToastText([{ name: 'a' }, { name: 'b' }], true)).toBe('Resumed 2 triggers. Undo pauses them again. What was skipped stays skipped.');
   });
 
   it('says so only when something stays on', () => {
-    expect(undoResumeNote(2, 1)).toBe('2 paused again. 1 paused by Seshboard stays on.');
-    expect(undoResumeNote(3, 0)).toBeNull();
+    const seshboard = trigger({ paused: true, pausedReason: 'gh is signed out' });
+    expect(undoResumeNote(2, [seshboard])).toBe('2 paused again. 1 paused by Seshboard stays on.');
+    expect(undoResumeNote(0, [imported])).toBe('1 imported stays on.');
+    expect(undoResumeNote(1, [seshboard, imported])).toBe('1 paused again. 1 paused by Seshboard and 1 imported stay on.');
+    expect(undoResumeNote(3, [])).toBeNull();
+  });
+});
+
+describe('one question for several switches', () => {
+  it('names them in its title', () => {
+    expect(placesTitle(false, ['acme'])).toBe('Triggers of acme were off');
+    expect(placesTitle(false, ['acme', 'docs', 'web'])).toBe('Triggers of acme, docs and web were off');
+    expect(placesTitle(true, ['acme'])).toBe('All triggers and the triggers of acme were off');
+    expect(placesTitle(true, [])).toBe('Triggers were off');
   });
 });
 

@@ -37,7 +37,7 @@ describe('the phone page for triggers', () => {
     expect(triggersLine({ triggers: list, triggersSwitch: ON }, NOW)).toBe('2 on · 2 paused · 1 off · 1 needs you');
     expect(triggersLine({ triggers: [], triggersSwitch: ON }, NOW)).toBe('No triggers yet');
     expect(triggersLine({ triggers: list, triggersSwitch: { on: false, offSince: 1, offUntil: new Date(2026, 11, 1, 14, 0).getTime() } }, NOW)).toBe('Off, back on at 14:00');
-    expect(triggersLine({ triggers: list, triggersSwitch: { on: false, offSince: 1, offUntil: null } }, NOW)).toBe('Off, until you turn it on');
+    expect(triggersLine({ triggers: list, triggersSwitch: { on: false, offSince: 1, offUntil: null } }, NOW)).toBe('Off, until you turn them on');
   });
 
   it('words the line under All schedules', () => {

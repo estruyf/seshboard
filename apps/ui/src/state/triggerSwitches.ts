@@ -1,7 +1,7 @@
-import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 
 // The words and rules the Triggers view shares with the tray and the phone are in `packages/protocol/src/automationSwitch.ts`.
-export { backOnLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pausedBySeshboard, untilClock, type OffChoice };
+export { backOnLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pausedByImport, pausedBySeshboard, untilClock, type OffChoice };
 
 // The three switches of a trigger (all triggers, its project's, its own), what they say about a trigger, and the rules
 // of the dialogs that ask when one goes on. Without React or the stores, so they are tested on their own.
@@ -62,18 +62,25 @@ export interface Counts {
   on: number;
   /** Paused by you or by Seshboard. */
   paused: number;
+  /** Paused by you (or by an import, which waits for you too). */
+  pausedByYou: number;
+  /** Paused by Seshboard (gh signed out, a repository it can't read). */
+  pausedBySeshboard: number;
   /** Not paused, but held by an off switch above. */
   off: number;
   needsYou: number;
 }
 
 export function countTriggers(triggers: readonly Trigger[], state: SwitchState, now: number): Counts {
-  const counts: Counts = { total: triggers.length, on: 0, paused: 0, off: 0, needsYou: 0 };
+  const counts: Counts = { total: triggers.length, on: 0, paused: 0, pausedByYou: 0, pausedBySeshboard: 0, off: 0, needsYou: 0 };
   for (const trigger of triggers) {
     const run = runState(trigger, state);
     if (run === 'running') counts.on++;
-    else if (run === 'paused') counts.paused++;
-    else counts.off++;
+    else if (run === 'paused') {
+      counts.paused++;
+      if (pausedBySeshboard(trigger)) counts.pausedBySeshboard++;
+      else counts.pausedByYou++;
+    } else counts.off++;
     if (needsYouReason(trigger, now)) counts.needsYou++;
   }
   return counts;
@@ -86,17 +93,17 @@ export interface SummaryPart {
 }
 
 /**
- * The line under the title: "7 on · 2 paused · 1 needs you", "All off · back on at 14:00", or "No triggers yet".
- * Parts, so the one that needs you can take its colour.
+ * The line under the title: "7 on · 2 paused · 1 needs you", "All off", or "No triggers yet". When they are back on is
+ * said once, beside the switch (`backOnLine`). Parts, so the one that needs you can take its colour.
  */
-export function summaryParts(counts: Counts, global: AutomationSwitch, now: number): SummaryPart[] {
-  if (!global.on) return [{ text: 'All off' }, { text: backOnLine(global.offUntil, now) }];
+export function summaryParts(counts: Counts, global: AutomationSwitch): SummaryPart[] {
+  if (!global.on) return [{ text: 'All off' }];
   if (counts.total === 0) return [{ text: 'No triggers yet' }];
   return [
     { text: `${counts.on} on` },
     ...(counts.paused ? [{ text: `${counts.paused} paused` }] : []),
     ...(counts.off ? [{ text: `${counts.off} off` }] : []),
-    ...(counts.needsYou ? [{ text: `${counts.needsYou} needs you`, tone: 'warn' as const }] : []),
+    ...(counts.needsYou ? [{ text: `${counts.needsYou} ${counts.needsYou === 1 ? 'needs' : 'need'} you`, tone: 'warn' as const }] : []),
   ];
 }
 
@@ -132,6 +139,16 @@ export function durationWords(ms: number): string {
 }
 
 // --- Turning on again ----------------------------------------------------------------------------------------------
+
+/**
+ * The title of one question for several switches: "Triggers were off" (only all triggers), "Triggers of acme and docs
+ * were off", or "All triggers and the triggers of acme were off".
+ */
+export function placesTitle(all: boolean, names: readonly string[]): string {
+  const list = names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  if (names.length === 0) return 'Triggers were off';
+  return all ? `All triggers and the triggers of ${list} were off` : `Triggers of ${list} were off`;
+}
 
 /** What the dialog's title says: "Triggers were off for 3 hours" (for a project: "Triggers of docs-site were off for 3 hours"). */
 export function turnOnTitle(subject: { kind: 'all' } | { kind: 'project'; name: string } | { kind: 'trigger'; name: string }, offForMs: number | null): string {
@@ -230,15 +247,33 @@ export function offAmong(triggers: readonly Pick<Trigger, 'projectRoot'>[], stat
 }
 
 /**
- * What Undo does after a Resume: it pauses again the triggers you had paused. One Seshboard paused (gh signed out) stays
- * resumed: its next check pauses it again if the problem is still there.
+ * What Undo does after a Resume: it pauses again the triggers you had paused. One with a reason stays resumed, since a
+ * pause from here can't put the reason back: one Seshboard paused (gh signed out) is paused again by its next check if
+ * the problem is still there, and one an import paused would lose the note that keeps the phone from resuming it.
  */
 export function splitUndoResume<T extends Pick<Trigger, 'paused' | 'pausedReason'>>(resumed: readonly T[]): { again: T[]; kept: T[] } {
-  return { again: resumed.filter((t) => !pausedBySeshboard(t)), kept: resumed.filter((t) => pausedBySeshboard(t)) };
+  const kept = (t: T) => pausedBySeshboard(t) || pausedByImport(t);
+  return { again: resumed.filter((t) => !kept(t)), kept: resumed.filter(kept) };
 }
 
-/** The line after such an Undo, only when something stays resumed: "2 paused again. 1 paused by Seshboard stays on." */
-export const undoResumeNote = (again: number, kept: number): string | null => (kept > 0 ? `${again} paused again. ${kept} paused by Seshboard stays on.` : null);
+/**
+ * The line after such an Undo, only when something stays resumed: "2 paused again. 1 paused by Seshboard stays on.",
+ * "1 imported stays on." `kept` are the triggers as they were before the Resume.
+ */
+export function undoResumeNote(again: number, kept: ReadonlyArray<Pick<Trigger, 'paused' | 'pausedReason'>>): string | null {
+  if (kept.length === 0) return null;
+  const imported = kept.filter((t) => pausedByImport(t)).length;
+  const bySeshboard = kept.length - imported;
+  const who = [bySeshboard ? `${bySeshboard} paused by Seshboard` : null, imported ? `${imported} imported` : null].filter(Boolean).join(' and ');
+  return `${again ? `${again} paused again. ` : ''}${who} ${kept.length === 1 ? 'stays' : 'stay'} on.`;
+}
+
+/** "Resumed CI on main". After Skip, what was skipped can't come back, so the toast says Undo only pauses again. */
+export function resumeToastText(resumed: readonly Pick<Trigger, 'name'>[], skipped: boolean): string {
+  const one = resumed.length === 1;
+  const what = one ? `Resumed ${resumed[0]!.name}` : `Resumed ${resumed.length} triggers`;
+  return skipped ? `${what}. Undo pauses ${one ? 'it' : 'them'} again. What was skipped stays skipped.` : what;
+}
 
 /** What undoing a turn-off puts back: the switch as it was, on, or off until the same time. */
 export function undoOff(before: AutomationSwitch): { on: boolean; offUntil?: number | null; onResume?: 'start' } {
