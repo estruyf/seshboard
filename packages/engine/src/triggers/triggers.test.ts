@@ -258,6 +258,14 @@ describe('trigger store', () => {
     expect(w.store.save(rest).priority).toBe('high');
     expect(w.store.save({ ...rest, priority: 'low' }).priority).toBe('low');
     expect(w.store.list()[0]!.priority).toBe('low');
+    // Set apart: nothing else about the trigger changes, also not a paused one's failures or what it saw.
+    w.store.checked(t.id, { at: START, error: 'offline' });
+    w.store.setPaused(t.id, true, 'gh is signed out');
+    const before = w.store.get(t.id)!;
+    w.store.setSeen(t.id, '#1', 'match');
+    expect(w.store.setPriority(t.id, 'high')).toEqual({ ...before, priority: 'high' });
+    expect(w.store.seen(t.id)).toEqual({ '#1': 'match' });
+    expect(w.store.setPriority('gone', 'high')).toBeNull();
   });
 
   it('keeps the last 50 events and everything waiting', () => {

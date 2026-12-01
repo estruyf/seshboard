@@ -112,6 +112,7 @@ export class TriggerStore {
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
+      setPriority: db.prepare('UPDATE triggers SET priority = ?, updated_at = ? WHERE id = ?'),
       skipFrom: db.prepare('UPDATE triggers SET skip_before = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
       startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
@@ -240,6 +241,13 @@ export class TriggerStore {
       this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
       if (onResume === 'skip') this.skipFrom(id, now);
     } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
+    return this.get(id);
+  }
+
+  /** Changes only a trigger's priority: nothing about its checks, its pause or what it saw. Null when it is gone. */
+  setPriority(id: string, priority: Trigger['priority']): Trigger | null {
+    if (!this.get(id)) return null;
+    this.statements.setPriority.run(priority, this.now(), id);
     return this.get(id);
   }
 

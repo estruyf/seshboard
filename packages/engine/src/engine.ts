@@ -4989,6 +4989,12 @@ export function createEngine(options: EngineOptions): Engine {
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
     },
+    'triggers.setPriority': ({ id, priority }) => {
+      const trigger = triggers.setPriority(id, priority);
+      if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggersBroadcast();
+      return { trigger };
+    },
     'triggers.setPaused': ({ id, paused, onResume }) => {
       // Resumed without a choice (an agent, the phone): Triggers settings say, where Ask skips.
       const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'skip');

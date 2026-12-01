@@ -1462,6 +1462,11 @@ export const contract = {
      * paused: `start` keeps its seen list, so the next check finds it (oldest first); `skip` marks it as seen. Left out:
      * Triggers settings' `whenOnAgain`, where `ask` skips (an agent or the phone can't answer a dialog).
      */
+    /**
+     * Changes only a trigger's priority (High, Normal, Low): no check, and nothing else about it is reset, unlike a
+     * save. The windows hear `triggers.changed`.
+     */
+    'triggers.setPriority': { params: z.object({ id: z.string().min(1).max(100), priority: Trigger.shape.priority.unwrap() }), result: z.object({ trigger: Trigger }) },
     'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional() }), result: z.object({ trigger: Trigger }) },
     /**
      * Turns all triggers, or one project's, on or off. Off: no checks and no starts; what runs keeps going, waiting
