@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Trigger, TriggerSave, TriggerSource } from './triggerSchema.ts';
 import {
   assignsOnPickUp,
@@ -448,6 +448,43 @@ describe('triggerDue', () => {
     expect(nextBeat(at(0, 1), 7)).toBe(at(0, 7));
     expect(lastBeat(at(15, 30), 60)).toBe(at(15, 0));
     expect(lastBeat(at(15, 30), 1440)).toBe(at(0, 0));
+  });
+
+  describe('on a day the clock changes (Brussels)', () => {
+    const savedTz = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = 'Europe/Brussels';
+    });
+    afterAll(() => {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    });
+    const hour = 3_600_000;
+
+    it('springs forward: a beat the clock skips comes when it moved on, and the next ones stay on the wall clock', () => {
+      // 29 March 2026: 02:00 is 03:00.
+      const day = (h: number, m = 0) => new Date(2026, 2, 29, h, m).getTime();
+      expect(lastBeat(day(3, 30), 120)).toBe(day(3, 0));
+      expect(triggerDue({ ...t, intervalMinutes: 120, lastCheckedAt: day(1, 0) }, day(3, 30))).toBe(true);
+      expect(nextBeat(day(1, 0), 120)).toBe(day(3, 0));
+      expect(nextBeat(day(3, 0), 120)).toBe(day(4, 0));
+      expect(lastBeat(day(5, 30), 120)).toBe(day(4, 0));
+      expect(lastBeat(day(3, 10), 180)).toBe(day(3, 0));
+    });
+
+    it('falls back: the repeated hour has its beats twice, and a long interval counts from midnight on the wall clock', () => {
+      // 25 October 2026: 03:00 is 02:00 again.
+      const first = (h: number, m = 0) => new Date(2026, 9, 25, h, m).getTime();
+      const second = (m: number) => first(2, m) + hour;
+      expect(new Date(second(30)).getHours()).toBe(2);
+      expect(lastBeat(first(2, 40), 30)).toBe(first(2, 30));
+      expect(lastBeat(second(10), 30)).toBe(second(0));
+      expect(triggerDue({ ...t, intervalMinutes: 30, lastCheckedAt: first(2, 35) }, second(5))).toBe(true);
+      expect(nextBeat(first(2, 40), 30)).toBe(second(0));
+      // Every 3 hours: 00:00, 03:00… The second 02:30 is still in the 00:00 beat.
+      expect(lastBeat(second(30), 180)).toBe(first(0, 0));
+      expect(lastBeat(first(3, 30), 180)).toBe(first(3, 0));
+    });
   });
 
   it('says when it is next due: the next beat, or the end of a rate limit', () => {

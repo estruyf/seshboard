@@ -725,25 +725,53 @@ export function triggerProblem(trigger: { name?: string; prompt: string; source:
 /**
  * The beat of an interval at or before `now`: checks are on the clock, in local time counted from midnight, so every 5
  * minutes is :00, :05, :10… and every hour is on the hour. An interval that doesn't divide a day starts again at
- * midnight (every 7 minutes: …, 23:48, 23:55, 00:00, 00:07), so the day's last gap is shorter. Counted back from `now` by
- * the wall clock's minutes, so an hour that a time change repeats or skips still has its beats.
+ * midnight (every 7 minutes: …, 23:48, 23:55, 00:00, 00:07), so the day's last gap is shorter. Worked out on the wall
+ * clock: a beat in the hour a time change skips comes when the clock has moved on (02:00 is 03:00 that day), and one in
+ * the hour it repeats comes twice.
  */
 export function lastBeat(now: number, intervalMinutes: number): number {
-  const at = new Date(now);
-  const minutes = at.getHours() * 60 + at.getMinutes();
-  const into = minutes % Math.max(1, Math.min(intervalMinutes, 1440));
-  return now - into * 60_000 - at.getSeconds() * 1000 - at.getMilliseconds();
+  const interval = beatInterval(intervalMinutes);
+  const day = new Date(now);
+  for (let beat = Math.floor(wallMinutes(now) / interval) * interval; beat >= 0; beat -= interval) {
+    const times = beatTimes(day, beat).filter((t) => t <= now);
+    if (times.length) return Math.max(...times);
+  }
+  return Math.min(now, new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime());
 }
 
 /** The first beat after `at` (see `lastBeat`): the next one, or midnight when the day's beats ran out. */
 export function nextBeat(at: number, intervalMinutes: number): number {
-  const interval = Math.max(1, Math.min(intervalMinutes, 1440));
-  const beat = lastBeat(at, interval);
-  const start = new Date(beat);
-  const minutes = start.getHours() * 60 + start.getMinutes();
-  if (minutes + interval < 1440) return beat + interval * 60_000;
-  start.setHours(24, 0, 0, 0);
-  return start.getTime();
+  const interval = beatInterval(intervalMinutes);
+  const day = new Date(at);
+  let best = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  // From an hour back: in the hour a time change repeats, the next beat can be one the wall clock already passed once.
+  for (let beat = Math.max(0, Math.floor((wallMinutes(at) - 60) / interval) * interval); beat < 1440; beat += interval) {
+    const times = beatTimes(day, beat);
+    for (const t of times) if (t > at && t < best) best = t;
+    if (times[0]! > best + HOUR_MS) break;
+  }
+  return best;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** An interval as beats count it: at least a minute, at most a day. */
+const beatInterval = (minutes: number) => Math.max(1, Math.min(Math.floor(minutes), 1440));
+
+/** Minutes since midnight on the wall clock. */
+const wallMinutes = (at: number) => {
+  const date = new Date(at);
+  return date.getHours() * 60 + date.getMinutes();
+};
+
+/**
+ * When the beat `minutes` after midnight (wall clock) of `day` happens, earliest first: once, twice in an hour a time
+ * change repeats, and at the time the clock shows after it skipped one.
+ */
+function beatTimes(day: Date, minutes: number): number[] {
+  const first = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes).getTime();
+  const same = (t: number) => wallMinutes(t) === minutes && new Date(t).getDate() === day.getDate();
+  return [first - HOUR_MS, first, first + HOUR_MS].filter((t) => t === first || same(t));
 }
 
 /**
