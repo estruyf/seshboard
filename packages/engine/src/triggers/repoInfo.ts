@@ -36,8 +36,24 @@ export async function readWorkflowList(gh: GhRun, root: string, limit: number): 
   return names ? { names: names.slice(0, limit), complete: names.length < limit } : null;
 }
 
-/** Whether the repository has this branch; null when gh can't tell (signed out, offline). */
+/**
+ * Whether a name can be a branch at all, by the rules refs follow (git check-ref-format): no `..`, no control
+ * characters, spaces or `~ ^ : ? * [ \`, no `@{`, not `@`, no `/` at either end or twice in a row, no part that starts
+ * with `.` or ends with `.lock`, and no `.` at the end.
+ */
+export function validBranchName(name: string): boolean {
+  if (!name || name === '@' || name.length > 250) return false;
+  if (/[\x00-\x20\x7f~^:?*[\\]/.test(name) || name.includes('..') || name.includes('@{') || name.includes('//')) return false;
+  if (name.startsWith('/') || name.endsWith('/') || name.endsWith('.')) return false;
+  return name.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
+/**
+ * Whether the repository has this branch; null when gh can't tell (signed out, offline). A name that can't be a branch
+ * isn't there, without asking.
+ */
 export async function branchExists(gh: GhRun, root: string, branch: string): Promise<boolean | null> {
+  if (!validBranchName(branch)) return false;
   const path = branch.split('/').map(encodeURIComponent).join('/');
   const result = await gh(['api', `repos/{owner}/{repo}/branches/${path}`, '--jq', '.name'], root, 15_000);
   if (result.code === 0 && !result.missing) return true;

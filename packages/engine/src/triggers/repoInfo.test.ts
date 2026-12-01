@@ -76,6 +76,21 @@ describe('triggers.repoInfo', () => {
     expect(await branchExists(signedOut.gh, signedOut.root, 'dev')).toBeNull();
   });
 
+  it('takes a name that can’t be a branch as not there, without asking gh', async () => {
+    const { root, gh } = repo({ repo: 'o/web', branches: ['dev', 'feature/x'] });
+    let asked = 0;
+    const counting: GhRun = (args, cwd, timeout) => {
+      asked++;
+      return gh(args, cwd, timeout);
+    };
+    for (const name of ['../dev', 'dev/../x', '/dev', 'dev/', 'a//b', 'dev.', '.hidden', 'x/.y', 'dev.lock', 'a b', 'a~1', 'a^', 'a:b', 'a?', 'a*', 'a[b', 'a\\b', 'a@{1}', '@', '']) {
+      expect([name, await branchExists(counting, root, name)]).toEqual([name, false]);
+    }
+    expect(asked).toBe(0);
+    expect(await branchExists(counting, root, 'feature/x')).toBe(true);
+    expect(asked).toBe(1);
+  });
+
   it('has no labels when gh can’t tell', async () => {
     const { root, gh } = repo({ fail: 'signed-out' });
     expect(await readRepoInfo(gh, root)).toMatchObject({ repo: null, labels: [], workflows: [], problem: 'gh is signed out', labelsRead: false, workflowsRead: false });
