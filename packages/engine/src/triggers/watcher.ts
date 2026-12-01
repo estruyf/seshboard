@@ -146,7 +146,8 @@ type Answer = { items: SourceItem[]; branch: string | null; full: boolean };
 export const DONE_QUIET_MS = 10_000;
 
 /**
- * How many looks again in a row gh may leave unanswered (offline, a server error) before a waiting event is skipped
+ * How many looks again in a row gh may leave unanswered about the item itself (a server error about it, an answer that
+ * doesn't read; never offline, a rate limit, gh missing or signed out) before a waiting event is skipped
  * with the last reason. Until then it keeps its place, but never holds the line: the next in line starts meanwhile.
  */
 export const TRIGGER_LATER_TO_SKIP = 5;
@@ -192,8 +193,10 @@ export class TriggerWatcher {
   private readonly releasing = new Set<string>();
   /** Events being started, so each starts once. */
   private readonly starting = new Set<string>();
-  /** Waiting events whose last looks again gh left unanswered: how many in a row. */
+  /** Waiting events whose last looks again gh left unanswered for a reason about the item: how many in a row. */
   private readonly unanswered = new Map<string, number>();
+  /** Waiting events whose last look again went unanswered, for any reason (offline too): they keep no room. */
+  private readonly lastUnanswered = new Set<string>();
   /**
    * Events gh couldn't look at again in this pass: they keep waiting, and the next in line gets their slot. Asked once
    * a pass, so a trigger without a waiting list (advanced twice a pass) doesn't count two in a row at once.
@@ -764,7 +767,7 @@ export class TriggerWatcher {
   private async room(trigger: Trigger): Promise<number | null> {
     const events = this.deps.store.eventsOf(trigger.id).map((s) => s.event);
     // One gh couldn't look at again keeps no room: it may never start, and what is new would never be recorded.
-    const waiting = events.filter((e) => e.status === 'waiting' && !this.unanswered.has(e.id)).length;
+    const waiting = events.filter((e) => e.status === 'waiting' && !this.lastUnanswered.has(e.id)).length;
     const { own, give } = await this.slotsNow(trigger, events);
     if (trigger.waiting === 'none') return Math.max(0, give - waiting);
     if (give >= own) return null;
@@ -972,24 +975,26 @@ export class TriggerWatcher {
       if (options.lookAgain) {
         const looked = await this.lookAgain(trigger, event);
         if (looked.kind === 'gone') {
-          this.unanswered.delete(event.id);
+          this.answered(event.id);
           await this.skipGone(trigger, event, looked.reason);
           return 'gone';
         }
         if (looked.kind === 'later') {
-          const times = (this.unanswered.get(event.id) ?? 0) + 1;
-          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again (${times} in a row): ${looked.reason}${options.byHand ? '; starting it as it is' : times >= TRIGGER_LATER_TO_SKIP ? '; skipping it' : '; it keeps waiting'}`);
+          // Only answers about the item count; offline or a rate limit leaves the count as it is.
+          const times = (this.unanswered.get(event.id) ?? 0) + (looked.aboutItem ? 1 : 0);
+          this.deps.log('warn', `Triggers: couldn't look at ${eventRef(event)} of “${trigger.name}” again (${times} in a row about it): ${looked.reason}${options.byHand ? '; starting it as it is' : times >= TRIGGER_LATER_TO_SKIP ? '; skipping it' : '; it keeps waiting'}`);
           if (!options.byHand) {
+            this.lastUnanswered.add(event.id);
             if (times < TRIGGER_LATER_TO_SKIP) {
-              this.unanswered.set(event.id, times);
+              if (times > 0) this.unanswered.set(event.id, times);
               return 'later';
             }
-            this.unanswered.delete(event.id);
+            this.answered(event.id);
             await this.skipGone(trigger, event, `couldn't look at it again: ${looked.reason}`);
             return 'gone';
           }
         } else event = looked.event;
-        this.unanswered.delete(event.id);
+        this.answered(event.id);
       }
       if (trigger.start.kind === 'pipeline') {
         const run = await this.startRun(trigger, trigger.start, event, !!options.byHand);
@@ -1038,6 +1043,12 @@ export class TriggerWatcher {
     }
   }
 
+  /** gh answered about an event (it fits, or is gone): its unanswered looks start over. */
+  private answered(eventId: string): void {
+    this.unanswered.delete(eventId);
+    this.lastUnanswered.delete(eventId);
+  }
+
   /**
    * Whether an event of the trigger may start now: the trigger is still there and runs (no switch off, not paused).
    * Started by hand, it only has to be there. Read from the store, since a switch or a delete may have come meanwhile.
@@ -1051,13 +1062,15 @@ export class TriggerWatcher {
    * Reads an event's item again: whether it still fits the trigger (`fits`, with the event as it is now), no longer
    * does (`gone`, with why: also when gh says it isn't there any more), or gh couldn't say (`later`).
    */
-  private async lookAgain(trigger: Trigger, event: TriggerEvent): Promise<{ kind: 'fits'; event: TriggerEvent } | { kind: 'gone'; reason: string } | { kind: 'later'; reason: string }> {
+  private async lookAgain(trigger: Trigger, event: TriggerEvent): Promise<{ kind: 'fits'; event: TriggerEvent } | { kind: 'gone'; reason: string } | { kind: 'later'; reason: string; aboutItem: boolean }> {
     const { store } = this.deps;
     const root = trigger.projectRoot;
     const login = async (who: string | null) => (who === '@me' ? await this.account(root).then((a) => (a.ok ? a.value.login : null)) : null);
     const fits = (found: ReturnType<typeof toEvent>) => ({ kind: 'fits' as const, event: store.refreshEvent(event.id, found) ?? event });
     // Deleted, transferred or renamed: asking again won't bring it back.
-    const unanswered = (failure: { message: string; notFound?: boolean }) => (failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message });
+    // Offline, gh missing or signed out, or a rate limit says nothing about the item: it never counts towards skipping it.
+    const unanswered = (failure: { message: string; rateLimited: boolean; notFound?: boolean; unreachable?: boolean }) =>
+      failure.notFound ? { kind: 'gone' as const, reason: 'No longer on GitHub' } : { kind: 'later' as const, reason: failure.message, aboutItem: !failure.rateLimited && !failure.unreachable };
     if (event.kind === 'issue' && trigger.source.kind === 'issues') {
       const issue = await readIssueNow(this.deps.gh, root, Number(event.fields.number));
       if (!issue.ok) return unanswered(issue);

@@ -1378,14 +1378,14 @@ describe('looking again before a waiting event starts', () => {
     expect(Object.fromEntries(w.store.events().map((e) => [e.fields.workflow, [e.status, e.reason]]))).toMatchObject({ test: ['skipped', 'No longer on GitHub'] });
   });
 
-  it("gives the slot of one gh can't answer about to the next, and skips it after five unanswered looks in a row", async () => {
+  it("gives the slot of one gh can't answer about to the next, and skips it after five answers about it in a row", async () => {
     const w = world();
     w.save({ ...issues, maxAtOnce: 1 });
     await w.watcher.check();
     w.fake.write((s) => s.issues!.push(issue(1), issue(2), issue(3)));
     await w.tick();
-    // gh can't reach GitHub for #2 alone.
-    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '2' ? { code: 1, stdout: '', stderr: 'dial tcp: lookup api.github.com: no such host', missing: false } : null);
+    // GitHub fails to answer about #2 alone.
+    w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' && args[2] === '2' ? { code: 1, stdout: '', stderr: 'HTTP 502: Bad Gateway (issue 2)', missing: false } : null);
     w.sessions.set('session-1', null);
     await w.tick(MINUTE);
     expect(status(w)['#2']).toEqual(['waiting', null]);
@@ -1397,7 +1397,28 @@ describe('looking again before a waiting event starts', () => {
       expect(status(w)['#2']).toEqual(['waiting', null]);
     }
     await w.tick(MINUTE);
-    expect(status(w)['#2']).toEqual(['skipped', "couldn't look at it again: Couldn't reach GitHub"]);
+    expect(status(w)['#2']).toEqual(['skipped', "couldn't look at it again: HTTP 502: Bad Gateway (issue 2)"]);
+  });
+
+  it('never skips what waits while gh can\'t ask at all, however long: offline, a rate limit, signed out', async () => {
+    for (const [code, stderr] of [
+      [1, 'dial tcp: lookup api.github.com: no such host'],
+      [1, 'API rate limit exceeded for user ID 1.'],
+      [4, 'To get started with GitHub CLI, please run:  gh auth login'],
+    ] as const) {
+      const w = world();
+      w.save({ ...issues, maxAtOnce: 1 });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      await w.tick();
+      w.sessions.set('session-1', null);
+      w.intercept.answer = (args) => (args[0] === 'issue' && args[1] === 'view' ? { code, stdout: '', stderr, missing: false } : null);
+      for (let pass = 0; pass < 3 * TRIGGER_LATER_TO_SKIP; pass++) await w.tick(MINUTE);
+      expect([stderr, status(w)['#2']]).toEqual([stderr, ['waiting', null]]);
+      w.intercept.answer = null;
+      await w.tick(MINUTE);
+      expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    }
   });
 
   it("without a waiting list, one gh can't answer about leaves room for what is new", async () => {
