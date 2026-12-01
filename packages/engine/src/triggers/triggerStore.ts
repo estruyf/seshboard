@@ -80,8 +80,9 @@ interface VersionRow {
 }
 
 /**
- * A trigger as a version keeps it: what you choose, without what Seshboard keeps about its checks. Built field by
- * field, so two versions with the same choices compare as the same text.
+ * A trigger as a version keeps it: what you edit, without what Seshboard keeps about its checks, and without its
+ * switch (`paused`) and its priority, which change with no version and which a restore leaves as they are. Built field
+ * by field, so two versions with the same choices compare as the same text.
  */
 export function versionFields(trigger: Trigger): TriggerSave {
   return {
@@ -95,13 +96,11 @@ export function versionFields(trigger: Trigger): TriggerSave {
     maxAtOnce: trigger.maxAtOnce,
     waiting: trigger.waiting,
     maxWaiting: trigger.maxWaiting,
-    priority: trigger.priority,
     intervalMinutes: trigger.intervalMinutes,
     stateLabels: trigger.stateLabels,
     assignOnPickUp: trigger.assignOnPickUp,
     doneWhenFinished: trigger.doneWhenFinished,
     copiedFrom: trigger.copiedFrom,
-    paused: trigger.paused,
   };
 }
 
@@ -165,14 +164,14 @@ export class TriggerStore {
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM triggers WHERE id = ?'),
       removeVersions: db.prepare('DELETE FROM trigger_versions WHERE trigger_id = ?'),
-      versionsOf: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY at DESC, rowid DESC'),
-      allVersions: db.prepare('SELECT * FROM trigger_versions ORDER BY trigger_id, at DESC, rowid DESC'),
+      versionsOf: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC'),
+      allVersions: db.prepare('SELECT * FROM trigger_versions ORDER BY trigger_id, rowid DESC'),
       version: db.prepare('SELECT * FROM trigger_versions WHERE id = ?'),
-      newestVersion: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY at DESC, rowid DESC LIMIT 1'),
+      newestVersion: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC LIMIT 1'),
       addVersion: db.prepare('INSERT OR IGNORE INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)'),
       pruneVersions: db.prepare(`
         DELETE FROM trigger_versions WHERE trigger_id = ? AND id NOT IN (
-          SELECT id FROM trigger_versions WHERE trigger_id = ? ORDER BY at DESC, rowid DESC LIMIT ?
+          SELECT id FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC LIMIT ?
         )`),
       removeEvents: db.prepare('DELETE FROM trigger_events WHERE trigger_id = ?'),
       events: db.prepare('SELECT * FROM trigger_events ORDER BY created_at, rowid'),
@@ -263,9 +262,21 @@ export class TriggerStore {
       createdAt: before?.createdAt ?? now,
       updatedAt: now,
     });
+    // One from before its history (or brought back after a restart) has none yet: what it was comes first, so this save can be undone.
+    if (by && before) this.keepCurrent(before.id);
     this.write(trigger, fresh ? null : this.seen(trigger.id));
     if (by) this.recordVersion(trigger.id, by);
     return trigger;
+  }
+
+  /**
+   * A trigger with no history yet keeps what it is now as its first version (by you, at its last change), before
+   * something changes it. Nothing for a trigger that has a history, or is gone.
+   */
+  keepCurrent(id: string): void {
+    const trigger = this.get(id);
+    if (!trigger || this.statements.newestVersion.get(id)) return;
+    this.statements.addVersion.run(randomUUID(), id, trigger.updatedAt, 'you', JSON.stringify(versionFields(trigger)));
   }
 
   /**
@@ -285,7 +296,7 @@ export class TriggerStore {
     return this.version(versionId);
   }
 
-  /** A trigger's versions, newest first. */
+  /** A trigger's versions, newest first: by when they were made here, not by `at`, which is what a version says it was made at. */
   history(id: string): TriggerVersion[] {
     return (this.statements.versionsOf.all(id) as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
   }
@@ -303,11 +314,12 @@ export class TriggerStore {
   /**
    * Puts versions back (Undo of a delete, a backup's history): those already kept stay, and each trigger keeps its
    * newest `TRIGGER_VERSIONS_KEPT`. Given newest first, as `history` returns them; they go in oldest first, so a version
-   * made after (an import's) comes before them in the history. The caller says which triggers they are for.
+   * made after (an import's) comes before them in the history. Which is newest is the order they are added in here,
+   * never their `at` (another computer's clock). The caller says which triggers they are for.
    */
   addVersions(versions: readonly TriggerVersion[]): void {
     const touched = new Set<string>();
-    for (const v of [...versions].reverse().sort((a, b) => a.at - b.at)) {
+    for (const v of [...versions].reverse()) {
       this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify({ ...v.trigger, id: v.triggerId }));
       touched.add(v.triggerId);
     }

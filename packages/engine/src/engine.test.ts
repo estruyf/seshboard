@@ -971,11 +971,12 @@ describe('engine over a MessagePort', () => {
     await client.call('triggers.setPaused', { id: copy.id, paused: true });
     await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'Not a copy', paused: true, copiedFrom: null } });
     const asCopy = (await client.call('triggers.history', { id: trigger.id })).versions.find((v) => v.trigger.name === 'A copy')!;
-    expect(asCopy.trigger).toMatchObject({ paused: false, copiedFrom: copied });
+    expect(asCopy.trigger).toMatchObject({ copiedFrom: copied });
+    await client.call('triggers.setPriority', { id: trigger.id, priority: 'low' });
     const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: asCopy.id });
-    expect(restored).toMatchObject({ name: 'A copy', paused: true, copiedFrom: null });
+    expect(restored).toMatchObject({ name: 'A copy', paused: true, priority: 'low', copiedFrom: null });
     const after = (await client.call('triggers.history', { id: trigger.id })).versions;
-    expect(after[0]).toMatchObject({ by: 'restore', trigger: { name: 'A copy', paused: true, copiedFrom: null } });
+    expect(after[0]).toMatchObject({ by: 'restore', trigger: { name: 'A copy', copiedFrom: null } });
     expect(after).toHaveLength(5);
     // Restoring what is already there makes nothing; a version that is gone, or another trigger's, is refused.
     await client.call('triggers.restoreVersion', { id: trigger.id, versionId: after[0]!.id });
@@ -991,6 +992,26 @@ describe('engine over a MessagePort', () => {
     await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events });
     expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(after.map((v) => v.id));
     expect((await client.call('triggers.history', { id: other.id })).versions).toHaveLength(1);
+
+    // Undo of deleting many at once keeps every one's history, also past the 20 a window may ask for.
+    const many = await Promise.all(Array.from({ length: 25 }, (_, i) => client.call('triggers.save', { trigger: { ...draft, name: `Many ${i}` } })));
+    const removed = [];
+    for (const { trigger: t } of many) removed.push(await client.call('triggers.delete', { id: t.id }));
+    for (const r of removed) await client.call('triggers.restore', { trigger: r.trigger!, events: r.events });
+    for (const { trigger: t } of many) expect((await client.call('triggers.history', { id: t.id })).versions).toHaveLength(1);
+  });
+
+  it('leaves a trigger\'s history out of a file you export to share', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Old prompt', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'A prompt that changed', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'The prompt now' } });
+    const path = join(dataDir, 'seshboard-settings.json');
+    await client.call('settings.export', { path, sections: ['triggers'], preferences: {}, themes: [], appVersion: '1' });
+    const text = readFileSync(path, 'utf8');
+    expect(text).toContain('The prompt now');
+    expect(text).not.toContain('A prompt that changed');
+    expect(text).not.toContain('triggerVersions');
   });
 
   it('fits a trigger to another project with a helper on a Claude Code profile, and keeps its tokens', async () => {

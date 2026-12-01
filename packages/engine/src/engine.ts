@@ -2537,6 +2537,8 @@ export function createEngine(options: EngineOptions): Engine {
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
   /** Triggers deleted a moment ago, with their history, for Undo (`triggers.restore`); kept in memory only. */
   const deletedTriggerVersions = new Map<string, TriggerVersion[]>();
+  /** Enough for Undo of deleting every trigger in a bulk delete. */
+  const DELETED_TRIGGERS_KEPT = 500;
   /**
    * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
    * history (`by`), and a first look when it is new or its source changed.
@@ -5086,12 +5088,12 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
       const events = triggers.eventsOf(id).map((s) => s.event);
-      // Its history goes with it; Undo brings it back from here (the last few deletes, until the engine restarts).
+      // Its history goes with it; Undo brings it back from here (the last 500 deletes, until the engine restarts).
       const versions = triggers.history(id);
       triggers.remove(id);
       if (trigger && versions.length > 0) {
         deletedTriggerVersions.set(id, versions);
-        for (const old of [...deletedTriggerVersions.keys()].slice(0, -20)) deletedTriggerVersions.delete(old);
+        for (const old of [...deletedTriggerVersions.keys()].slice(0, -DELETED_TRIGGERS_KEPT)) deletedTriggerVersions.delete(old);
       }
       triggersBroadcast();
       return { trigger, events };
@@ -5186,9 +5188,9 @@ export function createEngine(options: EngineOptions): Engine {
       const version = triggers.version(versionId);
       if (!version) throw new RpcError('NOT_FOUND', 'That version is gone');
       if (version.triggerId !== id) throw new RpcError('INVALID', 'That version belongs to another trigger');
-      // Its fields come back, through the same checks as a save. Its switch and its copy link stay as they are now, so
-      // a restore never resumes a paused trigger.
-      return saveTrigger({ ...version.trigger, id, paused: current.paused, copiedFrom: current.copiedFrom }, 'restore');
+      // Its fields come back, through the same checks as a save. Its switch, its priority and its copy link stay as they
+      // are now, so a restore never resumes a paused trigger.
+      return saveTrigger({ ...version.trigger, id, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
@@ -5947,7 +5949,9 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'settings.export': ({ path, sections, preferences, themes, appVersion }) => {
-      writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion }));
+      // A file you share leaves a trigger's history out: old prompts stay with this computer. Only the automatic backup
+      // before an import (below) keeps it.
+      writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion, withoutTriggerVersions: true }));
       log('info', `Exported settings (${sections.join(', ')}) to ${path}`);
       return { path };
     },

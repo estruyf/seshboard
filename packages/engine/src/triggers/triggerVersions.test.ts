@@ -43,7 +43,7 @@ describe('trigger versions', () => {
   });
 
   it('makes no version for a save that changes nothing, a pause, a priority or a check', () => {
-    const { store, base, tick } = setup();
+    const { db, store, base, tick } = setup();
     const trigger = store.save(base);
     tick();
     store.save({ ...store.get(trigger.id)! });
@@ -52,11 +52,53 @@ describe('trigger versions', () => {
     store.setPriority(trigger.id, 'high');
     store.checked(trigger.id, { at: 5, seen: { '#1': 'match' }, seeded: true });
     store.rename(trigger.id, 'Changed in place');
+    // A save that only pauses, or only changes the priority, is no new version either.
+    store.save({ ...store.get(trigger.id)!, name: 'Issues', paused: true });
+    store.save({ ...store.get(trigger.id)!, name: 'Issues', priority: 'low' });
     expect(store.history(trigger.id)).toHaveLength(1);
-    // A save after those changes is a version, even when only the priority differs from the newest version.
-    store.save({ ...store.get(trigger.id)!, name: 'Issues' });
+    // A save that changes what you edit is one; the switch and the priority are not part of a version.
+    store.save({ ...store.get(trigger.id)!, name: 'Another name' });
     expect(store.history(trigger.id)).toHaveLength(2);
-    expect(store.history(trigger.id)[0]!.trigger).toMatchObject({ priority: 'high', name: 'Issues' });
+    const stored = (db.prepare('SELECT trigger_json FROM trigger_versions WHERE trigger_id = ?').all(trigger.id) as Array<{ trigger_json: string }>).map((r) => Object.keys(JSON.parse(r.trigger_json) as object));
+    for (const keys of stored) expect(keys).not.toEqual(expect.arrayContaining(['paused']));
+    for (const keys of stored) expect(keys).not.toEqual(expect.arrayContaining(['priority']));
+  });
+
+  it('gives a trigger that has no history yet its current state as the first version, before the first save changes it', () => {
+    const { store, base, tick } = setup();
+    // As a trigger from before history, or one brought back after a restart: saved, with no version.
+    const trigger = store.save(base, {}, null);
+    expect(store.history(trigger.id)).toEqual([]);
+    tick();
+    store.save({ ...trigger, name: 'Changed' });
+    expect(store.history(trigger.id).map((v) => [v.by, v.trigger.name, v.at])).toEqual([['you', 'Changed', 1_001_000], ['you', 'Issues', trigger.updatedAt]]);
+    // A save that changes nothing on one with no history keeps just that first version.
+    const other = store.save({ ...base, name: 'Other' }, {}, null);
+    store.save({ ...other });
+    expect(store.history(other.id)).toHaveLength(1);
+    // A new trigger has nothing before its first save.
+    expect(store.history(store.save({ ...base, name: 'New' }).id)).toHaveLength(1);
+  });
+
+  it('orders versions by when they were made here, not by the clock of the computer a backup came from', () => {
+    const { store, base, tick } = setup();
+    const trigger = store.save(base);
+    const [mine] = store.history(trigger.id);
+    // Newest first, but with the times of a computer whose clock is a year ahead for the oldest ones.
+    const theirs = [
+      { ...mine!, id: 'new', at: 10, trigger: { ...mine!.trigger, name: 'Newest' } },
+      { ...mine!, id: 'old', at: 99_000_000_000_000, trigger: { ...mine!.trigger, name: 'Oldest' } },
+    ];
+    store.addVersions(theirs);
+    expect(store.history(trigger.id).map((v) => v.trigger.name)).toEqual(['Newest', 'Oldest', 'Issues']);
+    tick();
+    store.save({ ...trigger, name: 'Now' });
+    expect(store.history(trigger.id).map((v) => v.trigger.name)).toEqual(['Now', 'Newest', 'Oldest', 'Issues']);
+    // The cap drops the oldest added, whatever the times say.
+    for (let i = 0; i < TRIGGER_VERSIONS_KEPT - 3; i++) store.save({ ...trigger, name: `Later ${i}` });
+    const names = store.history(trigger.id).map((v) => v.trigger.name);
+    expect(names).toHaveLength(TRIGGER_VERSIONS_KEPT);
+    expect(names.at(-1)).toBe('Oldest');
   });
 
   it('keeps the last 20 per trigger and leaves other triggers alone', () => {

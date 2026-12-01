@@ -302,6 +302,46 @@ describe('settings export and import', () => {
     expect(rough.stores.triggers!.history(saved.id)).toHaveLength(3);
   });
 
+  it('keeps the history of a backup from another platform, with the folder of this computer', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    before.stores.triggers!.save({ ...saved, prompt: 'Fix it properly' });
+    const file = roundTrip(before.stores);
+    // The folder as the other platform writes it: a Windows path here on macOS and Linux, a POSIX one on Windows.
+    const foreign = process.platform === 'win32' ? '/Users/someone/web' : 'C:\\Users\\someone\\web';
+    const fromElsewhere = {
+      ...file,
+      triggers: file.triggers!.map((t) => ({ ...(t as object), projectRoot: foreign })),
+      triggerVersions: file.triggerVersions!.map((v) => ({ ...(v as { trigger: object }), trigger: { ...(v as { trigger: object }).trigger, projectRoot: foreign } })),
+    };
+    const after = mac();
+    const there = tempDir();
+    planImport(after.stores, fromElsewhere, { ...ALL, relocate: [{ from: foreign, to: there }] }).apply();
+    expect(after.stores.triggers!.get(saved.id)!.projectRoot).toBe(there);
+    expect(after.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt, v.trigger.projectRoot])).toEqual([
+      ['import', 'Fix it properly', there],
+      ['you', 'Fix it properly', there],
+      ['you', 'Fix it', there],
+    ]);
+  });
+
+  it('keeps what a trigger was as its first version when an import changes one that has no history', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    const file = roundTrip(before.stores);
+    const here = mac();
+    here.stores.triggers!.save({ ...saved, prompt: 'Mine, from before history' }, {}, null);
+    expect(here.stores.triggers!.history(saved.id)).toEqual([]);
+    planImport(here.stores, file, { ...ALL, mode: 'replace' }).apply();
+    expect(here.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt])).toEqual([
+      ['import', 'Fix it'],
+      ['you', 'Fix it'],
+      ['you', 'Mine, from before history'],
+    ]);
+  });
+
   it('carries triggers without what their checks found, and imports them paused', () => {
     const before = mac();
     const web = tempDir();

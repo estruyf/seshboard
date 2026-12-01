@@ -211,7 +211,10 @@ export interface ExportOptions {
   themes?: readonly unknown[];
   appVersion: string;
   now?: Date;
-  /** Leave the triggers' history out of the file (device sync carries entries, never their history). Default: kept in. */
+  /**
+   * Leave the triggers' history out of the file: device sync carries entries, never their history, and a file you
+   * export to share must not carry old prompts. Default: kept in (the automatic backup before an import).
+   */
   withoutTriggerVersions?: boolean;
 }
 
@@ -1096,6 +1099,8 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const landed = new Map<string, string>();
     /** Where this section's writes start: the history goes in before them, so the import's own version is the newest. */
     const firstWrite = writes.length;
+    /** Triggers here that the import changes: what they are now goes into their history first, before anything else. */
+    const changing: string[] = [];
     for (const { raw, label, skip, trigger } of read) {
       if (skip !== null || !trigger) {
         note('triggers', label, 'skip', skip ?? 'not readable');
@@ -1119,6 +1124,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         // Only its priority, name or original changed (on another computer): changed in place, so it keeps running here
         // as it was, without a pause or a new first look.
         note('triggers', label, 'change', null);
+        changing.push(existing.id);
         writes.push(() => {
           triggerStore.rename(existing.id, incoming.name);
           triggerStore.setPriority(existing.id, incoming.priority);
@@ -1127,6 +1133,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         });
       } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
+        changing.push(existing.id);
         writes.push(() => {
           triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id));
           triggerStore.recordVersion(incoming.id, versionBy);
@@ -1144,12 +1151,16 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     // folder is this computer's, and each trigger keeps its newest ones. Device sync's entries carry none.
     if (Array.isArray(file.triggerVersions)) {
       const versions = file.triggerVersions.flatMap((raw) => {
-        const parsed = TriggerVersion.safeParse(raw);
-        const root = parsed.success ? landed.get(parsed.data.triggerId) : undefined;
-        return parsed.success && root !== undefined ? [{ ...parsed.data, trigger: { ...parsed.data.trigger, id: parsed.data.triggerId, projectRoot: root } }] : [];
+        // The folder is swapped before the version is read, as a trigger's is: a path from another platform isn't one here.
+        const entry = raw && typeof raw === 'object' ? (raw as { triggerId?: unknown; trigger?: unknown }) : null;
+        const root = typeof entry?.triggerId === 'string' ? landed.get(entry.triggerId) : undefined;
+        if (!entry || root === undefined || !entry.trigger || typeof entry.trigger !== 'object') return [];
+        const parsed = TriggerVersion.safeParse({ ...entry, trigger: { ...entry.trigger, id: entry.triggerId, projectRoot: root } });
+        return parsed.success ? [parsed.data] : [];
       });
       if (versions.length > 0) writes.splice(firstWrite, 0, () => triggerStore.addVersions(versions));
     }
+    if (changing.length > 0) writes.splice(firstWrite, 0, () => changing.forEach((id) => triggerStore.keepCurrent(id)));
   }
 
   // --- Triggers settings and the switches ---------------------------------------------------
