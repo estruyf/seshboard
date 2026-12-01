@@ -655,20 +655,22 @@ export class TriggerWatcher {
       // waits stays as it is; what was just found isn't recorded, so it is found again once the trigger runs.
       const current = this.deps.store.get(place.trigger.id);
       if (!current || !this.runs(current)) continue;
+      // What follows uses the trigger as it is now (its priority, its prompt, its account), not the line's copy.
+      const live: Place = { ...place, trigger: current };
       const lane = lanes.get(place.trigger.id)!;
       if (lane.own <= 0) {
         lane.rest.push(place);
         continue;
       }
-      const allowed = await this.allowance(place.trigger);
+      const allowed = await this.allowance(live.trigger);
       if (allowed.n <= 0) {
         lane.held = allowed.reason;
         lane.rest.push(place);
         continue;
       }
       const budget = this.budget!;
-      if (budget.cap !== null && capRoom(budget, this.capCounts(), place.trigger.priority) === 1) {
-        const above = await this.lookUp(place.trigger, lanes, checked);
+      if (budget.cap !== null && capRoom(budget, this.capCounts(), live.trigger.priority) === 1) {
+        const above = await this.lookUp(live.trigger, lanes, checked);
         for (const trigger of above) {
           if (this.rateLimited) break;
           checked.add(trigger.id);
@@ -682,12 +684,12 @@ export class TriggerWatcher {
         }
       }
       // Counted against the cap from now on, also while its start awaits gh: a schedule's run meanwhile sees it.
-      const high = place.trigger.priority === 'high';
+      const high = live.trigger.priority === 'high';
       this.reserving.all++;
       if (!high) this.reserving.shared++;
       let result: Awaited<ReturnType<TriggerWatcher['startPlace']>>;
       try {
-        result = await this.startPlace(place);
+        result = await this.startPlace(live);
       } finally {
         this.reserving.all--;
         if (!high) this.reserving.shared--;
@@ -1237,8 +1239,10 @@ export class TriggerWatcher {
    * starts with what the item says now, and one gh couldn't answer about waits for the next pass (started by hand,
    * it starts as it is).
    */
-  private async startOne(trigger: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean; line?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
-    if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(trigger, !!options.byHand)) return;
+  private async startOne(saved: Trigger, waiting: TriggerEvent, options: { lookAgain: boolean; byHand?: boolean; line?: boolean }): Promise<'started' | 'queued' | 'gone' | 'later' | 'failed' | void> {
+    if (this.starting.has(waiting.id) || waiting.status !== 'waiting' || !this.mayStart(saved, !!options.byHand)) return;
+    // The trigger as it is saved now: a prompt or an account changed since the caller read it is the one that starts.
+    let trigger = this.deps.store.get(saved.id) ?? saved;
     const { store } = this.deps;
     this.starting.add(waiting.id);
     if (options.line) this.lineStarting.add(waiting.id);
@@ -1272,9 +1276,13 @@ export class TriggerWatcher {
         return run === null ? undefined : run ? 'started' : 'later';
       }
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
-      const prompt = triggerPrompt(trigger.prompt, event, await this.context(trigger, event));
-      // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone).
+      const context = await this.context(trigger, event);
+      // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone); changed
+      // meanwhile, it starts as it is saved now.
       if (!this.mayStart(trigger, !!options.byHand)) return;
+      trigger = this.deps.store.get(trigger.id) ?? trigger;
+      if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
+      const prompt = triggerPrompt(trigger.prompt, event, context);
       const draft: LaterDraft = {
         cwd: trigger.projectRoot,
         prompt,

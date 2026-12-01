@@ -1838,6 +1838,24 @@ describe('priority and one line', () => {
     });
   });
 
+  it('starts with the trigger as it is saved when it starts, not as the line read it', async () => {
+    const w = world();
+    const t = w.save(issues);
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    // The usage guard is asked as the line gives the slot: the prompt and the model are changed meanwhile.
+    w.automation.saveTriggerSettings({ usageGuardPercent: 90 });
+    const deps = (w.watcher as unknown as { deps: { usageAbove: NonNullable<ConstructorParameters<typeof TriggerWatcher>[0]['usageAbove']> } }).deps;
+    const usageAbove = deps.usageAbove;
+    deps.usageAbove = async (target, percent) => {
+      const { createdAt: _c, updatedAt: _u, ...now } = w.store.get(t.id)!;
+      w.store.save({ ...now, prompt: 'Changed: {{event.title}}', draft: { ...now.draft, model: 'opus' } });
+      return usageAbove(target, percent);
+    };
+    await w.tick();
+    expect(w.started.map((s) => [s.draft.prompt.split('\n')[0], s.draft.model])).toEqual([['Changed: Issue 1', 'opus']]);
+  });
+
   it('counts a start of the line once against the cap while its session is made', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ maxAtOnce: 2 });
