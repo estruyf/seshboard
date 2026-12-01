@@ -432,11 +432,18 @@ export class TriggerWatcher {
     const { store } = this.deps;
     let all = this.reserving.all + (this.deps.scheduleRuns?.().busy ?? 0);
     let shared = this.reserving.shared;
-    for (const trigger of store.list()) {
-      // A start of the line counts once, through `reserving`, not again through `starting`.
-      const n = store.eventsOf(trigger.id).filter(({ event }) => this.eventBusy(event) || (this.starting.has(event.id) && !this.lineStarting.has(event.id))).length;
-      all += n;
-      if (trigger.priority !== 'high') shared += n;
+    // Read lightly (no event parsed whole): this runs at every start of the line, and for each queued item's turn.
+    const high = new Set(store.list().flatMap((t) => (t.priority === 'high' ? [t.id] : [])));
+    const count = (triggerId: string) => {
+      all++;
+      if (!high.has(triggerId)) shared++;
+    };
+    for (const ref of store.startedRefs()) if (this.eventBusy({ status: 'started', ...ref })) count(ref.triggerId);
+    // A start on its way by hand (a start of the line counts once, through `reserving`); one already started is above.
+    for (const id of this.starting) {
+      if (this.lineStarting.has(id)) continue;
+      const stored = store.event(id)?.event;
+      if (stored && !this.eventBusy(stored)) count(stored.triggerId);
     }
     // An item ahead counts only when the cap has room for it then, for its own priority: one the cap itself holds (a
     // Normal one at the slots kept for High) takes no slot, so it doesn't keep High out.
@@ -1172,7 +1179,7 @@ export class TriggerWatcher {
   }
 
   /** Whether the session or run that works on a started event is busy. */
-  private eventBusy(event: TriggerEvent): boolean {
+  private eventBusy(event: Pick<TriggerEvent, 'status' | 'runId' | 'sessionId'>): boolean {
     if (event.status !== 'started') return false;
     if (event.runId) {
       const state = this.deps.run(event.runId);
