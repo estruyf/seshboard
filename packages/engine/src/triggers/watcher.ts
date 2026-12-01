@@ -25,6 +25,7 @@ import {
   TRIGGER_RATE_LIMIT_MS,
   triggerContextBlock,
   triggerDue,
+  triggerNextDue,
   triggerPrompt,
   triggerSessionTitle,
   waitingFullReason,
@@ -218,6 +219,21 @@ export class TriggerWatcher {
     if (!automation) return null;
     if (!automation.globalSwitch().on) return 'all';
     return automation.projectSwitch(trigger.projectRoot).on ? null : 'project';
+  }
+
+  /**
+   * When the next trigger is due, for the shared timer, so a check happens on its beat rather than up to a minute
+   * after it; null when none will be. Only what is still to come: one that is due now waits for the next pass anyway.
+   */
+  nextDue(): number | null {
+    const now = this.now();
+    let next: number | null = null;
+    for (const trigger of this.deps.store.list()) {
+      if (!this.runs(trigger)) continue;
+      const at = triggerNextDue(trigger);
+      if (at !== null && at > now && (next === null || at < next)) next = at;
+    }
+    return next;
   }
 
   /** Looks at every trigger that is due, starts what fits, and moves state labels on. Calls made meanwhile fold into one more. */

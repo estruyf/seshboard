@@ -1424,6 +1424,32 @@ describe('limits over all triggers', () => {
   });
 });
 
+describe('checks on the clock', () => {
+  it('checks triggers with the same interval in the same pass, on the beat, and a missed beat once', async () => {
+    const w = world({ runs: [] });
+    const a = w.save({ source: { kind: 'issues', label: 'seshboard' } });
+    const b = w.save({ name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it' });
+    await w.watcher.check();
+    const checked = () => [w.store.get(a.id)!.lastCheckedAt, w.store.get(b.id)!.lastCheckedAt];
+    // Check now moves one trigger by itself; the next beat checks both again, together.
+    await w.tick(3 * MINUTE);
+    await w.watcher.checkNow(a.id);
+    expect(checked()).toEqual([START + 3 * MINUTE, START]);
+    expect(w.watcher.nextDue()).toBe(START + 5 * MINUTE);
+    await w.tick(2 * MINUTE);
+    expect(checked()).toEqual([START + 5 * MINUTE, START + 5 * MINUTE]);
+    // Asleep past four beats: one check each when it wakes, then the next beat.
+    await w.tick(23 * MINUTE);
+    expect(checked()).toEqual([START + 28 * MINUTE, START + 28 * MINUTE]);
+    w.fake.clearCalls();
+    await w.tick(MINUTE);
+    expect(w.fake.calls()).toEqual([]);
+    expect(w.watcher.nextDue()).toBe(START + 30 * MINUTE);
+    await w.tick(MINUTE);
+    expect(checked()).toEqual([START + 30 * MINUTE, START + 30 * MINUTE]);
+  });
+});
+
 describe('reading long lists', () => {
   const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
 

@@ -2690,6 +2690,8 @@ export function createEngine(options: EngineOptions): Engine {
       void triggerWatcher?.check();
       void autoStarter?.check();
     },
+    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat.
+    nextWake: () => triggerWatcher?.nextDue() ?? null,
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.

@@ -103,7 +103,7 @@ describe('schedule store', () => {
 });
 
 /** A store on a real SQLite file, a fake clock and a scheduler whose sessions and limits the test drives. */
-function world(options: { at: number }) {
+function world(options: { at: number; nextWake?: () => number | null; tick?: () => void }) {
   vi.useFakeTimers({ now: options.at });
   const db = openDb(cachePath());
   const store = new ScheduleStore(db);
@@ -139,6 +139,8 @@ function world(options: { at: number }) {
     changed: () => {},
     ran: (runs) => batches.push(runs),
     log: (_level, message) => logs.push(message),
+    ...(options.nextWake ? { nextWake: options.nextWake } : {}),
+    ...(options.tick ? { tick: options.tick } : {}),
   });
   return {
     store,
@@ -256,6 +258,16 @@ describe('scheduler', () => {
     expect(w.logs.some((l) => l.includes('the clock moved'))).toBe(true);
     expect(w.started).toHaveLength(1);
     expect(w.batches[0]![0]).toMatchObject({ missed: true });
+    w.scheduler.close();
+  });
+
+  it('wakes on the beat of what shares its timer (a trigger due at :05), not up to a minute after it', async () => {
+    const ticks: number[] = [];
+    const beat = local(10, 19, 7, 5);
+    const w = world({ at: local(10, 19, 7, 4) + 20_000, nextWake: () => (Date.now() < beat ? beat : null), tick: () => void ticks.push(Date.now()) });
+    w.scheduler.start(30_000);
+    await w.advanceTo(beat + 1);
+    expect(ticks).toContain(beat);
     w.scheduler.close();
   });
 

@@ -34,6 +34,8 @@ export interface SchedulerDeps {
    * check what is due here, so they share this timer rather than keep one of their own.
    */
   tick?(): void;
+  /** When something else that shares this timer is next due (a trigger's check), so the timer wakes for it too; null: nothing. */
+  nextWake?(): number | null;
   log(level: 'info' | 'warn', message: string): void;
   now?(): number;
   /** Lets the process see a time zone change (Node keeps the zone it started with until told). */
@@ -371,8 +373,11 @@ export class Scheduler {
     if (this.closed) return;
     const tick = this.deps.tickMs ?? 60_000;
     const now = this.now();
-    // Off: what is due waits for the switch, so the timer only ticks (and sees a time off end).
-    const next = delayMs === undefined && this.switchState().on ? this.nextDue() : null;
+    // Off: what is due waits for the switch, so the timer only ticks (and sees a time off end). A trigger's check due on
+    // its beat wakes it too, whatever the schedules' switch says.
+    const due = delayMs === undefined && this.switchState().on ? this.nextDue() : null;
+    const wake = delayMs === undefined ? (this.deps.nextWake?.() ?? null) : null;
+    const next = due === null ? wake : wake === null ? due : Math.min(due, wake);
     const wait = delayMs ?? (next === null ? tick : Math.max(0, Math.min(tick, next - now)));
     this.expected = now + wait;
     this.timer = setTimeout(() => this.tick(), wait);

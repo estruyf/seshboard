@@ -690,11 +690,40 @@ export function triggerProblem(trigger: { name?: string; prompt: string; source:
   return null;
 }
 
-/** Whether a trigger is due for a check at `now`: not paused, not rate limited, and its interval has passed. */
+/**
+ * The beat of an interval at or before `now`: checks are on the clock, in local time counted from midnight, so every 5
+ * minutes is :00, :05, :10… and every hour is on the hour. An interval that doesn't divide a day starts again at
+ * midnight (every 7 minutes: …, 23:48, 23:55, 00:00, 00:07), so the day's last gap is shorter. Counted back from `now` by
+ * the wall clock's minutes, so an hour that a time change repeats or skips still has its beats.
+ */
+export function lastBeat(now: number, intervalMinutes: number): number {
+  const at = new Date(now);
+  const minutes = at.getHours() * 60 + at.getMinutes();
+  const into = minutes % Math.max(1, Math.min(intervalMinutes, 1440));
+  return now - into * 60_000 - at.getSeconds() * 1000 - at.getMilliseconds();
+}
+
+/** The first beat after `at` (see `lastBeat`): the next one, or midnight when the day's beats ran out. */
+export function nextBeat(at: number, intervalMinutes: number): number {
+  const interval = Math.max(1, Math.min(intervalMinutes, 1440));
+  const beat = lastBeat(at, interval);
+  const start = new Date(beat);
+  const minutes = start.getHours() * 60 + start.getMinutes();
+  if (minutes + interval < 1440) return beat + interval * 60_000;
+  start.setHours(24, 0, 0, 0);
+  return start.getTime();
+}
+
+/**
+ * Whether a trigger is due for a check at `now`: not paused, and a beat of its interval came since its last check (one
+ * check however many beats it missed, asleep or in a long pass), so triggers with the same interval are checked
+ * together. A rate limit holds it until it ends, and then it checks at once, by itself. A last check in the future
+ * (the clock went back) is due now.
+ */
 export function triggerDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>, now: number): boolean {
   if (trigger.paused) return false;
-  if (trigger.blockedUntil !== null && now < trigger.blockedUntil) return false;
-  return trigger.lastCheckedAt === null || now - trigger.lastCheckedAt >= trigger.intervalMinutes * 60_000;
+  if (trigger.blockedUntil !== null) return now >= trigger.blockedUntil;
+  return trigger.lastCheckedAt === null || trigger.lastCheckedAt > now || trigger.lastCheckedAt < lastBeat(now, trigger.intervalMinutes);
 }
 
 /** Minutes since midnight of a `HH:MM` time. */
@@ -728,11 +757,11 @@ export function localDayStart(now: number): number {
   return at.getTime();
 }
 
-/** When a trigger is next due (for the timer); null when it is paused. */
+/** When a trigger is next due (for the timer): the end of a rate limit, else the first beat after its last check; null when it is paused. */
 export function triggerNextDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>): number | null {
   if (trigger.paused) return null;
-  const byInterval = trigger.lastCheckedAt === null ? 0 : trigger.lastCheckedAt + trigger.intervalMinutes * 60_000;
-  return Math.max(byInterval, trigger.blockedUntil ?? 0);
+  if (trigger.blockedUntil !== null) return trigger.blockedUntil;
+  return trigger.lastCheckedAt === null ? 0 : nextBeat(trigger.lastCheckedAt, trigger.intervalMinutes);
 }
 
 /** The most characters of a failed job's log a session gets. */

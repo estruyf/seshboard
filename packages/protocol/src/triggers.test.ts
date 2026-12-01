@@ -19,7 +19,10 @@ import {
   slots,
   stateLabelEdit,
   triggerContextBlock,
+  lastBeat,
+  nextBeat,
   triggerDue,
+  triggerNextDue,
   triggerOrder,
   inActiveHours,
   localDayStart,
@@ -389,13 +392,46 @@ describe('triggerOrder', () => {
 });
 
 describe('triggerDue', () => {
-  const t = { paused: false, blockedUntil: null, lastCheckedAt: 1_000, intervalMinutes: 5 };
-  it('is due once its interval has passed, and not while paused or rate limited', () => {
+  /** A local time today, as ms. */
+  const at = (h: number, m: number, sec = 0) => new Date(2026, 9, 20, h, m, sec).getTime();
+  const t = { paused: false, blockedUntil: null, lastCheckedAt: at(10, 0), intervalMinutes: 5 };
+
+  it('is due on the clock: every 5 minutes at :00, :05, :10…, not 5 minutes after the last check', () => {
     expect(triggerDue({ ...t, lastCheckedAt: null }, 0)).toBe(true);
-    expect(triggerDue(t, 1_000 + 4 * 60_000)).toBe(false);
-    expect(triggerDue(t, 1_000 + 5 * 60_000)).toBe(true);
+    expect(triggerDue(t, at(10, 4, 59))).toBe(false);
+    expect(triggerDue(t, at(10, 5))).toBe(true);
+    // Checked off the beat (Check now at 10:03): due again at 10:05, not at 10:08.
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 3) }, at(10, 5))).toBe(true);
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 5, 20) }, at(10, 9, 59))).toBe(false);
     expect(triggerDue({ ...t, paused: true }, 1e12)).toBe(false);
-    expect(triggerDue({ ...t, blockedUntil: 1e12 }, 1e11)).toBe(false);
+  });
+
+  it('checks a missed beat once: after a sleep it is due, and once checked it waits for the next beat', () => {
+    expect(triggerDue(t, at(10, 23))).toBe(true);
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 23) }, at(10, 24))).toBe(false);
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 23) }, at(10, 25))).toBe(true);
+  });
+
+  it('checks by itself once a rate limit ends, and at once when the clock went back', () => {
+    const daily = { ...t, intervalMinutes: 1440, lastCheckedAt: at(0, 0, 5) };
+    expect(triggerDue({ ...daily, blockedUntil: at(1, 0, 5) }, at(1, 0))).toBe(false);
+    expect(triggerDue({ ...daily, blockedUntil: at(1, 0, 5) }, at(1, 0, 5))).toBe(true);
+    expect(triggerDue(daily, at(0, 0, 1))).toBe(true);
+  });
+
+  it('starts again at midnight for an interval that doesn\'t divide a day', () => {
+    expect(lastBeat(at(23, 58), 7)).toBe(at(23, 55));
+    expect(nextBeat(at(23, 57), 7)).toBe(new Date(2026, 9, 21, 0, 0).getTime());
+    expect(nextBeat(at(0, 1), 7)).toBe(at(0, 7));
+    expect(lastBeat(at(15, 30), 60)).toBe(at(15, 0));
+    expect(lastBeat(at(15, 30), 1440)).toBe(at(0, 0));
+  });
+
+  it('says when it is next due: the next beat, or the end of a rate limit', () => {
+    expect(triggerNextDue({ ...t, lastCheckedAt: at(10, 3) })).toBe(at(10, 5));
+    expect(triggerNextDue({ ...t, lastCheckedAt: at(10, 5) })).toBe(at(10, 10));
+    expect(triggerNextDue({ ...t, blockedUntil: at(11, 3) })).toBe(at(11, 3));
+    expect(triggerNextDue({ ...t, paused: true })).toBeNull();
   });
 });
 
