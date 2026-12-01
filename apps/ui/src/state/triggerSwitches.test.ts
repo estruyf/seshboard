@@ -288,7 +288,8 @@ describe('which triggers are under a switch', () => {
 
 describe('undoing a turn-off', () => {
   it('turns it on again when it was on', () => {
-    expect(undoOff(SWITCH_ON)).toEqual({ on: true, onResume: 'start' });
+    // As if it never went off: a trigger's own Skip doesn't overrule the Undo.
+    expect(undoOff(SWITCH_ON)).toEqual({ on: true, onResume: 'start', undo: true });
   });
 
   it('puts back "off until 14:00" when it was off already (Change… to another time)', () => {

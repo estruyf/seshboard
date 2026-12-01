@@ -81,7 +81,7 @@ const switchIsOn = (scope: SwitchScope): boolean => (scope.kind === 'all' ? useT
 const quietKey = (scope: SwitchScope) => (scope.kind === 'all' ? QUIET_ALL : scope.root);
 
 /** Turns a triggers switch on or off in the engine, and keeps the store in step with its answer. */
-async function callSetSwitch(scope: SwitchScope, on: boolean, extra: { offUntil?: number | null; onResume?: 'start' | 'skip' } = {}): Promise<AutomationSwitch> {
+async function callSetSwitch(scope: SwitchScope, on: boolean, extra: { offUntil?: number | null; onResume?: 'start' | 'skip'; undo?: boolean } = {}): Promise<AutomationSwitch> {
   const { switch: sw } = await clientNow().call('triggers.setSwitch', { scope, on, ...extra });
   useTriggers.setState((s) =>
     scope.kind === 'all'
@@ -142,7 +142,7 @@ async function switchTriggersOff(scope: SwitchScope, choice: OffChoice, now: num
     until,
     undo: async () => {
       const back = undoOff(before);
-      await callSetSwitch(scope, back.on, back.on ? { onResume: back.onResume } : { offUntil: back.offUntil });
+      await callSetSwitch(scope, back.on, back.on ? { onResume: back.onResume, undo: back.undo } : { offUntil: back.offUntil });
     },
   };
 }
@@ -479,7 +479,7 @@ export async function pauseTriggers(triggers: readonly Trigger[], options: BulkO
   const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
   if (failures.length > 0) failed(running.length === 1 ? 'pause it' : `pause ${failures.length} of ${running.length}`)(failures[0]);
   const done = running.filter((_, i) => results[i]!.status === 'fulfilled');
-  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start'))), data: { 'data-triggers-paused-toast': true } });
+  if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo: () => void Promise.allSettled(done.map((t) => setTriggerPaused(t, false, 'start', { undo: true }))), data: { 'data-triggers-paused-toast': true } });
 }
 
 /**
@@ -530,13 +530,14 @@ export async function deleteTriggers(triggers: readonly Trigger[]): Promise<void
   const results = await Promise.allSettled(triggers.map((t) => client.call('triggers.delete', { id: t.id })));
   const gone = triggers.flatMap((trigger, i) => {
     const r = results[i]!;
-    return r.status === 'fulfilled' ? [{ trigger, events: r.value.events }] : [];
+    return r.status === 'fulfilled' ? [{ trigger, events: r.value.events, queuedPrompts: r.value.queuedPrompts }] : [];
   });
   const bad = results.length - gone.length;
   if (bad > 0) failed(`delete ${bad === 1 ? 'one' : bad}`)((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason);
   if (gone.length === 0) return;
   toast(gone.length === 1 ? `Deleted ${gone[0]!.trigger.name}` : `Deleted ${gone.length} triggers`, {
-    undo: () => void Promise.allSettled(gone.map((g) => client.call('triggers.restore', { trigger: g.trigger, events: g.events }))),
+    // Queued events come back with the prompt they were queued with.
+    undo: () => void Promise.allSettled(gone.map((g) => client.call('triggers.restore', { trigger: g.trigger, events: g.events, ...(g.queuedPrompts ? { queuedPrompts: g.queuedPrompts } : {}) }))),
     data: { 'data-trigger-deleted-toast': true },
   });
 }

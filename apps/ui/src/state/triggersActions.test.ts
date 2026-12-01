@@ -11,15 +11,18 @@ const client = {
       const scope = params.scope as { kind: string; id?: string; root?: string };
       return lookOf.get(scope.kind === 'trigger' ? `trigger:${scope.id}` : scope.kind === 'project' ? `project:${scope.root}` : 'all') ?? none();
     }
-    if (method === 'triggers.setSwitch') return { switch: { on: params.on as boolean, offSince: null, offUntil: null } };
+    if (method === 'triggers.setSwitch' || method === 'schedules.setSwitch') return { switch: { on: params.on as boolean, offSince: null, offUntil: null } };
+    if (method === 'triggers.delete') return { trigger: null, events: [], queuedPrompts: { [`e-${params.id as string}`]: `Queued prompt of ${params.id as string}` } };
     return {};
   },
 };
 vi.mock('../engine/connection.ts', () => ({ engineConnection: { getSnapshot: () => ({ status: 'connected', client, generation: 1 }), subscribe: () => () => {} } }));
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connected', client, generation: 1 }) }));
 
-const { resumeTriggers } = await import('./triggersActions.ts');
-const { useTriggers } = await import('./triggersStore.ts');
+const { deleteTriggers, pauseTriggers, resumeTriggers, turnAllAutomationOff, turnTriggersOff } = await import('./triggersActions.ts');
+const { deleteTrigger, useTriggers } = await import('./triggersStore.ts');
+const { useSchedules } = await import('./schedulesStore.ts');
+const { useToasts } = await import('./toastStore.ts');
 const { useTriggersFlow } = await import('./triggersFlowStore.ts');
 const { DEFAULT_TRIGGER_SETTINGS } = await import('./triggerSwitches.ts');
 
@@ -39,8 +42,22 @@ async function dialog<K extends 'projectOff' | 'turnOn'>(kind: K): Promise<NonNu
   throw new Error(`No ${kind} dialog`);
 }
 
+/** Clicks Undo on the newest toast, and waits for what it sends. */
+async function undoLast(): Promise<void> {
+  const undo = useToasts.getState().toasts.at(-1)?.undo;
+  if (!undo) throw new Error('No toast with Undo');
+  const before = calls.length;
+  undo();
+  for (let i = 0; i < 100 && calls.length === before; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+/** The calls after `from`, without the looks. */
+const sent = (from = 0) => calls.slice(from).filter((c) => c.method !== 'triggers.look');
+
 beforeEach(() => {
   calls.length = 0;
+  useToasts.setState({ toasts: [] });
   lookOf.clear();
   useTriggersFlow.setState({ turnOn: null, projectOff: null, schedules: null, schedulesBusy: false, quiet: new Map() });
 });
@@ -86,5 +103,73 @@ describe('resuming a trigger and turning its project on too', () => {
     useTriggersFlow.getState().turnOn!.resolve(null);
     expect(await second).toBe(false);
     expect(calls.filter((c) => c.method !== 'triggers.look')).toEqual([]);
+  });
+});
+
+describe('Undo puts things back as if they never went off', () => {
+  it('Undo of an off turns the switch on as an Undo, so a trigger\'s own Skip does not overrule it', async () => {
+    useTriggers.setState({ triggers: [trigger()], projectSwitches: [], settings: DEFAULT_TRIGGER_SETTINGS });
+    await turnTriggersOff({ kind: 'all' }, 'manual');
+    const mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => c.params)).toEqual([{ scope: { kind: 'all' }, on: true, onResume: 'start', undo: true }]);
+
+    // A project's switch the same way.
+    await turnTriggersOff({ kind: 'project', root: ACME }, 'hour');
+    const project = calls.length;
+    await undoLast();
+    expect(sent(project).map((c) => c.params)).toEqual([{ scope: { kind: 'project', root: ACME }, on: true, onResume: 'start', undo: true }]);
+  });
+
+  it('Undo of Turn all automation off turns triggers on as an Undo, and schedules back on', async () => {
+    useTriggers.setState({ triggers: [trigger()], projectSwitches: [], settings: DEFAULT_TRIGGER_SETTINGS });
+    useSchedules.setState({ switch: { on: true, offSince: null, offUntil: null } });
+    await turnAllAutomationOff();
+    const mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => [c.method, c.params.on, c.params.undo])).toEqual(
+      expect.arrayContaining([
+        ['triggers.setSwitch', true, true],
+        ['schedules.setSwitch', true, undefined],
+      ]),
+    );
+  });
+
+  it('Undo of a (bulk) pause resumes each as an Undo, starting what came in', async () => {
+    const a = trigger({ id: 'a' });
+    const b = trigger({ id: 'b', afterPause: 'skip' });
+    await pauseTriggers([a, b], { announce: true });
+    const mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => c.params)).toEqual([
+      { id: 'a', paused: false, onResume: 'start', undo: true },
+      { id: 'b', paused: false, onResume: 'start', undo: true },
+    ]);
+  });
+
+  it('Undo of a Resume pauses again, and is no Undo of an off: nothing goes on', async () => {
+    const ci = trigger({ paused: true });
+    useTriggers.setState({ triggers: [ci], projectSwitches: [], settings: { ...DEFAULT_TRIGGER_SETTINGS, whenOnAgain: 'start' } });
+    await resumeTriggers([ci], { announce: true });
+    const mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => c.params)).toEqual([{ id: 'ci', paused: true }]);
+  });
+});
+
+describe('Undo of a delete', () => {
+  it('gives each queued prompt back to the restore, for one and for several', async () => {
+    await deleteTrigger(trigger({ id: 'one' }));
+    let mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => [c.method, c.params.queuedPrompts])).toEqual([['triggers.restore', { 'e-one': 'Queued prompt of one' }]]);
+
+    await deleteTriggers([trigger({ id: 'a' }), trigger({ id: 'b' })]);
+    mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => [c.method, (c.params.trigger as Trigger).id, c.params.queuedPrompts])).toEqual([
+      ['triggers.restore', 'a', { 'e-a': 'Queued prompt of a' }],
+      ['triggers.restore', 'b', { 'e-b': 'Queued prompt of b' }],
+    ]);
   });
 });

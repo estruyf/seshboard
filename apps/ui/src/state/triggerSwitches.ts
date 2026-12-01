@@ -318,10 +318,13 @@ export function resumeToastText(resumed: readonly Pick<Trigger, 'name'>[], skipp
   return skipped ? `${what}. Undo pauses ${one ? 'it' : 'them'} again. What was skipped stays skipped.` : what;
 }
 
-/** What undoing a turn-off puts back: the switch as it was, on, or off until the same time. */
-export function undoOff(before: AutomationSwitch): { on: boolean; offUntil?: number | null; onResume?: 'start' } {
+/**
+ * What undoing a turn-off puts back: the switch as it was, on, or off until the same time. Back on, it is an Undo (`undo`):
+ * as if it never went off, so what came in since starts for every trigger, whatever its own After a pause says.
+ */
+export function undoOff(before: AutomationSwitch): { on: boolean; offUntil?: number | null; onResume?: 'start'; undo?: true } {
   // It was on a moment ago: what came in since is kept, so the next check finds it.
-  return before.on ? { on: true, onResume: 'start' } : { on: false, offUntil: before.offUntil };
+  return before.on ? { on: true, onResume: 'start', undo: true } : { on: false, offUntil: before.offUntil };
 }
 
 /** The project-off dialog's title and sentence for one trigger or several. */
