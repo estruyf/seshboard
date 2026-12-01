@@ -186,6 +186,7 @@ export function checkFitAnswer(text: string | null, input: FitInput): FitResult 
   const trigger = TriggerSave.parse(input.trigger);
   const { target } = input;
   const where = target.repo.repo ?? target.name;
+  const why = target.repo.problem ? ` (${target.repo.problem})` : '';
   const notes: string[] = [];
   const note = (text: string) => notes.length < NOTES_MAX && notes.push(text.length > NOTE_LENGTH ? `${text.slice(0, NOTE_LENGTH - 1)}…` : text);
   const fit = answer.data;
@@ -202,8 +203,10 @@ export function checkFitAnswer(text: string | null, input: FitInput): FitResult 
     if (fit.branch !== undefined) source.branch = fit.branch?.trim() || null;
     if (fit.workflows !== undefined) {
       const wanted = fit.workflows.map((w) => w.trim()).filter(Boolean);
-      if (!workflows.length) source.workflows = wanted;
-      else {
+      if (!workflows.length) {
+        source.workflows = wanted;
+        if (wanted.length) note(`Couldn’t read the workflows of ${where}${why}, so they weren’t checked.`);
+      } else {
         const known = wanted.flatMap((w) => findIn(workflows, w) ?? []);
         for (const w of wanted) if (!findIn(workflows, w)) note(`No workflow called “${w}” in ${where}, so it was left out.`);
         // All of them unknown: keep the trigger's own rather than watch every workflow.
@@ -212,12 +215,13 @@ export function checkFitAnswer(text: string | null, input: FitInput): FitResult 
     }
   } else if (fit.label !== undefined) {
     const label = fit.label?.trim() || null;
-    if (label === null || !labels.length) source.label = label;
-    else if (findIn(labels, label)) source.label = findIn(labels, label);
+    if (label === null || !labels.length) {
+      source.label = label;
+      if (label !== null && label !== trigger.source.label) note(`Couldn’t read the labels of ${where}${why}, so “${label}” wasn’t checked.`);
+    } else if (findIn(labels, label)) source.label = findIn(labels, label);
     else note(`No label called “${label}” in ${where}, so the trigger keeps “${trigger.source.label ?? 'none'}”.`);
   }
   if (!same(source, trigger.source)) proposal.source = source;
-  if ((fit.workflows !== undefined || fit.label !== undefined) && target.repo.problem) note(`Couldn’t read ${where} (${target.repo.problem}), so its labels and workflows weren’t checked.`);
 
   if (trigger.start.kind === 'pipeline' && fit.pipelineId) {
     const pipeline = target.pipelines.find((p) => p.id === fit.pipelineId);

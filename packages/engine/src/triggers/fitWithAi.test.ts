@@ -92,7 +92,7 @@ describe('Fit with AI', () => {
     // A repository gh couldn't read: nothing to check against, and the notes say so.
     const unread = checkFitAnswer(JSON.stringify({ label: 'agent' }), input(ISSUES, { repo: { repo: null, login: null, defaultBranch: null, workflows: [], labels: [], collaborators: null, problem: 'gh is signed out' } }));
     expect(unread.proposal).toEqual({ source: { kind: 'issues', label: 'agent', assignee: null, collaboratorsOnly: true } });
-    expect(unread.notes).toEqual(['Couldn’t read api (gh is signed out), so its labels and workflows weren’t checked.']);
+    expect(unread.notes).toEqual(['Couldn’t read the labels of api (gh is signed out), so “agent” wasn’t checked.']);
   });
 
   it('refuses a malformed, empty or invalid answer with a plain message, never half a proposal', async () => {
