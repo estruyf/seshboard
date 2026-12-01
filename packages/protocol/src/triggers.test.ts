@@ -611,6 +611,23 @@ describe('copiedFieldsHash', () => {
     expect(copiedFieldsHash(fields)).toMatch(/^[0-9a-f]{16}$/);
   });
 
+  it('hashes only the keys it knows, the same as before they were listed', () => {
+    const draft = { profileId: 'work', model: 'opus', effort: 'high', permissionMode: 'acceptEdits', workspace: 'current', baseRef: 'fresh' } as const;
+    const shapes = {
+      issues: { prompt: 'Work on {{event.title}}', source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: true }, start: { kind: 'session' }, draft, assignOnPickUp: false, doneWhenFinished: true },
+      ci: { prompt: 'Fix CI', source: { kind: 'ci', branch: 'dev', workflows: ['Check', 'Build'] }, start: { kind: 'pipeline', pipelineId: 'p1', unattended: true, autoPush: false }, draft, assignOnPickUp: false, doneWhenFinished: false },
+      reviews: { prompt: 'Review it', source: { kind: 'reviews', label: null, reviewer: '@me', collaboratorsOnly: false }, start: { kind: 'session' }, draft, assignOnPickUp: true, doneWhenFinished: false },
+    } as const;
+    // Hashes copies already store: they must not change.
+    const stored = { issues: 'feb810ab0496dcbb', ci: '50a42f30b9020538', reviews: '53753ce87cc6d5a2' };
+    for (const [name, shape] of Object.entries(shapes)) {
+      const fields = shape as unknown as Parameters<typeof copiedFieldsHash>[0];
+      expect([name, copiedFieldsHash(fields)]).toEqual([name, stored[name as keyof typeof stored]]);
+      const extra = { ...fields, source: { ...fields.source, later: 'x' }, start: { ...fields.start, later: 1 }, draft: { ...fields.draft, later: true } } as unknown as typeof fields;
+      expect([name, copiedFieldsHash(extra)]).toEqual([name, stored[name as keyof typeof stored]]);
+    }
+  });
+
   it('changes with each field a copy follows', () => {
     const base = copiedFieldsHash(fields);
     expect(copiedFieldsHash({ ...fields, prompt: 'Other' })).not.toBe(base);
