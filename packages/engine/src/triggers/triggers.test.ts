@@ -1642,7 +1642,75 @@ describe('never twice, and Skip from the moment it went on', () => {
     w.fake.write((s) => s.issues!.push(issue(2, { updatedAt: new Date(w.now() + MINUTE).toISOString() })));
     await w.tick();
     expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
-    expect(w.store.skipBefore(t.id)).toBeNull();
+    expect(w.store.skipRange(t.id)).toBeNull();
+  });
+
+  it('without a waiting list, Skip keeps what was there before it went off and never got a slot', async () => {
+    for (const how of ['switch', 'pause'] as const) {
+      const w = world();
+      const t = w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+      await w.watcher.check();
+      w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+      await w.tick();
+      // #2 found no slot: not recorded, so the next check finds it again.
+      expect(w.store.events().map((e) => e.key)).toEqual(['#1']);
+      if (how === 'switch') w.watcher.setSwitch({ kind: 'all' }, false);
+      else w.store.setPaused(t.id, true);
+      await w.tick();
+      w.fake.write((s) => s.issues!.push(issue(3, { updatedAt: new Date(w.now()).toISOString() })));
+      await w.tick();
+      if (how === 'switch') w.watcher.setSwitch({ kind: 'all' }, true, null, 'skip');
+      else w.store.setPaused(t.id, false, null, 'skip');
+      w.sessions.set('session-1', null);
+      await w.tick();
+      w.sessions.set('session-2', null);
+      await w.tick();
+      expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+    }
+  });
+
+  it('resuming a trigger that isn\'t paused changes nothing, and marks nothing as seen', async () => {
+    const w = world();
+    const t = w.save({ ...issues, waiting: 'none', maxAtOnce: 1 });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    const before = w.store.get(t.id)!;
+    expect(w.store.setPaused(t.id, false, null, 'skip')).toEqual(before);
+    expect(w.store.skipRange(t.id)).toBeNull();
+    w.sessions.set('session-1', null);
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1', '#2 Issue 2']);
+  });
+
+  it('a time off that ended while the app was closed skips only up to its end', async () => {
+    const w = world();
+    w.save({ ...issues, maxAtOnce: 5 });
+    await w.watcher.check();
+    const offAt = w.now();
+    w.watcher.setSwitch({ kind: 'all' }, false, offAt + 10 * MINUTE);
+    // One came in during the time off, one after it ended, while nothing ran.
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(offAt + 5 * MINUTE).toISOString() }), issue(2, { updatedAt: new Date(offAt + 20 * MINUTE).toISOString() })));
+    await w.tick(60 * MINUTE);
+    expect(w.automation.globalSwitch().on).toBe(true);
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#2 Issue 2']);
+  });
+
+  it('a project turned on with Skip while all triggers stay off skips nothing; all on with Start then starts it', async () => {
+    const w = world();
+    w.save(issues);
+    await w.watcher.check();
+    w.watcher.setSwitch({ kind: 'all' }, false);
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, false);
+    await w.tick();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'project', root: w.dir }, true, null, 'skip');
+    await w.tick();
+    w.watcher.setSwitch({ kind: 'all' }, true, null, 'start');
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#1 Issue 1']);
   });
 });
 

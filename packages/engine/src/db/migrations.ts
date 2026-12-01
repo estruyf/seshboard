@@ -1130,4 +1130,12 @@ export const migrations: readonly string[] = [
     switch_json TEXT NOT NULL
   );
   `,
+
+  // v72: Skip on turn-on covers only the time a trigger was off. `skip_since`: when it went off (null: from the
+  // start), so what was there before and never recorded (no slot free) is still found; `skip_before` is where it
+  // ends. `paused_at`: when the trigger was paused, where a Skip on its Resume starts.
+  `
+  ALTER TABLE triggers ADD COLUMN skip_since INTEGER;
+  ALTER TABLE triggers ADD COLUMN paused_at INTEGER;
+  `,
 ];

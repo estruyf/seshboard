@@ -5013,8 +5013,8 @@ export function createEngine(options: EngineOptions): Engine {
         const trigger = triggers.get(scope.id);
         if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
         list = [trigger];
-        // A trigger keeps no time of its pause: its last change is the closest there is.
-        offSince = trigger.paused ? trigger.updatedAt : null;
+        // Paused before its pause was timed: its last change is the closest there is.
+        offSince = trigger.paused ? (triggers.pausedAt(trigger.id) ?? trigger.updatedAt) : null;
       } else if (scope.kind === 'project') {
         list = triggers.inProject(scope.root).filter((t) => !t.paused);
         offSince = automation.projectSwitch(scope.root).offSince;

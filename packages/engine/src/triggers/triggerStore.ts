@@ -40,6 +40,8 @@ interface Row {
   seeded_at: number | null;
   seen_json: string | null;
   skip_before: number | null;
+  skip_since: number | null;
+  paused_at: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -111,10 +113,11 @@ export class TriggerStore {
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
-      skipFrom: db.prepare('UPDATE triggers SET skip_before = ? WHERE id = ?'),
+      skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
+      setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
       startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
-      checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_before = NULL WHERE id = ?'),
+      checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_since = NULL, skip_before = NULL WHERE id = ?'),
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
@@ -206,6 +209,7 @@ export class TriggerStore {
       updatedAt: now,
     });
     this.write(trigger, fresh ? null : this.seen(trigger.id));
+    if (trigger.paused !== !!before?.paused) this.statements.setPausedAt.run(trigger.paused ? now : null, trigger.id);
     return trigger;
   }
 
@@ -226,31 +230,50 @@ export class TriggerStore {
   /**
    * Pauses (with Seshboard's reason, or null when you paused it) or resumes. Resumed, it keeps what it saw before the
    * pause. With `start` its next check finds what came in meanwhile; with `skip` (the default) that check marks what
-   * changed before this moment as seen (`skipFrom`), so only what comes in from now on starts. Null when it is gone.
+   * changed while it was paused as seen (`skip`), so what was there before and never recorded, and what comes in from
+   * now on, starts. Resuming one that isn't paused changes nothing. Null when it is gone.
    */
   setPaused(id: string, paused: boolean, reason: string | null = null, onResume: 'start' | 'skip' = 'skip'): Trigger | null {
     const before = this.get(id);
     if (!before) return null;
+    if (!paused && !before.paused) return before;
     const now = this.now();
-    if (paused) this.statements.setPaused.run(1, reason, before.failures, before.lastError, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-    else if (before.seededAt !== null) {
+    if (paused) {
+      this.statements.setPaused.run(1, reason, before.failures, before.lastError, before.seededAt, JSON.stringify(this.seen(id)), now, id);
+      // Paused again (a reason added): it was off since the first time.
+      if (!before.paused) this.statements.setPausedAt.run(now, id);
+      return this.get(id);
+    }
+    const since = this.pausedAt(id);
+    if (before.seededAt !== null) {
       this.statements.setPaused.run(0, null, 0, null, before.seededAt, JSON.stringify(this.seen(id)), now, id);
-      if (onResume === 'skip') this.skipFrom(id, now);
+      if (onResume === 'skip') this.skip(id, since, now);
     } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
+    this.statements.setPausedAt.run(null, id);
     return this.get(id);
   }
 
-  /**
-   * Skip, when a trigger (or a switch above it) goes on again at `at`: its next check that reads its source marks what
-   * changed before then as seen, however long that check is in coming (gh offline, outside active hours).
-   */
-  skipFrom(id: string, at: number): void {
-    this.statements.skipFrom.run(at, id);
+  /** When a paused trigger was paused; null when it isn't, or was paused before this was kept. */
+  pausedAt(id: string): number | null {
+    return (this.statements.one.get(id) as unknown as Row | undefined)?.paused_at ?? null;
   }
 
-  /** The moment of a Skip its next check still has to deal with, or null. */
-  skipBefore(id: string): number | null {
-    return (this.statements.one.get(id) as unknown as Row | undefined)?.skip_before ?? null;
+  /**
+   * Skip, when a trigger (or a switch above it) goes on again: its next check that reads its source marks what changed
+   * from `since` (when it went off; null: from the start) to `until` (when it went on) as seen, however long that check
+   * is in coming (gh offline, outside active hours). What was there before it went off and never recorded (no slot
+   * free) is still found. A Skip its check hasn't dealt with yet widens to cover both.
+   */
+  skip(id: string, since: number | null, until: number): void {
+    const pending = this.skipRange(id);
+    const from = pending ? (pending.since === null || since === null ? null : Math.min(pending.since, since)) : since;
+    this.statements.skip.run(from, Math.max(pending?.until ?? until, until), id);
+  }
+
+  /** The time a Skip its next check still has to deal with covers, or null. */
+  skipRange(id: string): { since: number | null; until: number } | null {
+    const row = this.statements.one.get(id) as unknown as Row | undefined;
+    return row && row.skip_before !== null ? { since: row.skip_since ?? null, until: row.skip_before } : null;
   }
 
   /** How many sessions (or runs) triggers started since `at`, also those of deleted triggers. */

@@ -460,14 +460,16 @@ export class TriggerWatcher {
     const automation = this.deps.automation;
     if (!automation) return;
     let ended = false;
-    if (switchEnded(automation.globalSwitch(), now)) {
-      this.applySwitch({ kind: 'all' }, true, null);
+    // What came in after the time off ended (the app was closed, or the computer asleep) is new, not skipped.
+    const global = automation.globalSwitch();
+    if (switchEnded(global, now)) {
+      this.applySwitch({ kind: 'all' }, true, null, undefined, global.offUntil);
       this.deps.log('info', 'Triggers: all triggers are on again (their time off ended)');
       ended = true;
     }
     for (const { root, switch: value } of automation.projectSwitches()) {
       if (!switchEnded(value, now)) continue;
-      this.applySwitch({ kind: 'project', root }, true, null);
+      this.applySwitch({ kind: 'project', root }, true, null, undefined, value.offUntil);
       this.deps.log('info', `Triggers: the triggers of ${this.deps.projectName(root)} are on again (their time off ended)`);
       ended = true;
     }
@@ -477,20 +479,21 @@ export class TriggerWatcher {
 
   /**
    * Flips a switch. Turned on, the triggers it lets run again keep what they saw before: with `start` the next check
-   * finds what came in meanwhile, oldest first; with `skip` it marks what changed before this moment as seen.
-   * A trigger another switch still keeps off is left for that switch's turn-on.
+   * finds what came in meanwhile, oldest first; with `skip` it marks what changed while the switch was off as seen,
+   * from when it went off to now (or to `endedAt`, when a time off ended by itself earlier). What was there before it
+   * went off and never recorded still starts. A trigger another switch still keeps off is left for that switch's turn-on.
    */
-  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip'): AutomationSwitch {
+  private applySwitch(scope: TriggerSwitchScope, on: boolean, offUntil: number | null, onResume?: 'start' | 'skip', endedAt: number | null = null): AutomationSwitch {
     const automation = this.deps.automation;
     if (!automation) throw new Error('Triggers settings are not available');
     const before = scope.kind === 'all' ? automation.globalSwitch() : automation.projectSwitch(scope.root);
     const after = scope.kind === 'all' ? automation.setGlobalSwitch(on, offUntil) : automation.setProjectSwitch(scope.root, on, offUntil);
     if (!on || before.on) return after;
     if (this.resumeChoice(onResume) === 'skip') {
-      const now = this.now();
+      const until = endedAt ?? this.now();
       for (const trigger of this.deps.store.list()) {
         if (scope.kind === 'project' && trigger.projectRoot !== scope.root) continue;
-        if (this.runs(trigger)) this.deps.store.skipFrom(trigger.id, now);
+        if (this.runs(trigger)) this.deps.store.skip(trigger.id, before.offSince, until);
       }
     }
     return after;
@@ -615,11 +618,15 @@ export class TriggerWatcher {
    */
   private async findNew(trigger: Trigger, items: SourceItem[], branch: string | null): Promise<SourceRead<NewEvents>> {
     const seen = this.deps.store.seen(trigger.id);
-    // Turned on again with Skip: what changed before that moment is seen, what changed after is new.
-    const skipBefore = this.deps.store.skipBefore(trigger.id);
-    if (skipBefore !== null) {
-      const before = seedSeen(trigger, items.filter((item) => changedAt(item) < skipBefore), branch);
-      for (const [key, state] of Object.entries(before)) if (!(key in seen)) seen[key] = state;
+    // Turned on again with Skip: what changed while it was off is seen; what changed before (never recorded, for want
+    // of a slot) and after is new.
+    const skip = this.deps.store.skipRange(trigger.id);
+    if (skip) {
+      const meanwhile = items.filter((item) => {
+        const at = changedAt(item);
+        return at < skip.until && (skip.since === null || at >= skip.since);
+      });
+      for (const [key, state] of Object.entries(seedSeen(trigger, meanwhile, branch))) if (!(key in seen)) seen[key] = state;
     }
     let list = items;
     if ((trigger.source.kind === 'issues' || trigger.source.kind === 'reviews') && trigger.source.collaboratorsOnly) {
