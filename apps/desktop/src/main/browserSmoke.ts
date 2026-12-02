@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { BrowserWindow, session, webContents, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import type { BrowserToolRequest, BrowserToolResult } from '@seshboard/protocol/bridge';
+import type { BrowserSearchEngine } from '@seshboard/protocol/client';
 import { MOD_KEY_PROPERTY, platformModifiers } from './smokeKeys.ts';
 import { isSessionPage, runPageMenuEntry } from './webPreview.ts';
 
@@ -47,7 +48,7 @@ export interface BrowserSmokeDeps {
   /** Sets the browser on or off, as Settings would. */
   setBrowser(on: boolean): void;
   /** Sets the browser's other preferences: its card in the sidebar, previews, control by agents. */
-  setPrefs(patch: { browserIntro?: 'ask' | 'done'; webPreview?: boolean; browserControl?: boolean; colorScheme?: 'system' | 'light' | 'dark' }): void;
+  setPrefs(patch: { browserIntro?: 'ask' | 'done'; webPreview?: boolean; browserControl?: boolean; colorScheme?: 'system' | 'light' | 'dark'; browserSearch?: BrowserSearchEngine; browserSearchUrl?: string }): void;
   /** The browser tools' calls, as the engine's bridge makes them (main's `browserAgent`). */
   agent?(request: BrowserToolRequest): Promise<BrowserToolResult>;
   /** The outside addresses the preview sent to the browser (recorded, not opened, in a smoke run). */
@@ -90,7 +91,8 @@ async function site(): Promise<string> {
       response.end(raw.body);
       return;
     }
-    const body = PAGES[request.url ?? ''];
+    // "browser search": the custom search engine's results page, whatever was searched.
+    const body = request.url?.startsWith('/search?') ? '<title>Smoke search</title><h1>Results</h1>' : PAGES[request.url ?? ''];
     response.writeHead(body ? 200 : 404, { 'content-type': 'text/html' });
     response.end(body ?? 'Not found');
   });
@@ -231,6 +233,41 @@ export async function runBrowserSuggestionsStep(win: BrowserWindow, deps: Browse
   const longRow = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.textContent.includes('Smoke browser long'))`;
   if (await waitInPage(win, longRow, 3_000)) await js(`${longRow}.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   return 'ok: the open tab and a page from the history offered, ↓ and Enter opened it';
+}
+
+/**
+ * "browser search": with search off (the default), words in the address bar are refused, and the notice points to
+ * Settings › Browser. With a custom engine (the local server's `/search?q=%s`), the placeholder names it and the same
+ * words open its results. Needs "browser view" first.
+ */
+export async function runBrowserSearchStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const address = '[data-browser-view] [data-browser-address]';
+  const words = 'smoke search words';
+  if (!(await js(`!!${q('[data-browser-tab-list]')}`))) await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, q('[data-browser-tab-list] [data-browser-open-tab]'), 3_000))) return 'no Browser view (run "browser view" first)';
+  deps.setPrefs({ browserSearch: 'off', browserSearchUrl: '' });
+  await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
+  if (!(await waitInPage(win, `${q(address)} && !${q(address)}.value`, 3_000))) return 'Open tab gave no empty address bar';
+  try {
+    await setFieldValue(win, address, words);
+    await js(`${q(address)}.form.requestSubmit()`);
+    const refused = q('[data-web-preview-refused="not-address"]');
+    if (!(await waitInPage(win, `${refused}?.textContent.includes('Settings › Browser')`, 3_000))) return 'with search off, words were not refused with a pointer to Settings › Browser';
+    const url = await site();
+    deps.setPrefs({ browserSearch: 'custom', browserSearchUrl: `${url}search?q=%s` });
+    if (!(await waitInPage(win, `${q(address)}.placeholder.startsWith('Search 127.0.0.1')`, 3_000))) return `the placeholder did not name the engine (placeholder: ${String(await js(`${q(address)}.placeholder`))})`;
+    await setFieldValue(win, address, words);
+    await js(`${q(address)}.form.requestSubmit()`);
+    if (!(await waitInPage(win, `${q(address)}.value.endsWith('/search?q=smoke+search+words')`, 5_000))) return `the words did not open the engine's results (address: ${String(await js(`${q(address)}.value`))})`;
+    if (await js(`!!${q('[data-web-preview-refused]')}`)) return 'the refusal stayed after the search';
+    return 'ok: words refused with search off, a custom engine named in the placeholder and its results opened';
+  } finally {
+    deps.setPrefs({ browserSearch: 'off', browserSearchUrl: '' });
+    // Closed again, so later steps find the short page's tab alone.
+    const tab = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.getAttribute('aria-current') === 'page')`;
+    await js(`${tab}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  }
 }
 
 /**

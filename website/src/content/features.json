@@ -1008,8 +1008,13 @@
     },
     {
       "id": "settings:browser",
-      "name": "Settings › Browser: Allow Seshboard to control the browser, Allow scripts in pages, browser profiles and Site actions (shown while the browser is on)",
+      "name": "Settings › Browser: Allow Seshboard to control the browser, Allow scripts in pages, Search from the address bar, browser profiles and Site actions (shown while the browser is on)",
       "page": "browser/agents"
+    },
+    {
+      "id": "feature:browser-search",
+      "name": "Search from the address bar: off until you pick DuckDuckGo, Google, Bing, Brave Search, Ecosia, Kagi or your own address in Settings › Browser, then words in the address bar open its results, in a session's Browser panel and the Browser view",
+      "page": "browser/tabs-and-pages"
     },
     {
       "id": "palette:settings-browser",

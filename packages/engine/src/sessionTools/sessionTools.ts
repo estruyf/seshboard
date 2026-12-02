@@ -110,14 +110,18 @@ export interface SessionToolsDeps {
 
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
 
+/** How long canvas_guide's test copy runs before it stops by itself (`SESHBOARD_CANVAS_EXIT_AFTER`). */
+export const CANVAS_TRY_EXIT_AFTER = '10m';
+
 /**
  * canvas_guide's way to try a canvas without Seshboard's panel: the same runner and SDK Seshboard starts it with, in
- * the shell of this platform. Run from the folder the canvas works in; it prints the page's address.
+ * the shell of this platform, set to stop by itself after a while. Run from the folder the canvas works in; it prints
+ * the page's address and its process ID.
  */
 export function canvasTryCommand(runner: { command: string; args: string[]; env: Record<string, string> }, platform: NodeJS.Platform): string {
   const q = (part: string) => `"${part.replace(/"/g, platform === 'win32' ? '`"' : '\\"')}"`;
   const parts = [runner.command, ...runner.args].map(q).join(' ');
-  const env = Object.entries(runner.env);
+  const env = Object.entries({ ...runner.env, SESHBOARD_CANVAS_EXIT_AFTER: CANVAS_TRY_EXIT_AFTER });
   const line =
     platform === 'win32'
       ? `${env.map(([k, v]) => `$env:${k}=${q(v)}; `).join('')}& ${parts} <path to canvas.mjs>`
@@ -125,9 +129,13 @@ export function canvasTryCommand(runner: { command: string; args: string[]; env:
   return [
     '## Trying it on its own',
     '',
-    "Run this from the folder the canvas works in (a project's folder). Seshboard's own runner resolves `@seshboard/canvas`, calls `open` once and prints the page's address: fetch it to check the page and its routes. It keeps running until you stop it.",
+    'Is the canvas already open in Seshboard (list_canvases says `running`)? Then check that one instead of starting a second copy: call its actions with canvas_action, read canvas_log, or fetch its page if you have its address. Start a copy of your own only when it is not open.',
+    '',
+    "Run this from the folder the canvas works in (a project's folder). Seshboard's own runner resolves `@seshboard/canvas`, calls `open` once and prints the page's address and its process ID: fetch the address to check the page and its routes.",
     '',
     `    ${line}`,
+    '',
+    `Seshboard runs the user's open canvases with this same runner. So stop your copy by its own process ID only (\`kill <pid>\`, as it prints), never with \`pkill\`, \`killall\` or any other match on canvas-runner.js: that stops the user's canvases too. The command sets \`SESHBOARD_CANVAS_EXIT_AFTER=${CANVAS_TRY_EXIT_AFTER}\`, so your copy also stops by itself: it closes the canvas and exits. Change it (\`90s\`, \`30m\`, \`1h\`) as you need, or leave it out to run until you stop it.`,
     '',
     "On its own, `ctx.dataDir` is a folder of its own in the system's temporary folder, and the calls to Seshboard (`host.sessions`, `host.badge`, …) throw \"needs Seshboard\". Set `SESHBOARD_CANVAS_STANDIN=1` for empty answers instead, or `SESHBOARD_CANVAS_STANDIN=<file.json>` with `sessions`, `usage`, `tokens` and `activity` to answer with; each call is printed to stderr. A failed request or an unhandled rejection goes to the log and the canvas keeps running.",
   ].join('\n');
