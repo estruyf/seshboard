@@ -15769,6 +15769,13 @@ async function runControlsStep(win: BrowserWindow): Promise<string> {
     await js("document.documentElement.removeAttribute('data-keyboard-nav'); document.querySelector('[data-composer]').focus()");
     await win.webContents.insertText('/');
     if (!(await waitInPage(win, "document.querySelector('[data-palette] [role=option]')", 15_000))) return 'slash palette did not open';
+    // Saved prompts and Seshboard's own (/create-canvas) come first and fill the box with a prompt instead of text: go down to the first command.
+    const skip = (await js("[...document.querySelectorAll('[data-palette] [role=option]')].findIndex((o) => !o.matches('[data-saved-prompt-option], [data-built-in-prompt], [data-link-option]'))")) as number;
+    for (let i = 0; i < Math.max(skip, 0); i++) {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+    }
+    await pause();
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
     await pause();
@@ -16267,11 +16274,12 @@ async function runUltrathinkStep(win: BrowserWindow): Promise<string> {
     if (await js(`!!document.querySelector('${pane} [data-ultrathink-mirror]')`)) return 'a longer word, ultrathinking, was coloured';
     await empty();
     // A known slash command at the start is coloured apart from its prompt; a path that only looks like one is not. The
-    // command is the first one the / list offers, so the step works with whatever the session knows.
+    // command is the first one the / list offers, so the step works with whatever the session knows. Seshboard's own
+    // prompts (/create-canvas) fill the box instead of running as a command, so they are not coloured and are skipped.
     await js(`${box}.focus()`);
     await win.webContents.insertText('/');
-    await waitInPage(win, `!!document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]) .font-mono')`, 3_000);
-    const command = (await js(`document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]) .font-mono')?.textContent ?? ''`)) as string;
+    await waitInPage(win, `!!document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]):not([data-built-in-prompt]) .font-mono')`, 3_000);
+    const command = (await js(`document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]):not([data-built-in-prompt]) .font-mono')?.textContent ?? ''`)) as string;
     await empty();
     const commandNote = command ? `, ${command} at the start is coloured (a path is not)` : ', no command offered to colour';
     if (command) {
