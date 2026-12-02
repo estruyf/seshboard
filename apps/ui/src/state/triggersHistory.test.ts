@@ -199,8 +199,8 @@ describe('Restore', () => {
   });
 
   it('asks before clearing the history, with how many versions go', () => {
-    expect(clearHistoryQuestion('Fix CI', 4)).toEqual({ title: 'Clear the history of Fix CI?', body: 'Its 4 earlier versions are removed. Backups made before keep them, and importing one brings them back.' });
-    expect(clearHistoryQuestion('Fix CI', 1).body).toBe('Its 1 earlier version is removed. Backups made before keep them, and importing one brings them back.');
+    expect(clearHistoryQuestion('Fix CI', 4)).toEqual({ title: 'Clear the history of Fix CI?', body: "Its 4 earlier versions are removed. Backups made before still hold them, but importing one doesn't bring them back." });
+    expect(clearHistoryQuestion('Fix CI', 1).body).toBe("Its 1 earlier version is removed. Backups made before still hold them, but importing one doesn't bring them back.");
   });
 
   it('says what was restored', () => {

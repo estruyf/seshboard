@@ -172,6 +172,8 @@ export class TriggerStore {
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM triggers WHERE id = ?'),
       removeVersions: db.prepare('DELETE FROM trigger_versions WHERE trigger_id = ?'),
+      markCleared: db.prepare('INSERT OR IGNORE INTO trigger_cleared_versions (version_id, trigger_id, cleared_at) SELECT id, trigger_id, ? FROM trigger_versions WHERE trigger_id = ?'),
+      isCleared: db.prepare('SELECT 1 FROM trigger_cleared_versions WHERE version_id = ?'),
       versionsOf: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC'),
       allVersions: db.prepare('SELECT * FROM trigger_versions ORDER BY trigger_id, rowid DESC'),
       version: db.prepare('SELECT * FROM trigger_versions WHERE id = ?'),
@@ -319,9 +321,15 @@ export class TriggerStore {
     return (this.statements.versionsOf.all(id) as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
   }
 
-  /** Removes every version of a trigger; the trigger stays as it is. Its next change keeps what it is then as the first. */
+  /**
+   * Removes every version of a trigger; the trigger stays as it is. Its next change keeps what it is then as the first.
+   * The removed versions are remembered by id, so `addVersions` (an older backup's history) never brings them back.
+   */
   clearHistory(id: string): void {
-    this.statements.removeVersions.run(id);
+    this.atomically(() => {
+      this.statements.markCleared.run(this.now(), id);
+      this.statements.removeVersions.run(id);
+    });
   }
 
   /** Every trigger's versions (for a backup), each trigger's newest first. */
@@ -343,6 +351,8 @@ export class TriggerStore {
   addVersions(versions: readonly TriggerVersion[]): void {
     const touched = new Set<string>();
     for (const v of [...versions].reverse()) {
+      // A version Clear history removed stays removed, also when an older backup still has it.
+      if (this.statements.isCleared.get(v.id)) continue;
       // Written as a save writes it (`versionFields`), so the next save that changes nothing matches it.
       this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify(versionFields({ ...v.trigger, id: v.triggerId })));
       touched.add(v.triggerId);
