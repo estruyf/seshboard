@@ -45,6 +45,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **CI triggers and forks.** A trigger that watches CI on a branch no longer starts a session for a failed run of a pull request from a fork whose branch has the same name, such as a fork's `main`. That code isn't on your branch, and its log is text someone outside the repository wrote.
 - **Zoom In with ⌘=.** View › Zoom In now answers ⌘= (Ctrl+= on Windows and Linux), as browsers do, not only ⌘+.
 - **A canvas stopped by another process says so.** When something outside Seshboard ends a canvas, such as an agent stopping its own test copy with `pkill`, the panel no longer says the canvas stopped by itself: it says something outside Seshboard stopped it. While its panel is open, the canvas starts again, once a minute at most. A test copy from the canvas guide prints its process ID to stop it by, and stops by itself after 10 minutes (`SESHBOARD_CANVAS_EXIT_AFTER`). The guide tells agents to check a canvas that is already open instead of starting a second one.
 - **A session started from another session uses your permission mode.** It now starts in your global mode (Settings › General) when the project and profile set none, instead of always Accept edits.
