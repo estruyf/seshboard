@@ -544,10 +544,20 @@ describe('canvases', () => {
 
   it('says how to run a canvas on its own, in the shell of each platform', () => {
     const runner = { command: '/Applications/Seshboard.app/Contents/MacOS/Seshboard', args: ['/app/canvas-runner.js', '/app/canvas-sdk.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
-    expect(canvasTryCommand(runner, 'darwin')).toContain('    ELECTRON_RUN_AS_NODE="1" "/Applications/Seshboard.app/Contents/MacOS/Seshboard" "/app/canvas-runner.js" "/app/canvas-sdk.js" <path to canvas.mjs>');
+    expect(canvasTryCommand(runner, 'darwin')).toContain('    ELECTRON_RUN_AS_NODE="1" SESHBOARD_CANVAS_EXIT_AFTER="10m" "/Applications/Seshboard.app/Contents/MacOS/Seshboard" "/app/canvas-runner.js" "/app/canvas-sdk.js" <path to canvas.mjs>');
     const windows = { command: 'C:\\Seshboard\\Seshboard.exe', args: ['C:\\app\\canvas-runner.js', 'C:\\app\\canvas-sdk.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
-    expect(canvasTryCommand(windows, 'win32')).toContain('    $env:ELECTRON_RUN_AS_NODE="1"; & "C:\\Seshboard\\Seshboard.exe" "C:\\app\\canvas-runner.js" "C:\\app\\canvas-sdk.js" <path to canvas.mjs>');
+    expect(canvasTryCommand(windows, 'win32')).toContain('    $env:ELECTRON_RUN_AS_NODE="1"; $env:SESHBOARD_CANVAS_EXIT_AFTER="10m"; & "C:\\Seshboard\\Seshboard.exe" "C:\\app\\canvas-runner.js" "C:\\app\\canvas-sdk.js" <path to canvas.mjs>');
     expect(canvasTryCommand(runner, 'linux')).toContain('SESHBOARD_CANVAS_STANDIN=1');
+  });
+
+  it('warns that Seshboard runs open canvases with the same runner: stop a test copy by its process ID, never by a pattern', () => {
+    const runner = { command: '/usr/bin/seshboard', args: ['/app/canvas-runner.js', '/app/canvas-sdk.js'], env: {} };
+    const text = canvasTryCommand(runner, 'darwin');
+    expect(text).toContain("Seshboard runs the user's open canvases with this same runner");
+    expect(text).toContain('`kill <pid>`');
+    expect(text).toMatch(/never with `pkill`, `killall`/);
+    expect(text).toContain('canvas_action');
+    expect(text).toContain('SESHBOARD_CANVAS_EXIT_AFTER=10m');
   });
 });
 

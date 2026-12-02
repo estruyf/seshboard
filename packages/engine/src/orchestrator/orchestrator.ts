@@ -48,8 +48,8 @@ export interface OrchestratorDeps {
   defaults(projectRoot: string): ProjectDefaults;
   /** A profile's defaults, which a started session takes where its project sets none. */
   profileDefaults(profileId: string): ProfileDefaults;
-  /** The global model and effort (Settings › General), for a session whose project and profile set none. */
-  globals(): { model: string | null; effort: ProjectDefaults['effort'] };
+  /** The global model, effort and permission mode (Settings › General), for a session whose project and profile set none. */
+  globals(): { model: string | null; effort: ProjectDefaults['effort']; permissionMode?: ProjectDefaults['permissionMode'] };
   inRepo(folder: string): boolean;
   /** The profiles a session can start with, the project's own first. */
   agents(projectRoot: string): OrchestratorAgent[];
@@ -230,8 +230,9 @@ export class Orchestrator {
       prompt: args.prompt,
       model: args.model ?? inheritedDefault('model', defaults, profile) ?? globals.model,
       effort: inheritedDefault('effort', defaults, profile) ?? globals.effort,
-      // Without a mode of the project or the profile, edits go through without asking, so a session doesn't stall on each file.
-      permissionMode: inheritedPermissionMode(defaults, profile) ?? 'acceptEdits',
+      // Without a mode of the project or the profile, the global one (as New session). If that is Ask before edits,
+      // edits go through without asking instead, so a session nobody watches doesn't stall on each file.
+      permissionMode: inheritedPermissionMode(defaults, profile) ?? (globals.permissionMode && globals.permissionMode !== 'default' ? globals.permissionMode : 'acceptEdits'),
       workspace,
       baseRef: defaults.baseRef ?? profile?.baseRef ?? 'fresh',
       profileId: agent?.profileId ?? null,
