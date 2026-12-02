@@ -9520,8 +9520,9 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
     if (await js(`[...document.querySelectorAll('${view} [data-skim-faded]')].some((el) => el.innerText.includes('?'))`)) return 'failed: a question faded';
 
     // The fade shows in dark and light, and a narrow pane neither clips the line nor scrolls sideways.
+    // Waited for: right after a switch of scheme the colours are still on their way.
     const fadeShows = `(() => { const span = document.querySelector('${view} [data-skim-faded]'); return !!span && getComputedStyle(span).color !== getComputedStyle(span.parentElement).color; })()`;
-    if (!(await js(fadeShows))) return 'failed: the faded sentence looks like the rest in dark';
+    if (!(await waitInPage(win, fadeShows, 3_000))) return 'failed: the faded sentence looks like the rest in dark';
     const [width, height] = win.getContentSize() as [number, number];
     const scheme = preferences.get().colorScheme;
     updatePreferences({ colorScheme: 'light' });
@@ -9529,7 +9530,7 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
     try {
       if (!(await waitInPage(win, `getComputedStyle(document.querySelector('${view} [data-transcript]')).backgroundColor === 'rgb(255, 255, 255)' || getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`, 2_000))) return 'failed: Light did not apply';
       await settle(win);
-      if (!(await js(fadeShows))) return 'failed: the faded sentence looks like the rest in light';
+      if (!(await waitInPage(win, fadeShows, 3_000))) return 'failed: the faded sentence looks like the rest in light';
       const fits = (await js(`(() => { const list = document.querySelector('${view} [data-transcript]'); const line = [...document.querySelectorAll('${view} [data-skim-stats]')].at(-1); const row = [...document.querySelectorAll('${view} [data-skim-fade-row]')].at(-1); const box = list.getBoundingClientRect(); return list.scrollWidth <= list.clientWidth && [line, row].every((el) => el && el.getBoundingClientRect().right <= box.right); })()`)) as boolean;
       await shot(win, 'skim-light-narrow.png');
       if (!fits) return 'failed: the stats line or Show all text overflows a narrow pane';
