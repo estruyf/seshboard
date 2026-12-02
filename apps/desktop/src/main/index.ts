@@ -17955,7 +17955,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });
-  await step('remote app on a phone: New session with a Copilot or Codex profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: New session with a Copilot, Codex or Vibe profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });
   await closeRemotePhone();
   // Every built-in theme in light and dark (about 11s locally) runs over 30s on a CI runner.
   // Every built-in theme in both modes: about 11 s here, and over 120 s on the macOS runners, so it gets room.

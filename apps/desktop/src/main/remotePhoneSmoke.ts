@@ -489,7 +489,8 @@ export function runPhoneStartStep(): Promise<string> {
 /**
  * New session with a provider profile (#199): picking the demo computer's Copilot profile in Options leaves Copilot's
  * models and modes (Auto mode), the box asks Copilot, Start gets ready with a task; its Codex profile (#276) leaves
- * Codex's (Plan mode), and the box asks Codex. Reset goes back to the project's Claude Code profile. Nothing is started.
+ * Codex's (Plan mode), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Bypass permissions), and the box
+ * asks Vibe. Reset goes back to the project's Claude Code profile. Nothing is started.
  */
 export function runPhoneProviderStep(): Promise<string> {
   return onPhone(async (js, win) => {
@@ -538,12 +539,29 @@ export function runPhoneProviderStep(): Promise<string> {
     const codexSummary = (await js("document.querySelector('[data-remote-new-options]').getAttribute('aria-label')")) as string;
     if (!codexSummary.includes('OpenAI Codex') || !codexSummary.includes('Plan mode')) return `with Codex, the summary reads "${codexSummary}"`;
     if ((await js("document.querySelector('[data-remote-new-prompt]').placeholder")) !== 'What should OpenAI Codex do?') return "the box doesn't ask Codex";
+    // The Vibe profile: Mistral Vibe's modes (Bypass permissions is beyond the phone's four, as the engine filters it),
+    // worktree and branch rows like Codex's, and a box that asks Vibe.
+    await js("document.querySelector('[data-remote-new-options]').click()");
+    if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-choice=\"profile\"]')`, 3_000))) return 'the Options sheet did not open again';
+    const vibe = await pick('profile', 'Vibe');
+    if (vibe) return vibe;
+    const vibeRows = (await js(`[...document.querySelectorAll('${sheet} [data-remote-choice]')].map((el) => el.dataset.remoteChoice).join(',')`)) as string;
+    if (vibeRows !== 'run-as,profile,model,mode,worktree,branch') return `with the Vibe profile, Options has ${vibeRows}`;
+    const vibeModel = await pick('model', 'Mistral Large');
+    if (vibeModel) return vibeModel;
+    const vibeMode = await pick('mode', 'Accept edits');
+    if (vibeMode) return vibeMode;
+    await js("document.querySelector('[data-remote-sheet-done]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('${sheet}')`, 3_000))) return 'Done did not close Options';
+    const vibeSummary = (await js("document.querySelector('[data-remote-new-options]').getAttribute('aria-label')")) as string;
+    if (!vibeSummary.includes('Mistral Vibe') || !vibeSummary.includes('Accept edits')) return `with Vibe, the summary reads \"${vibeSummary}\"`;
+    if ((await js("document.querySelector('[data-remote-new-prompt]').placeholder")) !== 'What should Mistral Vibe do?') return "the box doesn't ask Vibe";
     // Back to Claude Code for the steps after this one.
     await js("document.querySelector('[data-remote-new-options]').click()");
     await waitInPage(win, `document.querySelector('${sheet} [data-remote-options-reset]')`, 3_000);
     await js(`document.querySelector('${sheet} [data-remote-options-reset]').click()`);
     if (!(await waitInPage(win, `document.querySelector('${sheet} [data-remote-choice="profile"], ${sheet} [data-remote-choice="effort"]')`, 3_000))) return "Reset didn't bring Claude Code's options back";
     await js("document.querySelector('[data-remote-sheet-done]').click()");
-    return `ok: the Copilot profile left Copilot's models and modes ("${summary.replace('Options: ', '')}"), Start ready with a task; the Codex profile Codex's ("${codexSummary.replace('Options: ', '')}"); Reset back to Claude Code`;
+    return `ok: the Copilot profile left Copilot's models and modes ("${summary.replace('Options: ', '')}"), Start ready with a task; the Codex profile Codex's ("${codexSummary.replace('Options: ', '')}"); the Vibe profile Mistral Vibe's ("${vibeSummary.replace('Options: ', '')}"); Reset back to Claude Code`;
   });
 }
