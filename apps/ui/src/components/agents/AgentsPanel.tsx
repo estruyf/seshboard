@@ -1,7 +1,7 @@
 import { Bot, CircleAlert, Square, X } from 'lucide-react';
 import { PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import type { BackgroundTask } from '@seshboard/protocol/client';
+import type { BackgroundTask, WorkflowAgent, WorkflowRun } from '@seshboard/protocol/client';
 import { useAgentsPanel } from '../../state/agentsPanelStore.ts';
 import { ASK_MAX_SHARE, ASK_MIN_WIDTH, askWidthForKey } from '../ask/askWidth.ts';
 import { formatDuration, useTicker } from '../transcript/ActivityGroup.tsx';
@@ -12,6 +12,8 @@ import type { AgentTokens } from '../transcript/turns.ts';
 import { modelTitle } from '../transcript/turnFormat.ts';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { WorkflowAgentDetail, WorkflowDetail, WorkflowRow } from './WorkflowDetail.tsx';
+import { parseWorkflowKey, splitWorkflows, workflowKey } from './workflowView.ts';
 
 interface AgentsPanelProps {
   sessionId: string;
@@ -22,7 +24,9 @@ interface AgentsPanelProps {
   tokens: ReadonlyMap<string, AgentTokens> | undefined;
   /** What the session keeps running in the background: a background agent's task is what Stop ends. */
   tasks: BackgroundTask[];
-  /** The agent on show (a tool call id), when one was picked. */
+  /** The workflows the session ran while Seshboard ran it (`SessionHostInfo.workflows`). */
+  workflows?: WorkflowRun[];
+  /** What is on show, when something was picked: an agent (its tool call id), a workflow or one of its agents (`workflowKey`). */
   picked: string | null;
   onPick(agent: string): void;
   onStop(taskId: string): Promise<void>;
@@ -48,6 +52,28 @@ const stateWord = (run: AgentRun) => (run.running ? 'Running' : run.failed ? 'Fa
 /** A background agent's call returns at once and its own run ends with its report, which we don't time. */
 const endOf = (run: AgentRun, now: number) => (run.running ? now : run.background ? null : (run.item.result?.at ?? null));
 
+/** What the panel shows below its list. */
+type Shown = { kind: 'agent'; run: AgentRun } | { kind: 'workflow'; run: WorkflowRun; agent: WorkflowAgent | undefined };
+
+/**
+ * The one picked if it is still there (a workflow's agent that is gone shows its workflow), else a running workflow,
+ * else the agent `shownAgent` picks, else the newest workflow.
+ */
+function shownItem(runs: readonly AgentRun[], workflows: { active: WorkflowRun[]; finished: WorkflowRun[] }, picked: string | null): Shown | undefined {
+  const key = parseWorkflowKey(picked);
+  const run = key ? [...workflows.active, ...workflows.finished].find((r) => r.taskId === key.taskId) : undefined;
+  if (run) return { kind: 'workflow', run, agent: key!.index === null ? undefined : run.agents.find((a) => a.index === key!.index) };
+  const agent = runs.find((r) => r.item.id === picked);
+  if (agent) return { kind: 'agent', run: agent };
+  if (workflows.active[0]) return { kind: 'workflow', run: workflows.active[0], agent: undefined };
+  const fallback = shownAgent(runs, null);
+  if (fallback) return { kind: 'agent', run: fallback };
+  return workflows.finished[0] ? { kind: 'workflow', run: workflows.finished[0], agent: undefined } : undefined;
+}
+
+/** The list row a shown item belongs to: a workflow's agent selects its workflow. */
+const rowKey = (shown: Shown | undefined) => (!shown ? null : shown.kind === 'agent' ? shown.run.item.id : workflowKey(shown.run.taskId));
+
 function AgentRow({ run, model, selected, now, onPick }: { run: AgentRun; model: string | null; selected: boolean; now: number; onPick(): void }) {
   const end = endOf(run, now);
   return (
@@ -57,6 +83,7 @@ function AgentRow({ run, model, selected, now, onPick }: { run: AgentRun; model:
       aria-current={selected || undefined}
       className={`flex w-full items-center gap-2 border-l-2 px-3 py-1.5 text-left text-ui ${selected ? 'border-accent-ink bg-border/40' : 'border-transparent hover:bg-border/30'}`}
       data-agent-row={run.item.id}
+      data-agents-key={run.item.id}
       data-agent-run={run.running ? 'running' : 'done'}
     >
       <StateIcon run={run} />
@@ -149,10 +176,13 @@ export function AgentsPanel(props: AgentsPanelProps) {
   const sections = useAgentsPanel((s) => s.sections);
   const toggleSection = useAgentsPanel((s) => s.toggleSection);
   const { active, finished } = splitAgents(runs);
-  const now = useTicker(active.length > 0) || Date.now();
-  const shown = shownAgent(runs, props.picked);
+  const workflows = splitWorkflows(props.workflows ?? []);
+  const now = useTicker(active.length > 0 || workflows.active.length > 0) || Date.now();
+  const shown = shownItem(runs, workflows, props.picked);
+  const selectedKey = rowKey(shown);
   // ↑ ↓ walk the visible rows, in the order they show.
-  const visible = [...(sections.active ? active : []), ...(sections.finished ? finished : [])];
+  const keysOf = (flows: WorkflowRun[], agents: AgentRun[]) => [...flows.map((r) => workflowKey(r.taskId)), ...agents.map((r) => r.item.id)];
+  const visible = [...(sections.active ? keysOf(workflows.active, active) : []), ...(sections.finished ? keysOf(workflows.finished, finished) : [])];
 
   const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape') {
@@ -163,12 +193,12 @@ export function AgentsPanel(props: AgentsPanelProps) {
   };
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-    const at = visible.findIndex((run) => run.item.id === shown?.item.id);
+    const at = visible.indexOf(selectedKey ?? '');
     const next = visible[Math.min(visible.length - 1, Math.max(0, at + (event.key === 'ArrowDown' ? 1 : -1)))];
     if (!next) return;
     event.preventDefault();
-    props.onPick(next.item.id);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-agent-row="${CSS.escape(next.item.id)}"]`)?.focus());
+    props.onPick(next);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-agents-key="${CSS.escape(next)}"]`)?.focus());
   };
 
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
@@ -198,17 +228,21 @@ export function AgentsPanel(props: AgentsPanelProps) {
       <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close agents" shortcut="agents.toggle" onClick={props.onClose} data-agents-close />
     </>
   );
-  const summary = `${active.length} running${finished.length ? ` · ${finished.length} finished` : ''}`;
+  const running = active.length + workflows.active.length;
+  const done = finished.length + workflows.finished.length;
+  const summary = `${running} running${done ? ` · ${done} finished` : ''}`;
 
-  const list = (title: string, tone: 'working' | 'neutral', key: 'active' | 'finished', rows: AgentRun[]) =>
-    rows.length > 0 && (
+  const list = (title: string, tone: 'working' | 'neutral', key: 'active' | 'finished', rows: AgentRun[], flows: WorkflowRun[]) =>
+    rows.length + flows.length > 0 && (
       <section aria-label={title} data-agents-section={key}>
-        <SectionHeader tone={tone} count={rows.length} className="h-7 px-3" toggle={{ expanded: sections[key], onToggle: () => toggleSection(key), data: { 'data-agents-section-toggle': key } }}>
+        <SectionHeader tone={tone} count={rows.length + flows.length} className="h-7 px-3" toggle={{ expanded: sections[key], onToggle: () => toggleSection(key), data: { 'data-agents-section-toggle': key } }}>
           {title}
         </SectionHeader>
-        {sections[key] && rows.map((run) => <AgentRow key={run.item.key} run={run} model={modelOf(run)} selected={run.item.id === shown?.item.id} now={now} onPick={() => props.onPick(run.item.id)} />)}
+        {sections[key] && flows.map((run) => <WorkflowRow key={run.taskId} run={run} selected={workflowKey(run.taskId) === selectedKey} now={now} onPick={() => props.onPick(workflowKey(run.taskId))} />)}
+        {sections[key] && rows.map((run) => <AgentRow key={run.item.key} run={run} model={modelOf(run)} selected={run.item.id === selectedKey} now={now} onPick={() => props.onPick(run.item.id)} />)}
       </section>
     );
+  const workflowTask = (run: WorkflowRun) => props.tasks.find((task) => task.taskId === run.taskId);
 
   return (
     <aside ref={asideRef} aria-label="Agents" tabIndex={-1} onKeyDown={onPanelKey} className={sidePanelClass(full)} style={full ? undefined : { width: props.width }} data-agents-panel>
@@ -241,7 +275,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
         </header>
       )}
 
-      {runs.length === 0 ? (
+      {runs.length === 0 && workflows.active.length + workflows.finished.length === 0 ? (
         <p className="p-4 text-ui text-muted">No agents in this session.</p>
       ) : (
         <>
@@ -251,11 +285,17 @@ export function AgentsPanel(props: AgentsPanelProps) {
             </p>
           )}
           <div className="max-h-[40%] shrink-0 overflow-y-auto border-b border-border py-1" onKeyDown={onListKey} data-agents-list>
-            {list('Active', 'working', 'active', active)}
-            {list('Finished', 'neutral', 'finished', finished)}
+            {list('Active', 'working', 'active', active, workflows.active)}
+            {list('Finished', 'neutral', 'finished', finished, workflows.finished)}
           </div>
           <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-            {shown && <AgentDetail key={shown.item.id} run={shown} model={modelOf(shown)} sessionId={sessionId} cwd={props.cwd} task={taskForAgent(shown, props.tasks)} now={now} onStop={props.onStop} />}
+            {shown?.kind === 'agent' && <AgentDetail key={shown.run.item.id} run={shown.run} model={modelOf(shown.run)} sessionId={sessionId} cwd={props.cwd} task={taskForAgent(shown.run, props.tasks)} now={now} onStop={props.onStop} />}
+            {shown?.kind === 'workflow' &&
+              (shown.agent ? (
+                <WorkflowAgentDetail key={`${shown.run.taskId}:${shown.agent.index}`} run={shown.run} agent={shown.agent} sessionId={sessionId} cwd={props.cwd} now={now} onPick={props.onPick} />
+              ) : (
+                <WorkflowDetail key={shown.run.taskId} run={shown.run} task={workflowTask(shown.run)} now={now} onPick={props.onPick} onStop={props.onStop} />
+              ))}
           </div>
         </>
       )}

@@ -164,6 +164,15 @@ export class ComputerHub {
     this.changed();
   }
 
+  /**
+   * Adds a session there to mine here, or takes it out: someone else started it, but it works on your task. A sub-session
+   * of one that is mine stays mine through its parent (`isMine`).
+   */
+  setMine(id: string, sessionId: string, mine: boolean): void {
+    if (!this.store.list().some((c) => c.id === id)) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
+    if (mine ? this.store.addMine(id, sessionId) : this.store.dropMine(id, sessionId)) this.changed();
+  }
+
   retry(id: string): void {
     this.links.get(id)?.link.retryNow();
   }

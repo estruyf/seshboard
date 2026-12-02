@@ -1,6 +1,7 @@
 import { Bot, Eye, LoaderCircle, Plug, Square, SquareTerminal, Workflow, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
-import type { BackgroundTask } from '@seshboard/protocol/client';
+import type { BackgroundTask, WorkflowRun } from '@seshboard/protocol/client';
+import { workflowTaskLine, workflowTitle } from '../agents/workflowView.ts';
 import { Button } from '../ui/Button.tsx';
 import { formatDuration, useTicker } from './ActivityGroup.tsx';
 import type { AgentRun } from './agentRuns.ts';
@@ -20,7 +21,7 @@ const KIND_ICON: Record<BackgroundKind, LucideIcon> = {
  * What a session keeps running after its turn: each task's kind, what it does, how long it has run,
  * and a button to stop it. Opens from the background pill above the message box. A name opens the task in its panel:
  * an agent in Agents (`agentFor` finds the agent a task stands for), a shell command or monitor in Commands
- * (`commandFor`); workflows and MCP tools have nothing to open.
+ * (`commandFor`), a workflow in Agents too, with its phase and agents (`workflowFor`); MCP tools have nothing to open.
  */
 export function BackgroundTaskList({
   tasks,
@@ -29,6 +30,8 @@ export function BackgroundTaskList({
   onOpenAgent,
   commandFor,
   onOpenCommand,
+  workflowFor,
+  onOpenWorkflow,
   id,
 }: {
   tasks: BackgroundTask[];
@@ -37,6 +40,8 @@ export function BackgroundTaskList({
   onOpenAgent?: (run: AgentRun) => void;
   commandFor?: (task: BackgroundTask) => CommandRun | undefined;
   onOpenCommand?: (run: CommandRun) => void;
+  workflowFor?: (task: BackgroundTask) => WorkflowRun | undefined;
+  onOpenWorkflow?: (run: WorkflowRun) => void;
   id?: string;
 }) {
   const now = useTicker(true);
@@ -62,7 +67,9 @@ export function BackgroundTaskList({
         const isStopping = stopping.has(task.taskId);
         const run = kind === 'agent' ? agentFor?.(task) : undefined;
         const command = kind === 'shell' || kind === 'monitor' ? commandFor?.(task) : undefined;
-        const label = task.description || KIND_LABEL[kind];
+        const workflow = kind === 'workflow' ? workflowFor?.(task) : undefined;
+        const label = workflow ? workflowTitle(workflow) : task.description || KIND_LABEL[kind];
+        const workflowLine = workflow ? workflowTaskLine(workflow) : null;
         return (
           <li key={task.taskId} className="flex min-w-0 items-center gap-2 text-ui" data-background-task={task.taskId}>
             <Icon size={14} className="shrink-0 text-ok" aria-hidden />
@@ -86,13 +93,23 @@ export function BackgroundTaskList({
               >
                 {label}
               </button>
+            ) : workflow && onOpenWorkflow ? (
+              <button
+                type="button"
+                onClick={() => onOpenWorkflow(workflow)}
+                className="min-w-0 flex-1 truncate rounded text-left text-text hover:underline focus-visible:underline"
+                data-tooltip="Open in the Agents panel"
+                data-open-workflow={workflow.taskId}
+              >
+                {label}
+              </button>
             ) : (
               <span className="min-w-0 flex-1 truncate text-text" data-tooltip={task.description}>
                 {label}
               </span>
             )}
             <span className="shrink-0 text-meta text-muted tabular-nums">
-              {KIND_LABEL[kind]}
+              {workflowLine ?? KIND_LABEL[kind]}
               {now > 0 && ` · ${formatDuration(now - task.startedAt)}`}
             </span>
             <Button

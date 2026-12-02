@@ -48,6 +48,10 @@ interface FakeRun {
   headBranch?: string;
   createdAt?: string;
   displayTitle?: string;
+  /** `gh run list`'s `event`: push, pull_request, schedule, … */
+  event?: string;
+  /** A run of a pull request from a fork. */
+  fork?: boolean;
 }
 interface FakePr {
   number: number;
@@ -327,6 +331,44 @@ describe('the watcher', () => {
     await w.tick();
     expect(w.started).toHaveLength(1);
     expect(w.fake.calls().some((c) => c[0] === 'run' && c.includes('--branch') && c.includes('main'))).toBe(true);
+  });
+
+  it("leaves out a failed run of a fork's pull request whose branch has the same name, and asks about forks only then", async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI fails on main', source: { kind: 'ci' }, prompt: 'CI failed on {{event.branch}}. Fix it.' });
+    await w.watcher.check();
+    const forkAsks = () => w.fake.calls().filter((c) => c[0] === 'api' && c.includes('repos/{owner}/{repo}/actions/runs')).length;
+    // A push to main fails: no pull request run, so no question about forks.
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 700, number: 700, workflowName: 'test', headSha: 'a1a1a1a1', event: 'push' }));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['Fix test on main']);
+    expect(forkAsks()).toBe(0);
+    // A fork's "main", in a pull request to this repository: GitHub lists its run under branch main too. Left out.
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 701, number: 701, workflowName: 'lint', headSha: 'f0f0f0f0', event: 'pull_request', fork: true }));
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(forkAsks()).toBeGreaterThan(0);
+    // This repository's own pull request run on main still starts.
+    w.fake.write((s) => s.runs!.unshift({ databaseId: 702, number: 702, workflowName: 'build', headSha: 'b2b2b2b2', event: 'pull_request' }));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['Fix test on main', 'Fix build on main']);
+  });
+
+  it('leaves pull request runs for a later check when gh cannot say which are a fork\'s', async () => {
+    const w = world({ runs: [] });
+    w.save({ name: 'CI fails on main', source: { kind: 'ci' }, prompt: 'CI failed on {{event.branch}}. Fix it.' });
+    await w.watcher.check();
+    w.fake.write((s) => {
+      s.fail = 'forks';
+      s.runs!.unshift({ databaseId: 800, number: 800, workflowName: 'build', headSha: 'c3c3c3c3', event: 'pull_request' });
+    });
+    await w.tick();
+    expect(w.started).toEqual([]);
+    w.fake.write((s) => {
+      s.fail = null;
+    });
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['Fix build on main']);
   });
 
   it('lets events wait for a slot, oldest first, and skips past maxWaiting', async () => {

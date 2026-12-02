@@ -7,7 +7,7 @@
  * The file: { repo, login, defaultBranch, fail: null | 'signed-out' | 'rate-limit' | 'not-found' | 'offline',
  *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, createdAt, updatedAt, comments: [{ author, body }] }]
  *     (listed oldest first, or newest first with sort:created-desc in --search),
- *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion }] (newest
+ *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion, fork }] (newest
  *     first; a run is a finished failure unless it says otherwise), logs: { [runId]: text },
  *   labels: [name], collaborators, workflows: [name],
  *   prs: [{ number, title, body, labels: [name], reviewers: [login], author, association, headRefName, baseRefName,
@@ -80,7 +80,12 @@ const [a, b] = argv;
 if (a === 'repo' && b === 'view') out({ nameWithOwner: repo, defaultBranchRef: { name: state.defaultBranch || 'main' } });
 else if (a === 'api' && b === 'user') out(state.login || 'estruyf');
 else if (a === 'api' && /collaborators/.test(b || '')) out(String(state.collaborators ?? 1));
-else if (a === 'api' && b === 'graphql') {
+else if (a === 'api' && /actions\/runs$/.test(argv[argv.indexOf('GET') + 1] || '')) {
+  // `gh api -X GET repos/{owner}/{repo}/actions/runs -f branch=… --jq …`: the ids of the branch's runs from a fork.
+  if (state.fail === 'forks') fail('HTTP 502: Bad Gateway');
+  const branch = (flags('-f').find((f) => f.startsWith('branch=')) || '').slice('branch='.length);
+  out((state.runs || []).filter((r) => r.fork === true && (!branch || (r.headBranch || 'main') === branch)).map((r) => r.databaseId));
+} else if (a === 'api' && b === 'graphql') {
   const query = argv[argv.indexOf('-f') + 1] || '';
   const repository = {};
   for (const m of query.matchAll(/i(\d+): (issue|pullRequest)/g)) {

@@ -55,7 +55,7 @@ export const ISSUE_FIELDS = 'number,title,url,labels,assignees,author,body,creat
 /** The fields of `gh pr list --json` a reviews check reads. */
 export const PR_FIELDS = 'number,title,url,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner';
 /** The fields of `gh run list --json` a check reads. */
-export const RUN_FIELDS = 'databaseId,number,workflowName,headSha,headBranch,url,createdAt,displayTitle';
+export const RUN_FIELDS = 'databaseId,number,workflowName,headSha,headBranch,url,createdAt,displayTitle,event';
 /** Who counts as a collaborator: GitHub's `authorAssociation` for the repository's owners, members and collaborators. */
 export const COLLABORATOR_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'] as const;
 
@@ -160,6 +160,21 @@ export function reviewQuery(trigger: { source: TriggerSource }, order: 'oldest' 
 export function runQuery(branch: string): string[] {
   return ['run', 'list', '--branch', branch, '--status', 'failure', '--json', RUN_FIELDS, '--limit', String(TRIGGER_RUN_LIMIT)];
 }
+
+/**
+ * The arguments of `gh api` that list the ids of `branch`'s failed runs whose code came from a fork. GitHub's branch
+ * filter matches a run's head branch by name only, so a pull request from a fork whose branch is also called `main`
+ * lists its runs under `main`; `gh run list` can't tell, the REST answer can. Asked only when a pull request's run shows up.
+ */
+export function forkRunsQuery(branch: string): string[] {
+  return [
+    'api', '-X', 'GET', 'repos/{owner}/{repo}/actions/runs', '-f', `branch=${branch}`, '-f', 'status=failure', '-f', 'per_page=100',
+    '--jq', '[.workflow_runs[] | select((.head_repository.full_name // "") != (.repository.full_name // "")) | .id]',
+  ];
+}
+
+/** Whether a run comes from a pull request (`gh run list`'s `event`), so its code may be a fork's. */
+export const isPullRequestRun = (event: string | undefined) => event === 'pull_request' || event === 'pull_request_target';
 
 /**
  * What tells an event apart. A failed run: its workflow and head commit, so a re-run that fails again on the same
