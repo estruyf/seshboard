@@ -2888,6 +2888,8 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await setColorScheme(win, 'light');
   await js("document.querySelector('[data-toggle-terminal]')?.click()");
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 5_000))) return 'failed: the panel did not open with a terminal';
+  // The panel slides in: wait for its handle to have its size before measuring it.
+  await waitInPage(win, "(() => { const r = document.querySelector('[data-terminal-panel] [data-terminal-resize] > span')?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; })()", 3_000);
   await settle(win);
 
   // Its own surface: the terminal background, a shadow on the top edge, a 36x4 pill centred on it, and padding round the terminal.
@@ -2945,6 +2947,7 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await shot(win, 'terminal-bottom-light.png');
 
   // Dock right: full height under the header, the footer row back under the message box, the handle on the left edge.
+  await settle(win);
   const dock = await clickLikeAUser(win, '[data-terminal-dock]');
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel]')?.dataset.terminalDockSide === 'right' && document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 3_000))) {
     return `failed: Dock right did not move the panel (the click landed on ${dock.at})`;
