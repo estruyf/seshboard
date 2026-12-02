@@ -104,7 +104,7 @@ export class SeshboardSource implements ItemSource {
       out.items.push({ id: 'seshboard/preferences', label: 'Seshboard preferences', files: { 'preferences.json': json(app.preferences) }, modified: app.preferencesAt });
       out.items.push({ id: 'seshboard/themes', label: 'Themes', files: { 'themes.json': json(app.themes) }, modified: app.themesAt });
     }
-    const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'prompts', 'later', 'browser', 'choices'], preferences: {}, appVersion: this.o.appVersion, withoutTriggerVersions: true });
+    const file = exportSettings(this.o.stores, { sections: ['projects', 'actions', 'schedules', 'triggers', 'pipelines', 'prompts', 'later', 'browser', 'choices'], preferences: {}, appVersion: this.o.appVersion });
     const choices = Object.fromEntries(
       SYNCED_CHOICES.flatMap((key) => (file.choices && key in file.choices ? [[key, key === 'clone.settings' ? cloneSettingsOut(file.choices[key], this.o.home) : file.choices[key]]] : [])),
     );

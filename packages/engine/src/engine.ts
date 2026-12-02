@@ -5965,7 +5965,7 @@ export function createEngine(options: EngineOptions): Engine {
     'settings.export': ({ path, sections, preferences, themes, appVersion }) => {
       // A file you share leaves a trigger's history out: old prompts stay with this computer. Only the automatic backup
       // before an import (below) keeps it.
-      writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion, withoutTriggerVersions: true }));
+      writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion }));
       log('info', `Exported settings (${sections.join(', ')}) to ${path}`);
       return { path };
     },
@@ -5973,7 +5973,7 @@ export function createEngine(options: EngineOptions): Engine {
       const plan = planImport(settingsStores, readSettingsFile(path), { sections, mode, relocate, preferences, themes });
       if (!apply) return { preview: plan.preview, backupPath: null, preferences: null, themes: [] };
       // Everything as it is now, so the import can be undone by importing this file with Replace.
-      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion }));
+      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion, withTriggerVersions: true }));
       const result = plan.apply();
       // Owned and continued sessions and session flags are also held in memory.
       for (const { id } of cache.db.prepare('SELECT id FROM owned_sessions').all() as Array<{ id: string }>) owned.add(id);

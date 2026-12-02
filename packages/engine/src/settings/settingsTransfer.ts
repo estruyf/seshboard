@@ -213,10 +213,10 @@ export interface ExportOptions {
   appVersion: string;
   now?: Date;
   /**
-   * Leave the triggers' history out of the file: device sync carries entries, never their history, and a file you
-   * export to share must not carry old prompts. Default: kept in (the automatic backup before an import).
+   * Put the triggers' history in the file: only the automatic backup before an import does. Left out: no history, so a
+   * file you export to share, or device sync's entries, never carry old prompts by accident.
    */
-  withoutTriggerVersions?: boolean;
+  withTriggerVersions?: boolean;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -328,7 +328,7 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
   if (want.has('triggers') && stores.triggers) {
     // What its checks found stays here: it points at issues and sessions on this computer.
     file.triggers = stores.triggers.list().map(exportedTrigger);
-    if (!options.withoutTriggerVersions) file.triggerVersions = stores.triggers.allVersions();
+    if (options.withTriggerVersions) file.triggerVersions = stores.triggers.allVersions();
     if (stores.automation) {
       file.triggerSettings = stores.automation.triggerSettings();
       file.triggerSwitches = stores.automation.projectSwitches().map(({ root, switch: value }) => ({ path: root, switch: value }));

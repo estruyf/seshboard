@@ -59,7 +59,8 @@ const ALL = { sections: BACKUP_SECTIONS, mode: 'merge' as const, relocate: [], p
 /** Exports through a real file, the way the app does. */
 function roundTrip(stores: SettingsStores, preferences: unknown = DEFAULT_PREFERENCES) {
   const path = join(tempDir(), 'switchboard-settings.json');
-  writeSettingsFile(path, exportSettings(stores, { sections: BACKUP_SECTIONS, preferences, appVersion: '1.2.3' }));
+  // As the automatic backup before an import writes it: with the triggers' history.
+  writeSettingsFile(path, exportSettings(stores, { sections: BACKUP_SECTIONS, preferences, appVersion: '1.2.3', withTriggerVersions: true }));
   return readSettingsFile(path);
 }
 
@@ -273,8 +274,8 @@ describe('settings export and import', () => {
     const gone = before.stores.triggers!.save({ projectRoot: web, name: 'Gone', source: { kind: 'ci' }, prompt: 'Not in the file', paused: false });
     const file = roundTrip(before.stores);
     expect(file.triggerVersions).toHaveLength(3);
-    // Device sync's export leaves them out.
-    expect(exportSettings(before.stores, { sections: ['triggers'], preferences: {}, appVersion: '1', withoutTriggerVersions: true }).triggerVersions).toBeUndefined();
+    // Any other export (one you share, device sync's) leaves them out unless it asks for them.
+    expect(exportSettings(before.stores, { sections: ['triggers'], preferences: {}, appVersion: '1' }).triggerVersions).toBeUndefined();
 
     // On another computer, the folder is elsewhere: the history comes with it, pointed at the folder there.
     const after = mac();
