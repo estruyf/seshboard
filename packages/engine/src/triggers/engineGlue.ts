@@ -111,27 +111,54 @@ export interface DeletedTrigger {
   itemAts: Record<string, number>;
 }
 
+/** How much prompt text the deleted triggers' history may hold in all (characters): the oldest deletes go first past it. */
+export const DELETED_TRIGGERS_MAX_TEXT = 50 * 1024 * 1024;
+
 /**
  * Deleted triggers' history and item times, kept in the engine for their Undo (`triggers.restore`): the last `max`
- * deletes, enough for Undo of a bulk delete, until the engine restarts.
+ * deletes, enough for Undo of a bulk delete, up to `maxText` of prompt text in all, until the engine restarts.
  */
 export class DeletedTriggers {
-  private readonly kept = new Map<string, DeletedTrigger>();
+  private readonly kept = new Map<string, DeletedTrigger & { text: number }>();
+  private text = 0;
 
-  constructor(private readonly max = 500) {}
+  constructor(
+    private readonly max = 500,
+    private readonly maxText = DELETED_TRIGGERS_MAX_TEXT,
+  ) {}
 
   keep(triggerId: string, stored: readonly StoredEvent[], versions: readonly TriggerVersion[]): void {
     const itemAts: Record<string, number> = {};
     for (const { event, itemAt } of stored) if (itemAt !== null && itemAt !== undefined) itemAts[event.id] = itemAt;
-    this.kept.delete(triggerId);
-    this.kept.set(triggerId, { versions: [...versions], itemAts });
-    for (const old of [...this.kept.keys()].slice(0, -this.max)) this.kept.delete(old);
+    this.drop(triggerId);
+    const text = versions.reduce((sum, v) => sum + (v.trigger.prompt?.length ?? 0), 0);
+    this.kept.set(triggerId, { versions: [...versions], itemAts, text });
+    this.text += text;
+    // Oldest first: past the count, or past the text (the newest delete always stays).
+    for (const old of [...this.kept.keys()]) {
+      if (this.kept.size <= this.max && this.text <= this.maxText) break;
+      if (old === triggerId) break;
+      this.drop(old);
+    }
+  }
+
+  /** What is kept for a trigger, left in place (until `take`), so a restore that fails can be tried again. */
+  peek(triggerId: string): DeletedTrigger {
+    const kept = this.kept.get(triggerId);
+    return kept ? { versions: kept.versions, itemAts: kept.itemAts } : { versions: [], itemAts: {} };
   }
 
   /** What was kept for a trigger, given once. */
   take(triggerId: string): DeletedTrigger {
-    const kept = this.kept.get(triggerId) ?? { versions: [], itemAts: {} };
-    this.kept.delete(triggerId);
+    const kept = this.peek(triggerId);
+    this.drop(triggerId);
     return kept;
+  }
+
+  private drop(triggerId: string): void {
+    const kept = this.kept.get(triggerId);
+    if (!kept) return;
+    this.text -= kept.text;
+    this.kept.delete(triggerId);
   }
 }

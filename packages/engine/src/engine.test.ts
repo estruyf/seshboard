@@ -1019,6 +1019,20 @@ describe('engine over a MessagePort', () => {
     expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
   });
 
+  it('keeps a deleted trigger\'s history for Undo when a restore fails, so the next try brings it back', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Fix it: {{event.title}}' } });
+    const history = (await client.call('triggers.history', { id: trigger.id })).versions;
+    const deleted = await client.call('triggers.delete', { id: trigger.id });
+    // Two events with one id: the second can't go in, so the restore throws.
+    const event = { id: 'e-1', triggerId: trigger.id, key: '#1', kind: 'issue' as const, title: 'One', url: '', fields: {}, status: 'waiting' as const, reason: null, sessionId: null, runId: null, itemId: null, label: null, reassignedTo: null, createdAt: 1, startedAt: null, doneAt: null };
+    await expect(client.call('triggers.restore', { trigger: deleted.trigger!, events: [event, { ...event, key: '#2' }] })).rejects.toThrow();
+    await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(history.map((v) => v.id));
+  });
+
   it('refuses a save whose expectedUpdatedAt is not the stored one, and changes nothing', async () => {
     const { client, dataDir } = connect();
     const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };

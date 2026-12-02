@@ -149,4 +149,19 @@ describe('Undo of a delete', () => {
     for (const id of ['a', 'b', 'c']) deleted.keep(id, one(id), []);
     expect([deleted.take('a'), deleted.take('b'), deleted.take('c')].map((d) => d.itemAts)).toEqual([{}, { 'e-b': 1 }, { 'e-c': 1 }]);
   });
+
+  it('keeps no more prompt text than its limit, dropping the oldest deletes first, the newest always', () => {
+    const deleted = new DeletedTriggers(500, 100);
+    const versions = (id: string, length: number) => [{ id: `v-${id}`, triggerId: id, at: 1, by: 'you', trigger: { prompt: 'x'.repeat(length) } }] as never;
+    deleted.keep('a', [], versions('a', 40));
+    deleted.keep('b', [], versions('b', 40));
+    deleted.keep('c', [], versions('c', 40));
+    expect(['a', 'b', 'c'].map((id) => deleted.peek(id).versions.length)).toEqual([0, 1, 1]);
+    // Taken, its text no longer counts.
+    deleted.take('b');
+    deleted.keep('d', [], versions('d', 50));
+    expect(['c', 'd'].map((id) => deleted.peek(id).versions.length)).toEqual([1, 1]);
+    deleted.keep('huge', [], versions('huge', 500));
+    expect(['c', 'd', 'huge'].map((id) => deleted.peek(id).versions.length)).toEqual([0, 0, 1]);
+  });
 });

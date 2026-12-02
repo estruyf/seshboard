@@ -5111,9 +5111,11 @@ export function createEngine(options: EngineOptions): Engine {
       return { trigger, events, queuedPrompts };
     },
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
-      const kept = deletedTriggers.take(input.id);
+      // Taken only once it is back: a restore that throws leaves its history for the next try.
+      const kept = deletedTriggers.peek(input.id);
       const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
       if (kept.versions.length > 0 && triggers.history(trigger.id).length === 0) triggers.addVersions(kept.versions);
+      deletedTriggers.take(input.id);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
