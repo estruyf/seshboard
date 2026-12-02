@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { Capabilities, Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, RewindResult } from '@seshboard/protocol';
 import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
-import { vibeItemId } from './vibeEvents.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
+import { vibeItemId, vibeToolCard } from './vibeEvents.ts';
 import { vibeEntryIdOf } from './vibeFork.ts';
 import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibePolicy } from './vibeModes.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
-import type { CallbackOutput, ContentBlock, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
+import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
 
 type Loose = Record<string, unknown>;
 
@@ -57,6 +58,8 @@ export interface VibeDriverOptions {
   live?: (sessionId: string, events: DriverEvents) => VibeLive;
   /** Vibe's callbacks as the permission card, and the card's answer back. `vibePermissions.ts` unless a test brings its own. */
   permissions?: { request: typeof vibePermissionRequest; answer: typeof vibeAnswer };
+  /** Moves one of the driver's throwaway sessions to the Trash (Ask's fork), by its id. */
+  discard?: (sessionId: string) => Promise<void>;
   log?: (level: LogLevel, message: string) => void;
 }
 
@@ -70,6 +73,7 @@ export interface VibeDriverOptions {
 export interface VibeDriver extends ProviderDriver {
   /** The sessions running here, still attached in the profile's app-server: delete refuses while one is. */
   sessions(): Set<string>;
+  ask: NonNullable<ProviderDriver['ask']>;
 }
 
 export function vibeDriver(options: VibeDriverOptions): VibeDriver {
@@ -78,6 +82,19 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   const makeLive = options.live ?? ((sessionId: string, events: DriverEvents) => new VibeLive(events));
   const permissions = options.permissions ?? { request: vibePermissionRequest, answer: vibeAnswer };
   const running = new Map<string, Running>();
+
+  /** The conversation's first user message, which a fork of the whole session anchors at. Null for an empty session. */
+  const firstUserEntry = async (sessionId: string): Promise<string | null> => {
+    let cursor: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: 50 } });
+      const user = items.find((item) => item.type === 'message' && item.role === 'user' && item.id);
+      if (user) return user.id;
+      if (!nextCursor || nextCursor === cursor) return null;
+      cursor = nextCursor;
+    }
+    return null;
+  };
 
   // Wired once, on the first session: the server is the profile's running server, separate from the reading one.
   let wired: Array<() => void> | null = null;
@@ -123,6 +140,112 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
     /** The sessions attached in the profile's app-server: Vibe keeps no locks, so this is what delete can see. */
     sessions: () => new Set(running.keys()),
+
+    async ask({ sessionId, cwd, prompt, onText, onFork }) {
+      const done = use();
+      const release = server.hold();
+      let forkId: string | null = null;
+      let answer: string | null = null;
+      let error: string | undefined;
+      let turnId: string | null = null;
+      let finish: () => void = () => {};
+      const finished = new Promise<void>((resolve) => (finish = resolve));
+      try {
+        // The fork anchors at the conversation's first user message, so it reads the whole session; Vibe writes the
+        // fork's journal apart from the original's, and `discard` moves that folder to the Trash after. The fork keeps
+        // the session's own model (its state comes with it): no model change is sent.
+        const anchor = await firstUserEntry(sessionId);
+        const { state } = await server.request('session/fork', {
+          sourceSessionId: sessionId,
+          ...(anchor ? { entryId: anchor } : {}),
+          attach: false,
+          agentConfig: { cwd, approvalPolicy: vibePolicy('default', true) },
+        });
+        forkId = str(obj(state.session).id);
+        if (!forkId) throw new Error('Vibe started no fork');
+        const id = forkId;
+        onFork(id);
+        const live = new VibeLive({
+          stream: (delta) => (delta.kind === 'clear' ? onText({ reset: true }) : onText({ delta: delta.text })),
+          messages: (messages) => {
+            for (const message of [...messages].reverse()) {
+              if (message.type !== 'assistant') continue;
+              const text = (((message as { message?: { content?: unknown } }).message?.content ?? []) as Array<{ type?: string; text?: string }>)
+                .filter((block) => block.type === 'text')
+                .map((block) => block.text ?? '')
+                .join('\n\n')
+                .trim();
+              if (text) {
+                answer = text;
+                return;
+              }
+            }
+          },
+          state: (state, stateError) => {
+            if (state === 'error') error ??= stateError ?? 'Vibe stopped with an error';
+            if (state !== 'running') finish();
+          },
+          usage: () => {},
+          model: () => {},
+        });
+        running.set(id, {
+          notify(notification) {
+            const params = obj(notification.params);
+            if (notification.method === 'turn/started') turnId = str(obj(params.turn).id) ?? turnId;
+            else if (notification.method === 'turn/completed' && str(obj(params.turn).id) === turnId) turnId = null;
+            live.handle(notification);
+          },
+          // Read-only: what only reads goes through, anything else is declined; a question to the person is cancelled,
+          // as there is nobody to answer it here. Vibe wants the call taken at once, the choice going out after.
+          request: async (request) => {
+            const callback = obj(obj(request.params).callback);
+            const callbackId = str(callback.callbackId) ?? '';
+            if (request.method !== 'callback/call' || !callbackId) throw new Error(READ_ONLY_REASON);
+            const detail = obj(callback.detail);
+            let output: CallbackOutput | null = null;
+            if (detail.kind === 'approval') {
+              const effect = obj(detail.effect);
+              const card = vibeToolCard(str(effect.toolName)?.trim() ?? '', obj(effect.input));
+              output = { type: 'approval', decision: { type: isReadOnlyTool(card.name, card.input) ? 'approve' : 'deny' } };
+            } else if (detail.kind === 'user_input') {
+              output = { type: 'user_input', result: { answers: [], cancelled: true } };
+            }
+            if (output) void server.request('callback/result', { sessionId: id, result: { callbackId, output } }).catch(() => {});
+            return { callbackId, accepted: true };
+          },
+          crashed() {
+            error = 'Vibe stopped';
+            finish();
+          },
+          letGo() {
+            finish();
+          },
+        });
+        const { turn } = await server.request('turn/start', { sessionId: id, message: vibeInput(prompt, []) });
+        turnId ??= turn.id;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)));
+        if ((await Promise.race([finished, late])) === 'late') {
+          error = 'Vibe took too long to answer';
+          if (turnId) await server.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
+        }
+        clearTimeout(timer);
+      } catch (failed) {
+        error = (failed as Error).message;
+      } finally {
+        if (forkId) {
+          running.delete(forkId);
+          // Only the last session running here asks for the stop: `session/stop` takes the process's connection down
+          // with it. The fork's folder goes to the Trash either way, and its tokens were never the person's to count.
+          if (turnId) await server.request('turn/interrupt', { sessionId: forkId, expectedTurnId: turnId }).catch(() => {});
+          if (running.size === 0) await server.request('session/stop', { sessionId: forkId }).catch((failed: Error) => log('warn', `Closing Ask's fork: ${failed.message}`));
+          await options.discard?.(forkId).catch((failed: Error) => log('warn', `Vibe: moving Ask's fork ${forkId} to the Trash failed: ${failed.message}`));
+        }
+        release();
+        done();
+      }
+      return { answer, ...(error ? { error } : {}), spent: 0 };
+    },
 
     status: () => options.status(),
 

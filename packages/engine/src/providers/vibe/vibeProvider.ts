@@ -40,6 +40,8 @@ export interface VibeProviderOptions {
   binary?: () => Promise<VibeBinary | null>;
   /** A fake `vibe-app-server` (tests and the demo). */
   createAppServer?: (options: VibeAppServerOptions) => VibeAppServer;
+  /** Moves one of the driver's throwaway sessions to the Trash, by its id (Ask about this session's fork). */
+  discard?: (sessionId: string) => Promise<void>;
   log?: (level: LogLevel, message: string) => void;
 }
 
@@ -69,7 +71,7 @@ function journalChanges(files: ProviderFiles): string {
  * its journal files (`logs/session/unified/<id>/journal/`) watched for changes. Read-only: Vibe's sessions are listed
  * and read, and continued in its own CLI with `vibe --resume <id>`.
  */
-export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, log = () => {} }: VibeProviderOptions): ProviderAdapter {
+export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, log = () => {} }: VibeProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findVibe(await shellEnv(), userHome));
   // Kept once found (`vibe --version` is a process of its own), and looked up again when it isn't there any more:
   // until found, each time, so installing Vibe works without restarting Seshboard.
@@ -139,7 +141,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     hold: () => driverApp.hold(),
     dispose: () => driverApp.dispose(),
   };
-  const driver = vibeDriver({ server: driverServer, status, log });
+  const driver = vibeDriver({ server: driverServer, status, ...(discard ? { discard } : {}), log });
   return {
     id: 'vibe',
     profileId,

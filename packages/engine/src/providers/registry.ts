@@ -18,6 +18,7 @@ import { AGY_RESUME, agyHome, agyInstall, agyProvider } from './antigravity/agyP
 import { findAgy, type AgyBinary } from './antigravity/agyBinary.ts';
 import { agyUpdater, type AgyLatestVersion } from './antigravity/agyUpdate.ts';
 import type { AcpConnection, AcpConnectionOptions } from './acp/acpConnection.ts';
+import { vibeTrashPaths } from './vibe/vibeFiles.ts';
 import { VIBE_INSTALL, VIBE_RESUME, vibeHome, vibeProvider } from './vibe/vibeProvider.ts';
 import { VIBE_MODES } from './vibe/vibeModes.ts';
 import type { VibeAppServer, VibeAppServerOptions } from './vibe/vibeAppServer.ts';
@@ -139,11 +140,12 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // approval and question callbacks as Seshboard's cards. Rename names the session in Vibe's own list, Fork (also
       // Edit and resend) copies a session at one of its messages keeping that message's whole turn, Rewind drops it and
       // everything after and restores the files (which Codex cannot), Delete moves its folder under
-      // `logs/session/unified/` to the Trash (never Vibe's own delete, which removes it for good), and the thinking
-      // level goes on `session/start` and a running session's `config/model/write`.
+      // `logs/session/unified/` to the Trash (never Vibe's own delete, which removes it for good), the thinking level
+      // goes on `session/start` and a running session's `config/model/write`, and Ask about this session asks a
+      // throwaway fork behind a read-only policy, which goes to the Trash after.
       canStart: true,
       modes: VIBE_MODES,
-      supports: ['rename', 'fork', 'rewind', 'delete', 'effort'],
+      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask'],
     },
   ];
 }
@@ -192,6 +194,16 @@ export function createProvider(profile: ProviderProfile, { env, home, shellEnv, 
         ...(discard ? { discard: (paths: string[]) => discard('antigravity', profile.home, paths) } : {}),
       });
     case 'vibe':
-      return vibeProvider({ profileId: profile.id, vibeHome: profile.home, userHome: home, shellEnv, env, ...vibe, ...(log ? { log } : {}) });
+      return vibeProvider({
+        profileId: profile.id,
+        vibeHome: profile.home,
+        userHome: home,
+        shellEnv,
+        env,
+        ...vibe,
+        ...(log ? { log } : {}),
+        // Ask about this session's throwaway fork is a session of its own on disk: to the Trash after.
+        ...(discard ? { discard: (sessionId: string) => discard('vibe', profile.home, vibeTrashPaths(profile.home, sessionId)) } : {}),
+      });
   }
 }

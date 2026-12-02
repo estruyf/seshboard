@@ -94,7 +94,7 @@ export interface Methods {
    * next one on is dropped. `attach: false` leaves the copy unattached: Seshboard only reads it back through
    * `session/list`. Its answer's `state.session.id` is the fork's id.
    */
-  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean }; result: { sourceSessionId: string; state: SessionState } };
+  'session/fork': { params: { sourceSessionId: string; entryId?: string; afterTurnId?: string; attach?: boolean; agentConfig?: { cwd?: string; approvalPolicy?: string } }; result: { sourceSessionId: string; state: SessionState } };
   /** What rewinding to one of your messages would restore (`hasFileChanges` and which paths). */
   'session/rewind/read': { params: { sessionId: string; entryId: string }; result: { hasFileChanges: boolean; paths: string[] } };
   /**

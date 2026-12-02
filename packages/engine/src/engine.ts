@@ -730,10 +730,10 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
     ...(options.vibe ? { vibe: options.vibe } : {}),
-    // Antigravity has no fork: Ask about this session's throwaway is a session of its own, which goes to the Trash after.
-    // Without a Trash (tests), it stays.
-    discard: async (_provider, home, paths) => {
-      if (options.trash && paths.length) await options.trash(paths, { agyHome: home });
+    // Antigravity has no fork and Vibe's fork is a session on disk: Ask's throwaway goes to the Trash after, in main,
+    // behind the guard for that provider. Without a Trash (tests), it stays.
+    discard: async (provider, home, paths) => {
+      if (options.trash && paths.length) await options.trash(paths, providerTrashScope(provider, home));
     },
   };
   const providerProfiles = new ProviderProfiles(() => profiles.providerProfiles(), (profile) => createProvider(profile, providerOptions));
