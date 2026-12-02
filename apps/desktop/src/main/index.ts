@@ -2888,6 +2888,8 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await setColorScheme(win, 'light');
   await js("document.querySelector('[data-toggle-terminal]')?.click()");
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 5_000))) return 'failed: the panel did not open with a terminal';
+  // The panel slides in: wait for its handle to have its size before measuring it.
+  await waitInPage(win, "(() => { const r = document.querySelector('[data-terminal-panel] [data-terminal-resize] > span')?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; })()", 3_000);
   await settle(win);
 
   // Its own surface: the terminal background, a shadow on the top edge, a 36x4 pill centred on it, and padding round the terminal.
@@ -2945,6 +2947,7 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await shot(win, 'terminal-bottom-light.png');
 
   // Dock right: full height under the header, the footer row back under the message box, the handle on the left edge.
+  await settle(win);
   const dock = await clickLikeAUser(win, '[data-terminal-dock]');
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel]')?.dataset.terminalDockSide === 'right' && document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 3_000))) {
     return `failed: Dock right did not move the panel (the click landed on ${dock.at})`;
@@ -2967,11 +2970,15 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
     if (settled) break;
   }
   await js("document.querySelector('[data-terminal-resize]').focus()");
-  // Widen first: docked right it has the side panel's width, which can start at the terminal's minimum.
+  // Docked right it takes the side panel's width, which an earlier step can leave under the terminal's minimum (it shows
+  // that width as it is); ← then goes to the minimum at least, and to the maximum at most.
+  const limits = (await js("(() => { const h = document.querySelector('[data-terminal-resize]'); return { min: Number(h.getAttribute('aria-valuemin')), max: Number(h.getAttribute('aria-valuemax')) }; })()")) as { min: number; max: number };
+  wide = (await box())!;
+  const widened = Math.min(limits.max, Math.max(limits.min, wide.width + 24));
   key('Left');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width + 24}`, 2_000))) return `failed: ← on the handle did not widen the panel (${wide.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${widened}`, 2_000))) return `failed: ← on the handle did not widen the panel to ${widened}px (${wide.width}px)`;
   key('Right');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${Math.max(limits.min, widened - 24)}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
   await shot(win, 'terminal-right-light.png');
 
   // Changes also lives on the right: the terminal stays open there, behind Changes, until you pick it on the rail.
@@ -13280,6 +13287,7 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`${total} === ${stat}`))) return `the projects count ${await js(total)} sessions, the day ${await js(stat)}`;
   const dayTitleText = (await js(`document.querySelector('${view} [data-activity-title]').innerText`)) as string;
   const daySessions = (await js(stat)) as number;
+  const dayDate = (await js(`document.querySelector('${view} [data-activity-day][aria-current="date"]')?.dataset.activityDay ?? ''`)) as string;
 
   // Week: the title, the numbers, the bars and the list are all of the week, and it has no day in short.
   await js(`document.querySelector('${view} [data-activity-span="week"]').click()`);
@@ -13369,8 +13377,15 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`Number(${rangeBusy}.dataset.activityRangeDayScore) > 0 && !!${rangeBusy}.querySelector('[data-activity-bar-part]')`))) return 'a day of the range with sessions has no score bar';
   await js(`${rangeBusy}.click()`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-span="day"]').getAttribute('aria-checked') === 'true' && document.querySelectorAll('${view} [data-activity-day]').length === 7 && !document.querySelector('${view} [data-activity-loading]')`, 5_000))) return 'a bar of the range did not show its day';
-  await js(`${busiest}.click()`);
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-title]').innerText === ${JSON.stringify(dayTitleText)} && !!document.querySelector('${list} [data-activity-session]')`, 5_000))) return 'back from the range, the day did not return';
+  // The bar's day is an earlier week in the strip: step the strip on until the first day is in it, then pick that day.
+  const firstDay = `document.querySelector('${view} [data-activity-day="${dayDate}"]')`;
+  for (let i = 0; i < 6 && !(await js(`!!${firstDay}`)); i++) {
+    await js(`document.querySelector('${view} [data-activity-later]').click()`);
+    await waitInPage(win, `!document.querySelector('${view} [data-activity-loading]')`, 2_000);
+  }
+  if (!dayDate || !(await js(`!!${firstDay}`))) return `the strip did not get back to ${dayDate}`;
+  await js(`${firstDay}.click()`);
+  if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-title]').innerText === ${JSON.stringify(dayTitleText)} && !!document.querySelector('${list} [data-activity-session]')`, 5_000))) return `back from the range, the day did not return: ${await js(`document.querySelector('${view} [data-activity-title]').innerText + ' vs ' + ${JSON.stringify(dayTitleText)} + ' / ' + [...document.querySelectorAll('${view} [data-activity-day]')].map((d) => d.dataset.activityDayCount).join()`)}`;
 
   // Scrolled down, the title and the actions are still there, and a bar keeps the strip and the numbers.
   await js(addFiller);

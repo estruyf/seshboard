@@ -45,6 +45,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A tall catch-up card scrolls in a short pane.** In a short window or a narrow column, the catch-up card no longer pushes the terminal and the message box out of the window.
 - **The message box in a short pane.** Notes above the message box (a large context, a suggested effort) scroll when a pane in split view is short, so the box and the model and effort under it stay in view.
 - **Add to message in the file editor right after a save.** With lines picked in the editor, Add to message sometimes did nothing while the file was read again. It now always adds them.
 - **Zoom In with ⌘=.** View › Zoom In now answers ⌘= (Ctrl+= on Windows and Linux), as browsers do, not only ⌘+.
