@@ -16,6 +16,7 @@ import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstim
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
+import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
 import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, sanitizeRailHiddenCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
@@ -592,6 +593,14 @@ export interface Preferences {
    */
   browserScripts: boolean;
   /**
+   * Settings › Browser › Search: "Search from the address bar". Off (the default), the address bar takes only
+   * addresses. With an engine picked, text that is no address opens that engine's results, in a session's Browser
+   * panel and the Browser view (`browserSearch.ts`).
+   */
+  browserSearch: BrowserSearchEngine;
+  /** Settings › Browser › Search: the custom engine's address, with `%s` for the words. Used when `browserSearch` is `custom`. */
+  browserSearchUrl: string;
+  /**
    * Settings › General: "Keep this Mac awake" ("this PC" elsewhere). On, the computer doesn't go to sleep while
    * Seshboard is open, so schedules, triggers and remote access keep working; the display can still sleep. macOS
    * runs `caffeinate -s` (on power only), Windows and Linux use Electron's sleep blocker. Off by default.
@@ -819,6 +828,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   agentVisuals: true,
   browserControl: true,
   browserScripts: false,
+  browserSearch: "off",
+  browserSearchUrl: "",
   keepAwake: false,
   autoUpdate: true,
   updateChannel: "stable",
@@ -1038,6 +1049,9 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.agentVisuals === "boolean") out.agentVisuals = raw.agentVisuals;
   if (typeof raw.browserControl === "boolean") out.browserControl = raw.browserControl;
   if (typeof raw.browserScripts === "boolean") out.browserScripts = raw.browserScripts;
+  if (oneOf(BROWSER_SEARCH_ENGINES, raw.browserSearch)) out.browserSearch = raw.browserSearch;
+  if (typeof raw.browserSearchUrl === "string" && raw.browserSearchUrl.length <= SEARCH_URL_MAX)
+    out.browserSearchUrl = raw.browserSearchUrl.trim();
   if (typeof raw.keepAwake === "boolean") out.keepAwake = raw.keepAwake;
   if (typeof raw.autoUpdate === "boolean") out.autoUpdate = raw.autoUpdate;
   if (oneOf(["stable", "beta"] as const, raw.updateChannel))

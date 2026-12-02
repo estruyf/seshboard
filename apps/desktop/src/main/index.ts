@@ -49,7 +49,7 @@ import { runBrowserAgentStep, runBrowserScriptsStep, runBrowserServerStep } from
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -1617,6 +1617,8 @@ function installMenu(): void {
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
+        // The role's own key is ⌘+, which takes Shift on most keyboards: ⌘= zooms in too, as in browsers.
+        { role: 'zoomIn', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true },
         { role: 'zoomOut' },
         { type: 'separator' },
         {
@@ -15534,6 +15536,41 @@ async function runTerminalRendererStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * "view menu: zoom": the View menu zooms the window. Zoom In answers ⌘= as well as its own ⌘+ (which takes Shift on most
+ * keyboards), Zoom Out and Actual Size step back. The menu's items are clicked, as the keys would; the window's zoom is put back.
+ */
+async function runViewZoomStep(win: BrowserWindow): Promise<string> {
+  const level = win.webContents.getZoomLevel();
+  const items: Electron.MenuItem[] = [];
+  const walk = (menu: Electron.Menu | null | undefined) => menu?.items.forEach((item) => (items.push(item), walk(item.submenu)));
+  walk(Menu.getApplicationMenu());
+  const byRole = (role: string) => items.filter((item) => item.role?.toLowerCase() === role);
+  const zoomIn = byRole('zoomin');
+  const keys = zoomIn.map((item) => item.accelerator);
+  if (!keys.includes('CmdOrCtrl+=') || !keys.includes('CommandOrControl+Plus')) return `Zoom In has the keys ${keys.join(', ')}, not ⌘= and ⌘+`;
+  const [reset] = byRole('resetzoom');
+  const [out] = byRole('zoomout');
+  if (!reset || !out) return 'no Zoom Out or Actual Size in the View menu';
+  const ratio = (await win.webContents.executeJavaScript('devicePixelRatio')) as number;
+  try {
+    win.webContents.setZoomLevel(0);
+    for (const item of zoomIn) {
+      const before = win.webContents.getZoomLevel();
+      item.click(undefined, win, win.webContents);
+      if (!(await until(() => win.webContents.getZoomLevel() > before, 2_000))) return `Zoom In (${item.accelerator}) did not zoom in`;
+    }
+    out.click(undefined, win, win.webContents);
+    if (!(await until(() => win.webContents.getZoomLevel() === 0.5, 2_000))) return `Zoom Out left the level at ${win.webContents.getZoomLevel()}`;
+    reset.click(undefined, win, win.webContents);
+    if (!(await until(() => win.webContents.getZoomLevel() === 0, 2_000))) return 'Actual Size did not reset the zoom';
+    if (!(await waitInPage(win, `devicePixelRatio === ${ratio}`, 2_000))) return 'the page did not come back to its size';
+    return 'ok: Zoom In by ⌘= and ⌘+, Zoom Out and Actual Size';
+  } finally {
+    win.webContents.setZoomLevel(level);
+  }
+}
+
+/**
  * Letters keep their normal spacing in a terminal drawn as DOM text (#201). The tab runs without WebGL, prints a
  * line, hides behind another tab while the zoom changes (xterm sets its rows' spacing up again then, and every
  * letter measures 0px while hidden), and shows again: its rows' spacing and the line's width must fit its cells.
@@ -18329,6 +18366,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('⌘K in the terminal', () => runTerminalClearStep(win));
   await step('terminal layout', () => runTerminalLayoutStep(win));
   await step('terminal renderer: WebGL only for the tab on screen, with more tabs than contexts', () => runTerminalRendererStep(win), { timeoutMs: 60_000 });
+  await step('view menu: zoom in with ⌘= and ⌘+, out and actual size', () => runViewZoomStep(win));
   await step('terminal letters: normal spacing without WebGL after the tab hides through a zoom change', () => runTerminalLetterSpacingStep(win));
   await step("the window's own terminal, outside a session", () => runAppTerminalStep(win));
   await step('a session in its own window: panel buttons, Ask, the terminal key, the palette and shortcuts sheet, a narrow window, Move back, panels going with the session', () => runPopoutStep(win), { timeoutMs: 120_000 });
@@ -18365,6 +18403,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser stop: the ✕ stops a new tab\'s first load', () => runBrowserStopStep(win, browserDeps));
   await step('browser text page: JSON and XML get a dark canvas in the dark', () => runBrowserTextPageStep(win, browserDeps));
   await step('browser suggestions: the address bar offers open tabs and pages from the history', () => runBrowserSuggestionsStep(win, browserDeps));
+  await step('browser search: words refused with search off, a custom engine opens its results', () => runBrowserSearchStep(win, browserDeps));
   await step('browser pin: a favourite tile keeps its page, its name and icon after the window reloads', () => runBrowserPinStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser favorites: the star bookmarks a page into a folder, kept after a reload, opened from an empty tab, ⌘D removes it', () => runBrowserFavoritesStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser palette: zoom, developer tools, rename, go to tab and clearing a site\'s data from the palette', () => runBrowserPaletteStep(win, browserDeps), { timeoutMs: 45_000 });

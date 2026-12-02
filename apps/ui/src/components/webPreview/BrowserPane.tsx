@@ -1,6 +1,6 @@
 import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, Ellipsis, ExternalLink, Globe, History, Link, LogOut, Pencil, Pin, Plus, RotateCw, Search, Smartphone, SquareDashedMousePointer, SquarePen, Star, Trash2, UserRound, Volume2, VolumeX, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
-import { addressBarUrl, browserNavigation, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
+import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
 import { askClearData, askRename, copyAddress, findInPage, pickElement, reloadPage, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
@@ -24,18 +24,8 @@ import { BROWSER_OWNER, sameGroup, tabName, zoomLabel, type BrowserTab } from '.
 import { NewTabSections } from './NewTabPage.tsx';
 import { openFavoriteInTab } from '../../state/browserViewStore.ts';
 import type { ServerOffer } from './serverOffers.ts';
+import { readAddress, type Refusal } from './readAddress.ts';
 import { previewPage, registerSlot, usePageState } from './webPreviewPages.ts';
-
-/** Why the address bar refused what was typed: not an address at all, or an address the browser won't open. */
-type Refusal = 'not-address' | 'scheme' | 'local-only';
-
-/** What was typed, as the browser loads it, or why not. */
-export function readAddress(text: string, browser: boolean): { url: string } | { refused: Refusal } {
-  const url = addressBarUrl(text, { anyHost: browser });
-  if (url) return { url };
-  if (!browser) return { refused: 'local-only' };
-  return /^[a-z][a-z0-9+.-]*:/i.test(text.trim()) && !/^[^/:]+:\d+([/?#]|$)/.test(text.trim()) ? { refused: 'scheme' } : { refused: 'not-address' };
-}
 
 interface BrowserPaneProps {
   /** The tab on screen; null with no tab (the Browser view before one is picked). */
@@ -67,6 +57,11 @@ interface BrowserPaneProps {
  */
 export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, empty, asHeader = false }: BrowserPaneProps) {
   const browser = usePreferences((s) => s.prefs.browserEnabled);
+  // Settings › Browser › Search: off until you pick an engine, then words in the address bar search.
+  const searchEngine = usePreferences((s) => s.prefs.browserSearch);
+  const searchCustomUrl = usePreferences((s) => s.prefs.browserSearchUrl);
+  const search = useMemo(() => ({ engine: searchEngine, customUrl: searchCustomUrl }), [searchEngine, searchCustomUrl]);
+  const searchName = browser ? searchEngineName(searchEngine, searchCustomUrl) : null;
   const page = usePageState(tab?.id ?? null);
   // What is being typed in the address bar; null shows the page's own address.
   const [draft, setDraft] = useState<string | null>(null);
@@ -155,7 +150,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
       setRefused(null);
       return reload();
     }
-    const read = readAddress(draft ?? '', browser);
+    const read = readAddress(draft ?? '', browser, search);
     if ('refused' in read) return setRefused(read.refused);
     setRefused(null);
     setDraft(null);
@@ -254,7 +249,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
             onKeyDown={onAddressKey}
             onCopy={onAddressCopy}
             onCut={onAddressCopy}
-            placeholder={browser ? 'Type an address' : 'localhost:5173'}
+            placeholder={browser ? (searchName ? `Search ${searchName} or type an address` : 'Type an address') : 'localhost:5173'}
             spellCheck={false}
             aria-label="Address"
             aria-invalid={refused ? true : undefined}
@@ -403,7 +398,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
       {tab?.url && page.find.open && <FindBar key={tab.id} tabId={tab.id} focus={page.find.focus} matches={page.find.matches} active={page.find.active} />}
       {refused && (
         <Notice inline tone="error" className="shrink-0 px-3 py-1.5 text-meta" data-web-preview-refused={refused}>
-          {refused === 'local-only' ? 'Only addresses on this computer open here, such as localhost:3000.' : refused === 'scheme' ? "Seshboard can't open this address" : 'Type an address'}
+          {refused === 'local-only' ? 'Only addresses on this computer open here, such as localhost:3000.' : refused === 'scheme' ? "Seshboard can't open this address" : 'Type an address. To search, pick an engine in Settings › Browser.'}
           {refusedWeb && (
             <Button size="sm" className="ml-2" icon={<ExternalLink size={11} aria-hidden />} onClick={() => window.open(refusedWeb, '_blank')}>
               Open in browser
