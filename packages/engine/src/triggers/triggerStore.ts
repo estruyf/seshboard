@@ -88,7 +88,7 @@ interface VersionRow {
  * Seshboard keeps about its checks, and without its switch (`paused`) and its priority, which change with no version and which a restore leaves as they are. Built field
  * by field, so two versions with the same choices compare as the same text.
  */
-export function versionFields(trigger: Trigger): TriggerSave {
+export function versionFields(trigger: Trigger | TriggerSave): TriggerSave {
   return {
     id: trigger.id,
     projectRoot: trigger.projectRoot,
@@ -343,7 +343,8 @@ export class TriggerStore {
   addVersions(versions: readonly TriggerVersion[]): void {
     const touched = new Set<string>();
     for (const v of [...versions].reverse()) {
-      this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify({ ...v.trigger, id: v.triggerId }));
+      // Written as a save writes it (`versionFields`), so the next save that changes nothing matches it.
+      this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify(versionFields({ ...v.trigger, id: v.triggerId })));
       touched.add(v.triggerId);
     }
     for (const id of touched) this.statements.pruneVersions.run(id, id, TRIGGER_VERSIONS_KEPT);

@@ -281,15 +281,15 @@ describe('settings export and import', () => {
     const there = tempDir();
     planImport(after.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === saved.id) }, { ...ALL, relocate: [{ from: web, to: there }] }).apply();
     const history = after.stores.triggers!.history(saved.id);
+    // The trigger as it comes in is its newest version: the import adds no copy of it.
     expect(history.map((v) => [v.by, v.trigger.prompt, v.trigger.projectRoot])).toEqual([
-      ['import', 'Fix it properly', there],
       ['agent', 'Fix it properly', there],
       ['you', 'Fix it', there],
     ]);
     // The trigger that wasn't imported brings no history; importing again adds nothing.
     expect(after.stores.triggers!.history(gone.id)).toEqual([]);
     planImport(after.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === saved.id) }, { ...ALL, relocate: [{ from: web, to: there }] }).apply();
-    expect(after.stores.triggers!.history(saved.id)).toHaveLength(3);
+    expect(after.stores.triggers!.history(saved.id)).toHaveLength(2);
 
     // A backup from before history has none: the import makes its own version.
     const old = mac();
@@ -299,7 +299,7 @@ describe('settings export and import', () => {
     // A history entry nobody can read is skipped.
     const rough = mac();
     planImport(rough.stores, { ...file, triggerVersions: [...file.triggerVersions!, { id: 'x' }, 7] }, ALL).apply();
-    expect(rough.stores.triggers!.history(saved.id)).toHaveLength(3);
+    expect(rough.stores.triggers!.history(saved.id)).toHaveLength(2);
   });
 
   it('keeps the history of a backup from another platform, with the folder of this computer', () => {
@@ -320,7 +320,6 @@ describe('settings export and import', () => {
     planImport(after.stores, fromElsewhere, { ...ALL, relocate: [{ from: foreign, to: there }] }).apply();
     expect(after.stores.triggers!.get(saved.id)!.projectRoot).toBe(there);
     expect(after.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt, v.trigger.projectRoot])).toEqual([
-      ['import', 'Fix it properly', there],
       ['you', 'Fix it properly', there],
       ['you', 'Fix it', there],
     ]);
@@ -335,8 +334,8 @@ describe('settings export and import', () => {
     here.stores.triggers!.save({ ...saved, prompt: 'Mine, from before history' }, {}, null);
     expect(here.stores.triggers!.history(saved.id)).toEqual([]);
     planImport(here.stores, file, { ...ALL, mode: 'replace' }).apply();
+    // The file's newest version is what the trigger is now: the import adds no copy of it.
     expect(here.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt])).toEqual([
-      ['import', 'Fix it'],
       ['you', 'Fix it'],
       ['you', 'Mine, from before history'],
     ]);

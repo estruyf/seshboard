@@ -138,6 +138,21 @@ describe('trigger versions', () => {
     expect(store.history(trigger.id).map((v) => v.id)).toEqual(versions.map((v) => v.id));
   });
 
+  it('keeps versions it puts back as a save keeps them, so a save that changes nothing after adds none', () => {
+    const { store, base, tick } = setup();
+    const trigger = store.save(base);
+    tick();
+    const two = store.save({ ...trigger, name: 'Two' });
+    const versions = store.history(trigger.id);
+    store.remove(trigger.id);
+    // Undo of the delete: the trigger as it was, and its history.
+    store.restore(two);
+    store.addVersions(versions);
+    tick();
+    store.save({ ...store.get(trigger.id)!, paused: false });
+    expect(store.history(trigger.id).map((v) => v.id)).toEqual(versions.map((v) => v.id));
+  });
+
   it('survives a reopened database', () => {
     const { dir, store, base } = setup();
     const trigger = store.save(base);
