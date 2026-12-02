@@ -237,6 +237,25 @@ export function standInAnswers(setting: string | undefined, read: (path: string)
   };
 }
 
+/**
+ * How long a canvas run on its own keeps running, from `SESHBOARD_CANVAS_EXIT_AFTER`: `90s`, `10m`, `1h`, or plain
+ * seconds. Null without the variable (it runs until you stop it). Seshboard's own runs never read it.
+ */
+export function exitAfterMs(setting: string | undefined): number | null {
+  if (!setting?.trim()) return null;
+  const match = /^\s*(\d+(?:\.\d+)?)\s*(s|m|h)?\s*$/i.exec(setting);
+  const ms = match ? Number(match[1]) * { s: 1_000, m: 60_000, h: 3_600_000 }[(match[2]?.toLowerCase() ?? 's') as 's' | 'm' | 'h'] : NaN;
+  if (!(ms > 0)) throw new Error(`SESHBOARD_CANVAS_EXIT_AFTER: ${setting} is not a time, such as 90s, 10m or 1h.`);
+  return ms;
+}
+
+/** What a canvas run on its own prints under its page's address: how to stop it, and when it stops by itself. */
+export function standaloneStopText(pid: number, exitAfter: string | undefined): string {
+  const lines = [`Stop it with: kill ${pid}`];
+  if (exitAfterMs(exitAfter) !== null) lines.push(`It stops by itself after ${exitAfter!.trim()} (SESHBOARD_CANVAS_EXIT_AFTER).`);
+  return lines.join('\n');
+}
+
 /** The folder a canvas run on its own keeps its data in: one of its own in the system's temporary folder, never the project. */
 export function standaloneDataDir(entry: string | undefined, temp = tmpdir()): string {
   const name = entry ? basename(dirname(resolve(entry))) : 'canvas';
@@ -306,8 +325,25 @@ export function serve(definition: CanvasDefinition): CanvasHost {
     // own, never into the project it runs in.
     const dataDir = standaloneDataDir(process.env.SESHBOARD_CANVAS_ENTRY ?? process.argv[1]);
     mkdirSync(dataDir, { recursive: true });
-    void Promise.resolve(definition.open(context({ instance: 'standalone', folder: process.cwd(), dataDir, projects: [], settings: {} }))).then(
-      (opened) => console.log(opened.url),
+    const ctx = context({ instance: 'standalone', folder: process.cwd(), dataDir, projects: [], settings: {} });
+    const exitAfter = process.env.SESHBOARD_CANVAS_EXIT_AFTER;
+    const limit = exitAfterMs(exitAfter);
+    if (limit !== null) {
+      // A test copy someone forgot still ends: close the canvas as Seshboard would, then exit.
+      setTimeout(() => {
+        console.error(`Stopping: ran for ${exitAfter!.trim()} (SESHBOARD_CANVAS_EXIT_AFTER).`);
+        setTimeout(() => process.exit(0), 5_000).unref();
+        void Promise.resolve()
+          .then(() => definition.close?.(ctx))
+          .catch((error: unknown) => console.error(`close failed: ${errorText(error)}`))
+          .finally(() => process.exit(0));
+      }, limit).unref();
+    }
+    void Promise.resolve(definition.open(ctx)).then(
+      (opened) => {
+        console.log(opened.url);
+        console.log(standaloneStopText(process.pid, exitAfter));
+      },
       (error) => {
         console.error(errorText(error));
         process.exitCode = 1;

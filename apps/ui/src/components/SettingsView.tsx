@@ -55,6 +55,7 @@ import { clickKeysFor, formatKeys, keysFor, matches } from '../lib/shortcuts.ts'
 import { groupByPage, searchSettings, type SettingEntry } from './settingsSearch/searchSettings.ts';
 import { jumpToSetting, resultId, SettingsSearchField, SettingsSearchResults } from './settingsSearch/SettingsSearch.tsx';
 import { settingsIndex } from './settingsSearch/settingsIndex.ts';
+import { BrowserSearchSettings } from './webPreview/BrowserSearchSettings.tsx';
 import { navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
 import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
@@ -716,6 +717,9 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               attr="data-browser-scripts-setting"
               onChange={(browserScripts) => update({ browserScripts })}
             />
+          </Section>
+          <Section title="Search">
+            <BrowserSearchSettings />
           </Section>
           <Section title="Browser profiles" description="Each profile keeps its own logins, site data and cache, so you can use one site with several accounts side by side. Its tabs show its colour.">
             <BrowserProfilesSettings />

@@ -11,7 +11,7 @@ import { GLOBAL_EFFORT_DETAIL, GLOBAL_FALLBACK_DETAIL, GLOBAL_MODE_DETAIL, GLOBA
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from '../transcript/sidePanelCopy.ts';
 import { ESCAPE_TWICE_DETAIL } from '../composer/escapeStop.ts';
 import { QUICK_REPLY_DETAIL } from '../composer/quickReply.ts';
-import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
+import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, BROWSER_SEARCH_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
 import type { SettingEntry } from './searchSettings.ts';
 
 /**
@@ -118,6 +118,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: BROWSER_SCRIPTS_DETAIL,
       keywords: 'agent evaluate javascript script run network requests responses fetch api devtools token sharepoint',
       target: '[data-browser-scripts-setting]',
+    },
+    {
+      id: 'browser-search',
+      page: 'browser',
+      label: 'Search from the address bar',
+      detail: BROWSER_SEARCH_DETAIL,
+      keywords: 'search engine address bar omnibox duckduckgo google bing brave ecosia kagi custom query words',
+      target: '[data-browser-search-setting]',
     },
     {
       id: 'browser-profiles',
