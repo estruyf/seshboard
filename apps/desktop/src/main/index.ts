@@ -3515,6 +3515,20 @@ async function runQuitStep(win: BrowserWindow): Promise<boolean> {
  * change), and turning off the quit prompt. Everything must be saved, then is put back.
  */
 async function runSettingsStep(win: BrowserWindow): Promise<string> {
+  // A check that fails midway returns early, past the clicks that put things back: the sidebar would stay Compact
+  // (no second line, so no provider, browser or "started by" marks on the rows), the scheme dark, Every step on. Later
+  // steps need them as they were, so whatever this step changed goes back here when it fails.
+  const before = preferences.get();
+  const result = await settingsStepChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (!result.startsWith('ok')) {
+    const { colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake } = before;
+    updatePreferences({ colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake });
+    await win.webContents.executeJavaScript("document.querySelector('[data-close-settings]')?.click()").catch(() => {});
+  }
+  return result;
+}
+
+async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const background = 'getComputedStyle(document.body).backgroundColor';
@@ -6331,6 +6345,40 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
 }
 
 async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
+  const result = await otherComputerChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // It removes what it made at its end; a check that fails earlier leaves the computer paired and the saved prompt,
+  // and the next steps pair the same computer again (on CI: a row that says Updated, or no Update button to read).
+  if (!result.startsWith('ok')) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+  return result;
+}
+
+/** Puts Settings back after a computers step that failed midway: its saved prompt deleted, every paired computer removed. */
+async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promise<void> {
+  const js = (code: string) => win.webContents.executeJavaScript(code).catch(() => undefined);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  pressKey(win, 'Escape');
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+  if (await waitInPage(win, `document.querySelector('[data-settings-section="prompts"]')`, 3_000)) {
+    await click('[data-settings-section="prompts"]');
+    if (await waitInPage(win, `document.querySelector(${JSON.stringify(`${savedRow} [data-saved-prompt-menu]`)})`, 2_000)) {
+      await click(`${savedRow} [data-saved-prompt-menu]`);
+      if (await waitInPage(win, "document.querySelector('[role=menu] [data-prompt-delete]')", 2_000)) await click('[role=menu] [data-prompt-delete]');
+    }
+  }
+  await click('[data-settings-section="remote"]');
+  for (let i = 0; i < 3 && (await waitInPage(win, "document.querySelector('[data-computer] [data-computer-more]')", 2_000)); i++) {
+    await click('[data-computer] [data-computer-more]');
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 2_000))) break;
+    await click('[role=menu] [data-computer-forget]');
+    if (await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000)) await click('[data-confirm-strip] [data-confirm]');
+    await waitInPage(win, "!document.querySelector('[data-confirm-strip]')", 3_000);
+  }
+  await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) await click('[data-close-settings]');
+}
+
+async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -6877,6 +6925,15 @@ async function lightShot(win: BrowserWindow, name: string): Promise<void> {
 /** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
 const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
 
+/**
+ * A bare repository for a smoke sync, on `main` as an empty GitHub repository is. Sync's first device pushes `main`;
+ * with Git's own default (`master`, when `init.defaultBranch` isn't set, as on CI) the repository's HEAD would name a
+ * branch nobody pushes, and reading HEAD here, or another device's clone of it, would find nothing.
+ */
+function initSyncRepo(repo: string): void {
+  execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', repo]);
+}
+
 /** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
 function syncDriver(win: BrowserWindow) {
   const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
@@ -6956,7 +7013,7 @@ async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'restart.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   // This profile's items in the sync: their prefix is its Sync as name.
@@ -7009,7 +7066,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   const repo = smokeSyncRepo();
   rmSync(join(app.getPath('userData'), 'smoke-sync'), { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   if (!(await d.openSync())) return 'Settings has no Sync section';
   if (!(await d.wait(d.has('[data-sync-off] [data-sync-setup]')))) return 'Sync is not off with Set up sync…';
   await d.click('[data-sync-setup]');
@@ -7118,7 +7175,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'notices.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   if (!(await d.wait(d.has('[data-footer-sync="synced"]'), 10_000))) return `the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
