@@ -14558,7 +14558,7 @@ async function runCatchUpPassStep(win: BrowserWindow): Promise<string> {
           else await closePalette(win);
         }
       }
-      await setFieldValue(win, 'input[placeholder="Search sessions"]', '');
+      await filterSessions(win, '');
       if (!(await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${current.id}"][data-archived]')`, 3_000))) return 'the archived session did not come back';
     }
     await js(`${footer}.click()`);
@@ -14599,6 +14599,7 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   const row = `document.querySelector('[data-session-list] [data-session-id="${smokeSessionId}"]')`;
   const dialog = "document.querySelector('[data-session-note-dialog]')";
   const text = 'smoke note: push after review';
+  if (!(await showSessionsList(win))) return 'the sessions list is not in the panel';
   await js("document.querySelector('[data-session-list]').scrollTop = 0");
   if (!(await waitInPage(win, `!!${row}`, 3_000))) return 'the smoke session has no row in the sidebar';
   await js(`${row}.focus()`);
@@ -14611,9 +14612,9 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`(${row}.getAttribute('aria-label') ?? '').includes('note: ${text}')`))) return 'the row\'s label does not read the note';
   await shot(win, 'session-note.png');
   // Search finds it by the note alone.
-  await setFieldValue(win, 'input[placeholder="Search sessions"]', 'push after review');
+  await filterSessions(win, 'push after review');
   const found = await waitInPage(win, `!!${row} && [...document.querySelectorAll('[data-session-list] [data-session-id]')].every((r) => r.dataset.sessionId === ${JSON.stringify(smokeSessionId)} || (r.innerText + (r.dataset.tooltip ?? '')).toLowerCase().includes('push after review'))`, 3_000);
-  await setFieldValue(win, 'input[placeholder="Search sessions"]', '');
+  await filterSessions(win, '');
   if (!found) return 'search did not find the session by its note';
   // The header shows it too; a click opens the Note panel, where a change shows on the row.
   const view = `document.querySelector('[data-current-session="${smokeSessionId}"]')`;
