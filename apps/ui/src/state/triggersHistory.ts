@@ -168,8 +168,11 @@ export function versionRows(versions: readonly TriggerVersion[], now: number): V
   });
 }
 
+/** `whenLine` inside a sentence: "today 14:02", "yesterday 09:10", but "12 Nov 09:10" keeps its month's capital. */
+export const whenInSentence = (when: string): string => when.replace(/^(Today|Yesterday)\b/, (word) => word.toLowerCase());
+
 /** One line for a picked version, which a screen reader reads when the pick moves: "Version from today 14:02, by you. Changed prompt and priority." */
-export const versionSummary = (row: Pick<VersionRow, 'when' | 'by' | 'line'>): string => `Version from ${row.when.toLowerCase()}, by ${row.by.toLowerCase()}. ${row.line}.`;
+export const versionSummary = (row: Pick<VersionRow, 'when' | 'by' | 'line'>): string => `Version from ${whenInSentence(row.when)}, by ${row.by.toLowerCase()}. ${row.line}.`;
 
 // --- Restore -----------------------------------------------------------------------------------------------------------
 
@@ -187,4 +190,4 @@ export function firstToShow(current: Trigger, versions: readonly TriggerVersion[
 }
 
 /** The toast after a restore. */
-export const restoredLine = (name: string, version: Pick<TriggerVersion, 'at'>, now: number): string => `Restored ${name} to the version from ${whenLine(version.at, now).toLowerCase()}`;
+export const restoredLine = (name: string, version: Pick<TriggerVersion, 'at'>, now: number): string => `Restored ${name} to the version from ${whenInSentence(whenLine(version.at, now))}`;

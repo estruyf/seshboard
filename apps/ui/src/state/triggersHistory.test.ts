@@ -143,6 +143,8 @@ describe('a version line', () => {
   it('sums up a picked version in one line', () => {
     expect(versionSummary({ when: 'Today 14:02', by: 'You', line: 'Changed prompt and priority' })).toBe('Version from today 14:02, by you. Changed prompt and priority.');
     expect(versionSummary({ when: 'Yesterday 09:10', by: 'An agent', line: 'Earliest version kept' })).toBe('Version from yesterday 09:10, by an agent. Earliest version kept.');
+    // A date keeps its month's capital.
+    expect(versionSummary({ when: '12 Nov 09:10', by: 'Sync', line: 'Changed prompt' })).toBe('Version from 12 Nov 09:10, by sync. Changed prompt.');
   });
 
   it('says what changed in a few words', () => {
@@ -198,5 +200,6 @@ describe('Restore', () => {
   it('says what was restored', () => {
     const now = new Date(2026, 11, 1, 15, 0).getTime();
     expect(restoredLine('Fix CI', { at: new Date(2026, 11, 1, 9, 5).getTime() }, now)).toBe('Restored Fix CI to the version from today 09:05');
+    expect(restoredLine('Fix CI', { at: new Date(2026, 10, 12, 9, 5).getTime() }, now)).toBe('Restored Fix CI to the version from 12 Nov 09:05');
   });
 });
