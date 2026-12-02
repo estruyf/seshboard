@@ -28,11 +28,11 @@ export function vibeCandidates(env: Record<string, string | undefined>, home: st
  * of them is there (a `vibe` without its app-server can't be read).
  */
 export function appServerCandidates(env: Record<string, string | undefined>, home: string, vibePath: string | null, platform: NodeJS.Platform = process.platform): string[] {
-  const { delimiter, join } = platform === 'win32' ? win32 : posix;
+  const { delimiter, join, dirname: dir } = platform === 'win32' ? win32 : posix;
   const exe = platform === 'win32' ? 'vibe-app-server.exe' : 'vibe-app-server';
   const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean);
   const spots = [
-    ...(vibePath ? [join(dirname(vibePath), exe)] : []),
+    ...(vibePath ? [join(dir(vibePath), exe)] : []),
     ...dirs.map((dir) => join(dir, exe)),
     join(home, '.local', 'bin', exe),
   ];

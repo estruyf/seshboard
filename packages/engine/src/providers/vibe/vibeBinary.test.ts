@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { needsCmd } from '../../system/windowsCommand.ts';
 import { appServerCandidates, findVibe, parseVibeVersion, vibeCandidates } from './vibeBinary.ts';
 
 describe('parseVibeVersion', () => {
@@ -17,7 +18,11 @@ describe('vibeCandidates', () => {
     expect(vibeCandidates({ PATH: '/usr/bin:/home/me/.local/bin' }, '/home/me', 'darwin')).toEqual(['/usr/bin/vibe', '/home/me/.local/bin/vibe']);
   });
 
-  it('looks for vibe.exe on Windows', () => {
+  it('is the same on Linux, without the macOS folders', () => {
+    expect(vibeCandidates({ PATH: '/usr/bin:/snap/bin' }, '/home/me', 'linux')).toEqual(['/usr/bin/vibe', '/snap/bin/vibe', '/home/me/.local/bin/vibe']);
+  });
+
+  it('looks for vibe.exe on Windows, in %USERPROFILE%\\.local\\bin too', () => {
     expect(vibeCandidates({ PATH: 'C:\\Windows;C:\\Tools' }, 'C:\\Users\\me', 'win32')).toEqual(['C:\\Windows\\vibe.exe', 'C:\\Tools\\vibe.exe', 'C:\\Users\\me\\.local\\bin\\vibe.exe']);
   });
 });
@@ -30,8 +35,29 @@ describe('appServerCandidates', () => {
     ]);
   });
 
+  it('is the same on Linux', () => {
+    expect(appServerCandidates({ PATH: '/usr/bin' }, '/home/me', '/home/me/.local/bin/vibe', 'linux')).toEqual([
+      '/home/me/.local/bin/vibe-app-server',
+      '/usr/bin/vibe-app-server',
+    ]);
+  });
+
+  it('looks for vibe-app-server.exe on Windows, beside vibe.exe first (the same spot as ~/.local/bin, so once)', () => {
+    expect(appServerCandidates({ PATH: 'C:\\Windows' }, 'C:\\Users\\me', 'C:\\Users\\me\\.local\\bin\\vibe.exe', 'win32')).toEqual([
+      'C:\\Users\\me\\.local\\bin\\vibe-app-server.exe',
+      'C:\\Windows\\vibe-app-server.exe',
+    ]);
+  });
+
   it('looks on its own when no vibe was found', () => {
     expect(appServerCandidates({ PATH: '/usr/bin' }, '/home/me', null, 'darwin')).toEqual(['/usr/bin/vibe-app-server', '/home/me/.local/bin/vibe-app-server']);
+  });
+});
+
+describe("the Windows app-server is not a .cmd file, so it never runs through cmd.exe", () => {
+  it('uv installs vibe.exe and vibe-app-server.exe, which needsCmd leaves alone', () => {
+    expect(needsCmd('C:\\Users\\me\\.local\\bin\\vibe.exe')).toBe(false);
+    expect(needsCmd('C:\\Users\\me\\.local\\bin\\vibe-app-server.exe')).toBe(false);
   });
 });
 
