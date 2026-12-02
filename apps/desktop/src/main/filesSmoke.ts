@@ -55,6 +55,14 @@ function press(win: BrowserWindow, keyCode: string, modifiers: Array<'meta' | 'a
 const topLine = (viewerExpression: string) =>
   `[...${viewerExpression}.querySelectorAll('.monaco-editor .view-line')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]`;
 
+/**
+ * Types text key by key, as a keyboard does. Monaco reads its hidden textarea's changes, and an `insertText` there
+ * sometimes went missing.
+ */
+function typeKeys(win: BrowserWindow, text: string) {
+  for (const ch of text) win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
+}
+
 /** The start of the file in the editor: ⌘↑ on macOS, Ctrl+Home elsewhere (Ctrl+↑ only scrolls there). */
 function toStartOfFile(win: BrowserWindow) {
   if (process.platform === 'darwin') press(win, 'Up', ['meta']);
@@ -394,6 +402,9 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
       } finally {
         pics.restoreScheme(was);
       }
+      // The scheme comes back in the page a moment later: typing before it lands could go into an editor about to change.
+      await waitInPage(win, `${sameSurface} && !!${v}?.querySelector('[data-file-editor="ready"]')`, 3_000);
+      await settle(win);
     }
     const freed = (await js(win, `window.__seshboardEditor?.clashes() ?? []`)) as Array<{ command: string; label: string }>;
     console.log(`[smoke] Monaco keys that the app's shortcuts take over in the editor (${freed.length}): ${freed.map((k) => `${k.label} ${k.command}`).join(', ')}`);
@@ -407,7 +418,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
       return `the editor types through a ${String(await js(win, 'document.activeElement?.tagName'))}, not a textarea: the app's single-letter keys would fire while you type`;
     toStartOfFile(win);
     await settle(win);
-    await win.webContents.insertText('/* smoke */ ');
+    typeKeys(win, '/* smoke */ ');
     if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'typing did not mark the file unsaved';
     press(win, 'S', ['meta']);
     if (!(await until(() => readFileSync(path, 'utf8').startsWith('/* smoke */ '), 5_000))) return `⌘S did not write ${name} (it starts "${readFileSync(path, 'utf8').slice(0, 30)}")`;
@@ -443,7 +454,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     if (other !== path && existsSync(other)) {
       toStartOfFile(win);
       await settle(win);
-      await win.webContents.insertText('y');
+      typeKeys(win, 'y');
       if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'typing did not mark the file unsaved before another tab came in front';
       await js(win, `window.dispatchEvent(new CustomEvent('seshboard:preview-file', { detail: { path: ${JSON.stringify(other)}, sessionId: document.querySelector('${S}').dataset.currentSession } }))`);
       if (!(await waitInPage(win, `${PANEL}.querySelector('[data-files-tab-front]')?.dataset.filesTab === ${JSON.stringify(other)}`, 5_000))) return "package.json did not come in front";
@@ -513,7 +524,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
 
     // Changed on disk while there are edits: a notice says so, and a save doesn't overwrite it.
     writeFileSync(path, `${readFileSync(path, 'utf8')}\n// written by someone else\n`);
-    await win.webContents.insertText('x');
+    typeKeys(win, 'x');
     if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'a second edit did not mark the file unsaved';
     // The window coming to the front reads the file again, as Claude's write does through reloadKey.
     await js(win, "window.dispatchEvent(new Event('focus'))");
