@@ -15783,6 +15783,19 @@ async function runSplitLayoutStep(win: BrowserWindow): Promise<string> {
  * it is put back. The themed dropdown is checked in the projects step, on a throwaway project's defaults.
  */
 async function runControlsStep(win: BrowserWindow): Promise<string> {
+  const result = await controlsChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // A check that fails after the drags would leave the sidebar at 520px, which narrows the session area for every step
+  // after it (the browser panel turns into a sheet, New session stacks its columns): a double-click on its edge resets it.
+  if (!result.startsWith('ok')) {
+    await win.webContents
+      .executeJavaScript("document.querySelector('[data-sidebar-resize]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+      .catch(() => {});
+    await settle(win);
+  }
+  return result;
+}
+
+async function controlsChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const pause = () => settle(win);
   const center = async (selector: string) => (await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
