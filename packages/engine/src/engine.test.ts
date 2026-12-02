@@ -1029,7 +1029,14 @@ describe('engine over a MessagePort', () => {
     // Two events with one id: the second can't go in, so the restore throws.
     const event = { id: 'e-1', triggerId: trigger.id, key: '#1', kind: 'issue' as const, title: 'One', url: '', fields: {}, status: 'waiting' as const, reason: null, sessionId: null, runId: null, itemId: null, label: null, reassignedTo: null, createdAt: 1, startedAt: null, doneAt: null };
     await expect(client.call('triggers.restore', { trigger: deleted.trigger!, events: [event, { ...event, key: '#2' }] })).rejects.toThrow();
+    // Nothing of it is left: no trigger, no event, no history.
+    expect((await client.call('triggers.list', {})).triggers.map((t) => t.id)).not.toContain(trigger.id);
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    expect(db.prepare('SELECT COUNT(*) AS n FROM trigger_events WHERE trigger_id = ?').get(trigger.id)).toEqual({ n: 0 });
+    db.close();
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual([]);
     await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events });
+    expect((await client.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id)).toMatchObject({ prompt: 'Fix it: {{event.title}}' });
     expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(history.map((v) => v.id));
   });
 

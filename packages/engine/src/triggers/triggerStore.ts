@@ -356,17 +356,37 @@ export class TriggerStore {
    */
   restore(trigger: Trigger, events: readonly StoredEvent[] = []): Trigger {
     const parsed = Trigger.parse({ ...trigger, seededAt: null, lastCheckedAt: null });
-    this.write(parsed, null);
-    for (const { event, context, itemAt, queuedPrompt } of events) {
-      if (event.triggerId !== parsed.id) continue;
-      this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
-      this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
-      if (event.label) this.statements.setLabel.run(event.label, event.id);
-      if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
-      // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
-      if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
+    // All or nothing: one event that can't go in leaves no trigger behind with some of its events.
+    return this.atomically(() => {
+      this.write(parsed, null);
+      for (const { event, context, itemAt, queuedPrompt } of events) {
+        if (event.triggerId !== parsed.id) continue;
+        this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
+        this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
+        if (event.label) this.statements.setLabel.run(event.label, event.id);
+        if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
+        // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
+        if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
+      }
+      return this.get(parsed.id)!;
+    });
+  }
+
+  /**
+   * Runs `fn` in one transaction: when it throws, none of its writes stay. Inside one already (a settings import's), it
+   * runs as part of that one, which rolls back as a whole.
+   */
+  atomically<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec('BEGIN');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
-    return this.get(parsed.id)!;
   }
 
   /**

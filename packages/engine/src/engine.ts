@@ -5113,8 +5113,12 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
       // Taken only once it is back: a restore that throws leaves its history for the next try.
       const kept = deletedTriggers.peek(input.id);
-      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
-      if (kept.versions.length > 0 && triggers.history(trigger.id).length === 0) triggers.addVersions(kept.versions);
+      // The trigger, its events and its history go in together, or nothing does.
+      const trigger = triggers.atomically(() => {
+        const back = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
+        if (kept.versions.length > 0 && triggers.history(back.id).length === 0) triggers.addVersions(kept.versions);
+        return back;
+      });
       deletedTriggers.take(input.id);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
