@@ -137,11 +137,12 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       installCommand: VIBE_INSTALL,
       // Read and run through the profile's `vibe-app-server` (`vibeDriver.ts`): sessions start and continue there, its
       // approval and question callbacks as Seshboard's cards. Rename names the session in Vibe's own list, Fork (also
-      // Edit and resend) copies a session at one of its messages keeping that message's whole turn, and Rewind drops
-      // it and everything after and restores the files (which Codex cannot).
+      // Edit and resend) copies a session at one of its messages keeping that message's whole turn, Rewind drops it and
+      // everything after and restores the files (which Codex cannot), and Delete moves its folder under
+      // `logs/session/unified/` to the Trash (never Vibe's own delete, which removes it for good).
       canStart: true,
       modes: VIBE_MODES,
-      supports: ['rename', 'fork', 'rewind'],
+      supports: ['rename', 'fork', 'rewind', 'delete'],
     },
   ];
 }

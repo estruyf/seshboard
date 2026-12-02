@@ -66,7 +66,13 @@ export interface VibeDriverOptions {
  * `vibePermissions.ts`. A mode change is `session/approvalPolicy/update`, a model or effort change
  * `config/model/write`, both with the session's own pick, never the user's default. Signing in stays Vibe's own.
  */
-export function vibeDriver(options: VibeDriverOptions): ProviderDriver {
+/** The driver, with what the adapter needs besides `ProviderDriver`. */
+export interface VibeDriver extends ProviderDriver {
+  /** The sessions running here, still attached in the profile's app-server: delete refuses while one is. */
+  sessions(): Set<string>;
+}
+
+export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   const { server } = options;
   const log = options.log ?? (() => {});
   const makeLive = options.live ?? ((sessionId: string, events: DriverEvents) => new VibeLive(events));
@@ -114,6 +120,9 @@ export function vibeDriver(options: VibeDriverOptions): ProviderDriver {
 
   return {
     modes: VIBE_MODES,
+
+    /** The sessions attached in the profile's app-server: Vibe keeps no locks, so this is what delete can see. */
+    sessions: () => new Set(running.keys()),
 
     status: () => options.status(),
 

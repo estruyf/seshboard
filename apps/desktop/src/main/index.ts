@@ -59,7 +59,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableVibeSession, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -708,7 +708,7 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
   if (browserCall?.type === 'browser-tool' && typeof browserCall.id === 'number' && browserCall.request) {
     return { type: 'browser-tool-result', id: browserCall.id, result: await browserAgent.run(browserCall.request) };
   }
-  const request = message as { type?: unknown; id?: unknown; key?: unknown; paths?: unknown; repoRoot?: unknown; configDir?: unknown; memoryDir?: unknown; instructionsRoot?: unknown; copilotHome?: unknown; codexHome?: unknown; agyHome?: unknown; on?: unknown } | null;
+  const request = message as { type?: unknown; id?: unknown; key?: unknown; paths?: unknown; repoRoot?: unknown; configDir?: unknown; memoryDir?: unknown; instructionsRoot?: unknown; copilotHome?: unknown; codexHome?: unknown; agyHome?: unknown; vibeHome?: unknown; on?: unknown } | null;
   // Keep awake until done: a session with the flag on works, or the last one finished.
   if (request?.type === 'keep-awake') {
     sessionsAwake.apply(request.on === true);
@@ -761,6 +761,7 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
     if (typeof request.copilotHome === 'string') return await trashCopilotForEngine(request.id, request.paths, request.copilotHome);
     if (typeof request.codexHome === 'string') return await trashCodexForEngine(request.id, request.paths, request.codexHome);
     if (typeof request.agyHome === 'string') return await trashAgyForEngine(request.id, request.paths, request.agyHome);
+    if (typeof request.vibeHome === 'string') return await trashVibeForEngine(request.id, request.paths, request.vibeHome);
     return await trashForEngine(request.id, request.paths, request.repoRoot, request.configDir);
   } catch (error) {
     return { type: 'trash-result', id: request.id, error: (error as Error).message };
@@ -800,6 +801,17 @@ async function trashCodexForEngine(id: number, requested: unknown[], codexHome: 
   const refused = paths.filter((p) => !isTrashableCodexSession(p, codexHome));
   if (refused.length > 0 || paths.length !== requested.length) {
     return { type: 'trash-result', id, error: `Refusing to move files outside Codex's sessions folders: ${refused.join(', ')}` };
+  }
+  for (const path of paths) await shell.trashItem(path);
+  return { type: 'trash-result', id };
+}
+
+/** Moves a Mistral Vibe session's folder to the Trash after checking it is one, in the profile's `VIBE_HOME`. */
+async function trashVibeForEngine(id: number, requested: unknown[], vibeHome: string): Promise<unknown> {
+  const paths = requested.filter((p): p is string => typeof p === 'string');
+  const refused = paths.filter((p) => !isTrashableVibeSession(p, vibeHome));
+  if (refused.length > 0 || paths.length !== requested.length) {
+    return { type: 'trash-result', id, error: `Refusing to move folders outside Vibe's sessions folder: ${refused.join(', ')}` };
   }
   for (const path of paths) await shell.trashItem(path);
   return { type: 'trash-result', id };

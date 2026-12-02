@@ -92,8 +92,11 @@ describe('vibeDriver', () => {
     expect(session.sessionId).toBe(S);
     expect(server.calls[0]).toEqual({ method: 'session/start', params: { agentConfig: { cwd: CWD, approvalPolicy: 'accept-edits', instructions: 'Be brief.' }, model: 'quick', reasoningEffort: 'high', sessionOnly: true } });
     expect(server.holds()).toBe(1);
+    // Delete refuses while the driver holds a session: this is the set it looks at (Vibe keeps no locks of its own).
+    expect(driver.sessions()).toEqual(new Set([S]));
     await session.close();
     expect(server.holds()).toBe(0);
+    expect(driver.sessions().size).toBe(0);
   });
 
   it('resumes the session named, with the folder and the policy', async () => {

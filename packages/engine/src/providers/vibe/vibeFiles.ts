@@ -1,9 +1,21 @@
-import { readdirSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProviderFiles } from '../provider.ts';
 
 /** Where Vibe keeps its sessions, one folder per session: `$VIBE_HOME/logs/session/unified/<session id>/`. */
 export const vibeSessionsDir = (vibeHomeDir: string) => join(vibeHomeDir, 'logs', 'session', 'unified');
+
+/**
+ * What Delete moves to the Trash for a session: its folder under `logs/session/unified/`, journal and all. Only a real
+ * folder by a session id's name; never a link or anything else, and never Vibe's own `session/delete`, which deletes
+ * for good.
+ */
+export function vibeTrashPaths(vibeHomeDir: string, sessionId: string): string[] {
+  if (!SESSION_DIR.test(sessionId)) return [];
+  const path = join(vibeSessionsDir(vibeHomeDir), sessionId);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return stat && !stat.isSymbolicLink() && stat.isDirectory() ? [path] : [];
+}
 
 /** Where a session's journal (its `.jsonl` files, with chunk files beside them) is. */
 export const vibeJournalDir = (sessionsDir: string, sessionId: string) => join(sessionsDir, sessionId, 'journal');

@@ -7,6 +7,7 @@ import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, Pro
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
+import { fakeVibeServer, session as vibeSession } from './providers/vibe/vibeFakes.ts';
 import type { CopilotSdkClient, CopilotSdkSession, CopilotSessionOptions } from './providers/copilot/copilotDriver.ts';
 import type { CopilotEvent } from './providers/copilot/copilotEvents.ts';
 import type { SdkRuntime } from './host/hostManager.ts';
@@ -72,7 +73,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -94,6 +95,8 @@ function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; tr
     copilot: extra.copilot ?? { binary: async () => null },
     // Never the machine's own `codex`, nor its `~/.codex`.
     codex: extra.codex ?? { binary: async () => null },
+    // Never the machine's own `vibe`, nor its `~/.vibe`.
+    vibe: extra.vibe ?? { binary: async () => null },
   });
   const { port1, port2 } = new MessageChannel();
   const detach = engine.attach(messagePortTransport(asDomPort(port1)));
@@ -224,6 +227,35 @@ describe('engine over a MessagePort', () => {
     await client.call('session.delete', { sessionId: id });
     expect(trashed).toEqual([[rollout]]);
     expect(trashScopes).toEqual([{ codexHome }]);
+    expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === id)).toBe(false);
+  });
+
+  it("moves a deleted Vibe session's folder to the Trash, never through Vibe's own delete", async () => {
+    const trashed: string[][] = [];
+    const trashScopes: TrashScope[] = [];
+    const id = '019a0000-0000-7000-8000-00000000000b';
+    let vibeHome = '';
+    const server = fakeVibeServer({
+      // As Vibe does: a session whose journal is gone is left out (the folder is what the list stands on here).
+      'session/list': () => ({ items: existsSync(join(vibeHome, 'logs', 'session', 'unified', id)) ? [vibeSession(id, { title: 'Parser fix', cwd: PARSER })] : [], nextCursor: null }),
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+    });
+    const { client, dataDir } = connect({ trashed, trashScopes, vibe: { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer: () => server } });
+    // A Vibe profile's folder in the test's own folder, never the machine's ~/.vibe.
+    vibeHome = join(dataDir, 'vibe');
+    const folder = join(vibeHome, 'logs', 'session', 'unified', id);
+    mkdirSync(join(folder, 'journal'), { recursive: true });
+    writeFileSync(join(folder, 'journal', '0001.jsonl'), '{}\n');
+
+    const { id: profileId } = await client.call('profiles.add', { name: 'Vibe', color: 'orange', configDir: vibeHome, provider: 'vibe' });
+    await client.call('sessions.refresh', {});
+    expect((await client.call('sessions.list', {})).sessions.find((s) => s.id === id)).toMatchObject({ provider: 'vibe', profileId, title: 'Parser fix' });
+
+    // Never Vibe's own `session/delete`, which is for good: the folder goes to the Trash, in main.
+    expect(server.calls.some((c) => c.method === 'session/delete' || c.method === 'storage/sessions/delete')).toBe(false);
+    await client.call('session.delete', { sessionId: id });
+    expect(trashed).toEqual([[folder]]);
+    expect(trashScopes).toEqual([{ vibeHome }]);
     expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === id)).toBe(false);
   });
 

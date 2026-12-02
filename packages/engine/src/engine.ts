@@ -446,6 +446,7 @@ export type TrashScope =
   | { copilotHome: string }
   | { codexHome: string }
   | { agyHome: string }
+  | { vibeHome: string }
   | { repoRoot: string }
   | MemoryTrashScope
   /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
@@ -3708,7 +3709,7 @@ export function createEngine(options: EngineOptions): Engine {
   /** Session files only ever go to the Trash: without a way to put them there, nothing is deleted. */
   /** The scope main checks another provider's session files against: its folder, named for its provider. */
   const providerTrashScope = (provider: OptionalProvider, home: string): TrashScope =>
-    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : { copilotHome: home };
+    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : provider === 'vibe' ? { vibeHome: home } : { copilotHome: home };
   const sessionTrash = () => {
     if (!options.trash) throw new RpcError('NO_TRASH', "Seshboard can't move sessions to the Trash here, so it won't delete them.");
     return options.trash;

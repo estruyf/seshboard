@@ -6,7 +6,7 @@ import { fakeVibeServer } from './vibeFakes.ts';
 import { vibeHome, vibeProvider, VIBE_INSTALL, VIBE_RESUME, type VibeProviderOptions } from './vibeProvider.ts';
 import { vibeSessionsDir } from './vibeFiles.ts';
 import type { VibeBinary } from './vibeBinary.ts';
-import type { ProviderAdapter } from '../provider.ts';
+import type { ProviderAdapter, DriverEvents, DriverSession } from '../provider.ts';
 
 const INSTALL = 'Install Mistral Vibe to see its sessions here (`uv tool install mistral-vibe`).';
 
@@ -184,6 +184,35 @@ describe('vibeProvider files', () => {
       expect(provider.files.sessionOf('notes.txt')).toBeNull();
       expect(provider.files.files()).toEqual(new Map([[A, join(journal, '0001.jsonl')]]));
     } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('hands delete the session folder, and says a session running here is in use', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-delete-'));
+    const provider = ownProvider(home, {
+      createAppServer: (serverOptions) =>
+        fakeVibeServer({
+          'session/list': () => ({ items: [], nextCursor: null }),
+          'session/start': () => ({ state: { session: { id: A, title: null, preview: null, cwd: '/work', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: A, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+          'session/stop': () => ({ closed: true }),
+        } as never),
+    });
+    try {
+      // Nothing on disk yet, then the folder as Vibe writes it.
+      expect(provider.trashPaths?.(A)).toEqual([]);
+      mkdirSync(join(vibeSessionsDir(home), A, 'journal'), { recursive: true });
+      expect(provider.trashPaths?.(A)).toEqual([join(vibeSessionsDir(home), A)]);
+      // Not a session's name: nothing, whatever sits there.
+      expect(provider.trashPaths?.('../..')).toEqual([]);
+      expect(await provider.inUse?.(A)).toBe(false);
+      const events: DriverEvents = { stream: () => {}, messages: () => {}, state: () => {}, permission: () => {}, permissionDone: () => {}, usage: () => {}, model: () => {} };
+      const session: DriverSession = await provider.driver!.start({ cwd: '/work', model: 'mistral-large-latest', permissionMode: 'default' }, events);
+      expect(await provider.inUse?.(A)).toBe(true);
+      await session.close();
+      expect((await provider.inUse?.(A)) ?? false).toBe(false);
+    } finally {
+      await provider.dispose?.();
       rmSync(home, { recursive: true, force: true });
     }
   });

@@ -4,7 +4,7 @@ import type { LogLevel } from '@seshboard/protocol';
 import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.ts';
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
-import { vibeSessionFiles, vibeSessionsDir } from './vibeFiles.ts';
+import { vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
 import { vibeDriver } from './vibeDriver.ts';
 import { vibeSessionSource } from './vibeSource.ts';
 
@@ -139,6 +139,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     hold: () => driverApp.hold(),
     dispose: () => driverApp.dispose(),
   };
+  const driver = vibeDriver({ server: driverServer, status, log });
   return {
     id: 'vibe',
     profileId,
@@ -147,10 +148,16 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     folder,
     files,
     source,
-    driver: vibeDriver({ server: driverServer, status, log }),
+    driver,
     resumeCommand: VIBE_RESUME,
     signInCommand: 'vibe --setup',
     status,
+    // Seshboard's own attachments (a running session's app-server): Vibe keeps no locks, so an open `vibe` CLI window
+    // cannot be seen, and delete there is the person's to close first.
+    inUse: async (sessionId) => driver.sessions().has(sessionId),
+    // Its folder under `logs/session/unified/` to the Trash, in main, behind the guard; never Vibe's `session/delete`,
+    // which deletes for good.
+    trashPaths: (sessionId) => vibeTrashPaths(home, sessionId),
     dispose: async () => {
       await Promise.all([server.dispose(), driverApp.dispose()]);
     },

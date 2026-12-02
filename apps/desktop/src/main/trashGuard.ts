@@ -86,6 +86,21 @@ export function isTrashableAgySession(path: string, agyHome: string): boolean {
   }
 }
 
+/**
+ * A Vibe session's folder (`<VIBE_HOME>/logs/session/unified/<session id>`): its journal and chunk files, all of it in
+ * one folder. A real folder named by Vibe's uuid, directly inside `unified`; never a link, the folders themselves or a
+ * file in it.
+ */
+export function isTrashableVibeSession(path: string, vibeHome: string): boolean {
+  if (resolve(path) !== path || resolve(vibeHome) !== vibeHome || vibeHome === sep) return false;
+  if (dirname(path) !== join(vibeHome, 'logs', 'session', 'unified') || !SESSION_FOLDER.test(basename(path))) return false;
+  try {
+    return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  } catch {
+    return false;
+  }
+}
+
 /** A Claude Code config folder named by the engine: an absolute, normalised path with a projects folder. */
 export function isConfigDir(dir: unknown): dir is string {
   if (typeof dir !== 'string' || resolve(dir) !== dir || dir === sep) return false;
