@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction, TriggerSettings } from '@seshboard/protocol';
+import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction, TriggerSettings, TRIGGER_VERSIONS_KEPT } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
@@ -300,6 +300,24 @@ describe('settings export and import', () => {
     const rough = mac();
     planImport(rough.stores, { ...file, triggerVersions: [...file.triggerVersions!, { id: 'x' }, 7] }, ALL).apply();
     expect(rough.stores.triggers!.history(saved.id)).toHaveLength(2);
+  });
+
+  it('keeps the history a trigger has here when a backup is imported again: recent versions stay, the import goes on top', () => {
+    const here = mac();
+    const web = tempDir();
+    let trigger = here.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it 0', paused: false });
+    for (let i = 1; i < TRIGGER_VERSIONS_KEPT; i++) trigger = here.stores.triggers!.save({ ...trigger, prompt: `Fix it ${i}` });
+    expect(here.stores.triggers!.history(trigger.id)).toHaveLength(TRIGGER_VERSIONS_KEPT);
+    const backup = roundTrip(here.stores);
+    for (let i = 0; i < 5; i++) trigger = here.stores.triggers!.save({ ...trigger, prompt: `Since the backup ${i}` });
+    const before = here.stores.triggers!.history(trigger.id);
+    planImport(here.stores, backup, { ...ALL, mode: 'replace' }).apply();
+    const after = here.stores.triggers!.history(trigger.id);
+    expect(after).toHaveLength(TRIGGER_VERSIONS_KEPT);
+    expect(after[0]).toMatchObject({ by: 'import', trigger: { prompt: `Fix it ${TRIGGER_VERSIONS_KEPT - 1}` } });
+    // Everything it had, newest first, under the import: what it was just before is the one under it.
+    expect(after.slice(1).map((v) => v.id)).toEqual(before.slice(0, TRIGGER_VERSIONS_KEPT - 1).map((v) => v.id));
+    expect(after[1]!.trigger.prompt).toBe('Since the backup 4');
   });
 
   it('keeps the history of a backup from another platform, with the folder of this computer', () => {

@@ -1067,6 +1067,9 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const triggerStore = stores.triggers;
     const versionBy = options.versionBy ?? 'import';
     const current = new Map(triggerStore.list().map((t) => [t.id, t]));
+    // A trigger with a history here keeps its own: a file's (older, or from another computer) would push recent
+    // versions out. The import adds its one version on top, as a save does.
+    const withHistory = new Set([...current.keys()].filter((id) => triggerStore.history(id).length > 0));
     const seen = new Set<string>();
     // A trigger that starts a pipeline needs it here: one of yours, a built-in, or one this file brings.
     const pipelinesHere = new Set([
@@ -1148,13 +1151,13 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => triggerStore.remove(id));
       }
     }
-    // The history a backup carries, for the triggers that are here after the import: versions already kept stay, the
-    // folder is this computer's, and each trigger keeps its newest ones. Device sync's entries carry none.
+    // The history a backup carries, for the triggers that are here after the import and have none here yet (as Undo of
+    // a delete brings one back): the folder is this computer's, and each keeps its newest ones. Device sync's carry none.
     if (Array.isArray(file.triggerVersions)) {
       const versions = file.triggerVersions.flatMap((raw) => {
         // The folder is swapped before the version is read, as a trigger's is: a path from another platform isn't one here.
         const entry = raw && typeof raw === 'object' ? (raw as { triggerId?: unknown; trigger?: unknown }) : null;
-        const root = typeof entry?.triggerId === 'string' ? landed.get(entry.triggerId) : undefined;
+        const root = typeof entry?.triggerId === 'string' && !withHistory.has(entry.triggerId) ? landed.get(entry.triggerId) : undefined;
         if (!entry || root === undefined || !entry.trigger || typeof entry.trigger !== 'object') return [];
         const parsed = TriggerVersion.safeParse({ ...entry, trigger: { ...entry.trigger, id: entry.triggerId, projectRoot: root } });
         return parsed.success ? [parsed.data] : [];
