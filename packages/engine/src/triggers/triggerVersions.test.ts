@@ -138,6 +138,26 @@ describe('trigger versions', () => {
     expect(store.history(trigger.id).map((v) => v.id)).toEqual(versions.map((v) => v.id));
   });
 
+  it('never brings back a version Clear history removed, also not from an older backup or after the trigger was deleted', () => {
+    const { store, base, tick } = setup();
+    const trigger = store.save(base);
+    tick();
+    store.save({ ...trigger, prompt: 'With a token: abc123' });
+    const before = store.history(trigger.id);
+    expect(before).toHaveLength(2);
+    store.clearHistory(trigger.id);
+    expect(store.history(trigger.id)).toEqual([]);
+    // An older backup's history: the cleared versions are skipped, a version this computer never had still goes in.
+    const elsewhere = { ...before[0]!, id: 'from-another-computer', trigger: { ...before[0]!.trigger, prompt: 'Made elsewhere' } };
+    store.addVersions([elsewhere, ...before]);
+    expect(store.history(trigger.id).map((v) => v.id)).toEqual(['from-another-computer']);
+    // Deleted, then brought back with its old history (Undo, or an import): still not the cleared ones.
+    store.remove(trigger.id);
+    store.restore(trigger);
+    store.addVersions(before);
+    expect(store.history(trigger.id)).toEqual([]);
+  });
+
   it('keeps versions it puts back as a save keeps them, so a save that changes nothing after adds none', () => {
     const { store, base, tick } = setup();
     const trigger = store.save(base);

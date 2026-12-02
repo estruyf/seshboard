@@ -1179,4 +1179,14 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX trigger_versions_trigger ON trigger_versions (trigger_id, at);
   `,
+
+  // v79: the versions Clear history removed, by id, so an import of an older backup doesn't bring them back. Kept after
+  // the trigger is deleted too (a cleared prompt may hold a secret). User data: it survives a cache rebuild.
+  `
+  CREATE TABLE trigger_cleared_versions (
+    version_id TEXT PRIMARY KEY,
+    trigger_id TEXT NOT NULL,
+    cleared_at INTEGER NOT NULL
+  );
+  `,
 ];
