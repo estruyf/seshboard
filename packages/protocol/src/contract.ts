@@ -1704,8 +1704,16 @@ export const contract = {
       params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional() }),
       result: z.object({}),
     },
+    /**
+     * Adds a session (or a run row's run) on a paired computer to mine here (`Computer.mineHere`, `isMine`), or takes it
+     * out again: someone else started it there, but it works on your task. Only this app's view changes.
+     */
+    'computers.setMine': {
+      params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), mine: z.boolean() }),
+      result: z.object({}),
+    },
     /** Try again now to reach a computer that is offline. */
-    'computers.retry': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    'computers.retry':{ params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /**
      * A request to another computer, in its remote contract (`COMPUTER_METHODS`). That computer checks the params;
      * the result is its, unchecked here: show it as text, as the remote app does. UNAVAILABLE while not connected.

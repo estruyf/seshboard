@@ -322,6 +322,24 @@ describe('Other computers', () => {
     expect(a.hub.status().computers[0]!.mineHere).toEqual(['theirs-sent-to', 'resumed', 's1']);
   });
 
+  it('adds someone else’s session to mine by hand, and takes it out again', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { id } = (await a.until((s) => s.computers[0]?.state === 'connected')).computers[0]!;
+    const told = a.statuses.length;
+    a.hub.setMine(id, 'theirs', true);
+    expect(a.hub.status().computers[0]!.mineHere).toEqual(['theirs']);
+    expect(a.statuses.length).toBe(told + 1);
+    // Adding it again changes nothing, so the windows don't hear of it.
+    a.hub.setMine(id, 'theirs', true);
+    expect(a.statuses.length).toBe(told + 1);
+    a.hub.setMine(id, 'theirs', false);
+    expect(a.hub.status().computers[0]!.mineHere).toEqual([]);
+    expect(() => a.hub.setMine('unknown', 'theirs', true)).toThrow(/isn’t paired/);
+  });
+
   it('says which session a request makes mine', () => {
     const list = { prompts: [{ requestId: 'r1', sessionId: 's1' }] } as unknown as Parameters<typeof mineOf>[3];
     expect(mineOf('session.create', {}, { sessionId: 'new' }, undefined)).toBe('new');
