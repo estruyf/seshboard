@@ -326,11 +326,14 @@ export function undoResumeNote(again: number, kept: ReadonlyArray<Pick<Trigger, 
   return `${again ? `${again} paused again. ` : ''}${who} ${kept.length === 1 ? 'stays' : 'stay'} on.`;
 }
 
+/** After Skip, what was skipped can't come back: "Undo pauses it again. What was skipped stays skipped." */
+export const skippedUndoNote = (count: number): string => `Undo pauses ${count === 1 ? 'it' : 'them'} again. What was skipped stays skipped.`;
+
 /** "Resumed CI on main". After Skip, what was skipped can't come back, so the toast says Undo only pauses again. */
 export function resumeToastText(resumed: readonly Pick<Trigger, 'name'>[], skipped: boolean): string {
   const one = resumed.length === 1;
   const what = one ? `Resumed ${resumed[0]!.name}` : `Resumed ${resumed.length} triggers`;
-  return skipped ? `${what}. Undo pauses ${one ? 'it' : 'them'} again. What was skipped stays skipped.` : what;
+  return skipped ? `${what}. ${skippedUndoNote(resumed.length)}` : what;
 }
 
 /**

@@ -212,3 +212,27 @@ describe('Undo of Priority ›', () => {
     expect(lastText()).toBe('It was deleted.');
   });
 });
+
+describe('a Resume under a switch that stays off', () => {
+  it('says in its one toast that what was skipped stays skipped, beside Undo', async () => {
+    const ci = trigger({ paused: true });
+    useTriggers.setState({ triggers: [ci], projectSwitches: [{ root: ACME, switch: OFF }], settings: { ...DEFAULT_TRIGGER_SETTINGS, whenOnAgain: 'skip' } });
+    const done = resumeTriggers([ci], { announce: true });
+    (await dialog('projectOff')).resolve('only');
+    expect(await done).toBe(true);
+    const toasts = useToasts.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]!.data?.['data-triggers-quiet-toast']).toBe(true);
+    expect(toasts[0]!.body).toBe('Undo pauses it again. What was skipped stays skipped.');
+    expect(toasts[0]!.actions?.some((a) => a.label === 'Undo')).toBe(true);
+  });
+
+  it('says nothing of it when nothing was skipped', async () => {
+    const ci = trigger({ paused: true });
+    useTriggers.setState({ triggers: [ci], projectSwitches: [{ root: ACME, switch: OFF }], settings: { ...DEFAULT_TRIGGER_SETTINGS, whenOnAgain: 'start' } });
+    const done = resumeTriggers([ci], { announce: true });
+    (await dialog('projectOff')).resolve('only');
+    await done;
+    expect(useToasts.getState().toasts.at(-1)!.body).toBeUndefined();
+  });
+});

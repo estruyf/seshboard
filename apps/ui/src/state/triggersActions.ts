@@ -19,6 +19,7 @@ import {
   quietToastText,
   resumeFor,
   resumeToastText,
+  skippedUndoNote,
   splitUndoResume,
   turnedElsewhereLine,
   SCHEDULES_ELSEWHERE_LINE,
@@ -309,7 +310,7 @@ export async function turnTriggersOnMany(scopes: readonly SwitchScope[]): Promis
  * trigger resumed is one it names, it is the only toast of the resume: it carries an Undo button as well (and returns true), so
  * one resume does not stack two toasts.
  */
-function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[], undo?: () => void): boolean {
+function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[], undo?: () => void, undoNote?: string | null): boolean {
   const under = underAny(places, resumed);
   if (under.length === 0) return false;
   const [first] = places;
@@ -328,6 +329,8 @@ function quietToast(places: readonly PlaceRef[], resumed: readonly Trigger[], un
       // A card has no Undo link of its own, so the Undo is a button beside Turn them on.
       ...(folded ? [{ label: 'Undo', onSelect: undo!, data: { 'data-toast-undo': true } as const }] : []),
     ],
+    // Folded, it is the one toast of the Resume: what Undo can't bring back is said here too.
+    ...(folded && undoNote ? { body: undoNote } : {}),
     durationMs: 8_000,
     data: { 'data-triggers-quiet-toast': true },
   });
@@ -469,13 +472,12 @@ export async function resumeTriggers(triggers: readonly Trigger[], options: Bulk
       const note = undoResumeNote(again.length, kept);
       if (note) toast(note);
     });
-  // Under a quiet window the one toast of "Runs when … are on" carries the Undo too; otherwise Resumed says what happened.
-  const folded = quietToast(waiting.map(refOf), resumed, options.announce ? undo : undefined);
-  if (options.announce && !folded) {
-    // Only when something was really skipped: by its own choice, the answer, or the setting.
-    const skipped = resumed.some((t) => effectiveAfterPause(t, choiceOf(t), settings.whenOnAgain) === 'skip');
-    toast(resumeToastText(resumed, skipped), { undo, data: { 'data-triggers-resumed-toast': true } });
-  }
+  // Only when something was really skipped: by its own choice, the answer, or the setting.
+  const skipped = resumed.some((t) => effectiveAfterPause(t, choiceOf(t), settings.whenOnAgain) === 'skip');
+  // Under a quiet window the one toast of "Runs when … are on" carries the Undo too (and what it can't bring back);
+  // otherwise Resumed says what happened.
+  const folded = quietToast(waiting.map(refOf), resumed, options.announce ? undo : undefined, skipped ? skippedUndoNote(resumed.length) : null);
+  if (options.announce && !folded) toast(resumeToastText(resumed, skipped), { undo, data: { 'data-triggers-resumed-toast': true } });
   return true;
 }
 
