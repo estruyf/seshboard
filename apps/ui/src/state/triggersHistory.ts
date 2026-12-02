@@ -73,16 +73,17 @@ export function undoSaveOf(before: Trigger, live: Pick<Trigger, 'paused'>, optio
 }
 
 /** What an Undo does, decided when it is clicked from the trigger as it is then (`live`, undefined once it is deleted). */
-export type UndoPlan = { kind: 'gone' } | { kind: 'changed' } | { kind: 'save'; save: TriggerSave; staysPaused: boolean };
+export type UndoPlan = { kind: 'gone' } | { kind: 'changed' } | { kind: 'save'; save: TriggerSave; staysPaused: boolean; expectedUpdatedAt: number };
 
 /**
  * `before` is the trigger before the change, `saved` what the change left, `live` what it is now. Nothing is put back
- * over edits made since (the switch aside): the person goes to History… instead.
+ * over edits made since (the switch aside): the person goes to History… instead. `expectedUpdatedAt` is the time of the
+ * trigger it checked: the save sends it, so the engine refuses it (CONFLICT) when another save came in between.
  */
 export function undoPlan(before: Trigger, saved: Trigger, live: Trigger | undefined, options: { copyLink?: boolean } = {}): UndoPlan {
   if (!live) return { kind: 'gone' };
   if (differsBeyondSwitch(saved, live)) return { kind: 'changed' };
-  return { kind: 'save', save: undoSaveOf(before, live, options), staysPaused: live.paused && !before.paused };
+  return { kind: 'save', save: undoSaveOf(before, live, options), staysPaused: live.paused && !before.paused, expectedUpdatedAt: live.updatedAt };
 }
 
 /**

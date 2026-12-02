@@ -38,9 +38,10 @@ export function putBack(before: Trigger, saved: Trigger, options: { copyLink?: b
   const plan = undoPlan(before, saved, useTriggers.getState().triggers.find((t) => t.id === before.id), options);
   if (plan.kind === 'gone') return void toast(UNDO_GONE_LINE);
   if (plan.kind === 'changed') return void toast(UNDO_CHANGED_LINE, { data: { 'data-trigger-undo-changed-toast': true } });
-  void saveTrigger(plan.save).then(
+  // Only over the trigger it checked: a save the engine took in between makes it refuse (CONFLICT), and Undo says so.
+  void saveTrigger(plan.save, { expectedUpdatedAt: plan.expectedUpdatedAt }).then(
     () => plan.staysPaused && void toast(UNDO_PAUSED_LINE),
-    (e) => void toast(`Couldn't put it back: ${reason(e)}`),
+    (e) => void ((e as { code?: string }).code === 'CONFLICT' ? toast(UNDO_CHANGED_LINE, { data: { 'data-trigger-undo-changed-toast': true } }) : toast(`Couldn't put it back: ${reason(e)}`)),
   );
 }
 

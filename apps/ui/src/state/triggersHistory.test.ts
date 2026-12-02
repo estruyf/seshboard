@@ -65,8 +65,9 @@ describe('Undo', () => {
   const saved = trigger({ prompt: 'New' });
 
   it('saves the old fields over what the save left', () => {
-    const plan = undoPlan(before, saved, saved);
-    expect(plan).toMatchObject({ kind: 'save', staysPaused: false });
+    const plan = undoPlan(before, saved, trigger({ prompt: 'New', updatedAt: 4242 }));
+    // Sent with the save: the engine refuses it when the trigger changed after this check.
+    expect(plan).toMatchObject({ kind: 'save', staysPaused: false, expectedUpdatedAt: 4242 });
     expect(plan.kind === 'save' && plan.save).toMatchObject({ prompt: 'Old', paused: false });
   });
 
