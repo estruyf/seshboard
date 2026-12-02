@@ -193,7 +193,7 @@ export function firstToShow(current: Trigger, versions: readonly TriggerVersion[
 /** What Clear history asks before it removes a trigger's versions. */
 export function clearHistoryQuestion(name: string, count: number): { title: string; body: string } {
   const what = count === 1 ? 'Its 1 earlier version is removed.' : `Its ${count} earlier versions are removed.`;
-  return { title: `Clear the history of ${name}?`, body: `${what} Backups made before keep them.` };
+  return { title: `Clear the history of ${name}?`, body: `${what} Backups made before keep them, and importing one brings them back.` };
 }
 
 /** The toast after a restore. */
