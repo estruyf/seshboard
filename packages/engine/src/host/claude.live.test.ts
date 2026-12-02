@@ -61,6 +61,48 @@ describe.skipIf(!cwd)('live Claude Code session', () => {
     if (cwd) rmSync(join(cwd, 'rewind-e2e.txt'), { force: true });
   });
 
+  it('follows a workflow: its phases, its agents and their transcripts', async () => {
+    const script = [
+      "export const meta = { name: 'live-probe', description: 'Two small Haiku agents in two phases', phases: [{ title: 'Write' }, { title: 'Check' }] }",
+      "const a = await agent('Reply with one short sentence about tides. Do not use any tools.', { label: 'write:tides', phase: 'Write', model: 'haiku' })",
+      "const b = await agent('Reply with the word ok. Do not use any tools.', { label: 'check', phase: 'Check', model: 'haiku' })",
+      'return { a, b }',
+    ].join('\n');
+    const { sessionId } = await client.call('session.create', {
+      cwd: cwd!,
+      model: 'sonnet',
+      permissionMode: 'default',
+      prompt: `Call the Workflow tool once with exactly this script, then wait for it and reply with the word DONE.\n\n\`\`\`js\n${script}\n\`\`\``,
+    });
+    const answered = new Set<string>();
+    const workflows = () => hosts.filter((h) => h.sessionId === sessionId).at(-1)?.workflows ?? [];
+    await until(
+      'the workflow ends',
+      () => {
+        // Allow the Workflow tool; the agents use no tools, so nothing else should ask.
+        for (const p of permissions.filter((p) => p.sessionId === sessionId && !answered.has(p.requestId))) {
+          answered.add(p.requestId);
+          void client.call('session.respond', { requestId: p.requestId, decision: p.toolName === 'Workflow' ? { behavior: 'allow' } : { behavior: 'deny', message: 'Not in this test.' } });
+        }
+        return workflows().some((w) => w.status !== 'running');
+      },
+      240_000,
+    );
+    const run = workflows()[0]!;
+    console.log('workflow:', JSON.stringify({ ...run, agents: run.agents.map((a) => [a.label, a.state, a.agentId]) }));
+    expect(run).toMatchObject({ name: 'live-probe', status: 'completed' });
+    expect(run.phases.map((p) => p.title)).toEqual(['Write', 'Check']);
+    expect(run.agents.map((a) => [a.label, a.state, a.phaseIndex])).toEqual([
+      ['write:tides', 'done', 1],
+      ['check', 'done', 2],
+    ]);
+    // Each agent's conversation reads by its id.
+    const { messages } = await client.call('transcript.subagent', { sessionId, toolUseId: run.toolUseId ?? run.taskId, agentId: run.agents[0]!.agentId! });
+    expect(messages.length).toBeGreaterThan(0);
+    await client.call('session.close', { sessionId });
+    console.log(`workflow test cost $${hosts.filter((h) => h.sessionId === sessionId).at(-1)?.costUsd}`);
+  }, 300_000);
+
   it('creates, asks permission, streams, continues, resumes and interrupts', async () => {
     const started = Date.now();
     const { sessionId } = await client.call('session.create', {

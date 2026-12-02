@@ -473,9 +473,12 @@ export const contract = {
       params: z.object({ sessionId: SessionId, imageId: z.string().min(1).max(300) }),
       result: z.object({ mediaType: z.string(), data: z.string() }),
     },
-    /** The transcript of the subagent a Task/Agent tool call started (null when it hasn't written one yet). */
+    /**
+     * The transcript of the subagent a Task/Agent tool call started (null when it hasn't written one yet). `agentId`
+     * names the subagent itself instead: a workflow's agents have no tool call of their own.
+     */
     'transcript.subagent': {
-      params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200) }),
+      params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200), agentId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional() }),
       result: z.object({ agentId: z.string().nullable(), agentType: z.string().nullable(), messages: z.array(TranscriptMessage) }),
     },
     /**
