@@ -111,7 +111,9 @@ import {
   type ProviderDetection,
   type RemoteAppUpdate,
 } from '@seshboard/protocol';
+import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
+import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
@@ -230,6 +232,7 @@ import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
+import { deviceStarter } from './remote/sessionOrigins.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -876,11 +879,15 @@ export function createEngine(options: EngineOptions): Engine {
   let triggerWatcher: TriggerWatcher | undefined;
   /** Titles scheduled runs once their transcript is there (set up with the schedules, below). */
   let titleRuns: ((ids: readonly string[]) => void) | undefined;
+  // Sessions the Claude app started from another (a spawned task, a side session, a fork) go under it, as they do
+  // there. A parent Seshboard set itself (a pipeline step, start_session) wins.
+  const claudeApp = new ClaudeAppLinks({ dirs: claudeAppDirs(process.platform, process.env, homedir()), log, onChange: (ids) => sessions.republishMany(ids) });
   const sessions = new SessionIndex({
     baseline,
     isOwned: (id) => owned.has(id),
     isContinued: (id) => continued.has(id),
-    parentOf: (id) => runStore.parentOf(id),
+    parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
+    startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -1004,7 +1011,10 @@ export function createEngine(options: EngineOptions): Engine {
   };
   const watching = options.watchSessions !== false;
   syncRegistries(watching);
-  if (watching) sessions.start();
+  if (watching) {
+    sessions.start();
+    claudeApp.start();
+  }
   // Signing in happens in a terminal (`/login`), outside Seshboard: follow each profile's login file.
   const accounts = new AccountWatcher(
     () => profiles.accountFiles(),
@@ -4457,13 +4467,19 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'transcript.get': async ({ sessionId }) => ({ sessionId, messages: await transcripts.read(sessionId) }),
-    'transcript.subagent': async ({ sessionId, toolUseId }) => {
+    'transcript.subagent': async ({ sessionId, toolUseId, agentId: workflowAgent }) => {
       // Another provider's subagent is in the session's own events, by the tool call that started it.
       const adapter = providerAdapterOf(sessionId);
       if (adapter) {
         const found = adapter.subagent ? await adapter.subagent(sessionId, toolUseId) : { agentType: null, messages: [] };
         const sink = transcripts.images.sink(sessionId);
         return { agentId: found.messages.length ? toolUseId : null, agentType: found.agentType, messages: found.messages.map((m) => normaliseMessage(m, sink)) };
+      }
+      // A workflow's agent is named by its id (its transcript sits under subagents/workflows/<run>/, which the SDK finds).
+      if (workflowAgent) {
+        if (!source.subagentMessages) return { agentId: workflowAgent, agentType: null, messages: [] };
+        const sink = transcripts.images.sink(sessionId);
+        return { agentId: workflowAgent, agentType: null, messages: (await source.subagentMessages(sessionId, workflowAgent)).map((m) => normaliseMessage(m, sink)) };
       }
       // Each subagent leaves agent-<id>.meta.json next to its transcript, naming the tool call that started it.
       const transcript = sessions.pathFor(sessionId);
@@ -4485,6 +4501,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (!agentId || !source.subagentMessages) return { agentId, agentType, messages: [] };
       const sink = transcripts.images.sink(sessionId);
       return { agentId, agentType, messages: (await source.subagentMessages(sessionId, agentId)).map((m) => normaliseMessage(m, sink)) };
+    },
+    'transcript.workflows': async ({ sessionId }) => {
+      if (providerAdapterOf(sessionId)) return { runs: [] };
+      const transcript = sessions.pathFor(sessionId);
+      if (!transcript) return { runs: [] };
+      const live = liveList().some((l) => l.sessionId === sessionId);
+      return { runs: readWorkflowRuns(transcript.replace(/\.jsonl$/, ''), live) };
     },
     'transcript.agentUsage': async ({ sessionId }) => ({ agents: await agentUsage(sessions.pathFor(sessionId)) }),
     'transcript.diagnose': async ({ sessionId }) =>
@@ -5911,6 +5934,10 @@ export function createEngine(options: EngineOptions): Engine {
       requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}) });
       return {};
     },
+    'computers.setMine': ({ id, sessionId, mine }) => {
+      requireComputers().setMine(id, sessionId, mine);
+      return {};
+    },
     'computers.retry': ({ id }) => {
       requireComputers().retry(id);
       return {};
@@ -6212,6 +6239,7 @@ export function createEngine(options: EngineOptions): Engine {
       terminals.closeAll();
       clearTimeout(searchTimer);
       sessions.stop();
+      claudeApp.stop();
       for (const registry of registries.values()) registry.stop();
       accounts.stop();
       transcripts.stop();

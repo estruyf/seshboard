@@ -21,6 +21,7 @@ import {
   QueuedMessage,
   SendMode,
   SessionHostInfo,
+  WorkflowRun,
   SlashCommand,
   StreamDelta,
   WorktreeRequest,
@@ -473,15 +474,26 @@ export const contract = {
       params: z.object({ sessionId: SessionId, imageId: z.string().min(1).max(300) }),
       result: z.object({ mediaType: z.string(), data: z.string() }),
     },
-    /** The transcript of the subagent a Task/Agent tool call started (null when it hasn't written one yet). */
+    /**
+     * The transcript of the subagent a Task/Agent tool call started (null when it hasn't written one yet). `agentId`
+     * names the subagent itself instead: a workflow's agents have no tool call of their own.
+     */
     'transcript.subagent': {
-      params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200) }),
+      params: z.object({ sessionId: SessionId, toolUseId: z.string().min(1).max(200), agentId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional() }),
       result: z.object({ agentId: z.string().nullable(), agentType: z.string().nullable(), messages: z.array(TranscriptMessage) }),
     },
     /**
      * The tokens each subagent of a session used, from their own transcripts (the session's transcript doesn't have
      * them), counted the way the Usage view counts them. For the tokens of the turn that started each one.
      */
+    /**
+     * A session's workflow runs as Claude Code left them on disk, oldest first: for a session Seshboard doesn't run
+     * (started in a terminal), whose runs aren't in `SessionHostInfo.workflows`. A run's `taskId` is its run id here.
+     */
+    'transcript.workflows': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({ runs: z.array(WorkflowRun) }),
+    },
     'transcript.agentUsage': {
       params: z.object({ sessionId: SessionId }),
       result: z.object({ agents: z.array(AgentUsage) }),
@@ -1772,8 +1784,16 @@ export const contract = {
       params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional() }),
       result: z.object({}),
     },
+    /**
+     * Adds a session (or a run row's run) on a paired computer to mine here (`Computer.mineHere`, `isMine`), or takes it
+     * out again: someone else started it there, but it works on your task. Only this app's view changes.
+     */
+    'computers.setMine': {
+      params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), mine: z.boolean() }),
+      result: z.object({}),
+    },
     /** Try again now to reach a computer that is offline. */
-    'computers.retry': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    'computers.retry':{ params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /**
      * A request to another computer, in its remote contract (`COMPUTER_METHODS`). That computer checks the params;
      * the result is its, unchecked here: show it as text, as the remote app does. UNAVAILABLE while not connected.

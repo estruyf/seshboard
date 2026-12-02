@@ -20,17 +20,22 @@ const HEAD_MAX = 32 * 1024 * 1024;
 export interface TranscriptHead {
   entrypoint: string | null;
   cwd: string | null;
+  /** The session this one was forked from (`forkedFrom.sessionId`, on the first records of a fork), or null. */
+  forkedFrom: string | null;
 }
 
+/** What a head with nothing in it says. */
+export const EMPTY_HEAD: TranscriptHead = { entrypoint: null, cwd: null, forkedFrom: null };
+
 /**
- * Reads the `entrypoint` and `cwd` recorded in a transcript's first records.
+ * Reads the `entrypoint`, `cwd` and `forkedFrom` recorded in a transcript's first records.
  * Claude Code writes them after the message, so a first prompt with a pasted
  * image pushes them past the 64 KB the SDK's `listSessions` looks at (it then
  * reports no `cwd`). This reads whole lines until it has both, in chunks, so it
  * stays cheap for ordinary transcripts.
  */
 export function readHead(path: string): TranscriptHead {
-  const head: TranscriptHead = { entrypoint: null, cwd: null };
+  const head: TranscriptHead = { ...EMPTY_HEAD };
   let fd: number | undefined;
   try {
     fd = openSync(path, 'r');
@@ -44,11 +49,14 @@ export function readHead(path: string): TranscriptHead {
       const lines = (pending + decoder.write(buffer.subarray(0, bytes))).split('\n');
       pending = lines.pop()!;
       for (const line of lines) {
-        if (!line.includes('"cwd"') && !line.includes('"entrypoint"')) continue;
+        if (!line.includes('"cwd"') && !line.includes('"entrypoint"') && !line.includes('"forkedFrom"')) continue;
         try {
-          const record = JSON.parse(line) as { cwd?: unknown; entrypoint?: unknown };
+          const record = JSON.parse(line) as { cwd?: unknown; entrypoint?: unknown; forkedFrom?: { sessionId?: unknown } | null };
           if (!head.cwd && typeof record.cwd === 'string' && record.cwd) head.cwd = record.cwd;
           if (!head.entrypoint && typeof record.entrypoint === 'string' && record.entrypoint) head.entrypoint = record.entrypoint;
+          // A fork's records carry it from the first one on, so it is known by the time the other two are.
+          const forked = record.forkedFrom && typeof record.forkedFrom === 'object' ? record.forkedFrom.sessionId : undefined;
+          if (!head.forkedFrom && typeof forked === 'string' && forked) head.forkedFrom = forked;
         } catch {
           // A foreign or partial line; keep looking.
         }

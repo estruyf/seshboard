@@ -68,6 +68,65 @@ export const BackgroundTask = z.object({
 });
 export type BackgroundTask = z.infer<typeof BackgroundTask>;
 
+/**
+ * One agent of a workflow run, as Claude Code last reported it (`workflow_progress` on its task messages). Claude Code
+ * holds these rows back while agents use tools, so a running agent's last tool can be a few seconds old.
+ */
+export const WorkflowAgent = z.object({
+  /** Its place in the run, from 1: the key that stays the same while the agent waits, starts and ends. */
+  index: z.number().int(),
+  /** The script's label for it (`review:engine`). */
+  label: z.string(),
+  /** The phase it runs in, by its index from 1 (null: the script gave it none). */
+  phaseIndex: z.number().int().nullable(),
+  /** Its subagent id, which names its transcript. Null while it waits for a slot. */
+  agentId: z.string().nullable(),
+  model: z.string().nullable(),
+  /** Claude Code's word for its state: `start`, `progress`, `done`, or another as it came (see `workflowAgentState`). */
+  state: z.string(),
+  queuedAt: z.number().nullable(),
+  startedAt: z.number().nullable(),
+  /** Which try this is (2 and up after a retry). */
+  attempt: z.number().int().nullable(),
+  lastToolName: z.string().nullable(),
+  lastToolSummary: z.string().nullable(),
+  tokens: z.number().nullable(),
+  toolCalls: z.number().int().nullable(),
+  /** How long it ran, once it is done. */
+  durationMs: z.number().nullable(),
+  /** The start of its prompt and of its result, as Claude Code cut them. */
+  promptPreview: z.string().nullable(),
+  resultPreview: z.string().nullable(),
+  /** Why it failed, when Claude Code said. */
+  error: z.string().nullable(),
+});
+export type WorkflowAgent = z.infer<typeof WorkflowAgent>;
+
+/** A workflow (Claude Code's Workflow tool: a script that runs subagents in phases) this session runs or ran. */
+export const WorkflowRun = z.object({
+  /** Claude Code's task id: what `session.stopTask` stops, and what its background task row carries. */
+  taskId: z.string(),
+  /** The Workflow tool call that started it. */
+  toolUseId: z.string().nullable(),
+  /** The script's `meta.name` (null: Claude Code didn't send one). */
+  name: z.string().nullable(),
+  /** The script's `meta.description`. */
+  description: z.string(),
+  status: z.enum(['running', 'completed', 'failed', 'stopped']),
+  /** When this app first saw it. */
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  /** The script's phases, in order (`meta.phases`). */
+  phases: z.array(z.object({ index: z.number().int(), title: z.string() })),
+  /** The agents the script started so far: a phase it hasn't reached has none yet. */
+  agents: z.array(WorkflowAgent),
+  /** Agents Claude Code left out of its list (a big run). */
+  omitted: z.number().int(),
+  /** Why the run failed, when Claude Code said. */
+  error: z.string().nullable(),
+});
+export type WorkflowRun = z.infer<typeof WorkflowRun>;
+
 /** A message waiting for Claude's turn to end. Images stay in the engine; the window only sees their names. */
 export const QueuedMessage = z.object({
   id: z.string(),
@@ -152,6 +211,11 @@ export const SessionHostInfo = z.object({
   profileId: z.string(),
   /** Background tasks still running; the session can be idle (ready for a message) while these work. */
   backgroundTasks: z.array(BackgroundTask),
+  /**
+   * The workflows this session ran while Seshboard ran it, oldest first, the running ones and the last finished ones
+   * (`MAX_FINISHED_WORKFLOWS`). Missing: none.
+   */
+  workflows: z.array(WorkflowRun).optional(),
   /** Claude Code is compacting the conversation (a `/compact` or an automatic one). Missing: it isn't. */
   compacting: z.boolean().optional(),
   /**

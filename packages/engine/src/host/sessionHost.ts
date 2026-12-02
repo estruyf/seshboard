@@ -31,6 +31,7 @@ import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitStop, type LimitStop, type RateLimitUpdate } from '../usageLimit/usageLimit.ts';
 import { isSignInError } from '../signIn/signInError.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
+import { applyTaskMessage, endWorkflows } from './workflowRuns.ts';
 
 /** Starts the Claude Code process for a host. Real hosts use the SDK's `query()` (or a pre-warmed one). */
 export type StartQuery = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | Promise<Query>;
@@ -828,6 +829,7 @@ export class SessionHost {
       ...this.info,
       ...patch,
       ...(ended ? { backgroundTasks: [], compacting: false } : {}),
+      ...(ended && this.info.workflows ? { workflows: endWorkflows(patch.workflows ?? this.info.workflows, Date.now()) } : {}),
       ...(ended || (turnStarts && !('apiRetry' in patch)) ? { apiRetry: undefined } : {}),
       // A suggestion answers the turn before: a new turn, or the end of the process, leaves nothing to answer.
       ...(ended || turnStarts ? { suggestion: undefined } : {}),
@@ -1064,6 +1066,13 @@ export class SessionHost {
     }
     if (message.subtype === 'notification') {
       if ((message as { key?: unknown }).key === FAST_CREDITS_NOTIFICATION) this.update({ fastModeBlocked: FAST_CREDITS_OUT });
+      return;
+    }
+    if (message.subtype === 'task_started' || message.subtype === 'task_progress' || message.subtype === 'task_updated' || message.subtype === 'task_notification') {
+      // Only workflows are kept (their phases and agents, for the Agents panel); other tasks come with background_tasks_changed.
+      if (this.closing) return;
+      const workflows = applyTaskMessage(this.info.workflows ?? [], message as unknown as Record<string, unknown>, Date.now());
+      if (workflows) this.update({ workflows });
       return;
     }
     if (message.subtype === 'background_tasks_changed') {

@@ -2192,6 +2192,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computer-add-mine",
+      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-filter",
       "name": "Computers strip and Show sessions from: filter the sidebar by computer",
       "page": "other-computers"
@@ -2729,6 +2734,16 @@
     {
       "id": "feature:agents-failed",
       "name": "Agents panel: Failed for an agent that ended on an error, hit the usage limit or was stopped; an agent that runs again moves back to Active",
+      "page": "sessions/agents"
+    },
+    {
+      "id": "feature:agents-workflows",
+      "name": "Workflows in the Agents panel: their phases and agents, each agent's work, Stop, and the background row that opens them",
+      "page": "sessions/agents"
+    },
+    {
+      "id": "feature:agents-workflows-terminal",
+      "name": "Workflows of a session started in a terminal, read from Claude Code's files, in the Agents panel",
       "page": "sessions/agents"
     },
     {
@@ -5800,6 +5815,11 @@
       "id": "feature:pipeline-sidebar-tree",
       "name": "Steps nested under their parent in the sidebar",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "feature:claude-app-sub-sessions",
+      "name": "Sessions the Claude app started from another nest under it, with Started by",
+      "page": "sessions/sidebar"
     },
     {
       "id": "feature:pipeline-another-round",
