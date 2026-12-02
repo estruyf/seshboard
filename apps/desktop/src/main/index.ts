@@ -13625,6 +13625,11 @@ async function withSwitchProject(win: BrowserWindow, body: (ctx: SwitchCtx) => P
     await client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
     return await body(ctx);
   } finally {
+    // A step that failed with History… or the editor open leaves it over the next step: close it first (a menu takes the first Escape).
+    for (let i = 0; i < 3 && (await js("!!document.querySelector('[data-history-dialog], [data-trigger-editor]')").catch(() => false)); i++) {
+      pressKey(win, 'Escape');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
     const put = async (what: string, work: Promise<unknown>) => void (await work.catch((e: Error) => console.error(`[smoke] switches cleanup: ${what}: ${e.message}`)));
     for (const id of made.schedules) await put('delete schedule', client.call('schedules.delete', { id }));
     for (const id of made.triggers) await put('delete trigger', client.call('triggers.delete', { id }));
@@ -14188,7 +14193,9 @@ async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
     let found = false;
     for (const version of ids) {
       await c.click(`${dialog} [data-history-version=${JSON.stringify(version)}]`);
-      if (await c.wait(`(document.querySelector('${dialog} [data-history-change="prompt"] [data-diff-kind="add"]')?.innerText ?? '').includes('Smoke switches')`, 1_200)) {
+      // The diff is drawn with the picked version: once it shows that one, its prompt row is there or not.
+      if (!(await c.wait(`document.querySelector('${dialog} [data-history-changes]')?.dataset.historyShown === ${JSON.stringify(version)}`, 3_000))) return `picking a version did not show what it changes (${version})`;
+      if (await c.js(`(document.querySelector('${dialog} [data-history-change="prompt"] [data-diff-kind="add"]')?.innerText ?? '').includes('Smoke switches')`)) {
         found = true;
         break;
       }

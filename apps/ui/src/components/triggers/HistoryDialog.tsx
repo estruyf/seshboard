@@ -150,7 +150,7 @@ function HistoryDialog({ id }: { id: string }) {
                 })}
               </div>
 
-              <section className="grid min-w-0 flex-1 content-start gap-2" aria-label="What restoring it changes" data-history-changes>
+              <section className="grid min-w-0 flex-1 content-start gap-2" aria-label="What restoring it changes" data-history-changes data-history-shown={shown?.id}>
                 {/* The one line a screen reader reads when the pick moves; the diff under it is read by going to it. */}
                 {shown && shownRow && (
                   <p className="text-ui font-medium text-text" aria-live="polite" data-history-summary>
@@ -170,7 +170,7 @@ function HistoryDialog({ id }: { id: string }) {
                     ))}
                   </ul>
                 )}
-                <p className="text-meta text-muted">Its switch and its copy link stay as they are. A restore never resumes a trigger.</p>
+                <p className="text-meta text-muted">Its switch, priority and copy link stay as they are. A restore never resumes a trigger.</p>
               </section>
             </div>
           </div>
