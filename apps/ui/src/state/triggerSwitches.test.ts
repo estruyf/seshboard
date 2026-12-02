@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { AutomationSwitch, Trigger, TriggerLookResult } from '@seshboard/protocol/client';
 import {
+  capPatch,
+  clampHighSlots,
+  highSlotsMax,
   asksOnTurnOn,
   backOnLine,
   countTriggers,
@@ -401,5 +404,26 @@ describe('a switch turned on from another device while its dialog is open', () =
     expect(turnedElsewhereLine('skip')).toBe('Turned on from another device. What came in was skipped.');
     expect(turnedElsewhereLine('start')).toBe('Turned on from another device. What came in starts, oldest first.');
     expect(SCHEDULES_ELSEWHERE_LINE).toBe('Turned on from another device. Each schedule followed its own Missed setting.');
+  });
+});
+
+describe('slots kept for High', () => {
+  it('may be the cap minus one, so Normal and Low keep a slot', () => {
+    expect(highSlotsMax(6)).toBe(5);
+    expect(highSlotsMax(1)).toBe(0);
+    expect(highSlotsMax(null)).toBe(0);
+  });
+
+  it('is brought down with the cap, and left alone without one', () => {
+    expect(clampHighSlots(5, 3)).toBe(2);
+    expect(clampHighSlots(2, 6)).toBe(2);
+    expect(clampHighSlots(4, null)).toBe(4);
+  });
+
+  it('is saved with the cap only when it no longer fits', () => {
+    expect(capPatch(3, 5)).toEqual({ maxAtOnce: 3, highSlots: 2 });
+    expect(capPatch(1, 1)).toEqual({ maxAtOnce: 1, highSlots: 0 });
+    expect(capPatch(6, 2)).toEqual({ maxAtOnce: 6 });
+    expect(capPatch(null, 4)).toEqual({ maxAtOnce: null });
   });
 });

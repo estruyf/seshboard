@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Trigger, TriggerSave, TriggerSource } from './triggerSchema.ts';
 import {
   assignsOnPickUp,
@@ -19,7 +19,13 @@ import {
   slots,
   stateLabelEdit,
   triggerContextBlock,
+  lastBeat,
+  nextBeat,
   triggerDue,
+  triggerNextDue,
+  triggerOrder,
+  capRoom,
+  capReason,
   inActiveHours,
   localDayStart,
   triggerProblem,
@@ -360,14 +366,133 @@ describe('triggerProblem', () => {
   });
 });
 
+describe('triggerOrder', () => {
+  const root = (name: string) => (process.platform === 'win32' ? `C:\\dev\\${name}` : `/dev/${name}`);
+  const names: Record<string, string> = { [root('a')]: 'Zeta', [root('b')]: 'alpha', [root('c')]: 'Beta', [root('d')]: 'Delta' };
+  const order = triggerOrder({ projectOrder: [root('d'), root('c')], projectName: (r) => names[r] ?? r });
+  const t = (id: string, project: string, priority?: 'high' | 'normal' | 'low', createdAt = 0) => ({ id, projectRoot: root(project), createdAt, ...(priority ? { priority } : {}) });
+
+  it('ranks High, Normal, Low, then the project order, then projects not listed by name, then oldest first', () => {
+    const list = [t('low-d', 'd', 'low'), t('a', 'a'), t('b-new', 'b', 'normal', 2), t('b-old', 'b', 'normal', 1), t('c', 'c'), t('d', 'd'), t('high-a', 'a', 'high')];
+    expect([...list].sort(order.triggers).map((x) => x.id)).toEqual(['high-a', 'd', 'c', 'b-old', 'b-new', 'a', 'low-d']);
+  });
+
+  it('lines events up by their trigger\'s priority and project, then oldest first across triggers', () => {
+    const first = t('first', 'b', 'normal', 1);
+    const second = t('second', 'b', 'normal', 2);
+    const high = t('high', 'a', 'high', 3);
+    const events = [
+      { id: 'x', trigger: second, createdAt: 10 },
+      { id: 'y', trigger: first, createdAt: 20 },
+      { id: 'z', trigger: high, createdAt: 30 },
+      { id: 'w', trigger: t('listed', 'c', 'normal', 4), createdAt: 40 },
+    ];
+    expect([...events].sort(order.events).map((e) => e.id)).toEqual(['z', 'w', 'x', 'y']);
+    expect(order.rank(first, second)).toBe(0);
+    expect(order.rank(high, first)).toBeLessThan(0);
+  });
+});
+
+describe('capRoom', () => {
+  const limits = { cap: 6, highSlots: 2 };
+  it('keeps slots for High inside the cap: Normal and Low share the rest, High can use them all', () => {
+    expect(capRoom(limits, { all: 0, shared: 0 }, 'high')).toBe(6);
+    expect(capRoom(limits, { all: 0, shared: 0 }, 'normal')).toBe(4);
+    expect(capRoom(limits, { all: 4, shared: 4 }, 'low')).toBe(0);
+    expect(capRoom(limits, { all: 4, shared: 4 }, 'high')).toBe(2);
+    // High busy fills the kept slots first: with 2 High and 3 Normal busy, Normal still has its fourth.
+    expect(capRoom(limits, { all: 5, shared: 3 }, 'normal')).toBe(1);
+    expect(capRoom(limits, { all: 6, shared: 3 }, 'normal')).toBe(0);
+    expect(capReason(limits, { all: 4, shared: 4 })).toBe('waits: 2 of 6 at once kept for High');
+    expect(capReason(limits, { all: 6, shared: 4 })).toBe('waits: 6 at once across all triggers');
+  });
+
+  it('does nothing without a cap, and always leaves Normal and Low a slot', () => {
+    expect(capRoom({ cap: null, highSlots: 3 }, { all: 50, shared: 50 }, 'low')).toBe(Infinity);
+    expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'normal')).toBe(1);
+    expect(capRoom({ cap: 1, highSlots: 1 }, { all: 0, shared: 0 }, 'low')).toBe(1);
+    expect(capRoom({ cap: 2, highSlots: 5 }, { all: 0, shared: 0 }, 'high')).toBe(2);
+  });
+});
+
 describe('triggerDue', () => {
-  const t = { paused: false, blockedUntil: null, lastCheckedAt: 1_000, intervalMinutes: 5 };
-  it('is due once its interval has passed, and not while paused or rate limited', () => {
+  /** A local time today, as ms. */
+  const at = (h: number, m: number, sec = 0) => new Date(2026, 9, 20, h, m, sec).getTime();
+  const t = { paused: false, blockedUntil: null, lastCheckedAt: at(10, 0), intervalMinutes: 5 };
+
+  it('is due on the clock: every 5 minutes at :00, :05, :10…, not 5 minutes after the last check', () => {
     expect(triggerDue({ ...t, lastCheckedAt: null }, 0)).toBe(true);
-    expect(triggerDue(t, 1_000 + 4 * 60_000)).toBe(false);
-    expect(triggerDue(t, 1_000 + 5 * 60_000)).toBe(true);
+    expect(triggerDue(t, at(10, 4, 59))).toBe(false);
+    expect(triggerDue(t, at(10, 5))).toBe(true);
+    // Checked off the beat (Check now at 10:03): due again at 10:05, not at 10:08.
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 3) }, at(10, 5))).toBe(true);
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 5, 20) }, at(10, 9, 59))).toBe(false);
     expect(triggerDue({ ...t, paused: true }, 1e12)).toBe(false);
-    expect(triggerDue({ ...t, blockedUntil: 1e12 }, 1e11)).toBe(false);
+  });
+
+  it('checks a missed beat once: after a sleep it is due, and once checked it waits for the next beat', () => {
+    expect(triggerDue(t, at(10, 23))).toBe(true);
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 23) }, at(10, 24))).toBe(false);
+    expect(triggerDue({ ...t, lastCheckedAt: at(10, 23) }, at(10, 25))).toBe(true);
+  });
+
+  it('checks by itself once a rate limit ends, and at once when the clock went back', () => {
+    const daily = { ...t, intervalMinutes: 1440, lastCheckedAt: at(0, 0, 5) };
+    expect(triggerDue({ ...daily, blockedUntil: at(1, 0, 5) }, at(1, 0))).toBe(false);
+    expect(triggerDue({ ...daily, blockedUntil: at(1, 0, 5) }, at(1, 0, 5))).toBe(true);
+    expect(triggerDue(daily, at(0, 0, 1))).toBe(true);
+  });
+
+  it('starts again at midnight for an interval that doesn\'t divide a day', () => {
+    expect(lastBeat(at(23, 58), 7)).toBe(at(23, 55));
+    expect(nextBeat(at(23, 57), 7)).toBe(new Date(2026, 9, 21, 0, 0).getTime());
+    expect(nextBeat(at(0, 1), 7)).toBe(at(0, 7));
+    expect(lastBeat(at(15, 30), 60)).toBe(at(15, 0));
+    expect(lastBeat(at(15, 30), 1440)).toBe(at(0, 0));
+  });
+
+  describe('on a day the clock changes (Brussels)', () => {
+    const savedTz = process.env.TZ;
+    beforeAll(() => {
+      process.env.TZ = 'Europe/Brussels';
+    });
+    afterAll(() => {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    });
+    const hour = 3_600_000;
+
+    it('springs forward: a beat the clock skips comes when it moved on, and the next ones stay on the wall clock', () => {
+      // 29 March 2026: 02:00 is 03:00.
+      const day = (h: number, m = 0) => new Date(2026, 2, 29, h, m).getTime();
+      expect(lastBeat(day(3, 30), 120)).toBe(day(3, 0));
+      expect(triggerDue({ ...t, intervalMinutes: 120, lastCheckedAt: day(1, 0) }, day(3, 30))).toBe(true);
+      expect(nextBeat(day(1, 0), 120)).toBe(day(3, 0));
+      expect(nextBeat(day(3, 0), 120)).toBe(day(4, 0));
+      expect(lastBeat(day(5, 30), 120)).toBe(day(4, 0));
+      expect(lastBeat(day(3, 10), 180)).toBe(day(3, 0));
+    });
+
+    it('falls back: the repeated hour has its beats twice, and a long interval counts from midnight on the wall clock', () => {
+      // 25 October 2026: 03:00 is 02:00 again.
+      const first = (h: number, m = 0) => new Date(2026, 9, 25, h, m).getTime();
+      const second = (m: number) => first(2, m) + hour;
+      expect(new Date(second(30)).getHours()).toBe(2);
+      expect(lastBeat(first(2, 40), 30)).toBe(first(2, 30));
+      expect(lastBeat(second(10), 30)).toBe(second(0));
+      expect(triggerDue({ ...t, intervalMinutes: 30, lastCheckedAt: first(2, 35) }, second(5))).toBe(true);
+      expect(nextBeat(first(2, 40), 30)).toBe(second(0));
+      // Every 3 hours: 00:00, 03:00… The second 02:30 is still in the 00:00 beat.
+      expect(lastBeat(second(30), 180)).toBe(first(0, 0));
+      expect(lastBeat(first(3, 30), 180)).toBe(first(3, 0));
+    });
+  });
+
+  it('says when it is next due: the next beat, or the end of a rate limit', () => {
+    expect(triggerNextDue({ ...t, lastCheckedAt: at(10, 3) })).toBe(at(10, 5));
+    expect(triggerNextDue({ ...t, lastCheckedAt: at(10, 5) })).toBe(at(10, 10));
+    expect(triggerNextDue({ ...t, blockedUntil: at(11, 3) })).toBe(at(11, 3));
+    expect(triggerNextDue({ ...t, paused: true })).toBeNull();
   });
 });
 

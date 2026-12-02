@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
+import { triggerOrder, type Trigger, type TriggerEvent } from '@seshboard/protocol/client';
 import {
   bulkTargets,
   cardNews,
+  compareProjects,
   DEFAULT_FILTER,
   DEFAULT_VIEW,
   facetOptions,
@@ -13,12 +14,16 @@ import {
   lastStartedWord,
   matches,
   modelOf,
+  orderedProjects,
+  placeShown,
   projectRows,
   readView,
   STATUS_FILTERS,
   rowStats,
   sortTriggers,
   startsLine,
+  VIEW_VERSION,
+  isOldView,
   statusKey,
   statusParts,
   watchLine,
@@ -45,6 +50,7 @@ const ctx = (over: Partial<ListContext> = {}): ListContext => ({
   modelName: (m) => ({ opus: 'Opus', sonnet: 'Sonnet' })[m] ?? m,
   pipelineName: (id) => (id === 'fix-ci' ? 'Fix CI' : null),
   login: () => 'mara-k',
+  projectOrder: [],
   ...over,
 });
 const trigger = (over: Record<string, unknown> = {}): Trigger =>
@@ -65,7 +71,7 @@ const trigger = (over: Record<string, unknown> = {}): Trigger =>
     ...over,
   }) as unknown as Trigger;
 const event = (over: Partial<TriggerEvent>): TriggerEvent => ({ id: 'e', triggerId: 't1', status: 'started', createdAt: NOW - 1000, startedAt: NOW - 500, ...over }) as TriggerEvent;
-const stats = (over: Partial<RowStats> = {}): RowStats => ({ lastStartedAt: null, events7d: 0, busy: 0, max: 3, waiting: 0, queued: 0, ...over });
+const stats = (over: Partial<RowStats> = {}): RowStats => ({ lastStartedAt: null, events7d: 0, busy: 0, max: 3, waiting: 0, queued: 0, waitReason: null, ...over });
 
 describe('what a row says', () => {
   it('says what it watches', () => {
@@ -94,8 +100,22 @@ describe('what a row says', () => {
       event({ id: 'c', status: 'queued', startedAt: null }),
       event({ id: 'd', createdAt: NOW - 8 * 86_400_000, startedAt: NOW - 8 * 86_400_000 }),
     ];
-    expect(rowStats(trigger(), events, (e) => e.id === 'a', NOW)).toEqual({ lastStartedAt: NOW - 500, events7d: 3, busy: 1, max: 3, waiting: 1, queued: 1 });
+    expect(rowStats(trigger(), events, (e) => e.id === 'a', NOW)).toEqual({ lastStartedAt: NOW - 500, events7d: 3, busy: 1, max: 3, waiting: 1, queued: 1, waitReason: null });
     expect(rowStats(trigger(), [], () => false, NOW).lastStartedAt).toBeNull();
+  });
+
+  it('keeps the reason the oldest waiting event waits for when a limit over all triggers holds it', () => {
+    const events = [
+      event({ id: 'new', status: 'waiting', createdAt: 20, startedAt: null, reason: 'waits: day limit reached' }),
+      event({ id: 'old', status: 'waiting', createdAt: 10, startedAt: null, reason: 'waits: 6 at once across all triggers' }),
+      event({ id: 'own', status: 'waiting', createdAt: 5, startedAt: null, reason: null }),
+      event({ id: 'skip', status: 'skipped', createdAt: 1, startedAt: null, reason: 'waits: nothing' }),
+    ];
+    const held = rowStats(trigger(), events, () => false, NOW);
+    expect(held.waitReason).toBe('waits: 6 at once across all triggers');
+    // The row says it after "3 waiting", so without the "waits: " the event's own line has.
+    expect(statusParts(trigger(), { ...stats(), waiting: 3, waitReason: held.waitReason }, switches, NOW).map((p) => p.text)).toEqual(['checked 2m ago', 'idle', '3 waiting', '6 at once across all triggers']);
+    expect(rowStats(trigger(), [events[2]!], () => false, NOW).waitReason).toBeNull();
   });
 
   it('writes the status: checked, busy, waiting', () => {
@@ -187,13 +207,70 @@ describe('sorting', () => {
   const c = trigger({ id: 'c', name: 'Gamma', lastCheckedAt: null });
   const by: Record<string, RowStats> = { a: stats({ lastStartedAt: 5, events7d: 1 }), b: stats({ lastStartedAt: 9, events7d: 7 }), c: stats() };
   const get = (t: Trigger) => by[t.id]!;
-  const order = (sortBy: Parameters<typeof sortTriggers>[1]) => sortTriggers([c, a, b], sortBy, get).map((t) => t.id);
+  const order = (sortBy: Parameters<typeof sortTriggers>[1], over: Partial<ListContext> = {}) => sortTriggers([c, a, b], sortBy, get, ctx(over)).map((t) => t.id);
 
   it('sorts by name, last started, last checked or most events, never-started last', () => {
     expect(order('name')).toEqual(['a', 'b', 'c']);
     expect(order('last-started')).toEqual(['b', 'a', 'c']);
     expect(order('last-checked')).toEqual(['b', 'a', 'c']);
     expect(order('most-events')).toEqual(['b', 'a', 'c']);
+  });
+
+  it('sorts by priority, then the project order, then the name', () => {
+    const list = [
+      trigger({ id: 'n-acme', name: 'Zed', projectRoot: ACME }),
+      trigger({ id: 'l-acme', name: 'Alpha', projectRoot: ACME, priority: 'low' }),
+      trigger({ id: 'h-docs', name: 'Beta', projectRoot: DOCS, priority: 'high' }),
+      trigger({ id: 'h-acme-b', name: 'Mid', projectRoot: ACME, priority: 'high' }),
+      trigger({ id: 'h-acme-a', name: 'Early', projectRoot: ACME, priority: 'high' }),
+      trigger({ id: 'n-docs', name: 'Aaa', projectRoot: DOCS }),
+    ];
+    const ids = (over: Partial<ListContext> = {}) => sortTriggers(list, 'priority', () => stats(), ctx(over)).map((t) => t.id);
+    // Without a project order the projects go by name: acme, docs.
+    expect(ids()).toEqual(['h-acme-a', 'h-acme-b', 'h-docs', 'n-acme', 'n-docs', 'l-acme']);
+    // Docs first once the project order says so; the priority still comes before it.
+    expect(ids({ projectOrder: [DOCS] })).toEqual(['h-docs', 'h-acme-a', 'h-acme-b', 'n-docs', 'n-acme', 'l-acme']);
+  });
+
+  it("lists two Normal triggers of one project in the engine's order: the oldest first, whatever their names", () => {
+    const older = trigger({ id: 'z', name: 'Zed', createdAt: 100 });
+    const newer = trigger({ id: 'a', name: 'Alpha', createdAt: 200 });
+    expect(sortTriggers([newer, older], 'priority', () => stats(), ctx()).map((t) => t.id)).toEqual(['z', 'a']);
+    const engine = triggerOrder({ projectOrder: [], projectName: (root) => root });
+    expect([newer, older].sort(engine.triggers).map((t) => t.id)).toEqual(['z', 'a']);
+    // The same age: the name breaks the tie.
+    expect(sortTriggers([trigger({ id: 'b', name: 'B', createdAt: 5 }), trigger({ id: 'c', name: 'A', createdAt: 5 })], 'priority', () => stats(), ctx()).map((t) => t.id)).toEqual(['c', 'b']);
+  });
+
+  it('takes a trigger without a priority as Normal', () => {
+    const plain = trigger({ id: 'p', name: 'Plain' });
+    const low = trigger({ id: 'l', name: 'A low one', priority: 'low' });
+    expect(sortTriggers([low, plain], 'priority', () => stats(), ctx()).map((t) => t.id)).toEqual(['p', 'l']);
+  });
+
+  it('puts the projects of the order first, and the rest by name', () => {
+    const by = compareProjects(ctx({ projectOrder: ['/dev/zeta', '/dev/beta'] }));
+    expect(['/dev/acme', '/dev/beta', '/dev/zeta', '/dev/alpha'].sort(by)).toEqual(['/dev/zeta', '/dev/beta', '/dev/acme', '/dev/alpha']);
+  });
+
+  it('lists the projects of Settings in order, leaving out what is gone and not repeating one', () => {
+    const name = (root: string) => root.split('/').at(-1)!;
+    expect(orderedProjects(['/dev/acme', '/dev/docs', '/dev/acme', '/dev/api'], ['/dev/gone', '/dev/docs'], name)).toEqual(['/dev/docs', '/dev/acme', '/dev/api']);
+    expect(orderedProjects(['/dev/docs', '/dev/acme'], [], name)).toEqual(['/dev/acme', '/dev/docs']);
+    expect(orderedProjects([], ['/dev/docs'], name)).toEqual([]);
+  });
+});
+
+describe('saving a new project order', () => {
+  it('keeps what is stored but not shown where it is, and puts the shown ones in their new order', () => {
+    expect(placeShown(['gone', 'docs', 'acme'], ['api', 'docs', 'acme'])).toEqual(['gone', 'api', 'docs', 'acme']);
+    expect(placeShown(['docs', 'gone', 'acme'], ['acme', 'docs'])).toEqual(['acme', 'gone', 'docs']);
+    expect(placeShown(['docs', 'acme', 'gone'], ['acme', 'docs'])).toEqual(['acme', 'docs', 'gone']);
+  });
+
+  it('is the shown order when nothing else is stored', () => {
+    expect(placeShown([], ['b', 'a'])).toEqual(['b', 'a']);
+    expect(placeShown(['x'], [])).toEqual(['x']);
   });
 });
 
@@ -222,6 +299,20 @@ describe('grouping', () => {
     expect(statusKey(list[3]!, ctx())).toBe('needs-you');
   });
 
+  it('groups by project in the project order', () => {
+    expect(groupTriggers(list, 'project', ctx({ projectOrder: [DOCS] })).map((g) => g.label)).toEqual(['docs', 'acme']);
+  });
+
+  it('groups by priority, High first, leaving out an empty group', () => {
+    const prioritised = [trigger({ id: 'n', priority: 'normal' }), trigger({ id: 'l', priority: 'low' }), trigger({ id: 'h', priority: 'high' }), trigger({ id: 'h2', priority: 'high' }), trigger({ id: 'plain' })];
+    expect(groupTriggers(prioritised, 'priority', ctx()).map((g) => [g.label, g.triggers.map((t) => t.id)])).toEqual([
+      ['High', ['h', 'h2']],
+      ['Normal', ['n', 'plain']],
+      ['Low', ['l']],
+    ]);
+    expect(groupTriggers([prioritised[1]!], 'priority', ctx()).map((g) => g.label)).toEqual(['Low']);
+  });
+
   it('groups by another facet, or not at all', () => {
     expect(groupTriggers(list, 'repository', ctx()).map((g) => g.label)).toEqual(['docs', 'me/acme']);
     expect(groupTriggers(list, 'none', ctx())).toHaveLength(1);
@@ -248,11 +339,47 @@ describe('grouping', () => {
   });
 });
 
+describe('the priority filter', () => {
+  const list = [trigger({ id: 'h', priority: 'high' }), trigger({ id: 'n' }), trigger({ id: 'l', priority: 'low' }), trigger({ id: 'h2', priority: 'high' })];
+  const ids = (priorities: string[]) => list.filter((t) => matches(t, { ...DEFAULT_FILTER, facets: { priority: priorities } }, ctx())).map((t) => t.id);
+
+  it('keeps the triggers with any of the priorities picked', () => {
+    expect(ids(['high'])).toEqual(['h', 'h2']);
+    expect(ids(['normal', 'low'])).toEqual(['n', 'l']);
+    expect(ids([])).toEqual(['h', 'n', 'l', 'h2']);
+  });
+
+  it('lists the three priorities for its chip, High first, with how many have each', () => {
+    expect(facetOptions(list, 'priority', ctx())).toEqual([
+      { key: 'high', label: 'High', count: 2 },
+      { key: 'normal', label: 'Normal', count: 1 },
+      { key: 'low', label: 'Low', count: 1 },
+    ]);
+    expect(facetOptions([], 'priority', ctx()).map((o) => o.count)).toEqual([0, 0, 0]);
+  });
+});
+
 describe('what the view remembers', () => {
+  it('reads a view stored before the version once with the priority sort, and keeps everything else', () => {
+    const old = { groupBy: 'status', sortBy: 'name', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } } };
+    expect(isOldView(old)).toBe(true);
+    expect(isOldView({ ...old, version: VIEW_VERSION })).toBe(false);
+    expect(isOldView(null)).toBe(false);
+    expect(readView(old)).toEqual({ groupBy: 'status', sortBy: 'priority', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } } });
+    expect(readView({ ...old, version: VIEW_VERSION }).sortBy).toBe('name');
+  });
+
+  it('sorts by priority until you choose another sort, and keeps what you chose', () => {
+    expect(DEFAULT_VIEW.sortBy).toBe('priority');
+    expect(readView({ version: VIEW_VERSION, sortBy: 'name' }).sortBy).toBe('name');
+    expect(readView({ version: VIEW_VERSION, sortBy: 'priority', groupBy: 'priority' })).toMatchObject({ sortBy: 'priority', groupBy: 'priority' });
+    expect(readView({ version: VIEW_VERSION, filter: { facets: { priority: ['high'] } } }).filter.facets).toEqual({ priority: ['high'] });
+  });
+
   it('reads it back, and falls back to the defaults for anything unknown', () => {
     expect(readView(null)).toEqual(DEFAULT_VIEW);
     expect(readView({ groupBy: 'nope', sortBy: 'nope', filter: { status: 'nope', search: 4 } })).toEqual(DEFAULT_VIEW);
-    expect(readView({ groupBy: 'status', sortBy: 'last-started', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci', 3], bogus: ['x'], model: [] } } })).toEqual({
+    expect(readView({ version: VIEW_VERSION, groupBy: 'status', sortBy: 'last-started', filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci', 3], bogus: ['x'], model: [] } } })).toEqual({
       groupBy: 'status',
       sortBy: 'last-started',
       filter: { search: 'ci', status: 'paused', project: ACME, facets: { source: ['ci'] } },

@@ -27,6 +27,7 @@ interface Row {
   max_at_once: number;
   max_waiting: number;
   waiting: string;
+  priority: string;
   interval_min: number;
   state_labels_json: string;
   assign_on_pickup: number;
@@ -66,6 +67,7 @@ interface EventRow {
   done_at: number | null;
   created_at: number;
   started_at: number | null;
+  item_at: number | null;
   queued_prompt: string | null;
 }
 
@@ -73,6 +75,8 @@ interface EventRow {
 export interface StoredEvent {
   event: TriggerEvent;
   context: string | null;
+  /** When its item was opened on GitHub (a run's creation time); null when it isn't known (an event from before). */
+  itemAt?: number | null;
   /** The filled prompt it went on the queue with, while it is queued; null when not known. */
   queuedPrompt?: string | null;
 }
@@ -107,16 +111,18 @@ export class TriggerStore {
       inProject: db.prepare('SELECT * FROM triggers WHERE project_root = ? ORDER BY created_at, rowid'),
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
-        INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, interval_min, state_labels_json,
+        INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, priority, interval_min, state_labels_json,
           assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
-          prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting,
+          prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting, priority = excluded.priority,
           interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at, after_pause = excluded.after_pause`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
+      setPriority: db.prepare('UPDATE triggers SET priority = ?, updated_at = ? WHERE id = ?'),
+      rename: db.prepare('UPDATE triggers SET name = ?, updated_at = ? WHERE id = ?'),
       skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
       setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
@@ -134,12 +140,13 @@ export class TriggerStore {
       eventOfSession: db.prepare('SELECT * FROM trigger_events WHERE session_id = ?'),
       eventOfItem: db.prepare('SELECT * FROM trigger_events WHERE item_id = ?'),
       eventOfRun: db.prepare('SELECT * FROM trigger_events WHERE run_id = ?'),
+      startedRefs: db.prepare("SELECT id, trigger_id, session_id, run_id FROM trigger_events WHERE status = 'started'"),
       insertEvent: db.prepare(`
-        INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, context, status, reason, session_id, item_id, label, reassigned_to, created_at, started_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL)
+        INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, context, status, reason, session_id, item_id, label, reassigned_to, created_at, started_at, item_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, NULL, ?)
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
-          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL,
+          run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL, item_at = excluded.item_at,
           queued_prompt = NULL
         WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
       setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
@@ -192,8 +199,8 @@ export class TriggerStore {
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
    * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for, and
    * deals with what came in while it was paused as `setPaused` does (`defaults.onResume` for a trigger on `default`).
-   * A save without `waiting` or `afterPause` keeps the trigger's own; a new one gets `defaults.waiting` (Triggers
-   * settings), else a list, and `default`.
+   * A save without `waiting`, `priority` or `afterPause` keeps the trigger's own; a new one gets `defaults.waiting`
+   * (Triggers settings), else a list, is Normal, and on `default`.
    */
   save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}): Trigger {
     const parsed = TriggerSave.parse(input);
@@ -209,6 +216,7 @@ export class TriggerStore {
       ...parsed,
       id: parsed.id ?? randomUUID(),
       waiting: parsed.waiting ?? before?.waiting ?? defaults.waiting ?? 'list',
+      priority: parsed.priority ?? before?.priority ?? 'normal',
       afterPause: parsed.afterPause ?? before?.afterPause ?? 'default',
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
@@ -233,9 +241,9 @@ export class TriggerStore {
   restore(trigger: Trigger, events: readonly StoredEvent[] = []): Trigger {
     const parsed = Trigger.parse({ ...trigger, seededAt: null, lastCheckedAt: null });
     this.write(parsed, null);
-    for (const { event, context, queuedPrompt } of events) {
+    for (const { event, context, itemAt, queuedPrompt } of events) {
       if (event.triggerId !== parsed.id) continue;
-      this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt);
+      this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
       this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
       if (event.label) this.statements.setLabel.run(event.label, event.id);
       if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
@@ -277,6 +285,20 @@ export class TriggerStore {
       if ((options.undo ? onResume : resumeChoice(before, onResume)) === 'skip') this.skip(id, since, now);
     } else this.statements.setPaused.run(0, null, 0, null, null, null, now, id);
     this.statements.setPausedAt.run(null, id);
+    return this.get(id);
+  }
+
+  /** Changes only a trigger's priority: nothing about its checks, its pause or what it saw. Null when it is gone. */
+  setPriority(id: string, priority: Trigger['priority']): Trigger | null {
+    if (!this.get(id)) return null;
+    this.statements.setPriority.run(priority, this.now(), id);
+    return this.get(id);
+  }
+
+  /** Changes only a trigger's name (device sync brings a new one): nothing about its checks or its pause. */
+  rename(id: string, name: string): Trigger | null {
+    if (!this.get(id)) return null;
+    this.statements.rename.run(name, this.now(), id);
     return this.get(id);
   }
 
@@ -358,6 +380,19 @@ export class TriggerStore {
     return row ? toEvent(row) : null;
   }
 
+  /**
+   * Every started event's session or run, without reading the events whole: what the cap over all triggers asks at
+   * each start (`TriggerWatcher.capCounts`), cheap even with every trigger's last events kept.
+   */
+  startedRefs(): Array<{ id: string; triggerId: string; sessionId: string | null; runId: string | null }> {
+    return (this.statements.startedRefs.all() as Array<{ id: string; trigger_id: string; session_id: string | null; run_id: string | null }>).map((row) => ({
+      id: row.id,
+      triggerId: row.trigger_id,
+      sessionId: row.session_id,
+      runId: row.run_id,
+    }));
+  }
+
   /** The event a pipeline run works on. */
   eventOfRun(runId: string): StoredEvent | null {
     const row = this.statements.eventOfRun.get(runId) as unknown as EventRow | undefined;
@@ -377,7 +412,7 @@ export class TriggerStore {
    */
   addEvent(triggerId: string, found: FoundEvent, status: TriggerEventStatus, reason: string | null = null, at = this.now()): TriggerEvent {
     const id = randomUUID();
-    this.statements.insertEvent.run(id, triggerId, found.key, found.kind, found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, status, reason, at);
+    this.statements.insertEvent.run(id, triggerId, found.key, found.kind, found.title.slice(0, 500), found.url.slice(0, 1000), JSON.stringify(clipFields(found.fields)), found.context?.slice(0, 20_000) ?? null, status, reason, at, found.at > 0 ? found.at : null);
     this.statements.prune.run(triggerId, triggerId, TRIGGER_EVENTS_KEPT);
     // A key that still waits or is held in the queue is never taken over: it would start twice.
     return (this.event(id) ?? this.eventByKey(triggerId, found.key))!.event;
@@ -446,6 +481,7 @@ export class TriggerStore {
       trigger.maxAtOnce,
       trigger.maxWaiting,
       trigger.waiting,
+      trigger.priority,
       trigger.intervalMinutes,
       JSON.stringify(trigger.stateLabels),
       trigger.assignOnPickUp ? 1 : 0,
@@ -496,6 +532,8 @@ function toTrigger(row: Row): Trigger | null {
     maxAtOnce: row.max_at_once,
     maxWaiting: row.max_waiting,
     waiting: row.waiting === 'none' ? 'none' : 'list',
+    // One a newer build wrote with a priority this one doesn't know reads as Normal.
+    priority: row.priority === 'high' || row.priority === 'low' ? row.priority : 'normal',
     afterPause: row.after_pause === 'start' || row.after_pause === 'skip' ? row.after_pause : 'default',
     intervalMinutes: row.interval_min,
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
@@ -535,7 +573,7 @@ function toEvent(row: EventRow): StoredEvent | null {
     createdAt: row.created_at,
     startedAt: row.started_at,
   });
-  return event.success ? { event: event.data, context: row.context, queuedPrompt: row.queued_prompt ?? null } : null;
+  return event.success ? { event: event.data, context: row.context, itemAt: row.item_at ?? null, queuedPrompt: row.queued_prompt ?? null } : null;
 }
 
 function safeJson(text: string): unknown {

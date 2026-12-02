@@ -1482,6 +1482,11 @@ export const contract = {
       result: z.object({ trigger: Trigger }),
     },
     /**
+     * Changes only a trigger's priority (High, Normal, Low): no check, and nothing else about it is reset, unlike a
+     * save. The windows hear `triggers.changed`.
+     */
+    'triggers.setPriority': { params: z.object({ id: z.string().min(1).max(100), priority: Trigger.shape.priority.unwrap() }), result: z.object({ trigger: Trigger }) },
+    /**
      * Pauses or resumes. Resumed, it looks again first. What came in while it was paused: `start` keeps its seen
      * list, so the next check finds it (oldest first); `skip` marks it as seen. A trigger whose `afterPause` is `start`
      * or `skip` follows that, whatever `onResume` says. On `default` it follows `onResume`; left out, Triggers settings'

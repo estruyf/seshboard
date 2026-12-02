@@ -4,9 +4,9 @@ import { TriggerSettingsChange } from './triggerSchema.ts';
 
 describe('a change to Triggers settings', () => {
   it('holds only the fields given, so saving one does not wipe the others', () => {
-    expect(TriggerSettingsChange.parse({ maxStartsPerDay: 20 })).toEqual({ maxStartsPerDay: 20 });
+    expect(TriggerSettingsChange.parse({ highSlots: 2 })).toEqual({ highSlots: 2 });
     expect(TriggerSettingsChange.parse({})).toEqual({});
-    expect(TriggerSettingsChange.parse({ maxAtOnce: null, whenOnAgain: 'skip' })).toEqual({ maxAtOnce: null, whenOnAgain: 'skip' });
+    expect(TriggerSettingsChange.parse({ maxAtOnce: null, projectOrder: ['/a', '/b'] })).toEqual({ maxAtOnce: null, projectOrder: ['/a', '/b'] });
   });
 
   it('holds only the fields given inside newTriggers too', () => {
@@ -16,7 +16,7 @@ describe('a change to Triggers settings', () => {
 
   it('still checks the fields it holds', () => {
     expect(() => TriggerSettingsChange.parse({ maxAtOnce: 0 })).toThrow();
-    expect(() => TriggerSettingsChange.parse({ usageGuardPercent: 101 })).toThrow();
+    expect(() => TriggerSettingsChange.parse({ highSlots: -1 })).toThrow();
   });
 
   it('is what triggers.saveSettings takes', () => {

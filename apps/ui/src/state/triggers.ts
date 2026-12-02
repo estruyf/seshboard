@@ -77,6 +77,19 @@ export function waitingFields(choice: WaitingChoice, maxWaiting: number): { wait
   return { waiting: 'list', maxWaiting: maxWaiting > 0 ? maxWaiting : LIMIT_DEFAULTS.waiting };
 }
 
+/** Which trigger goes first when something is short (the cap over all triggers, starts per day, the usage guard). */
+export type TriggerPriority = Trigger['priority'];
+export const PRIORITIES: ReadonlyArray<{ value: TriggerPriority; label: string }> = [
+  { value: 'high', label: 'High' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'low', label: 'Low' },
+];
+export const PRIORITY_NAME: Record<TriggerPriority, string> = { high: 'High', normal: 'Normal', low: 'Low' };
+/** A trigger's priority; Normal for one from an engine that doesn't send it yet. */
+export const priorityOf = (trigger: Partial<Pick<Trigger, 'priority'>>): TriggerPriority => trigger.priority ?? 'normal';
+/** 0 for High, 1 for Normal, 2 for Low: what sorts first. */
+export const priorityRank = (priority: string): number => PRIORITIES.findIndex((p) => p.value === priority);
+
 /** What the editor holds while you change it. */
 export interface TriggerForm {
   id: string | null;
@@ -117,6 +130,7 @@ export interface TriggerForm {
   /** What happens to events that don't fit under `maxAtOnce`: they wait (up to `maxWaiting`, 0 skips them), or are found again at the next check. */
   waiting: 'list' | 'none';
   maxWaiting: number;
+  priority: TriggerPriority;
   /** What happens with what came in while it was off: Triggers settings' choice (`default`), or its own. */
   afterPause: TriggerAfterPause;
   intervalMinutes: number;
@@ -200,6 +214,7 @@ export function newTriggerForm(
     maxAtOnce: LIMIT_DEFAULTS.atOnce,
     waiting: fresh.waiting,
     maxWaiting: fresh.maxWaiting,
+    priority: 'normal',
     afterPause: 'default',
     intervalMinutes: fresh.intervalMinutes,
     paused: false,
@@ -243,6 +258,7 @@ export function triggerForm(trigger: Trigger): TriggerForm {
     maxAtOnce: trigger.maxAtOnce,
     waiting: trigger.waiting ?? 'list',
     maxWaiting: trigger.maxWaiting,
+    priority: priorityOf(trigger),
     afterPause: trigger.afterPause ?? 'default',
     intervalMinutes: trigger.intervalMinutes,
     paused: trigger.paused,
@@ -325,6 +341,7 @@ export function formToSave(form: TriggerForm): TriggerSave {
     maxAtOnce: form.start === 'session' && form.workspace === 'current' ? 1 : clamp(form.maxAtOnce, TRIGGER_LIMITS.atOnce),
     waiting: form.waiting,
     maxWaiting: clamp(form.maxWaiting, TRIGGER_LIMITS.waiting),
+    priority: form.priority,
     afterPause: form.afterPause,
     intervalMinutes: clamp(form.intervalMinutes, TRIGGER_LIMITS.interval),
     // State labels are for issues and reviews; Assign to me for a label alone, since with an assignee every issue has one.
@@ -418,7 +435,7 @@ export function problemSection(form: TriggerForm): TriggerSection | 'name' | nul
 /** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, Limits at their defaults (After a pause on Use the default too). */
 export function foldable(form: TriggerForm, section: TriggerSection): boolean {
   if (section === 'github') return hasStateLabels(form.kind) && !form.stateLabels.on && !(form.kind === 'issues' && form.which === 'label' && form.assignOnPickUp);
-  if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.waiting === 'none' && form.afterPause === 'default';
+  if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.waiting === 'none' && form.priority === 'normal' && form.afterPause === 'default';
   return false;
 }
 
@@ -435,14 +452,17 @@ export function keptFolds(folded: ReadonlySet<TriggerSection>, form: TriggerForm
   return kept.length === folded.size ? folded : new Set(kept);
 }
 
-/** A folded Limits' line: "3 sessions at once, no waiting list", and its own choice after a pause when it has one. */
-export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxAtOnce' | 'waiting' | 'maxWaiting'> & { afterPause?: TriggerAfterPause }): string {
+/**
+ * A folded Limits' line: "3 sessions at once, no waiting list", with "high priority" when it isn't Normal, and its own
+ * choice after a pause when it has one.
+ */
+export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxAtOnce' | 'waiting' | 'maxWaiting'> & { priority?: TriggerPriority; afterPause?: TriggerAfterPause }): string {
   const pipeline = form.start === 'pipeline';
   const atOnce = !pipeline && form.workspace === 'current' ? 1 : form.maxAtOnce;
   const unit = pipeline ? (atOnce === 1 ? 'run' : 'runs') : atOnce === 1 ? 'session' : 'sessions';
   const rest = form.waiting === 'none' ? 'no waiting list' : form.maxWaiting === 0 ? "skips what doesn't fit" : `up to ${form.maxWaiting} ${form.maxWaiting === 1 ? 'event' : 'events'} waiting`;
   const after = form.afterPause === 'skip' ? ', skips what came in after a pause' : form.afterPause === 'start' ? ', starts what came in after a pause' : '';
-  return `${atOnce} ${unit} at once, ${rest}${after}`;
+  return `${atOnce} ${unit} at once, ${rest}${form.priority && form.priority !== 'normal' ? `, ${PRIORITY_NAME[form.priority].toLowerCase()} priority` : ''}${after}`;
 }
 
 /** The footer's line: what the first check does. */
@@ -524,13 +544,19 @@ export function pausedLine(trigger: Pick<Trigger, 'paused' | 'pausedReason' | 'f
   return trigger.failures >= 5 ? `Paused after ${trigger.failures} failed checks: ${reason}.` : /^imported/i.test(reason) ? `${reason}.` : `Paused: ${reason}.`;
 }
 
+/**
+ * Why a waiting event waits when a limit over all triggers holds it ("waits: 6 at once across all triggers", "waits: day
+ * limit reached", "waits: usage above 80%", "waits: outside active hours"); null when it only waits for its own trigger's slot.
+ */
+export const waitReason = (event: Pick<TriggerEvent, 'status' | 'reason'>): string | null => (event.status === 'waiting' && event.reason?.startsWith('waits:') ? event.reason.trim() : null);
+
 /** The second line of an event row: what it is, and where it stands. */
 export function eventDetail(event: TriggerEvent, now: number, extra: { position?: number; of?: number } = {}): string {
   const at = clock(event.startedAt ?? event.createdAt, now);
   const what = event.kind === 'ci' ? [eventRef(event), event.fields.commit ? `commit ${event.fields.commit}` : null, at] : [event.kind === 'pr' ? 'review' : 'issue'];
   switch (event.status) {
     case 'waiting':
-      return [...what.slice(0, event.kind === 'ci' ? 2 : 1), `waiting for a slot${extra.position ? ` · ${extra.position} of ${extra.of}` : ''}`].filter(Boolean).join(' · ');
+      return [...what.slice(0, event.kind === 'ci' ? 2 : 1), waitReason(event) ?? 'waiting for a slot', extra.position ? `${extra.position} of ${extra.of}` : null].filter(Boolean).join(' · ');
     case 'queued':
       return [...what, `in the queue: ${event.reason ?? 'a limit holds it'}`].filter(Boolean).join(' · ');
     case 'skipped':
@@ -555,7 +581,7 @@ export function speakEvent(event: TriggerEvent, state: EventSessionState | null,
         : `${event.fields.workflow || 'CI'} failed on ${event.fields.branch || 'the branch'}, run ${event.fields.number || event.fields.run || ''}`;
   const where =
     event.status === 'waiting'
-      ? `waiting for a slot${extra.position ? `, ${extra.position} of ${extra.of}` : ''}`
+      ? `${waitReason(event)?.replace(/^waits: /, 'waiting, ') ?? 'waiting for a slot'}${extra.position ? `, ${extra.position} of ${extra.of}` : ''}`
       : event.status === 'started'
         ? state === 'working'
           ? 'working'

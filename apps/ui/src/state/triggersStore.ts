@@ -111,6 +111,12 @@ export async function saveTrigger(trigger: TriggerSave): Promise<Trigger> {
   return saved;
 }
 
+/** Changes a trigger's priority and nothing else. */
+export async function setTriggerPriority(trigger: Trigger, priority: Trigger['priority']): Promise<void> {
+  if ((trigger.priority ?? 'normal') === priority) return;
+  await clientNow().call('triggers.setPriority', { id: trigger.id, priority });
+}
+
 /** Deletes without asking; Undo puts it back with its events, and its queued events with the prompts they were queued with. */
 export async function deleteTrigger(trigger: Trigger): Promise<void> {
   const client = clientNow();

@@ -14,11 +14,25 @@ export const DEFAULT_TRIGGER_SETTINGS: TriggerSettings = {
   switch: SWITCH_ON,
   whenOnAgain: 'start',
   maxAtOnce: null,
+  highSlots: 0,
+  projectOrder: [],
   maxStartsPerDay: null,
   activeHours: null,
   usageGuardPercent: null,
   newTriggers: { waiting: 'none', maxWaiting: 10, intervalMinutes: 5, profileId: null, model: null, workspace: 'worktree', stateLabels: false, doneWhenFinished: false },
 };
+
+/** Most slots Keep slots for High may hold under a cap: Normal and Low always keep at least one. 0 without a cap. */
+export const highSlotsMax = (cap: number | null): number => (cap === null ? 0 : Math.max(0, cap - 1));
+
+/** The slots kept for High as they count under `cap`: never more than `highSlotsMax`. Without a cap the stored number stands. */
+export const clampHighSlots = (highSlots: number, cap: number | null): number => (cap === null ? highSlots : Math.min(highSlots, highSlotsMax(cap)));
+
+/** What to save when Most at once changes: the cap, and Keep slots for High brought down with it when it no longer fits. */
+export function capPatch(cap: number | null, highSlots: number): Pick<TriggerSettings, 'maxAtOnce'> & Partial<Pick<TriggerSettings, 'highSlots'>> {
+  const fits = clampHighSlots(highSlots, cap);
+  return fits === highSlots ? { maxAtOnce: cap } : { maxAtOnce: cap, highSlots: fits };
+}
 
 /** The two switches above a trigger's own. */
 export interface SwitchState {

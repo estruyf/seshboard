@@ -152,7 +152,8 @@ import { readCollaborators } from './triggers/sources/issues.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
-import { eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
@@ -2357,6 +2358,8 @@ export function createEngine(options: EngineOptions): Engine {
     start: startQueuedOrStub,
     // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
     held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
+    // After a restart, a schedule's run or a trigger's event the cap held starts again once a slot frees.
+    capHeld: (item) => (triggerWatcher ? triggerWatcher.capsItem(item.id) : null),
     changed: laterBroadcast,
     started: (event) => broadcast('later.autoStarted', event),
     skipped: (event) => broadcast('later.autoSkipped', event),
@@ -2556,9 +2559,49 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', `Triggers: let ${result.released} go in ${folder}`);
     } else if (result.skipped !== 'MAIN' && result.skipped !== 'DETACHED') log('info', `Triggers: kept the branch in ${folder}: ${result.reason}`);
   };
+  /** Schedule runs whose session is being made now (the scheduler's, set once it exists). */
+  let launchingRuns = () => 0;
+  /**
+   * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
+   * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
+   */
+  /** When the items of deleted triggers' events were opened, for their Undo (`triggers.restore`). */
+  const deletedItemTimes = new DeletedItemTimes();
+  const scheduleRuns = () => {
+    const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
+    return scheduleRunsOf({
+      queue: later.list(),
+      startedLinks: later.startedLinks(),
+      scheduleSessions: schedules.sessions().map((s) => s.sessionId),
+      schedules: schedules.list(),
+      busy: (id) => busy.has(id),
+      launching: launchingRuns(),
+    });
+  };
+  /**
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on, its account's
+   * usage limit doesn't hold it, and the focus limit has a slot left for it (`queueReadiness`). Only those count.
+   */
+  const queueItems = () => {
+    const items = later.list();
+    const byId = new Map(items.map((item) => [item.id, item]));
+    // What the queue's starter would start but for the focus limit; one that waits on a session takes no focus slot.
+    const ready = autoStarter?.readyButForFocus() ?? new Set(items.map((item) => item.id));
+    return queueReadiness(
+      items,
+      { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() },
+      (id) => {
+        const hit = queueLimit(byId.get(id)!);
+        return !!hit && limitAhead(hit);
+      },
+      (id) => !ready.has(id) || (triggerWatcher?.heldByOwnSettings(id) ?? false),
+    );
+  };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
     automation,
+    scheduleRuns,
+    queueItems,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -2683,6 +2726,8 @@ export function createEngine(options: EngineOptions): Engine {
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    // A run counts as High against Triggers settings' cap: at a full cap it waits in the queue for a slot.
+    capHold: () => triggerWatcher?.scheduleHold() ?? null,
     start: startScheduled,
     // At a limit it goes to the queue as an item that starts by itself (#172), once the slot frees or the limit resets.
     queue: queueHeld,
@@ -2695,6 +2740,8 @@ export function createEngine(options: EngineOptions): Engine {
       void triggerWatcher?.check();
       void autoStarter?.check();
     },
+    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat.
+    nextWake: () => triggerWatcher?.nextDue() ?? null,
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.
@@ -2702,6 +2749,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (process.env.TZ === undefined) delete process.env.TZ;
     },
   });
+  launchingRuns = () => scheduler.launchingCount();
   /** Skip this run, or take it back. Only a run still to come that the schedule's rule has can be skipped. */
   const skipRun = (id: string, iso: string, skip: boolean) => {
     const stored = schedules.getStored(id);
@@ -5006,15 +5054,23 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
-      const { events, queuedPrompts } = eventsForUndo(triggers.eventsOf(id));
+      const stored = triggers.eventsOf(id);
+      const { events, queuedPrompts } = eventsForUndo(stored);
+      deletedItemTimes.keep(id, stored);
       triggers.remove(id);
       triggersBroadcast();
       return { trigger, events, queuedPrompts };
     },
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
-      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts));
+      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, deletedItemTimes.take(input.id)));
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
+      return { trigger };
+    },
+    'triggers.setPriority': ({ id, priority }) => {
+      const trigger = triggers.setPriority(id, priority);
+      if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggersBroadcast();
       return { trigger };
     },
     'triggers.setPaused': ({ id, paused, onResume, undo }) => {

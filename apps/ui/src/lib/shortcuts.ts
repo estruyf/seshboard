@@ -272,7 +272,7 @@ export const SECTION_TITLES: Record<ShortcutSection, string> = {
 };
 
 /** Where focus has to be for a key to do this. Two shortcuts on the same keys in different places don't collide. */
-export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions";
+export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions" | "order";
 
 export interface ShortcutDef {
   id: string;
@@ -1151,6 +1151,16 @@ export const SHORTCUTS = [
     note: "Or drag it",
     when: inSession,
     where: "actions",
+  },
+  {
+    id: "triggers.project-move",
+    keys: ["alt+arrowup", "alt+arrowdown"],
+    action: "Move a project in Settings › Triggers › Projects in order",
+    section: "settings",
+    context: "On a project's arrows in the list",
+    note: "Or drag it",
+    when: (ctx) => ctx.view === "settings",
+    where: "order",
   },
   {
     id: "web.toggle",

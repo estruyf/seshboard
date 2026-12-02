@@ -1,14 +1,18 @@
 import { create } from 'zustand';
 import { showInMain } from './popoutsStore.ts';
 import { useSessions } from './sessionsStore.ts';
-import { DEFAULT_VIEW, readView, type Facet, type GroupBy, type SortBy, type StatusFilter, type ViewPrefs } from './triggersList.ts';
+import { DEFAULT_VIEW, isOldView, readView, VIEW_VERSION, type Facet, type GroupBy, type SortBy, type StatusFilter, type ViewPrefs } from './triggersList.ts';
 
 // The Triggers view's filter, grouping and sort, remembered for the person looking (this browser profile), not per window.
 const KEY = 'ui.triggersView';
 
 function readStored(): ViewPrefs {
   try {
-    return readView(JSON.parse(localStorage.getItem(KEY) ?? 'null'));
+    const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    const view = readView(raw);
+    // An older view is saved again with its version, so the sort it was given is the person's from now on.
+    if (isOldView(raw)) remember(view);
+    return view;
   } catch {
     return DEFAULT_VIEW;
   }
@@ -16,7 +20,7 @@ function readStored(): ViewPrefs {
 
 function remember(view: ViewPrefs): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(view));
+    localStorage.setItem(KEY, JSON.stringify({ ...view, version: VIEW_VERSION }));
   } catch {
     // Remembering is a convenience.
   }

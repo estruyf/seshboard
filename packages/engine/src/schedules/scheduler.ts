@@ -20,6 +20,11 @@ export interface SchedulerDeps {
   queued(itemId: string): boolean;
   /** Why a run can't start now (the focus limit, or its profile's usage limit), or null when it can. */
   hold(draft: LaterDraft): RunHold | null;
+  /**
+   * Why a run at its time can't start now: Triggers settings' cap over all triggers is full (a run counts as High
+   * there). Run now goes past it, as Start now does for a trigger's event. Null when it can.
+   */
+  capHold?(): RunHold | null;
   /** Starts a new session from the draft, titled `title`, the way `later.start` does. */
   start(draft: LaterDraft, title: string, scheduleId: string): Promise<string>;
   /** Puts the draft on the queue, as an item that starts by itself when the slot frees or the limit resets. */
@@ -34,6 +39,8 @@ export interface SchedulerDeps {
    * check what is due here, so they share this timer rather than keep one of their own.
    */
   tick?(): void;
+  /** When something else that shares this timer is next due (a trigger's check), so the timer wakes for it too; null: nothing. */
+  nextWake?(): number | null;
   log(level: 'info' | 'warn', message: string): void;
   now?(): number;
   /** Lets the process see a time zone change (Node keeps the zone it started with until told). */
@@ -88,6 +95,8 @@ export class Scheduler {
   private again = false;
   /** Schedules with a run on its way, so each starts once. */
   private readonly busy = new Set<string>();
+  /** Runs past their hold whose session is being made: they count against Triggers settings' cap already. */
+  private launching = 0;
   private closed = false;
 
   constructor(private readonly deps: SchedulerDeps) {}
@@ -114,6 +123,11 @@ export class Scheduler {
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
+  }
+
+  /** Runs whose session is being made right now (past their hold), for Triggers settings' cap. */
+  launchingCount(): number {
+    return this.launching;
   }
 
   /** The next time any schedule runs, or null when none will. */
@@ -197,7 +211,7 @@ export class Scheduler {
   async runNow(id: string): Promise<ScheduleRunEvent | null> {
     const schedule = this.deps.store.get(id);
     if (!schedule) return null;
-    const run = await this.run(schedule, this.now(), false);
+    const run = await this.run(schedule, this.now(), false, true);
     this.deps.changed();
     this.deps.ran([run]);
     return run;
@@ -301,7 +315,7 @@ export class Scheduler {
   }
 
   /** One run: skipped, queued, failed or started, recorded as the schedule's last run. */
-  private async run(schedule: Schedule, at: number, missed: boolean): Promise<ScheduleRunEvent> {
+  private async run(schedule: Schedule, at: number, missed: boolean, byHand = false): Promise<ScheduleRunEvent> {
     const { store } = this.deps;
     /** Kept as the last run; the notification may say more than the row (`detail`). */
     const record = (result: ScheduleRunEvent['result'], extra: { sessionId?: string | null; itemId?: string | null; reason?: string | null; detail?: string; title?: string | null } = {}) => {
@@ -327,13 +341,14 @@ export class Scheduler {
         return record('skipped', { itemId: last.itemId, reason: 'the last run was still in the queue' });
       }
       const draft = { ...schedule.draft, autoStart: false };
-      const hold = this.deps.hold(draft);
+      const hold = this.deps.hold(draft) ?? (byHand ? null : (this.deps.capHold?.() ?? null));
       if (hold) {
         const itemId = this.deps.queue(draft);
         this.deps.log('info', `Schedules: queued “${schedule.name}”: ${hold.reason}`);
         return record('queued', { itemId, reason: hold.reason, detail: hold.detail });
       }
       const title = runTitle(schedule.name, at);
+      this.launching++;
       try {
         const sessionId = await this.deps.start(draft, title, schedule.id);
         store.addRun(sessionId, schedule.id, this.now());
@@ -343,6 +358,8 @@ export class Scheduler {
         const reason = error instanceof Error ? error.message : String(error);
         this.deps.log('warn', `Schedules: could not start “${schedule.name}”: ${reason}`);
         return record('failed', { reason });
+      } finally {
+        this.launching--;
       }
     } finally {
       this.busy.delete(schedule.id);
@@ -371,8 +388,11 @@ export class Scheduler {
     if (this.closed) return;
     const tick = this.deps.tickMs ?? 60_000;
     const now = this.now();
-    // Off: what is due waits for the switch, so the timer only ticks (and sees a time off end).
-    const next = delayMs === undefined && this.switchState().on ? this.nextDue() : null;
+    // Off: what is due waits for the switch, so the timer only ticks (and sees a time off end). A trigger's check due on
+    // its beat wakes it too, whatever the schedules' switch says.
+    const due = delayMs === undefined && this.switchState().on ? this.nextDue() : null;
+    const wake = delayMs === undefined ? (this.deps.nextWake?.() ?? null) : null;
+    const next = due === null ? wake : wake === null ? due : Math.min(due, wake);
     const wait = delayMs ?? (next === null ? tick : Math.max(0, Math.min(tick, next - now)));
     this.expected = now + wait;
     this.timer = setTimeout(() => this.tick(), wait);

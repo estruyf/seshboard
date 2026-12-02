@@ -6,7 +6,7 @@ import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
+import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, priorityOf, PRIORITY_NAME, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
 import { afterPauseDetail } from '../../state/triggerSwitches.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
 import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
@@ -58,6 +58,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
     ...(pipelineId
       ? []
       : [trigger.draft.workspace === 'worktree' ? 'New worktree' : 'Project folder', modelLabel(models, trigger.draft.model ?? ''), MODE_LABEL[trigger.draft.permissionMode]]),
+    priorityOf(trigger) !== 'normal' ? `${PRIORITY_NAME[priorityOf(trigger)]} priority` : null,
     checkedLine(trigger.lastCheckedAt, now),
   ].filter(Boolean);
   // Its own choice for what came in while it was off; nothing while it follows Triggers settings.

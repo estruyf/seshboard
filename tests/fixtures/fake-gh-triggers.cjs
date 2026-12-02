@@ -4,7 +4,7 @@
  * adds and takes off labels, a new label is made), so the next check sees what the last one did. Every call is appended to
  * `<file>.calls` as a JSON line, for the test to look at.
  *
- * The file: { repo, login, defaultBranch, fail: null | 'signed-out' | 'rate-limit' | 'not-found' | 'offline',
+ * The file: { repo, login, defaultBranch, fail: null | 'signed-out' | 'rate-limit' | 'not-found' | 'offline', rateLimitAfter: calls, rateLimitArg: a label,
  *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, createdAt, updatedAt, comments: [{ author, body }] }]
  *     (listed oldest first, or newest first with sort:created-desc in --search),
  *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion, fork }] (newest
@@ -36,6 +36,10 @@ const repo = state.repo || 'smoke-owner/trigger-repo';
 
 if (state.fail === 'signed-out') fail('To get started with GitHub CLI, please run:  gh auth login', 4);
 if (state.fail === 'rate-limit') fail('GraphQL: API rate limit exceeded for user ID 1.');
+// A rate limit for the calls that name this argument (a label), so one trigger meets it and another doesn't.
+if (state.rateLimitArg && argv.includes(state.rateLimitArg)) fail('GraphQL: API rate limit exceeded for user ID 1.');
+// A rate limit that starts after this many calls (those in `<file>.calls`, this one included).
+if (typeof state.rateLimitAfter === 'number' && readFileSync(`${file}.calls`, 'utf8').split('\n').filter(Boolean).length > state.rateLimitAfter) fail('GraphQL: API rate limit exceeded for user ID 1.');
 if (state.fail === 'not-found') fail("GraphQL: Could not resolve to a Repository with the name 'nope'.");
 if (state.fail === 'offline') fail('error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com');
 

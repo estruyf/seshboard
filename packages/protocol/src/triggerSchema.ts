@@ -118,7 +118,13 @@ export const Trigger = z.object({
   waiting: z.enum(['list', 'none']).default('list'),
   /** How many events may wait for a slot (`waiting: 'list'`); beyond that they are skipped. */
   maxWaiting: z.number().int().min(TRIGGER_LIMITS.waiting.min).max(TRIGGER_LIMITS.waiting.max).default(10),
-  /** How often its source is checked, in minutes. */
+  /**
+   * Which trigger goes first when something is short (the cap over all triggers, starts per day, the usage guard,
+   * gh's rate limit, the order after turning on again): High, then Normal, then Low, then the project order in
+   * Triggers settings, then oldest first. Travels with the trigger.
+   */
+  priority: z.enum(['high', 'normal', 'low']).default('normal'),
+  /** How often its source is checked, in minutes. Due on the clock: every 5 minutes is :00, :05, :10… */
   intervalMinutes: z.number().int().min(TRIGGER_LIMITS.interval.min).max(TRIGGER_LIMITS.interval.max).default(5),
   stateLabels: StateLabels.default(StateLabels.parse({})),
   /** Assign the issue to you when its work is picked up; issues that already have an assignee are skipped. */
@@ -166,6 +172,11 @@ export const TriggerSave = Trigger.omit({
   id: z.string().min(1).max(100).optional(),
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
+  /** Left out: a new trigger is Normal, a changed one keeps its own. */
+  priority: z
+    .enum(['high', 'normal', 'low'])
+    .optional()
+    .describe('Which trigger goes first when slots or starts are short: "high", "normal" (a new trigger\'s) or "low". Leave out to keep what it has.'),
   /** Left out: a new trigger gets `default`, a changed one keeps its own. */
   afterPause: TriggerAfterPause.optional().describe(
     'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
@@ -316,6 +327,13 @@ export const TriggerSettings = z.object({
   whenOnAgain: TurnOnChoice.default('start'),
   /** Most sessions or runs all triggers may have busy at once; null: no cap. Each trigger's own `maxAtOnce` still holds. */
   maxAtOnce: z.number().int().min(1).max(50).nullable().default(null),
+  /**
+   * Slots of `maxAtOnce` kept for High triggers: Normal and Low share the rest, High can use them all. Part of the
+   * cap, never on top of it; ignored without a cap, and at most the cap less one (Normal and Low always keep a slot).
+   */
+  highSlots: z.number().int().min(0).max(50).default(0),
+  /** The projects in priority order, by folder; projects not listed come after, in name order. Per computer. */
+  projectOrder: z.array(AbsolutePath).max(1000).default([]),
   /** Most starts per day over all triggers (local day); null: no cap. */
   maxStartsPerDay: z.number().int().min(1).max(1000).nullable().default(null),
   /** Only check and start in this window; null: always. */

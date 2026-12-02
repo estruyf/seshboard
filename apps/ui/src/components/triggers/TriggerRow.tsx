@@ -3,18 +3,21 @@ import { useMemo, useState } from 'react';
 import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
 import { lastStartedWord, rowStats, startsLine, statusParts, watchLine, type ListContext, type RowStats } from '../../state/triggersList.ts';
 import { needsYouReason, runState } from '../../state/triggerSwitches.ts';
+import { priorityOf } from '../../state/triggers.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { PriorityChip } from './PriorityChip.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 
-/** The columns of the wide layout (the nearest `@container`, the view or the tab's list, is at least this wide): trigger, starts with, status. */
-export const ROW_WIDE = '@min-[900px]:grid @min-[900px]:grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_minmax(0,1.8fr)] @min-[900px]:items-center @min-[900px]:gap-3';
+/** The columns of the wide layout (the nearest `@container`, the view or the tab's list, is at least this wide): trigger, starts with, priority, status. */
+export const ROW_COLUMNS = 'grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_4.5rem_minmax(0,1.8fr)]';
+export const ROW_WIDE = '@min-[900px]:grid @min-[900px]:grid-cols-[minmax(0,2.2fr)_minmax(0,1.5fr)_4.5rem_minmax(0,1.8fr)] @min-[900px]:items-center @min-[900px]:gap-3';
 
 /** The numbers the row shows for a trigger, from its events and this window's sessions. */
 export function useRowStats(trigger: Trigger, events: readonly TriggerEvent[], now: number): RowStats {
@@ -62,12 +65,14 @@ export function TriggerRow({
   const status = statusParts(trigger, stats, ctx.switches, now);
   const dim = held || trigger.paused ? 'opacity-55' : '';
   const starts = startsLine(trigger, ctx);
+  const priority = priorityOf(trigger);
 
   return (
     <div
       className={`flex min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-border/45 ${needs ? 'bg-caution/10' : ''} ${expanded ? 'bg-border/30' : ''}`}
       data-trigger-row={trigger.id}
       data-trigger-state={state}
+      data-trigger-priority={priority}
       data-trigger-needs-you={needs || undefined}
       data-expanded={expanded || undefined}
     >
@@ -95,9 +100,13 @@ export function TriggerRow({
         >
           {onToggle && <ChevronRight size={12} className={`shrink-0 text-faint transition-transform ${expanded ? 'rotate-90' : ''}`} aria-hidden />}
           <span className={`grid min-w-0 gap-px ${dim}`}>
-            <span className="truncate text-ui font-medium text-text" data-trigger-row-name>
-              {trigger.name}
-              {showProject && <span className="font-normal text-muted"> · {ctx.projectName(trigger.projectRoot)}</span>}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate text-ui font-medium text-text" data-trigger-row-name>
+                {trigger.name}
+                {showProject && <span className="font-normal text-muted"> · {ctx.projectName(trigger.projectRoot)}</span>}
+              </span>
+              {/* Where there are no columns (narrow, or Upcoming's card), only a priority that isn't Normal says so, after the name, which gives way to it. */}
+              {priority !== 'normal' && <PriorityChip priority={priority} className={compact ? '' : '@min-[900px]:hidden'} data-trigger-row-priority-inline />}
             </span>
             <span className="truncate text-meta text-muted" data-trigger-row-watch>
               {watchLine(trigger, ctx.login(trigger.projectRoot))}
@@ -107,6 +116,11 @@ export function TriggerRow({
         {!compact && (
           <span className={`block truncate text-meta text-muted @min-[900px]:text-ui ${dim}`} data-trigger-row-starts>
             {starts}
+          </span>
+        )}
+        {!compact && (
+          <span className={`hidden @min-[900px]:block ${dim}`} data-trigger-row-priority={priority}>
+            <PriorityChip priority={priority} />
           </span>
         )}
         <span className={`block truncate text-meta ${needs ? 'text-caution' : 'text-muted'}`} data-trigger-row-status>

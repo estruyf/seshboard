@@ -26,6 +26,7 @@ import {
   triggerCounts,
   triggerForm,
   triggerSections,
+  waitReason,
   triggerSummary,
   updateForm,
   formFromDraft,
@@ -101,6 +102,16 @@ describe('the trigger editor', () => {
   });
 });
 
+describe('priority', () => {
+  const stored = { id: 't1', projectRoot: ROOT, name: 'Mine', source: { kind: 'issues', label: 'x', assignee: null, collaboratorsOnly: true }, prompt: 'Do it', start: { kind: 'session' }, draft: { profileId: null, model: null, effort: null, permissionMode: 'plan', workspace: 'worktree', baseRef: 'fresh' }, maxAtOnce: 3, waiting: 'none', maxWaiting: 4, intervalMinutes: 5, stateLabels: { on: false, working: 'a', needsInput: 'b', prOpen: 'c', failed: 'd' }, assignOnPickUp: false, doneWhenFinished: false, paused: false, pausedReason: 'old', failures: 2, lastError: 'x', blockedUntil: null, lastCheckedAt: 5, seededAt: 6, createdAt: 1, updatedAt: 2 } as unknown as Trigger;
+
+  it('is Normal for a trigger that has none, and travels with the form', () => {
+    expect(triggerForm(stored).priority).toBe('normal');
+    expect(triggerForm({ ...stored, priority: 'high' }).priority).toBe('high');
+    expect(formToSave(form({ priority: 'low' })).priority).toBe('low');
+  });
+});
+
 describe('the summary sentence', () => {
   const say = (parts: SummaryPart[]) => parts.map((p) => (p.bold ? `**${p.text}**` : p.text)).join('');
   const ci = updateForm(form(), { kind: 'ci' });
@@ -152,6 +163,13 @@ describe('the editor’s sections', () => {
     expect(limitsLine(form({ start: 'pipeline', waiting: 'list', maxWaiting: 1 }))).toBe('3 runs at once, up to 1 event waiting');
     expect(limitsLine(form({ waiting: 'list', maxWaiting: 0 }))).toBe("3 sessions at once, skips what doesn't fit");
     expect([...initialFolds(updateForm(form(), { kind: 'ci' }))]).toEqual(['limits']);
+  });
+
+  it('opens Limits for a priority that is not Normal, and says it in the folded line', () => {
+    expect(form().priority).toBe('normal');
+    expect(foldable(form({ priority: 'high' }), 'limits')).toBe(false);
+    expect(limitsLine(form({ priority: 'high' }))).toBe('3 sessions at once, no waiting list, high priority');
+    expect(limitsLine(form({ priority: 'low' }))).toBe('3 sessions at once, no waiting list, low priority');
   });
 
   it('starts a new trigger on Use the default after a pause, and opens Limits for its own choice', () => {
@@ -278,6 +296,12 @@ describe('the Triggers tab', () => {
   it('reads an event out as one line', () => {
     expect(speakEvent(event({}), null, { position: 1, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting for a slot, 1 of 10');
     expect(eventDetail(event({}), 1, { position: 1, of: 10 })).toBe('issue · waiting for a slot · 1 of 10');
+    const held = event({ reason: 'waits: usage above 80%' });
+    expect(waitReason(held)).toBe('waits: usage above 80%');
+    expect(waitReason(event({ reason: 'waits: day limit reached', status: 'queued' }))).toBeNull();
+    expect(eventDetail(held, 1, { position: 2, of: 10 })).toBe('issue · waits: usage above 80% · 2 of 10');
+    expect(eventDetail(held, 1)).toBe('issue · waits: usage above 80%');
+    expect(speakEvent(held, null, { position: 2, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting, usage above 80%, 2 of 10');
     expect(eventDetail(event({ status: 'skipped', reason: "opened by someone outside the repository's collaborators" }), 1)).toBe("skipped: opened by someone outside the repository's collaborators");
   });
 

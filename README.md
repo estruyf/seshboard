@@ -411,6 +411,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 
 | Shortcut | What it does |
 |---|---|
+| ⌥↑ or ⌥↓ | Move a project in Settings › Triggers › Projects in order (on a project's arrows in the list; Or drag it) |
 | ⌘F | Search settings |
 | Esc | Close Settings |
 

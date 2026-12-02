@@ -1150,4 +1150,16 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE triggers ADD COLUMN after_pause TEXT NOT NULL DEFAULT 'default';
   `,
+
+  // v75: Trigger priority: High, Normal or Low, which goes first when something is short (the cap over all triggers,
+  // starts per day, the usage guard, gh's rate limit). Triggers from before are Normal. The project order and the slots
+  // kept for High are Triggers settings, in `automation_settings`.
+  `
+  ALTER TABLE triggers ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
+  `,
+  // v76: When an event's item was opened on GitHub (a run's creation time), so the one line across triggers starts the
+  // oldest item first. Null for events from before: they line up by when they were found.
+  `
+  ALTER TABLE trigger_events ADD COLUMN item_at INTEGER;
+  `,
 ];

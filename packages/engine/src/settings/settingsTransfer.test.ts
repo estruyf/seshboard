@@ -255,6 +255,22 @@ describe('settings export and import', () => {
     expect(after.stores.triggers!.events()).toEqual([]);
     // The same file again changes nothing.
     expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.section === 'triggers')).toEqual([]);
+
+    // Resumed here; then only its name and priority change on the other computer: it changes in place and keeps running.
+    after.stores.triggers!.setPaused(saved.id, false);
+    after.stores.triggers!.checked(saved.id, { at: 7, seen: { '#20': 'match' }, seeded: true });
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, name: 'Urgent issues', priority: 'high' });
+    const renamed = roundTrip(before.stores);
+    const replace = { ...ALL, mode: 'replace' as const };
+    const quiet = planImport(after.stores, renamed, replace);
+    expect(quiet.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: null }]);
+    quiet.apply();
+    expect(after.stores.triggers!.get(saved.id)).toMatchObject({ name: 'Urgent issues', priority: 'high', paused: false, seededAt: 7 });
+    expect(after.stores.triggers!.seen(saved.id)).toEqual({ '#20': 'match' });
+    // Any other change still comes in paused.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, prompt: 'Fix {{event.title}}' });
+    const changed = planImport(after.stores, roundTrip(before.stores), replace);
+    expect(changed.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: 'comes in paused' }]);
   });
 
   it('carries Triggers settings and the switches, keeps yours on Merge, and a sync of one trigger leaves them alone', () => {
@@ -266,13 +282,18 @@ describe('settings export and import', () => {
     automation.setGlobalSwitch(false, inAnHour);
     automation.setProjectSwitch(web, false);
     automation.setSchedulesSwitch(false);
-    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', afterPause: 'skip' });
+    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', priority: 'high', afterPause: 'skip' });
+    // The project order: a folder pointed elsewhere goes there, one that isn't on this computer drops out.
+    const moved = tempDir();
+    const gone = join(tempDir(), 'gone');
+    automation.saveTriggerSettings({ highSlots: 2, projectOrder: [gone, web, moved] });
     const file = roundTrip(before.stores);
     expect(file.triggerSwitches).toEqual([{ path: web, switch: expect.objectContaining({ on: false }) }]);
-    expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none' }]);
+    expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none', priority: 'high' }]);
+    const elsewhere = tempDir();
 
     const after = mac();
-    const plan = planImport(after.stores, file, ALL);
+    const plan = planImport(after.stores, file, { ...ALL, relocate: [{ from: moved, to: elsewhere }] });
     expect(plan.preview.changes.filter((c) => /Triggers settings|Triggers of|All schedules/.test(c.label))).toEqual([
       { section: 'triggers', label: 'Triggers settings', change: 'add', detail: 'all triggers come in off' },
       { section: 'triggers', label: `Triggers of ${basename(web)}`, change: 'add', detail: 'off' },
@@ -280,10 +301,10 @@ describe('settings export and import', () => {
     ]);
     plan.apply();
     const mine = after.stores.automation!;
-    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: inAnHour } });
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, highSlots: 2, projectOrder: [web, elsewhere], whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: inAnHour } });
     expect(mine.projectSwitch(web).on).toBe(false);
     expect(mine.schedulesSwitch().on).toBe(false);
-    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', afterPause: 'skip' }]);
+    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', priority: 'high', afterPause: 'skip' }]);
 
     // Merge keeps settings of yours that differ.
     mine.saveTriggerSettings({ maxAtOnce: 9 });
