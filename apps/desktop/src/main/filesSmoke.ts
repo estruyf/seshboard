@@ -491,10 +491,14 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
 
     // Esc is the editor's while it has something to close: the lines still picked go first. With nothing left, Esc
     // leaves the editor, and the panel stays (with the file still in edit mode).
-    // A click in the lines picked gives the editor its focus back and keeps them picked.
+    // A click gives the editor its focus back (removing the chip focused the message box). Monaco may take the click
+    // as a new cursor, so the lines are picked again with the keys.
     await clickAt(win, `${topLine(v)}`);
-    if (!(await waitInPage(win, `${v}.querySelector('[data-files-add-to-message]')?.getAttribute('aria-label') === 'Add lines 1–2 to message' && !!${v}.querySelector('.monaco-editor')?.classList.contains('focused')`, 3_000)))
-      return 'a click in the picked lines lost them or did not focus the editor';
+    if (!(await waitInPage(win, `!!${v}.querySelector('.monaco-editor')?.classList.contains('focused')`, 3_000))) return 'a click in the editor did not give it its focus back';
+    toStartOfFile(win);
+    press(win, 'Down', ['shift']);
+    press(win, 'Down', ['shift']);
+    if (!(await waitInPage(win, `${v}.querySelector('[data-files-add-to-message]')?.getAttribute('aria-label') === 'Add lines 1–2 to message'`, 3_000))) return 'picking the lines again in the editor did not reach Add to message';
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
     press(win, 'Escape');
     if (!(await waitInPage(win, `${v}.querySelector('[data-files-add-to-message]')?.getAttribute('aria-label') === 'Add file to message' && !!${v}.querySelector('.monaco-editor')?.classList.contains('focused')`, 3_000)))
