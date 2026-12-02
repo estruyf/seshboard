@@ -2422,10 +2422,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             {/* minmax(0,1fr): the column stays as wide as the pane, so long lines truncate instead of pushing it wider. */}
             {/* The message box at the catch-up card's width, a size wider than the conversation. A narrow pane (split
                 view, with the rail beside it) keeps less room around it, so notes above the box wrap less. */}
-            {/* In a short pane the notes above the box scroll (the second row's minimum is 0), so the box and its tray stay
-                in the pane. */}
-            <div className="mx-auto grid min-h-0 w-full max-w-4xl grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,auto)_auto] gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
-              <div className="-m-1 grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 empty:hidden" data-composer-notes>
+            {/* In a short pane the notes above the box shrink and scroll, so the box and its tray stay in the pane. */}
+            <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
+              {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
+              <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
                 {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
                   <div className="grid gap-1.5">
                     {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
@@ -2558,7 +2558,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
               {otherProvider && readOnly ? (
                 <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
               ) : (
-              <div className="relative">
+              <div className="relative min-w-0 shrink-0">
                 <Composer
                   draftKey={sessionId}
                   ultrathink={!otherProvider}

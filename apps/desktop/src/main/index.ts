@@ -6356,7 +6356,9 @@ async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
 async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promise<void> {
   const js = (code: string) => win.webContents.executeJavaScript(code).catch(() => undefined);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  // Whatever the failed check left open goes first; the Escape lands later than the script below, so wait for it.
   pressKey(win, 'Escape');
+  await settle(win);
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (await waitInPage(win, `document.querySelector('[data-settings-section="prompts"]')`, 3_000)) {
     await click('[data-settings-section="prompts"]');
@@ -15349,12 +15351,20 @@ async function runSplitEdgeStep(win: BrowserWindow): Promise<string> {
 
     // Aiming anywhere over a pane finds it: over its message box, its header and its terminal, a session's row from the sidebar still shows where it lands.
     const view = `[data-current-session="${smoke}"]`;
+    // A catch-up banner the catch-up step left open is tall enough to push the terminal out of this short pane: fold it.
+    await js(`document.querySelector('${view} [data-catchup-banner] [data-catchup-collapse]')?.click()`);
+    await waitInPage(win, `!document.querySelector('${view} [data-catchup-banner]')`, 3_000);
     await js(`document.querySelector('${view} [data-toggle-terminal]')?.click()`);
     if (!(await waitInPage(win, `document.querySelector('${view} [data-terminal-panel] .xterm')`, 5_000))) return 'failed: the terminal did not open in the first pane';
     await settle(win);
+    // The middle of the part on screen: a catch-up banner an earlier step left open can push the terminal partly out of
+    // a short pane, and a point outside the window finds nothing.
+    const [viewW, viewH] = win.getContentSize() as [number, number];
     const centreOf = async (selector: string) => {
       const b = await box(selector);
-      return b ? { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } : null;
+      if (!b) return null;
+      const top = Math.max(b.top, 0), bottom = Math.min(b.top + b.height, viewH), left = Math.max(b.left, 0), right = Math.min(b.left + b.width, viewW);
+      return bottom - top < 8 || right - left < 8 ? null : { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
     };
     const probes: Array<[string, string, string]> = [
       ['message box', one, `[data-pane-slot="${one}"] [data-composer]`],
@@ -16697,7 +16707,6 @@ async function runArchiveManyStep(win: BrowserWindow): Promise<string> {
   return 'ok: ⌘-click picked two sessions, archived both from the menu (closing the open one) and unarchived them from the selection bar';
 }
 
-/** Closes a dialog, menu or palette a step left open (with Escape, as a person would), so the next step starts clean. */
 /** Closes whatever the current session's side shows, with the title bar's Hide panel; nothing when it shows nothing. */
 async function hideSidePanel(win: BrowserWindow): Promise<void> {
   if (!(await win.webContents.executeJavaScript("Boolean(document.querySelector('[data-title-tools-panel=\"hide\"]'))"))) return;
@@ -16705,6 +16714,7 @@ async function hideSidePanel(win: BrowserWindow): Promise<void> {
   await waitInPage(win, "!document.querySelector('[data-title-tools-panel=\"hide\"]')", 3_000);
 }
 
+/** Closes a dialog, menu or palette a step left open (with Escape, as a person would), so the next step starts clean. */
 async function closeOverlays(win: BrowserWindow | undefined): Promise<string | null> {
   if (!win || win.isDestroyed()) return null;
   // The panel back on the sessions, where every step starts (a step on Upcoming or Computers leaves its list there).
