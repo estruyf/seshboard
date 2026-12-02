@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { TRIGGER_VERSIONS_KEPT, type TriggerVersion } from '@seshboard/protocol/client';
-import { closeHistory, loadHistory, restoreVersion, useTriggersHistory } from '../../state/triggersHistoryStore.ts';
-import { firstToShow, restoreChanges, versionRows, versionSummary } from '../../state/triggersHistory.ts';
+import { clearHistory, closeHistory, loadHistory, restoreVersion, useTriggersHistory } from '../../state/triggersHistoryStore.ts';
+import { clearHistoryQuestion, firstToShow, restoreChanges, versionRows, versionSummary } from '../../state/triggersHistory.ts';
 import { useTriggers } from '../../state/triggersStore.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -33,6 +34,7 @@ function HistoryDialog({ id }: { id: string }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -83,7 +85,16 @@ function HistoryDialog({ id }: { id: string }) {
     }
   };
 
+  const question = clearHistoryQuestion(trigger.name, versions.length);
+  const clear = async () => {
+    await clearHistory(id);
+    // The engine removed them: the list is empty now, as the next read would say.
+    setLoaded({ state: 'done', versions: [] });
+    setPicked(null);
+  };
+
   return (
+    <>
     <Dialog
       title={`History of ${trigger.name}`}
       subtitle={`Each save keeps a version. The last ${TRIGGER_VERSIONS_KEPT} are here.`}
@@ -92,9 +103,16 @@ function HistoryDialog({ id }: { id: string }) {
       onClose={restoring ? () => {} : closeHistory}
       dismissable={!restoring}
       onSubmit={() => void restore()}
+      footerStart={
+        loaded.state === 'done' && versions.length > 0 ? (
+          <Button variant="danger" onClick={() => setClearing(true)} disabled={restoring} data-history-clear>
+            Clear history…
+          </Button>
+        ) : undefined
+      }
       footer={
         <>
-          <Button onClick={closeHistory} disabled={restoring} data-history-close>
+          <Button kbd="Esc" onClick={closeHistory} disabled={restoring} data-history-close>
             Close
           </Button>
           <Button variant="primary" disabled={!shown || changes.length === 0 || restoring} aria-busy={restoring || undefined} kbd="⌘↵" onClick={() => void restore()} data-history-restore>
@@ -150,7 +168,7 @@ function HistoryDialog({ id }: { id: string }) {
                 })}
               </div>
 
-              <section className="grid min-w-0 flex-1 content-start gap-2" aria-label="What restoring it changes" data-history-changes>
+              <section className="grid min-w-0 flex-1 content-start gap-2" aria-label="What restoring it changes" data-history-changes data-history-shown={shown?.id}>
                 {/* The one line a screen reader reads when the pick moves; the diff under it is read by going to it. */}
                 {shown && shownRow && (
                   <p className="text-ui font-medium text-text" aria-live="polite" data-history-summary>
@@ -170,12 +188,24 @@ function HistoryDialog({ id }: { id: string }) {
                     ))}
                   </ul>
                 )}
-                <p className="text-meta text-muted">Its switch and its copy link stay as they are. A restore never resumes a trigger.</p>
+                <p className="text-meta text-muted">Its switch, priority and copy link stay as they are. A restore never resumes a trigger.</p>
               </section>
             </div>
           </div>
         )}
       </div>
     </Dialog>
+    {clearing && (
+      <ConfirmDialog
+        title={question.title}
+        body={question.body}
+        confirmLabel="Clear history"
+        danger
+        onConfirm={clear}
+        onClose={() => setClearing(false)}
+        data={{ 'data-history-clear-confirm': true }}
+      />
+    )}
+    </>
   );
 }

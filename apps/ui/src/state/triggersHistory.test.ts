@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Trigger, TriggerVersion } from '@seshboard/protocol/client';
 // The schema itself (with zod, so only a test imports it): the fixtures below are what it makes of a minimal trigger, so a default that changes fails here.
 import { Trigger as TriggerSchema } from '@seshboard/protocol';
-import { byLabel, changedLabels, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
+import { byLabel, changedLabels, clearHistoryQuestion, priorityUndoPlan, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
 import { fieldsOf, type DescribeContext } from './triggersDuplicate.ts';
 
 const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you', source: { kind: 'issues', label: 'seshboard', assignee: '@me' }, prompt: 'Work on {{event.title}}', createdAt: 1000, updatedAt: 2000 } as const;
@@ -10,7 +10,12 @@ const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you
 /** A trigger as the engine makes one: the schema's own defaults for everything a save leaves out. */
 const trigger = (over: Partial<Trigger> = {}): Trigger => ({ ...TriggerSchema.parse(MINIMAL), ...over });
 
-const saveOf = (t: Trigger): TriggerVersion['trigger'] => ({ id: t.id, projectRoot: t.projectRoot, ...fieldsOf(t) });
+/** A version as the engine stores it: what you edit, without the switch and the priority. */
+const saveOf = (t: Trigger): TriggerVersion['trigger'] => {
+  const { paused: _paused, priority: _priority, ...fields } = fieldsOf(t);
+  // The type has the schema's defaults filled in; the stored JSON leaves these two out.
+  return { id: t.id, projectRoot: t.projectRoot, ...fields } as TriggerVersion['trigger'];
+};
 const version = (id: string, at: number, t: Trigger, by: TriggerVersion['by'] = 'you'): TriggerVersion => ({ id, triggerId: t.id, at, by, trigger: saveOf(t) });
 const ctx: DescribeContext = { profileName: (id) => id ?? 'Default account', pipelineName: () => null, modelName: (m) => m, login: null };
 
@@ -60,8 +65,9 @@ describe('Undo', () => {
   const saved = trigger({ prompt: 'New' });
 
   it('saves the old fields over what the save left', () => {
-    const plan = undoPlan(before, saved, saved);
-    expect(plan).toMatchObject({ kind: 'save', staysPaused: false });
+    const plan = undoPlan(before, saved, trigger({ prompt: 'New', updatedAt: 4242 }));
+    // Sent with the save: the engine refuses it when the trigger changed after this check.
+    expect(plan).toMatchObject({ kind: 'save', staysPaused: false, expectedUpdatedAt: 4242 });
     expect(plan.kind === 'save' && plan.save).toMatchObject({ prompt: 'Old', paused: false });
   });
 
@@ -87,6 +93,16 @@ describe('Undo', () => {
 
   it('does nothing for a trigger that is deleted', () => {
     expect(undoPlan(before, saved, undefined)).toEqual({ kind: 'gone' });
+  });
+});
+
+describe('Undo of Priority ›', () => {
+  it('puts the old one back only while the priority is the one it set', () => {
+    expect(priorityUndoPlan(trigger({ priority: 'high' }), 'high')).toBe('put-back');
+    expect(priorityUndoPlan(trigger({ priority: 'low' }), 'high')).toBe('changed');
+    expect(priorityUndoPlan(undefined, 'high')).toBe('gone');
+    // One saved before priorities is Normal.
+    expect(priorityUndoPlan({ priority: undefined as unknown as Trigger['priority'] }, 'normal')).toBe('put-back');
   });
 });
 
@@ -128,6 +144,8 @@ describe('a version line', () => {
   it('sums up a picked version in one line', () => {
     expect(versionSummary({ when: 'Today 14:02', by: 'You', line: 'Changed prompt and priority' })).toBe('Version from today 14:02, by you. Changed prompt and priority.');
     expect(versionSummary({ when: 'Yesterday 09:10', by: 'An agent', line: 'Earliest version kept' })).toBe('Version from yesterday 09:10, by an agent. Earliest version kept.');
+    // A date keeps its month's capital.
+    expect(versionSummary({ when: '12 Nov 09:10', by: 'Sync', line: 'Changed prompt' })).toBe('Version from 12 Nov 09:10, by sync. Changed prompt.');
   });
 
   it('says what changed in a few words', () => {
@@ -146,10 +164,10 @@ describe('a version line', () => {
     const now = new Date(2026, 11, 1, 15, 0).getTime();
     const a = trigger({ prompt: 'One' });
     const b = trigger({ prompt: 'Two' });
-    const c = trigger({ prompt: 'Two', priority: 'high' });
+    const c = trigger({ prompt: 'Two', name: 'Renamed' });
     const rows = versionRows([version('v3', now, c, 'agent'), version('v2', now - 1000, b), version('v1', now - 2000, a, 'import')], now);
     expect(rows.map((r) => [r.by, r.line])).toEqual([
-      ['An agent', 'Changed priority'],
+      ['An agent', 'Changed name'],
       ['You', 'Changed prompt'],
       ['Import', 'Earliest version kept'],
     ]);
@@ -163,6 +181,15 @@ describe('Restore', () => {
     expect(restoreChanges(now, v, ctx).map((c) => [c.key, c.current, c.incoming])).toEqual([['prompt', 'New', 'Old']]);
   });
 
+  it('has nothing to restore from the newest version when it is the trigger as it is, whatever its priority and switch', () => {
+    const current = trigger({ prompt: 'Two', priority: 'high', paused: true });
+    const newest = version('v2', 2, current);
+    expect(newest.trigger).not.toHaveProperty('priority');
+    expect(restoreChanges(current, newest, ctx)).toEqual([]);
+    // So the dialog opens on the older one that differs, never on a priority change that isn't there.
+    expect(firstToShow(current, [newest, version('v1', 1, trigger({ prompt: 'One' }))])?.id).toBe('v1');
+  });
+
   it('opens on the newest version that differs from now', () => {
     const current = trigger({ prompt: 'Two' });
     const versions = [version('v3', 3, current), version('v2', 2, current), version('v1', 1, trigger({ prompt: 'One' }))];
@@ -171,8 +198,14 @@ describe('Restore', () => {
     expect(firstToShow(current, [])).toBeNull();
   });
 
+  it('asks before clearing the history, with how many versions go', () => {
+    expect(clearHistoryQuestion('Fix CI', 4)).toEqual({ title: 'Clear the history of Fix CI?', body: 'Its 4 earlier versions are removed. Backups made before keep them.' });
+    expect(clearHistoryQuestion('Fix CI', 1).body).toBe('Its 1 earlier version is removed. Backups made before keep them.');
+  });
+
   it('says what was restored', () => {
     const now = new Date(2026, 11, 1, 15, 0).getTime();
     expect(restoredLine('Fix CI', { at: new Date(2026, 11, 1, 9, 5).getTime() }, now)).toBe('Restored Fix CI to the version from today 09:05');
+    expect(restoredLine('Fix CI', { at: new Date(2026, 10, 12, 9, 5).getTime() }, now)).toBe('Restored Fix CI to the version from 12 Nov 09:05');
   });
 });

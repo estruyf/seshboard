@@ -18,7 +18,13 @@ function sourceOfSave(source: TriggerSave['source']): Trigger['source'] {
   return { kind: 'reviews', label: source.label ?? SOURCE.label, reviewer: source.reviewer === undefined ? SOURCE.reviewer : source.reviewer, collaboratorsOnly: source.collaboratorsOnly ?? SOURCE.collaboratorsOnly };
 }
 
-/** A saved trigger (`TriggerSave`, with its defaults left out) as the fields the diff compares. */
+/**
+ * What a version never holds: the switch and the priority change with no version, and a restore leaves them as they
+ * are. A version read as fields has their defaults, so they are never compared.
+ */
+export const NOT_IN_A_VERSION: readonly FieldKey[] = ['paused', 'priority'];
+
+/** A saved trigger (`TriggerSave`, with its defaults left out) as the fields the diff compares; see `NOT_IN_A_VERSION`. */
 export function fieldsOfSave(save: TriggerSave): TriggerFields {
   const start = save.start ?? { kind: 'session' as const };
   return {
@@ -67,16 +73,26 @@ export function undoSaveOf(before: Trigger, live: Pick<Trigger, 'paused'>, optio
 }
 
 /** What an Undo does, decided when it is clicked from the trigger as it is then (`live`, undefined once it is deleted). */
-export type UndoPlan = { kind: 'gone' } | { kind: 'changed' } | { kind: 'save'; save: TriggerSave; staysPaused: boolean };
+export type UndoPlan = { kind: 'gone' } | { kind: 'changed' } | { kind: 'save'; save: TriggerSave; staysPaused: boolean; expectedUpdatedAt: number };
 
 /**
  * `before` is the trigger before the change, `saved` what the change left, `live` what it is now. Nothing is put back
- * over edits made since (the switch aside): the person goes to History… instead.
+ * over edits made since (the switch aside): the person goes to History… instead. `expectedUpdatedAt` is the time of the
+ * trigger it checked: the save sends it, so the engine refuses it (CONFLICT) when another save came in between.
  */
 export function undoPlan(before: Trigger, saved: Trigger, live: Trigger | undefined, options: { copyLink?: boolean } = {}): UndoPlan {
   if (!live) return { kind: 'gone' };
   if (differsBeyondSwitch(saved, live)) return { kind: 'changed' };
-  return { kind: 'save', save: undoSaveOf(before, live, options), staysPaused: live.paused && !before.paused };
+  return { kind: 'save', save: undoSaveOf(before, live, options), staysPaused: live.paused && !before.paused, expectedUpdatedAt: live.updatedAt };
+}
+
+/**
+ * What Undo of Priority › does, decided when it is clicked from the trigger as it is then: put the old priority back,
+ * or nothing when it is deleted, or when its priority is no longer the one this change set (changed again since).
+ */
+export function priorityUndoPlan(live: Pick<Trigger, 'priority'> | undefined, set: Trigger['priority']): 'gone' | 'changed' | 'put-back' {
+  if (!live) return 'gone';
+  return (live.priority ?? 'normal') === set ? 'put-back' : 'changed';
 }
 
 /** Whether a save changed anything a person can see (the fields, not the checks): a save that did not has nothing to undo. */
@@ -153,17 +169,20 @@ export function versionRows(versions: readonly TriggerVersion[], now: number): V
   });
 }
 
+/** `whenLine` inside a sentence: "today 14:02", "yesterday 09:10", but "12 Nov 09:10" keeps its month's capital. */
+export const whenInSentence = (when: string): string => when.replace(/^(Today|Yesterday)\b/, (word) => word.toLowerCase());
+
 /** One line for a picked version, which a screen reader reads when the pick moves: "Version from today 14:02, by you. Changed prompt and priority." */
-export const versionSummary = (row: Pick<VersionRow, 'when' | 'by' | 'line'>): string => `Version from ${row.when.toLowerCase()}, by ${row.by.toLowerCase()}. ${row.line}.`;
+export const versionSummary = (row: Pick<VersionRow, 'when' | 'by' | 'line'>): string => `Version from ${whenInSentence(row.when)}, by ${row.by.toLowerCase()}. ${row.line}.`;
 
 // --- Restore -----------------------------------------------------------------------------------------------------------
 
 /**
- * What Restore this version would change in the trigger as it is now. The switch stays as it is (a restore never
- * resumes a trigger), so it is not listed.
+ * What Restore this version would change in the trigger as it is now. The switch and the priority stay as they are (a
+ * version doesn't hold them, and a restore never resumes a trigger), so they are not listed.
  */
 export function restoreChanges(current: Trigger, version: TriggerVersion, ctx: DescribeContext): FieldChange[] {
-  return diffFields(fieldsOf(current), fieldsOfSave(version.trigger), ctx).filter((c) => c.key !== ('paused' satisfies FieldKey));
+  return diffFields(fieldsOf(current), fieldsOfSave(version.trigger), ctx).filter((c) => !NOT_IN_A_VERSION.includes(c.key));
 }
 
 /** The version to open the dialog on: the newest one that differs from the trigger as it is now, else the newest. */
@@ -171,5 +190,11 @@ export function firstToShow(current: Trigger, versions: readonly TriggerVersion[
   return versions.find((v) => restoreChanges(current, v, LABELS_ONLY).length > 0) ?? versions[0] ?? null;
 }
 
+/** What Clear history asks before it removes a trigger's versions. */
+export function clearHistoryQuestion(name: string, count: number): { title: string; body: string } {
+  const what = count === 1 ? 'Its 1 earlier version is removed.' : `Its ${count} earlier versions are removed.`;
+  return { title: `Clear the history of ${name}?`, body: `${what} Backups made before keep them.` };
+}
+
 /** The toast after a restore. */
-export const restoredLine = (name: string, version: Pick<TriggerVersion, 'at'>, now: number): string => `Restored ${name} to the version from ${whenLine(version.at, now).toLowerCase()}`;
+export const restoredLine = (name: string, version: Pick<TriggerVersion, 'at'>, now: number): string => `Restored ${name} to the version from ${whenInSentence(whenLine(version.at, now))}`;
