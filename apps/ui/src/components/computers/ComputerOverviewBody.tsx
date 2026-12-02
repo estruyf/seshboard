@@ -180,10 +180,11 @@ function Working({ computerId, session, now }: { computerId: string; session: Re
   );
 }
 
-/** A recent session's row: its state, title, branch (and who started it, for someone else's in All) and age. */
+/** A recent session's row: its state, title, branch, whose it is (Me, or who started it in All) and age. */
 function Recent({ computer, session, scope, now }: { computer: Computer; session: RemoteSession; scope: ComputerScope; now: number }) {
   const status = remoteRowStatus(session, false);
-  const theirs = scope === 'all' && !isMine(session.id, session.parentId, computer);
+  // Whose it is: Me for mine, else who started it (only listed in All).
+  const starter = isMine(session.id, session.parentId, computer) ? 'Me' : scope === 'all' ? startedByOf(session, computer) : null;
   return (
     <button type="button" onClick={(e) => openOn(computer.id, session.id, e)} className="flex min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-border/45" data-computer-page-recent={session.id}>
       <span className="flex w-3.5 shrink-0 justify-center">
@@ -191,11 +192,11 @@ function Recent({ computer, session, scope, now }: { computer: Computer; session
       </span>
       <span className="grid min-w-0 flex-1">
         <span className={`truncate text-body ${status === 'unread' ? 'font-semibold' : ''}`}>{titleOf(session)}</span>
-        {(session.branch || theirs) && (
+        {(session.branch || starter) && (
           <span className="truncate text-meta text-muted">
             {session.branch && <span className="font-mono">{session.branch}</span>}
-            {session.branch && theirs && ' · '}
-            {theirs && <span className="text-remote">{startedByOf(session, computer)}</span>}
+            {session.branch && starter && ' · '}
+            {starter && <span className="text-remote">{starter}</span>}
           </span>
         )}
       </span>

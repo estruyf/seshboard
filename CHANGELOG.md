@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Your sessions on a shared computer.** A session of yours on a paired computer says **Me** where others' say who started them. Someone else started one that works on your task? **Add to my sessions** in its menu keeps it in your Mine list, and **Remove from my sessions** takes it out again. A session on this computer started from a phone or another computer says which device started it.
 - **Search from the browser's address bar.** Pick an engine in Settings › Browser › Search: DuckDuckGo, Google, Bing, Brave Search, Ecosia, Kagi or your own address with `%s`. Words you type in the address bar then open its results, in a session's Browser panel and the Browser view. It stays off until you pick one.
 - **A first launch setup.** Find your coding agents, add your projects, pick a calm look, and turn on notifications and focus mode, in five steps. Run it again from Settings › General.
 - **More of your setup in backups and sync.** Settings › Backup and Settings › Sync now carry the queue, browser profiles, bookmarks and favourites, the order of each project's actions, your clone settings and whether built-in pipelines show. The backup also carries the commands you approved; sync leaves them out, so each device asks you itself. A queued prompt from another device never starts by itself there: start it yourself, or turn on starting by itself. Logins and other data of browser pages stay on each computer.

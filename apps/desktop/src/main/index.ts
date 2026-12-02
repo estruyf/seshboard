@@ -6530,14 +6530,25 @@ async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-session-list]').scrollTop += 200");
     await settle(win);
   }
-  if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
+  if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
   await js(`${theirs}.click()`);
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
   await js("document.querySelector('[data-remote-composer] [data-computer-composer]').focus()");
   await win.webContents.insertText('Smoke: what does the tile renderer cache?');
   if (!(await waitInPage(win, "document.querySelector('[data-computer-send]') && !document.querySelector('[data-computer-send]').disabled", 3_000))) return 'Send stayed disabled in someone else’s session';
   await click('[data-computer-send]');
-  if (!(await waitInPage(win, `!${theirs}?.querySelector('[data-row-started-by]')`, 5_000))) return 'sending a message did not make someone else’s session mine';
+  if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'me' && ${theirs}.querySelector('[data-row-started-by]').innerText === 'Me'`, 5_000))) return 'sending a message did not make someone else’s session mine (Me)';
+  // Remove from my sessions, then Add to my sessions, from its menu: it says who started it again, then Me.
+  const theirsMenu = async (entry: string) => {
+    await js(`(() => { const row = ${theirs}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    if (!(await waitInPage(win, `document.querySelector('[role=menu] ${entry}')`, 3_000))) return false;
+    await click(`[role=menu] ${entry}`);
+    return true;
+  };
+  if (!(await theirsMenu('[data-remote-remove-mine]'))) return 'the menu of a session of mine on the other computer has no Remove from my sessions';
+  if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'other'`, 5_000))) return 'Remove from my sessions did not take the session out of mine';
+  if (!(await theirsMenu('[data-remote-add-mine]'))) return 'the menu of someone else’s session has no Add to my sessions';
+  if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'me'`, 5_000))) return 'Add to my sessions did not make the session mine';
   await openComputers(win);
   await click('[data-computers-strip] [data-computer-menu-button]');
   if (!(await waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-scope-option=\"mine\"]')", 3_000))) return 'the chip’s menu did not open again';

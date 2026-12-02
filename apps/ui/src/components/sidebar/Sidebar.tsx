@@ -398,6 +398,7 @@ export const SessionRow = memo(function SessionRow({
   const localTrigger = useTriggers((s) => (remote ? null : (s.bySession.get(data.id)?.triggerName ?? null)));
   // Another computer says which of its triggers started it.
   const triggered = remote ? (remote.trigger ?? null) : localTrigger;
+  const starter = remote ? (remote.mine ? 'Me' : (remote.startedBy ?? null)) : (data.summary?.startedBy ?? null);
   // A usage limit stopped it: it waits for the limit (or for you to resume), which its second line and tooltip say.
   const limit = useLimits((s) => stoppedBy(s.state, data.id, data.profileId));
   const limitText = limit && status !== 'running' && status !== 'needs-you' ? rowLimitLabel(limit, now) : null;
@@ -710,14 +711,15 @@ export const SessionRow = memo(function SessionRow({
             <span className="min-w-0 flex-1 truncate">
               {(status === 'unread' ? ['Finished, unread', filtered ? null : projectName].filter(Boolean) : place).join(' · ')}
               {syncMark && <span data-row-sync-restart={syncMark}>{` · ${syncMark}`}</span>}
-              {/* Another person's session on a shared computer: whose it is, or that a search found it among the hidden. */}
+              {/* Whose it is: Me for mine on another computer, else who started it there, or that a search found it
+                  among the hidden. Here, only a session a paired device started from afar names it. */}
               {remote?.fromOthers ? (
                 <span data-row-from-others> (from others on {remote.computerName})</span>
-              ) : remote?.startedBy ? (
+              ) : starter ? (
                 <>
                   {' · '}
-                  <span className="text-remote" data-row-started-by>
-                    {remote.startedBy}
+                  <span className="text-remote" data-row-started-by={remote?.mine ? 'me' : 'other'}>
+                    {starter}
                   </span>
                 </>
               ) : null}
