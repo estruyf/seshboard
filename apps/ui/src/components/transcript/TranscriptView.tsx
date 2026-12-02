@@ -2417,140 +2417,144 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           )}
 
           {/* No line over the composer: the conversation fades out under a soft gradient, and the box floats on its shadow. */}
-          <div className={`group/composer relative shrink-0 bg-bg forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
+          <div className={`group/composer relative flex max-h-full shrink-0 flex-col bg-bg forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
             <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
             {/* minmax(0,1fr): the column stays as wide as the pane, so long lines truncate instead of pushing it wider. */}
             {/* The message box at the catch-up card's width, a size wider than the conversation. A narrow pane (split
                 view, with the rail beside it) keeps less room around it, so notes above the box wrap less. */}
-            <div className="mx-auto grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
-              {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
-                <div className="grid gap-1.5">
-                  {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <ActionPills actions={actionsMenu} />
-                    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                      {showTodos && (
-                        <Pill
-                          tone="muted"
-                          selected={todosOpen}
-                          icon={<ListTodo size={12} aria-hidden />}
-                          onClick={() => useTaskStrip.getState().toggle(sessionId, 'todos')}
-                          aria-expanded={todosOpen}
-                          aria-controls={todosOpen ? todosId : undefined}
-                          data-tooltip={todosOpen ? 'Hide Claude’s task list' : 'Show Claude’s task list'}
-                          data-todo-strip
-                        >
-                          <span className="tabular-nums">
-                            Tasks {todos.filter((t) => t.status === 'completed').length} of {todos.length}
-                          </span>
-                          <ChevronDown size={11} className={`transition-transform ${todosOpen ? 'rotate-180' : ''}`} aria-hidden />
-                        </Pill>
-                      )}
-                      {keepAwake && (
-                        <Pill
-                          tone="muted"
-                          icon={<Coffee size={12} aria-hidden />}
-                          onClick={() => void client?.call('session.keepAwake', { sessionId, on: false }).catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`))}
-                          aria-label="Stop keeping awake"
-                          data-tooltip={`${keepAwakeUntilDoneDetail()} Click to stop.`}
-                          data-keep-awake-pill
-                        >
-                          Awake until done
-                        </Pill>
-                      )}
-                      {backgroundTasks.length > 0 && (
-                        <Pill
-                          tone="ok"
-                          shrink
-                          selected={backgroundOpen}
-                          icon={<LoaderCircle size={11} className="shrink-0 animate-[spin_2s_linear_infinite]" aria-hidden />}
-                          onClick={() => useTaskStrip.getState().toggle(sessionId, 'background')}
-                          aria-expanded={backgroundOpen}
-                          aria-controls={backgroundOpen ? backgroundId : undefined}
-                          data-tooltip={backgroundOpen ? 'Hide what runs in the background' : 'Show what runs in the background'}
-                          data-status-background
-                        >
-                          <span className="truncate">{backgroundSummary(backgroundTasks.map((t) => t.type))}</span>
-                          <ChevronDown size={11} className={`shrink-0 transition-transform ${backgroundOpen ? 'rotate-180' : ''}`} aria-hidden />
-                        </Pill>
-                      )}
+            {/* In a short pane the notes above the box scroll (the second row's minimum is 0), so the box and its tray stay
+                in the pane. */}
+            <div className="mx-auto grid min-h-0 w-full max-w-4xl grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,auto)_auto] gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
+              <div className="-m-1 grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 empty:hidden" data-composer-notes>
+                {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
+                  <div className="grid gap-1.5">
+                    {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <ActionPills actions={actionsMenu} />
+                      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                        {showTodos && (
+                          <Pill
+                            tone="muted"
+                            selected={todosOpen}
+                            icon={<ListTodo size={12} aria-hidden />}
+                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'todos')}
+                            aria-expanded={todosOpen}
+                            aria-controls={todosOpen ? todosId : undefined}
+                            data-tooltip={todosOpen ? 'Hide Claude’s task list' : 'Show Claude’s task list'}
+                            data-todo-strip
+                          >
+                            <span className="tabular-nums">
+                              Tasks {todos.filter((t) => t.status === 'completed').length} of {todos.length}
+                            </span>
+                            <ChevronDown size={11} className={`transition-transform ${todosOpen ? 'rotate-180' : ''}`} aria-hidden />
+                          </Pill>
+                        )}
+                        {keepAwake && (
+                          <Pill
+                            tone="muted"
+                            icon={<Coffee size={12} aria-hidden />}
+                            onClick={() => void client?.call('session.keepAwake', { sessionId, on: false }).catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`))}
+                            aria-label="Stop keeping awake"
+                            data-tooltip={`${keepAwakeUntilDoneDetail()} Click to stop.`}
+                            data-keep-awake-pill
+                          >
+                            Awake until done
+                          </Pill>
+                        )}
+                        {backgroundTasks.length > 0 && (
+                          <Pill
+                            tone="ok"
+                            shrink
+                            selected={backgroundOpen}
+                            icon={<LoaderCircle size={11} className="shrink-0 animate-[spin_2s_linear_infinite]" aria-hidden />}
+                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'background')}
+                            aria-expanded={backgroundOpen}
+                            aria-controls={backgroundOpen ? backgroundId : undefined}
+                            data-tooltip={backgroundOpen ? 'Hide what runs in the background' : 'Show what runs in the background'}
+                            data-status-background
+                          >
+                            <span className="truncate">{backgroundSummary(backgroundTasks.map((t) => t.type))}</span>
+                            <ChevronDown size={11} className={`shrink-0 transition-transform ${backgroundOpen ? 'rotate-180' : ''}`} aria-hidden />
+                          </Pill>
+                        )}
+                      </div>
                     </div>
+                    {showTodos && todosOpen && (
+                      <div id={todosId} className="max-h-40 overflow-y-auto px-1" data-todo-list>
+                        <TodoList todos={todos} compact />
+                      </div>
+                    )}
+                    {backgroundOpen && (
+                      <BackgroundTaskList
+                        id={backgroundId}
+                        tasks={backgroundTasks}
+                        onStop={stopTask}
+                        agentFor={(task) => agentForTask(task, agents)}
+                        onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
+                        commandFor={(task) => commandForTask(task, backgroundCommands)}
+                        onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
+                      />
+                    )}
                   </div>
-                  {showTodos && todosOpen && (
-                    <div id={todosId} className="max-h-40 overflow-y-auto px-1" data-todo-list>
-                      <TodoList todos={todos} compact />
-                    </div>
-                  )}
-                  {backgroundOpen && (
-                    <BackgroundTaskList
-                      id={backgroundId}
-                      tasks={backgroundTasks}
-                      onStop={stopTask}
-                      agentFor={(task) => agentForTask(task, agents)}
-                      onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
-                      commandFor={(task) => commandForTask(task, backgroundCommands)}
-                      onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
-                    />
-                  )}
-                </div>
-              )}
-              {/* Long questions scroll inside here, so the window itself never scrolls. */}
-              {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
-              {permissions.length > 0 && (
-                <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
-                  {permissions.map((request) => (
-                    <PermissionCard key={request.requestId} request={request} cwd={cwd} />
-                  ))}
-                </div>
-              )}
-              {/* Mods' bands: under Seshboard's own cards, above Up next. */}
-              <ModBands sessionId={sessionId} profileId={profileId} working={running} />
-              {openElsewhere && otherProvider && (
-                // Another provider's session can't be forked: it continues here once its own app lets go of it.
-                <Notice role="note" data-open-elsewhere>
-                  This session is open in {PROVIDER_NAMES[otherProvider]} right now. Close it there to continue it here.
-                </Notice>
-              )}
-              {openElsewhere && !otherProvider && (
-                <Notice role="note" data-open-elsewhere>
-                  This session is open in {ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'} right now. Sending here starts a{' '}
-                  <strong className="font-medium text-text">fork</strong>: a new session that continues from this conversation, leaving the original untouched.
-                </Notice>
-              )}
-              {leftover && (
-                <Notice role="note" data-leftover-host>
-                  This session is still running from before Seshboard restarted. Sending stops that process and continues the session here.
-                </Notice>
-              )}
-              {actionError && (
-                <Notice tone="error" onDismiss={() => setActionError(null)} data-action-error>
-                  {actionError}
-                </Notice>
-              )}
-              <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
-              <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
-              {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
-              {actionsMenu.overlays}
-              {restored && (
-                <DraftBanner
-                  text={sessionDraftBanner(restored, Date.now())}
-                  onDiscard={() => {
-                    useDrafts.getState().removeDraft(sessionId);
-                    setRestored(null);
-                    presetBox('', []);
-                  }}
-                />
-              )}
-              {host?.state === 'error' && (
-                <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
-              )}
-              <SyncRestartNotice sessionId={sessionId} />
-              {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
-              {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
-              {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
-              <StartsAfterBand sessionId={sessionId} />
-              <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
-              <StepStopNotice sessionId={sessionId} />
+                )}
+                {/* Long questions scroll inside here, so the window itself never scrolls. */}
+                {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
+                {permissions.length > 0 && (
+                  <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
+                    {permissions.map((request) => (
+                      <PermissionCard key={request.requestId} request={request} cwd={cwd} />
+                    ))}
+                  </div>
+                )}
+                {/* Mods' bands: under Seshboard's own cards, above Up next. */}
+                <ModBands sessionId={sessionId} profileId={profileId} working={running} />
+                {openElsewhere && otherProvider && (
+                  // Another provider's session can't be forked: it continues here once its own app lets go of it.
+                  <Notice role="note" data-open-elsewhere>
+                    This session is open in {PROVIDER_NAMES[otherProvider]} right now. Close it there to continue it here.
+                  </Notice>
+                )}
+                {openElsewhere && !otherProvider && (
+                  <Notice role="note" data-open-elsewhere>
+                    This session is open in {ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'} right now. Sending here starts a{' '}
+                    <strong className="font-medium text-text">fork</strong>: a new session that continues from this conversation, leaving the original untouched.
+                  </Notice>
+                )}
+                {leftover && (
+                  <Notice role="note" data-leftover-host>
+                    This session is still running from before Seshboard restarted. Sending stops that process and continues the session here.
+                  </Notice>
+                )}
+                {actionError && (
+                  <Notice tone="error" onDismiss={() => setActionError(null)} data-action-error>
+                    {actionError}
+                  </Notice>
+                )}
+                <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
+                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
+                {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
+                {actionsMenu.overlays}
+                {restored && (
+                  <DraftBanner
+                    text={sessionDraftBanner(restored, Date.now())}
+                    onDiscard={() => {
+                      useDrafts.getState().removeDraft(sessionId);
+                      setRestored(null);
+                      presetBox('', []);
+                    }}
+                  />
+                )}
+                {host?.state === 'error' && (
+                  <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
+                )}
+                <SyncRestartNotice sessionId={sessionId} />
+                {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
+                {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
+                {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
+                <StartsAfterBand sessionId={sessionId} />
+                <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
+                <StepStopNotice sessionId={sessionId} />
+              </div>
               {otherProvider && readOnly ? (
                 <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
               ) : (

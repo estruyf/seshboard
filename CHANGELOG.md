@@ -45,6 +45,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The message box in a short pane.** Notes above the message box (a large context, a suggested effort) scroll when a pane in split view is short, so the box and the model and effort under it stay in view.
 - **Add to message in the file editor right after a save.** With lines picked in the editor, Add to message sometimes did nothing while the file was read again. It now always adds them.
 - **Zoom In with ⌘=.** View › Zoom In now answers ⌘= (Ctrl+= on Windows and Linux), as browsers do, not only ⌘+.
 - **A canvas stopped by another process says so.** When something outside Seshboard ends a canvas, such as an agent stopping its own test copy with `pkill`, the panel no longer says the canvas stopped by itself: it says something outside Seshboard stopped it. While its panel is open, the canvas starts again, once a minute at most. A test copy from the canvas guide prints its process ID to stop it by, and stops by itself after 10 minutes (`SESHBOARD_CANVAS_EXIT_AFTER`). The guide tells agents to check a canvas that is already open instead of starting a second one.
