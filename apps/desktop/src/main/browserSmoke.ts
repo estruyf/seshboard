@@ -414,7 +414,7 @@ export async function runSessionBrowserStep(win: BrowserWindow, deps: BrowserSmo
   await js(`${anchor}.click()`);
   const address = `${q(`[data-current-session="${id}"] [data-web-preview] [data-browser-address]`)}`;
   if (!(await waitInPage(win, `${address} && ${address}.value.includes('example.com/guidelines/buttons')`, 5_000))) return `the panel does not show the link (address: ${String(await js(`${address}?.value ?? 'no panel'`))})`;
-  if (!(await js(`!!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`))) return 'the session row has no browser mark';
+  if (!(await js(`!!${q(`[data-session-list] [data-session-id="${id}"] [data-session-open="browser"]`)}`))) return `the session row has no browser mark (${String(await js(`(() => { const r = ${q(`[data-session-list] [data-session-id="${id}"]`)}; return r ? r.outerHTML.slice(0, 1500) : 'no row'; })()`))})`;
   await deps.shot('session-browser');
 
   // One tab already has its strip, with × and +. + opens a second tab; the local page loads there.
@@ -789,7 +789,12 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
       break;
     }
   }
-  if (!back) return 'a stopped page did not load again by itself';
+  if (!back) {
+    // What there is to see (only on Linux in CI so far): the stopped page, the other pages, and what the tab shows.
+    const pages = webContents.getAllWebContents().filter((c) => c.getType() === 'webview' && !c.isDestroyed()).map((c) => `${JSON.stringify(c.getTitle())}${c.isCrashed() ? ' (stopped)' : ''}${c.isLoading() ? ' (loading)' : ''}`);
+    const shown = (await js(`${q('[data-browser-view] [data-web-preview-crashed]')} ? 'the stopped notice' : ${q('[data-browser-view] [data-web-preview-stop]')} ? 'loading' : 'the page'`)) as string;
+    return `a stopped page did not load again by itself (the page ${stopped.isDestroyed() ? 'is gone' : stopped.isCrashed() ? 'is still stopped' : 'runs again'}, the tab shows ${shown}; pages: ${pages.join(', ') || 'none'})`;
+  }
   if (await js(`!!${q('[data-browser-view] [data-web-preview-crashed]')}`)) return 'a stopped page still shows its notice after loading again';
 
   if (!(await paletteCommand(win, 'Page developer tools'))) return 'no Page developer tools in the palette';
