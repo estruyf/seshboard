@@ -1003,6 +1003,22 @@ describe('engine over a MessagePort', () => {
     for (const { trigger: t } of many) expect((await client.call('triggers.history', { id: t.id })).versions).toHaveLength(1);
   });
 
+  it('restores a version into the trigger\'s folder and priority as they are now, also one that carries others', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.setPriority', { id: trigger.id, priority: 'low' });
+    const [first] = (await client.call('triggers.history', { id: trigger.id })).versions;
+    // A version as a backup or an older build may have kept it: another folder, a priority.
+    const elsewhere = join(dataDir, 'elsewhere');
+    mkdirSync(elsewhere);
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    db.prepare('INSERT INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)').run('v-old', trigger.id, 1, 'import', JSON.stringify({ ...first!.trigger, name: 'From elsewhere', projectRoot: elsewhere, priority: 'high' }));
+    db.close();
+    const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: 'v-old' });
+    expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
+  });
+
   it('refuses a save whose expectedUpdatedAt is not the stored one, and changes nothing', async () => {
     const { client, dataDir } = connect();
     const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };

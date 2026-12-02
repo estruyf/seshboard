@@ -5201,9 +5201,10 @@ export function createEngine(options: EngineOptions): Engine {
       const version = triggers.version(versionId);
       if (!version) throw new RpcError('NOT_FOUND', 'That version is gone');
       if (version.triggerId !== id) throw new RpcError('INVALID', 'That version belongs to another trigger');
-      // Its fields come back, through the same checks as a save. Its switch, its priority and its copy link stay as they
-      // are now, so a restore never resumes a paused trigger.
-      return saveTrigger({ ...version.trigger, id, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
+      // Its fields come back, through the same checks as a save. Its folder, its switch, its priority and its copy link
+      // stay as they are now: a restore never moves a trigger to another folder unseen, nor resumes a paused one. A
+      // version keeps no priority, but one from a backup or an older build may carry one.
+      return saveTrigger({ ...version.trigger, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
