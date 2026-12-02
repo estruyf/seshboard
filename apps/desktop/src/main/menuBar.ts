@@ -6,6 +6,7 @@
  */
 
 import { NOTIFICATION_PAUSES, type NotificationPause } from '@seshboard/protocol/bridge';
+import { OFF_CHOICES, untilClock, type OffChoice } from '@seshboard/protocol/client';
 import { FREE_JACK_CELLS, jackCell, PANEL_SIZE, WORKING_ROUND_MS, WORKING_STILL_LEVEL, WORKING_TAIL } from '@seshboard/protocol/working-panel';
 
 /** A grid cell's centre on the icon's 1024px canvas (`build/icon.svg`): the jacks sit 200px apart, the first at 312. */
@@ -160,14 +161,56 @@ export type TrayMenuItem =
   | { kind: 'line'; label: string }
   | { kind: 'separator' }
   | { kind: 'action'; id: 'open' | 'new-session' | 'quit'; label: string }
-  | { kind: 'pause'; label: string; choices: { id: NotificationPause | 'resume'; label: string }[] };
+  | { kind: 'pause'; label: string; choices: { id: NotificationPause | 'resume'; label: string }[] }
+  /** The switch over all triggers, or over all schedules: its state in the label, and what it can be turned to. */
+  | { kind: 'triggers'; label: string; choices: { id: OffChoice | 'on'; label: string }[] }
+  | { kind: 'schedules'; label: string; choices: { id: OffChoice | 'on'; label: string }[] };
 
-export function trayMenu(counts: MenuBarCounts, paused: boolean): TrayMenuItem[] {
+/** A switch over all triggers or all schedules, as the menu says it: on, or off (until a time, or until it is turned on). */
+export interface TraySwitch {
+  on: boolean;
+  offUntil: number | null;
+}
+/** The Triggers switch's name from before the Schedules one joined it. */
+export type TrayTriggers = TraySwitch;
+
+const ON: TraySwitch = { on: true, offUntil: null };
+
+/** Whether two states of a switch read the same in the menu, so it needn't be built again. */
+export const sameSwitch = (a: TraySwitch, b: TraySwitch): boolean => a.on === b.on && (a.on || a.offUntil === b.offUntil);
+
+/** "Triggers: on", "Schedules: off until 14:00" or "Triggers: off". */
+export const switchLabel = (name: 'Triggers' | 'Schedules', sw: TraySwitch, now: number): string => (sw.on ? `${name}: on` : sw.offUntil === null ? `${name}: off` : `${name}: off until ${untilClock(sw.offUntil, now)}`);
+export const triggersLabel = (triggers: TraySwitch, now: number): string => switchLabel('Triggers', triggers, now);
+
+/**
+ * What a switch's submenu offers: while on, Off for 1 hour, Off until tomorrow morning and Off until I turn it on; while
+ * off, Turn on first (it asks nothing: the settings decide what happens with what came in, and each schedule follows its
+ * own Missed setting), then the same choices to change when it comes back.
+ */
+export const switchChoices = (sw: TraySwitch): { id: OffChoice | 'on'; label: string }[] => [...(sw.on ? [] : [{ id: 'on' as const, label: 'Turn on' }]), ...OFF_CHOICES.map(({ value, label }) => ({ id: value, label }))];
+export const triggersChoices = switchChoices;
+
+/**
+ * When the labels need to be said again without any change of a switch: at midnight, while one is off until a time on a
+ * later day ("tomorrow 08:00" becomes "08:00"). When that time comes the engine turns the switch on and says so, which
+ * builds the menu again. Null when no label changes with the day.
+ */
+export function nextTrayRefresh(switches: TraySwitch | readonly TraySwitch[], now: number): number | null {
+  const midnight = new Date(now);
+  midnight.setHours(24, 0, 0, 0);
+  const at = midnight.getTime();
+  return ([] as TraySwitch[]).concat(switches).some((sw) => !sw.on && sw.offUntil !== null && sw.offUntil > at) ? at : null;
+}
+
+export function trayMenu(counts: MenuBarCounts, paused: boolean, triggers: TraySwitch = ON, now = Date.now(), schedules: TraySwitch = ON): TrayMenuItem[] {
   return [
     { kind: 'line', label: countsLine(counts) },
     { kind: 'separator' },
     { kind: 'action', id: 'open', label: 'Open Seshboard' },
     { kind: 'action', id: 'new-session', label: 'New session…' },
+    { kind: 'triggers', label: switchLabel('Triggers', triggers, now), choices: switchChoices(triggers) },
+    { kind: 'schedules', label: switchLabel('Schedules', schedules, now), choices: switchChoices(schedules) },
     { kind: 'pause', label: 'Pause notifications', choices: [...NOTIFICATION_PAUSES.map(({ id, label }) => ({ id, label })), ...(paused ? [{ id: 'resume' as const, label: 'Resume notifications' }] : [])] },
     { kind: 'separator' },
     { kind: 'action', id: 'quit', label: 'Quit Seshboard' },

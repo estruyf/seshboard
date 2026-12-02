@@ -35,7 +35,7 @@ import { CANVAS_GUIDE,
   type SeshboardTool,
   type StartSessionArgs,
 } from '@seshboard/protocol';
-import { actionCard, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -80,8 +80,6 @@ export interface SessionToolsDeps {
   handOff(parentId: string, cwd: string, prompt: string, title: string, profileId: string | null): Promise<string>;
   /** The worktrees of a project whose branches are merged, with nothing uncommitted and no session working in them. */
   mergedWorktrees(root: string): Promise<Array<{ path: string; branch: string | null }>>;
-  /** The repository's labels, for repo_info. */
-  labels(root: string): Promise<string[]>;
   /** The project's canvases (docs/canvases.md), from the session's folder. `open` also shows it in the session's panel. */
   canvases: {
     list(cwd: string): Array<{ id: string; source: 'project' | 'user'; name: string; description: string | null; trusted: boolean; state: string; actions: Array<{ name: string; description: string; input?: unknown }> | null }>;
@@ -659,6 +657,10 @@ export class SessionTools {
       source: t.source,
       start: t.start,
       prompt: t.prompt,
+      priority: t.priority,
+      afterPause: t.afterPause,
+      // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
+      copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,
       pausedReason: t.pausedReason,
       lastError: t.lastError,
@@ -692,14 +694,16 @@ export class SessionTools {
 
   private async repoInfo(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const project = this.project(sessionId, args);
-    const [info, labels] = await Promise.all([this.deps.call('triggers.repoInfo', { root: project.root }), this.deps.labels(project.root).catch(() => [])]);
-    return { text: json({ ...info, labels }) };
+    return { text: json(await this.deps.call('triggers.repoInfo', { root: project.root })) };
   }
 
-  /** A trigger draft for this project, checked as `triggers.save` and the editor check it. */
-  private async readTrigger(sessionId: string, raw: unknown): Promise<{ ok: true; trigger: TriggerSave; pipelineName: string | null; root: string } | { ok: false; text: string }> {
+  /**
+   * A trigger draft for this project, checked as `triggers.save` and the editor check it. For a change (`base`, the
+   * trigger as it is saved), what the draft leaves out keeps the trigger's own, never the schema's default.
+   */
+  private async readTrigger(sessionId: string, raw: unknown, base: Trigger | null = null): Promise<{ ok: true; trigger: TriggerSave; pipelineName: string | null; root: string } | { ok: false; text: string }> {
     const project = this.project(sessionId, {});
-    const draft = raw && typeof raw === 'object' ? { ...(raw as Record<string, unknown>), projectRoot: project.root } : raw;
+    const draft = raw && typeof raw === 'object' ? { ...(base ?? {}), ...(raw as Record<string, unknown>), projectRoot: project.root } : raw;
     const parsed = TriggerSave.safeParse(draft);
     if (!parsed.success) return { ok: false, text: `The trigger has problems:\n${issuesText(parsed.error)}` };
     const trigger = parsed.data as TriggerSave;
@@ -723,19 +727,35 @@ export class SessionTools {
   }
 
   private async saveTrigger(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const read = await this.readTrigger(sessionId, args.trigger);
+    // A change keeps what the agent leaves out (its waiting list, After a pause, limits) as the trigger has it.
+    const id = (args.trigger as { id?: unknown } | null)?.id;
+    const all = (await this.deps.call('triggers.list', {})).triggers;
+    const existing = typeof id === 'string' && id ? (all.find((t) => t.id === id) ?? null) : null;
+    const read = await this.readTrigger(sessionId, args.trigger, existing && existing.projectRoot === this.project(sessionId, {}).root ? existing : null);
     if (!read.ok) return fail(read.text);
-    const { trigger, pipelineName, root } = read;
-    const existing = trigger.id ? (await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id) : null;
+    const { pipelineName, root } = read;
+    let { trigger } = read;
     if (trigger.id && (!existing || existing.projectRoot !== root)) return fail('No trigger with that id in this project. Leave the id out to save a new one.');
+    // Where a copy came from: the same link keeps what was stored (when, and the fingerprint that tells whether it is
+    // behind), whatever the agent sent, so it can't make a copy look up to date; a new link must name a trigger there is.
+    const link = trigger.copiedFrom ?? null;
+    let original: { name: string; projectName: string } | null = null;
+    if (link) {
+      if (existing?.copiedFrom && existing.copiedFrom.triggerId === link.triggerId) trigger = { ...trigger, copiedFrom: existing.copiedFrom };
+      const from = all.find((t) => t.id === link.triggerId);
+      if (from) original = { name: from.name, projectName: this.deps.projects().find((p) => p.root === from.projectRoot)?.name ?? from.projectRoot };
+      else if (existing?.copiedFrom?.triggerId !== link.triggerId) return fail('copiedFrom names no trigger there is. Leave it out to keep the copy\'s link as it is.');
+    }
     const isNew = !existing;
-    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew);
-    built.card.draft = plain({ root, isNew, value: Trigger.parse({ ...applyTriggerOptions(trigger, {}, isNew), id: trigger.id ?? 'new', createdAt: 0, updatedAt: 0 }) });
+    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew, existing, original);
+    // The editor opened from the card starts from the trigger as it is, with the agent's changes on top.
+    const value = Trigger.parse({ ...(existing ?? {}), ...applyTriggerOptions(trigger, {}, isNew, existing), id: trigger.id ?? 'new', createdAt: existing?.createdAt ?? 0, updatedAt: existing?.updatedAt ?? 0 });
+    built.card.draft = plain({ root, isNew, value });
     const answer = await this.ask(sessionId, 'save_trigger', args, built);
     if (!answer.allowed) return DENIED('save the trigger', answer);
     if (answer.reply.saved) return { text: `The user changed it in the editor and saved it as "${answer.reply.saved.name}" (${answer.reply.saved.id}).` };
-    const ticked = applyTriggerOptions(trigger, answer.reply.options ?? {}, isNew);
-    const { trigger: saved } = await this.deps.call('triggers.save', { trigger: existing ? { ...ticked, paused: existing.paused } : ticked });
+    const ticked = applyTriggerOptions(trigger, answer.reply.options ?? {}, isNew, existing);
+    const { trigger: saved } = await this.deps.call('triggers.save', { trigger: existing ? { ...ticked, paused: existing.paused } : ticked, by: 'agent' });
     return { text: `Saved "${saved.name}" (${saved.id}), ${saved.paused ? 'paused: the user resumes it on the Triggers tab, or set_paused asks to' : 'watching now'}.` };
   }
 
@@ -785,9 +805,10 @@ export class SessionTools {
     const paused = args.paused === true;
     const verb = paused ? 'pause' : 'resume';
     if (args.kind === 'trigger') {
-      const trigger = (await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === id && t.projectRoot === project.root);
+      const state = await this.deps.call('triggers.list', {});
+      const trigger = state.triggers.find((t) => t.id === id && t.projectRoot === project.root);
       if (!trigger) return fail('No trigger with that id in this project. list_triggers has them.');
-      const answer = await this.ask(sessionId, 'set_paused', args, { title: `wants to ${verb} the trigger "${trigger.name}"`, description: paused ? 'It stops watching until you resume it.' : 'It looks again first: what came while it was paused is marked as seen.', card: simpleCard('pause', paused ? 'Pause' : 'Resume', [['Watches', sourceWords(trigger.source)]]) });
+      const answer = await this.ask(sessionId, 'set_paused', args, { title: `wants to ${verb} the trigger "${trigger.name}"`, description: paused ? 'It stops watching until you resume it.' : afterResumeWords(trigger.afterPause, state.settings.whenOnAgain), card: simpleCard('pause', paused ? 'Pause' : 'Resume', [['Watches', sourceWords(trigger.source)]]) });
       if (!answer.allowed) return DENIED(`${verb} it`, answer);
       await this.deps.call('triggers.setPaused', { id, paused });
       return { text: `"${trigger.name}" is ${paused ? 'paused' : 'watching again'}.` };

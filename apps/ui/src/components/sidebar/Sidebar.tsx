@@ -88,6 +88,7 @@ import { usePipelines, runOfParent } from '../../state/pipelinesStore.ts';
 import { runIsActive } from '../../state/pipelines.ts';
 import { parentRunLine, pipelinesRunning, runRowLine, sidebarForest, treeNeedsYouLine } from '../../state/pipelineTree.ts';
 import { orchestratorInfo, orchestratorRowLine, startedBy } from '../../state/orchestrator.ts';
+import { subSessionsWord } from '../../state/subSessions.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 import { usePipelineTree } from '../../state/pipelineTreeStore.ts';
@@ -398,6 +399,7 @@ export const SessionRow = memo(function SessionRow({
   const localTrigger = useTriggers((s) => (remote ? null : (s.bySession.get(data.id)?.triggerName ?? null)));
   // Another computer says which of its triggers started it.
   const triggered = remote ? (remote.trigger ?? null) : localTrigger;
+  const starter = remote ? (remote.mine ? 'Me' : (remote.startedBy ?? null)) : (data.summary?.startedBy ?? null);
   // A usage limit stopped it: it waits for the limit (or for you to resume), which its second line and tooltip say.
   const limit = useLimits((s) => stoppedBy(s.state, data.id, data.profileId));
   const limitText = limit && status !== 'running' && status !== 'needs-you' ? rowLimitLabel(limit, now) : null;
@@ -441,6 +443,14 @@ export const SessionRow = memo(function SessionRow({
   // With quick actions the steps toggle is the toolbar's last button, in the chevron's place, so a click aimed at the
   // chevron never lands on Done. The chevron only shows while the pointer is elsewhere.
   const tree = expanded !== undefined && onToggleTree ? { open: expanded, count: childCount, onToggle: () => onToggleTree(data.id) } : undefined;
+  // A parent of sub-sessions (the Claude app's, start_session's) says how many it holds, before its state.
+  const subCount =
+    tree && tree.count > 0 ? (
+      <span className="flex shrink-0 items-center gap-1" data-row-sub-sessions={tree.count}>
+        <ListTree size={11} className="shrink-0 text-pipeline" aria-hidden />
+        {subSessionsWord(tree.count)} ·
+      </span>
+    ) : null;
   const treeInActions = actions.length > 0 && tree !== undefined;
   const buttons = actions.length + (treeInActions ? 1 : 0);
   const chevron = tree && <TreeChevron open={tree.open} count={tree.count} noun={orchestrated ? 'session' : 'step'} className={hideForActions} onToggle={tree.onToggle} />;
@@ -669,9 +679,12 @@ export const SessionRow = memo(function SessionRow({
             <span className="min-w-0 truncate">{note}</span>
           </span>
         ) : reviewText ? (
-          <span className="min-w-0 flex-1 truncate" data-row-review={review}>
-            {!filtered && `${projectName} · `}
-            <span className={status === 'needs-you' ? 'font-medium text-warn' : ''}>{reviewText}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1" data-row-review={review}>
+            {subCount}
+            <span className="min-w-0 truncate">
+              {!filtered && `${projectName} · `}
+              <span className={status === 'needs-you' ? 'font-medium text-warn' : ''}>{reviewText}</span>
+            </span>
           </span>
         ) : waitingFor ? (
           <span className="min-w-0 flex-1 truncate font-medium text-warn">{waitingFor}</span>
@@ -699,6 +712,7 @@ export const SessionRow = memo(function SessionRow({
           </span>
         ) : (
           <>
+            {subCount}
             {/* In Done, why comes first, before the branch. */}
             {doneText && status !== 'unread' && (
               <span className="shrink-0" data-row-done={done?.kind}>
@@ -710,14 +724,15 @@ export const SessionRow = memo(function SessionRow({
             <span className="min-w-0 flex-1 truncate">
               {(status === 'unread' ? ['Finished, unread', filtered ? null : projectName].filter(Boolean) : place).join(' · ')}
               {syncMark && <span data-row-sync-restart={syncMark}>{` · ${syncMark}`}</span>}
-              {/* Another person's session on a shared computer: whose it is, or that a search found it among the hidden. */}
+              {/* Whose it is: Me for mine on another computer, else who started it there, or that a search found it
+                  among the hidden. Here, only a session a paired device started from afar names it. */}
               {remote?.fromOthers ? (
                 <span data-row-from-others> (from others on {remote.computerName})</span>
-              ) : remote?.startedBy ? (
+              ) : starter ? (
                 <>
                   {' · '}
-                  <span className="text-remote" data-row-started-by>
-                    {remote.startedBy}
+                  <span className="text-remote" data-row-started-by={remote?.mine ? 'me' : 'other'}>
+                    {starter}
                   </span>
                 </>
               ) : null}

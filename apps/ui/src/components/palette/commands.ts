@@ -116,6 +116,8 @@ import {
   Wrench,
   X,
   Zap,
+  ZapOff,
+  Power,
   ListTree,
   type LucideIcon,
   CalendarClock,
@@ -158,6 +160,14 @@ export interface PaletteApi {
   openUpcoming(kind?: 'all' | 'queue' | 'schedules'): void;
   /** Activity, on today. */
   openActivity(): void;
+  /** The Triggers view. */
+  openTriggers(): void;
+  /** Turns all triggers on, or off (an hour, or until you turn them on). */
+  setTriggersSwitch(on: boolean, off?: 'hour' | 'manual'): void;
+  /** Turns all schedules on or off (until you turn them on). */
+  setSchedulesSwitch(on: boolean): void;
+  /** Turns all triggers and all schedules off, until you turn them on. */
+  turnAutomationOff(): void;
   /** The Usage view, for the default profile. */
   openUsage(): void;
   showSearch(): void;
@@ -488,6 +498,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'customize-nav-rail', title: 'Customize the rail…', group: 'general', icon: PanelLeftDashed, keywords: 'nav rail left views hide show order reorder icons', when: always, run: (api) => api.customizeNavRail() },
   { id: 'home', title: 'Home', group: 'general', shortcut: keysFor('home'), icon: LayoutList, keywords: 'start overview dashboard', when: (ctx) => ctx.view !== 'home', run: (api) => api.goHome() },
   { id: 'upcoming', title: 'Go to Upcoming', group: 'general', shortcut: keysFor('upcoming'), icon: CalendarClock, keywords: 'queue queued schedules scheduled runs planned later timeline week', when: (ctx) => ctx.view !== 'upcoming', run: (api) => api.openUpcoming('all') },
+  { id: 'triggers-view', title: 'Open Triggers', group: 'general', shortcut: keysFor('triggers'), icon: Zap, keywords: 'triggers view overview all switch pause automation events ci issues reviews', when: (ctx) => ctx.view !== 'triggers', run: (api) => api.openTriggers() },
   { id: 'activity', title: 'Go to Activity', group: 'general', shortcut: keysFor('activity'), icon: Clock, keywords: 'what did i do today yesterday week history standup timesheet export summary day', when: (ctx) => ctx.view !== 'activity', run: (api) => api.openActivity() },
   { id: 'open-usage', title: 'Open usage', group: 'general', icon: Gauge, keywords: 'plan limits tokens usage insights session weekly cache', when: (ctx) => ctx.view !== 'usage', run: (api) => api.openUsage() },
   { id: 'search-memory', title: 'Search memory…', group: 'general', icon: Brain, keywords: 'find memories knowledge notes', when: (ctx) => ctx.connected, run: (api) => api.showMemorySearch() },
@@ -790,10 +801,64 @@ export const COMMANDS: PaletteCommand[] = [
     title: 'Triggers: pick one…',
     group: 'general',
     icon: Zap,
-    keywords: 'trigger event check now pause resume delete edit ci issues',
+    keywords: 'trigger event check now pause resume delete edit ci issues duplicate copy sync copies original fit history version restore undo',
     hint: (ctx) => String(ctx.triggers),
     when: (ctx) => ctx.triggers > 0 && ctx.connected,
     next: () => ({ kind: 'pick', list: 'triggers', chip: 'Triggers' }),
+  },
+  {
+    id: 'triggers-all-off',
+    title: 'Turn all triggers off',
+    group: 'general',
+    icon: ZapOff,
+    keywords: 'triggers stop pause switch automation off everything until i turn them on',
+    when: (ctx) => ctx.connected && ctx.triggersOn,
+    run: (api) => api.setTriggersSwitch(false, 'manual'),
+  },
+  {
+    id: 'triggers-all-off-hour',
+    title: 'Turn all triggers off for 1 hour',
+    group: 'general',
+    icon: ZapOff,
+    keywords: 'triggers stop pause switch automation off for a while hour',
+    when: (ctx) => ctx.connected && ctx.triggersOn,
+    run: (api) => api.setTriggersSwitch(false, 'hour'),
+  },
+  {
+    id: 'triggers-all-on',
+    title: 'Turn all triggers on',
+    group: 'general',
+    icon: Zap,
+    keywords: 'triggers start resume switch automation on everything',
+    when: (ctx) => ctx.connected && !ctx.triggersOn,
+    run: (api) => api.setTriggersSwitch(true),
+  },
+  {
+    id: 'schedules-all-off',
+    title: 'Turn all schedules off',
+    group: 'general',
+    icon: Repeat,
+    keywords: 'schedules stop pause switch automation off everything until i turn them on',
+    when: (ctx) => ctx.connected && ctx.schedulesOn,
+    run: (api) => api.setSchedulesSwitch(false),
+  },
+  {
+    id: 'schedules-all-on',
+    title: 'Turn all schedules on',
+    group: 'general',
+    icon: Repeat,
+    keywords: 'schedules start resume switch automation on everything',
+    when: (ctx) => ctx.connected && !ctx.schedulesOn,
+    run: (api) => api.setSchedulesSwitch(true),
+  },
+  {
+    id: 'automation-all-off',
+    title: 'Turn all automation off',
+    group: 'general',
+    icon: Power,
+    keywords: 'triggers schedules stop pause switch everything off quiet vacation',
+    when: (ctx) => ctx.connected && (ctx.triggersOn || ctx.schedulesOn),
+    run: (api) => api.turnAutomationOff(),
   },
   {
     id: 'pipelines',

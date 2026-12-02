@@ -4,7 +4,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -109,6 +109,8 @@ import { usingLabel, workingLabel } from './workingLabel.ts';
 import { BackgroundTaskList } from './BackgroundTaskList.tsx';
 import { agentForTask } from './agentRuns.ts';
 import { useAgentRuns } from './useAgentRuns.ts';
+import { workflowForTask, workflowKey } from '../agents/workflowView.ts';
+import { useDiskWorkflows } from '../agents/useDiskWorkflows.ts';
 import { useMarkRead } from './useMarkRead.ts';
 import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
@@ -187,6 +189,7 @@ import { formatKeys, keysFor, matches as isShortcut } from '../../lib/shortcuts.
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { BackToRunButton, ParentRunRows, ParentStepTree, StepCrumb, StepStopNotice, StepTopLines, StepVerdictCard, useRunPlaceholder } from '../pipelines/RunParts.tsx';
 import { OrchestratorCrumb, OrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
+import { SubSessionBar } from './SubSessionBar.tsx';
 import { withRunStub } from '../pipelines/runView.ts';
 import { useRunOfParent } from '../../state/pipelinesStore.ts';
 import { replyPlaceholder } from '../catchUp/catchUpModel.ts';
@@ -441,6 +444,9 @@ function useGitChanges(cwd: string | null, base: ChangesBase, activity: string, 
 const NO_FEATURES: readonly ProviderFeature[] = [];
 const NO_MESSAGES: ReadonlySet<string> = new Set();
 
+
+/** No workflows: one array, so the panel's props stay the same between renders. */
+const EMPTY_WORKFLOWS: WorkflowRun[] = [];
 export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
@@ -603,10 +609,16 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const rightWidth = useRightPanel((s) => s.width);
   const setRightWidth = useRightPanel((s) => s.setWidth);
   // Agents joins them: the agents Claude started in this session, with the running ones counted on their tab.
-  const { agents, running: agentsRunning } = useAgentRuns(items, live !== null);
+  const { agents, running: agentsOnly } = useAgentRuns(items, live !== null);
   const agentsState = useSessionAgents(sessionId);
   // Their open state is per session, so unlike Changes (one flag for the window) they stay when another pane is focused.
   const showAgents = agentsState.open;
+  // A session Seshboard doesn't run reports nothing live: its workflows are read from disk, once it called the tool.
+  const workflowCalls = useMemo(() => items.filter((i) => i.kind === 'tool' && !i.subagent && i.name === 'Workflow').length, [items]);
+  const diskWorkflows = useDiskWorkflows(sessionId, !activeHost && workflowCalls > 0, showAgents, items.length);
+  const workflows = activeHost ? (activeHost.workflows ?? EMPTY_WORKFLOWS) : diskWorkflows;
+  // A running workflow counts as one: its own agents show inside it.
+  const agentsRunning = agentsOnly + workflows.filter((run) => run.status === 'running').length;
   // And Commands: the shell commands and monitors Claude ran in the background, with their output.
   const { commands: backgroundCommands, running: commandsRunning } = useCommandRuns(items, live !== null, activeHost?.backgroundTasks ?? null);
   const commandsState = useSessionCommands(sessionId);
@@ -1792,7 +1804,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     web: showWeb || browserAway || ((serverOffers.length > 0 || browserPreview) && webAllowed),
     // Ask forks the session in its own tool: another provider's only when it can.
     ask: canAsk || ask.open,
-    agents: agents.length > 0 || agentsState.open,
+    agents: agents.length + workflows.length > 0 || agentsState.open,
     commands: backgroundCommands.length > 0 || commandsState.open,
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),
@@ -2115,7 +2127,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           extra={minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : undefined}
           actions={actionsMenu}
           cwd={cwd}
-          agents={{ total: agents.length, running: agentsRunning }}
+          agents={{ total: agents.length + workflows.length, running: agentsRunning }}
           onAgents={() => openAgents(sessionId)}
           commands={{ total: backgroundCommands.length, running: commandsRunning }}
           onCommands={() => openCommands(sessionId)}
@@ -2198,6 +2210,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
       </header>
       <TriggerOriginBar sessionId={sessionId} />
+      <SubSessionBar sessionId={sessionId} />
 
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
       <div ref={bodyRef} className="flex min-h-0 flex-1" data-narrow-panel={narrowPanel || undefined}>
@@ -2491,6 +2504,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                         onStop={stopTask}
                         agentFor={(task) => agentForTask(task, agents)}
                         onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
+                        workflowFor={(task) => workflowForTask(task, workflows)}
+                        onOpenWorkflow={(run) => openAgents(sessionId, workflowKey(run.taskId))}
                         commandFor={(task) => commandForTask(task, backgroundCommands)}
                         onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
                       />
@@ -2694,6 +2709,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             runs={agents}
             tokens={agentTokens}
             tasks={backgroundTasks}
+            workflows={workflows}
             picked={agentsState.picked}
             onPick={(agent) => pickAgent(sessionId, agent)}
             onStop={stopTask}

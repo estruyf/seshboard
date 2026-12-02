@@ -11,6 +11,7 @@ export type NavPlace =
   | { view: 'project'; root: string; tab: ProjectTab }
   | { view: 'usage'; profileId: string | null }
   | { view: 'upcoming' }
+  | { view: 'triggers' }
   | { view: 'activity' }
   | { view: 'browser' }
   /** One of your canvases across the main area, from the activity bar. */

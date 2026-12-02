@@ -2,6 +2,7 @@ import type { MainWindowRequest } from '@seshboard/protocol/bridge';
 import { otherModalOpen } from '../lib/modalGuards.ts';
 import { useOverlay } from './overlayStore.ts';
 import { openUsage } from './usageViewStore.ts';
+import { openTriggers } from './triggersViewStore.ts';
 import { openUpcoming } from './upcomingStore.ts';
 import { openActivity } from './activityStore.ts';
 import { openBrowserView } from './browserViewStore.ts';
@@ -43,6 +44,9 @@ export function runMainRequest(request: MainWindowRequest): void {
       return;
     case 'upcoming':
       openUpcoming({ kind: request.filter ?? undefined, scheduleId: request.scheduleId });
+      return;
+    case 'triggers':
+      openTriggers();
       return;
     case 'activity':
       openActivity(request.day);

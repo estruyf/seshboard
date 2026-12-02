@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import type { CanUseTool, HookCallback, Options, PermissionResult, PermissionUpdate, Query, SDKUserMessage, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import {
   RpcError,
@@ -276,6 +277,8 @@ export interface CreateParams {
 }
 
 const NOT_RUNNING_MESSAGE = 'This session is not running in Seshboard';
+/** What a one-question helper (`answerOnce`) is told if it tries a tool: it has none. */
+const NO_TOOLS_REASON = 'No tools are available here. Answer from the prompt alone.';
 
 const DEFAULT_MODELS: ModelOption[] = [
   { value: 'default', displayName: 'Default', description: 'Your Claude Code default', supportsEffort: true },
@@ -965,6 +968,76 @@ export class HostManager {
       error = (e as Error).message;
     } finally {
       query.close();
+      // Its registry entry stays until the process has exited.
+      setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
+    }
+    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]) };
+  }
+
+  /**
+   * One question without a session (Fit with AI): a short-lived Claude Code process on the profile and model answers
+   * `prompt` in one step, with no tools (and a PreToolUse hook that refuses any), no MCP servers, no settings files (so
+   * no CLAUDE.md, memory or hooks of yours) and in the home folder, so it reads nothing but the prompt.
+   * `persistSession: false` and an ephemeral id: nothing is written and it never shows as a session. Stopped after
+   * `timeoutMs`. Its tokens come back per model, for the caller to record.
+   */
+  async answerOnce(params: { profileId: string; model: string | null; system: string; prompt: string; timeoutMs: number }): Promise<AskResult> {
+    const [env, claudePath, sdk] = await Promise.all([this.deps.env(params.profileId), this.deps.claudePath(), this.deps.sdk()]);
+    const helperId = randomUUID();
+    const input: AsyncIterable<SDKUserMessage> = (async function* () {
+      yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: params.prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
+    })();
+    const refuse: HookCallback = async () => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: NO_TOOLS_REASON } });
+    const start = () => sdk.query({
+      prompt: input,
+      options: {
+        sessionId: helperId,
+        persistSession: false,
+        cwd: homedir(),
+        env,
+        pathToClaudeCodeExecutable: claudePath,
+        systemPrompt: params.system,
+        tools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
+        settingSources: [],
+        maxTurns: 1,
+        thinking: { type: 'disabled' },
+        permissionMode: 'default',
+        hooks: { PreToolUse: [{ hooks: [refuse] }] },
+        canUseTool: async () => ({ behavior: 'deny', message: NO_TOOLS_REASON }),
+        ...(params.model ? { model: params.model } : {}),
+        stderr: (data) => this.deps.log('debug', `[claude once] ${data.trimEnd()}`),
+      },
+    });
+    // Each API response once, by its message id. What came in before a timeout is kept: those tokens were spent.
+    const responses = new Map<string, AskUsage>();
+    let answer: string | null = null;
+    let error: string | undefined;
+    let query: Query | undefined;
+    const run = async (query: Query) => {
+      for await (const event of query) {
+        if (event.type === 'assistant') {
+          const usage = readUsage(event.message);
+          if (usage) responses.set(usage.key, { model: usage.model, tokens: usage.tokens });
+        } else if (event.type === 'result') {
+          if (event.subtype === 'success' && !event.is_error) answer = event.result;
+          else error = ('errors' in event && event.errors[0]) || (event.subtype === 'success' ? event.result : '') || 'Claude could not answer.';
+          break;
+        }
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Registered inside the try, so a start that throws at once still lets go of it below.
+      this.deps.ephemeral?.add(helperId);
+      query = start();
+      await Promise.race([run(query), new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Claude took too long to answer.')), params.timeoutMs)))]);
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      clearTimeout(timer);
+      query?.close();
       // Its registry entry stays until the process has exited.
       setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
     }

@@ -92,6 +92,20 @@ export const SettingsFile = z.object({
    * skipped. Every trigger is imported paused, to be checked before it starts sessions here.
    */
   triggers: z.array(z.unknown()).max(1000).optional(),
+  /**
+   * The history of those triggers (with the triggers section): their last versions, each a `TriggerVersion`; a list of
+   * unknowns so one bad entry is skipped. Left out by versions from before. Device sync never carries it.
+   */
+  triggerVersions: z.array(z.unknown()).max(30_000).optional(),
+  /**
+   * Triggers settings with the switch for all triggers (with the triggers section), read whole on import; left out by
+   * versions from before. Device sync never carries it: the switches belong to the computer that runs the triggers.
+   */
+  triggerSettings: z.unknown().optional(),
+  /** The projects whose triggers are off, with their switch (with the triggers section); left out by versions from before. */
+  triggerSwitches: z.array(z.object({ path: AnyAbsolutePath, switch: z.unknown() })).max(5000).optional(),
+  /** The switch for all schedules (with the schedules section); left out by versions from before. Never synced. */
+  schedulesSwitch: z.unknown().optional(),
   /** Your pipelines (#179), without their runs; a list of unknowns so one bad entry is skipped. */
   pipelines: z.array(z.unknown()).max(1000).optional(),
   /**

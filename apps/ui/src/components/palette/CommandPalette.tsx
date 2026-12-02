@@ -16,8 +16,12 @@ import { useQueue } from '../../state/useQueue.ts';
 import { describe as describeRule } from '@seshboard/protocol/client';
 import { nextRunLine } from '../../state/schedules.ts';
 import { deleteSchedule, runScheduleNow, setSchedulePaused, useSchedules } from '../../state/schedulesStore.ts';
-import { checkTriggerNow, deleteTrigger, openTriggerEditor, setTriggerPaused, useTriggers } from '../../state/triggersStore.ts';
+import { checkTriggerNow, deleteTrigger, openTriggerEditor, useTriggers } from '../../state/triggersStore.ts';
 import { checkedLine, pausedLine } from '../../state/triggers.ts';
+import { openDuplicate, openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
+import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { openHistory } from '../../state/triggersHistoryStore.ts';
+import { copiesOf, originOf } from '../../state/triggersDuplicate.ts';
 import { openPipelinesSettings, usePipelines } from '../../state/pipelinesStore.ts';
 import { pipelinesFor } from '../../state/pipelines.ts';
 import { runPipelineFrom } from '../pipelines/pipelineMenu.tsx';
@@ -376,10 +380,16 @@ export function CommandPalette() {
       case 'trigger-action': {
         const trigger = triggers.find((t) => t.id === (step?.kind === 'pick' ? step.target : undefined));
         if (!trigger) return [];
+        // The same as its ⋯ menu: Sync from… for a copy whose original is still there, Sync copies for one with copies behind.
+        const behind = copiesOf(trigger, triggers).behind.length;
         return [
           ...(trigger.paused ? [] : [{ value: 'check', title: 'Check now', detail: 'Looks for new events now' }]),
           { value: 'edit', title: 'Edit…', detail: 'Opens the trigger editor' },
-          trigger.paused ? { value: 'resume', title: 'Resume', detail: 'What is there then is marked as seen' } : { value: 'pause', title: 'Pause' },
+          trigger.paused ? { value: 'resume', title: 'Resume', detail: 'Shows Undo' } : { value: 'pause', title: 'Pause', detail: 'Shows Undo' },
+          { value: 'duplicate', title: 'Duplicate to…', detail: 'Copies it to other projects, fitted to each' },
+          ...(originOf(trigger, triggers).state === 'live' ? [{ value: 'sync', title: 'Sync from…', detail: 'Takes what changed in its original' }] : []),
+          ...(behind > 0 ? [{ value: 'sync-copies', title: 'Sync copies', detail: behind === 1 ? '1 is behind' : `${behind} are behind` }] : []),
+          { value: 'history', title: 'History…', detail: 'Its earlier versions, to restore one' },
           { value: 'delete', title: 'Delete', detail: 'Shows Undo' },
         ];
       }
@@ -495,7 +505,13 @@ export function CommandPalette() {
         if (!trigger) return;
         if (value === 'check') void checkTriggerNow(trigger);
         else if (value === 'edit') openTriggerEditor({ root: trigger.projectRoot, trigger });
-        else if (value === 'pause' || value === 'resume') run(value === 'pause' ? 'pause it' : 'resume it', () => setTriggerPaused(trigger, value === 'pause'));
+        // As the Triggers view does: Resume asks what it must (a switch above that is off, what came in), and both say what they did with an Undo.
+        else if (value === 'pause') run('pause it', () => pauseTriggers([trigger], { announce: true }));
+        else if (value === 'resume') run('resume it', () => resumeTriggers([trigger], { announce: true }));
+        else if (value === 'history') openHistory(trigger);
+        else if (value === 'duplicate') openDuplicate(trigger);
+        else if (value === 'sync') openSync(trigger);
+        else if (value === 'sync-copies') openSyncCopies(trigger);
         else if (value === 'delete') run('delete it', () => deleteTrigger(trigger));
         return;
       }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openCacheDatabase } from '../db/database.ts';
-import { SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
+import { deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -34,5 +34,18 @@ describe('SessionOrigins', () => {
     expect(kept.size).toBe(SESSION_ORIGINS_MAX);
     expect(kept.has('s3')).toBe(false);
     expect(kept.has('s4')).toBe(true);
+  });
+
+  it('says which device started a session here, by its name now, also for the sessions under it', () => {
+    const db = tempDb();
+    db.prepare('INSERT INTO remote_devices (id, name, public_key, created_at) VALUES (?, ?, ?, ?)').run('mac', 'Senne’s MacBook', 'key', 1);
+    const origins = new SessionOrigins(db);
+    origins.add('s1', { id: 'mac', name: 'MacBook' });
+    origins.add('run-1', { id: 'gone', name: 'Old phone' });
+    const parents = new Map([['step', 'run-1']]);
+    const starter = deviceStarter(db, (id) => parents.get(id));
+    expect(starter('s1')).toBe('Senne’s MacBook');
+    expect(starter('step')).toBe('Old phone');
+    expect(starter('here')).toBeNull();
   });
 });

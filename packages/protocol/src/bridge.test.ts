@@ -51,7 +51,7 @@ describe('sidebarCollapsed preference (removed)', () => {
 
 describe('nav rail preferences', () => {
   it('shows every item in the default order by default', () => {
-    expect(DEFAULT_PREFERENCES.navRailOrder).toEqual(['home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
+    expect(DEFAULT_PREFERENCES.navRailOrder).toEqual(['home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
     expect(DEFAULT_PREFERENCES.navRailHidden).toEqual([]);
   });
 
@@ -62,15 +62,17 @@ describe('nav rail preferences', () => {
 
   it("keeps the rail's order with every item once, a missing one at its own place", () => {
     expect(sanitizePreferences({ navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'projects', 'computers', 'running'] })).toEqual({
-      // Canvases, which came later, goes right after Activity.
-      navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'activity', 'canvases', 'projects', 'computers', 'running'],
+      // Triggers and Canvases, which came later, go right after Upcoming and Activity.
+      navRailOrder: ['browser', 'home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: ['activity', 'home', 'new', 'settings', 'activity'] })).toEqual({
-      navRailOrder: ['activity', 'canvases', 'sessions', 'upcoming', 'home', 'browser', 'projects', 'computers', 'running'],
+      navRailOrder: ['activity', 'canvases', 'sessions', 'upcoming', 'triggers', 'home', 'browser', 'projects', 'computers', 'running'],
     });
     expect(sanitizePreferences({ navRailOrder: 'home' })).toEqual({});
     // A canvas of yours keeps its place among the items; anything else that is not an item is left out.
-    expect(sanitizePreferences({ navRailOrder: ['~fm', 'home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'fm', '~fm', '~BAD'] }).navRailOrder).toEqual(['~fm', 'home', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
+    expect(sanitizePreferences({ navRailOrder: ['~fm', 'home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'fm', '~fm', '~BAD'] }).navRailOrder).toEqual(['~fm', 'home', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
+    // Triggers, which came later, goes right after Upcoming, wherever you moved that.
+    expect(sanitizePreferences({ navRailOrder: ['upcoming', 'home', 'sessions', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running'] }).navRailOrder).toEqual(['upcoming', 'triggers', 'home', 'sessions', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running']);
   });
 });
 

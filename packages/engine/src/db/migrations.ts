@@ -1112,4 +1112,81 @@ export const migrations: readonly string[] = [
     detail    TEXT
   );
   `,
+
+  // v71: The Triggers view. A trigger's waiting list choice (`waiting`: 'list' keeps one, 'none' looks again at the
+  // next check); triggers from before keep their list. `automation_settings` holds Triggers settings with the switch
+  // for all triggers, and the switch for all schedules; `trigger_project_switches` the projects whose triggers are
+  // off. All three are this computer's own choices (the watcher and the scheduler run here), never synced: never dropped.
+  // `skip_before`: turned on again with Skip at that moment, so the next check marks what changed before it as seen.
+  `
+  ALTER TABLE triggers ADD COLUMN waiting TEXT NOT NULL DEFAULT 'list';
+  ALTER TABLE triggers ADD COLUMN skip_before INTEGER;
+  CREATE TABLE automation_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE trigger_project_switches (
+    root        TEXT PRIMARY KEY,
+    switch_json TEXT NOT NULL
+  );
+  `,
+
+  // v72: Skip on turn-on covers only the time a trigger was off. `skip_since`: when it went off (null: from the
+  // start), so what was there before and never recorded (no slot free) is still found; `skip_before` is where it
+  // ends. `paused_at`: when the trigger was paused, where a Skip on its Resume starts.
+  `
+  ALTER TABLE triggers ADD COLUMN skip_since INTEGER;
+  ALTER TABLE triggers ADD COLUMN paused_at INTEGER;
+  `,
+
+  // v73: `queued_prompt`: the filled prompt a trigger's event went on the queue with, so a look again before it
+  // starts can tell whether you edited the item's prompt since (it keeps yours) or not (it gets the new one).
+  `
+  ALTER TABLE trigger_events ADD COLUMN queued_prompt TEXT;
+  `,
+
+  // v74: `after_pause`: a trigger's own choice for what came in while it was off ('start' or 'skip'), followed
+  // whatever the turn-on asks; 'default' follows the turn-on, else Triggers settings.
+  `
+  ALTER TABLE triggers ADD COLUMN after_pause TEXT NOT NULL DEFAULT 'default';
+  `,
+
+  // v75: Trigger priority: High, Normal or Low, which goes first when something is short (the cap over all triggers,
+  // starts per day, the usage guard, gh's rate limit). Triggers from before are Normal. The project order and the slots
+  // kept for High are Triggers settings, in `automation_settings`.
+  `
+  ALTER TABLE triggers ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';
+  `,
+  // v76: When an event's item was opened on GitHub (a run's creation time), so the one line across triggers starts the
+  // oldest item first. Null for events from before: they line up by when they were found.
+  `
+  ALTER TABLE trigger_events ADD COLUMN item_at INTEGER;
+  `,
+  // v77: Duplicate to… and Sync from…: the trigger a copy was made from and when it was made or last synced from it,
+  // as JSON (`{ triggerId, at }`). Null for a trigger that is no copy, and for every trigger from before.
+  `
+  ALTER TABLE triggers ADD COLUMN copied_from TEXT;
+  `,
+  // v78: A trigger's history: its last saved versions, each the fields as saved (`trigger_json`, a TriggerSave) with who
+  // saved it (`made_by`: you, agent, sync, import, restore). User data like the trigger itself: it survives a cache rebuild.
+  `
+  CREATE TABLE trigger_versions (
+    id           TEXT PRIMARY KEY,
+    trigger_id   TEXT NOT NULL,
+    at           INTEGER NOT NULL,
+    made_by      TEXT NOT NULL,
+    trigger_json TEXT NOT NULL
+  );
+  CREATE INDEX trigger_versions_trigger ON trigger_versions (trigger_id, at);
+  `,
+
+  // v79: the versions Clear history removed, by id, so an import of an older backup doesn't bring them back. Kept after
+  // the trigger is deleted too (a cleared prompt may hold a secret). User data: it survives a cache rebuild.
+  `
+  CREATE TABLE trigger_cleared_versions (
+    version_id TEXT PRIMARY KEY,
+    trigger_id TEXT NOT NULL,
+    cleared_at INTEGER NOT NULL
+  );
+  `,
 ];

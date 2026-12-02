@@ -8,20 +8,20 @@ const rows = (entries: NavRailEntry[]) => entries.map((e) => (e.kind === 'item' 
 
 describe('navRailEntries', () => {
   it('lists every item in the default order, a line after Home and the space above Projects', () => {
-    expect(rows(navRailEntries(ALL))).toEqual(['home', '|', 'sessions', 'upcoming', 'activity', 'browser', '~', 'projects', 'computers', 'running']);
+    expect(rows(navRailEntries(ALL))).toEqual(['home', '|', 'sessions', 'upcoming', 'triggers', 'activity', 'browser', '~', 'projects', 'computers', 'running']);
   });
 
   it('leaves out hidden items', () => {
-    expect(rows(navRailEntries(ALL, ['activity', 'computers']))).toEqual(['home', '|', 'sessions', 'upcoming', 'browser', '~', 'projects', 'running']);
+    expect(rows(navRailEntries(ALL, ['activity', 'computers']))).toEqual(['home', '|', 'sessions', 'upcoming', 'triggers', 'browser', '~', 'projects', 'running']);
   });
 
   it('leaves out what does not apply: Browser off, no Remote, no focus limit', () => {
-    expect(rows(navRailEntries({ browser: false, computers: false, running: false }))).toEqual(['home', '|', 'sessions', 'upcoming', 'activity', '~', 'projects']);
+    expect(rows(navRailEntries({ browser: false, computers: false, running: false }))).toEqual(['home', '|', 'sessions', 'upcoming', 'triggers', 'activity', '~', 'projects']);
   });
 
   it('draws the line only while Home and a view are both shown, Home first', () => {
-    expect(rows(navRailEntries(ALL, ['home']))).toEqual(['sessions', 'upcoming', 'activity', 'browser', '~', 'projects', 'computers', 'running']);
-    expect(rows(navRailEntries(ALL, ['sessions', 'upcoming', 'activity', 'browser']))).toEqual(['home', '~', 'projects', 'computers', 'running']);
+    expect(rows(navRailEntries(ALL, ['home']))).toEqual(['sessions', 'upcoming', 'triggers', 'activity', 'browser', '~', 'projects', 'computers', 'running']);
+    expect(rows(navRailEntries(ALL, ['sessions', 'upcoming', 'triggers', 'activity', 'browser']))).toEqual(['home', '~', 'projects', 'computers', 'running']);
     const homeLast = ['sessions', 'upcoming', 'activity', 'browser', 'home', 'projects', 'computers', 'running'] as const;
     expect(rows(navRailEntries(ALL, [], homeLast))).toEqual(['sessions', 'upcoming', 'activity', 'browser', 'home', '~', 'projects', 'computers', 'running']);
   });
@@ -32,7 +32,7 @@ describe('navRailEntries', () => {
   });
 
   it('lists the ids alone', () => {
-    expect(navRailIds(navRailEntries(ALL, ['home']))).toEqual(['sessions', 'upcoming', 'activity', 'browser', 'projects', 'computers', 'running']);
+    expect(navRailIds(navRailEntries(ALL, ['home']))).toEqual(['sessions', 'upcoming', 'triggers', 'activity', 'browser', 'projects', 'computers', 'running']);
   });
 });
 
@@ -64,7 +64,7 @@ describe('your canvases on the rail', () => {
 
 describe('bottomStart', () => {
   it('finds the last run of Projects, Computers and Running', () => {
-    expect(bottomStart(NAV_RAIL_ITEMS)).toBe(6);
+    expect(bottomStart(NAV_RAIL_ITEMS)).toBe(7);
     expect(bottomStart(['home', 'projects', 'sessions'])).toBe(3);
     expect(bottomStart(['projects', 'running'])).toBe(0);
   });
@@ -98,11 +98,11 @@ describe('customizing', () => {
 
   it('moves an item among the shown ones, the hidden ones keeping their places', () => {
     const order = [...NAV_RAIL_ITEMS];
-    expect(moveNavItem(order, 'browser', 1)).toEqual(['home', 'browser', 'sessions', 'upcoming', 'activity', 'canvases', 'projects', 'computers', 'running']);
-    expect(moveNavItem(order, 'home', 8)).toEqual(['sessions', 'upcoming', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'home']);
+    expect(moveNavItem(order, 'browser', 1)).toEqual(['home', 'browser', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'projects', 'computers', 'running']);
+    expect(moveNavItem(order, 'home', 9)).toEqual(['sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', 'projects', 'computers', 'running', 'home']);
     // Upcoming is hidden: Browser moved up one place on the rail lands before Activity, Upcoming stays where it was.
-    const shown = order.filter((id) => id !== 'upcoming' && id !== 'canvases');
-    expect(moveNavItem(order, 'browser', 2, shown)).toEqual(['home', 'sessions', 'upcoming', 'browser', 'activity', 'canvases', 'projects', 'computers', 'running']);
+    const shown = order.filter((id) => id !== 'upcoming' && id !== 'triggers' && id !== 'canvases');
+    expect(moveNavItem(order, 'browser', 2, shown)).toEqual(['home', 'sessions', 'upcoming', 'triggers', 'browser', 'activity', 'canvases', 'projects', 'computers', 'running']);
   });
 
   it('steps an item up or down, not past either end', () => {
@@ -122,7 +122,7 @@ describe('customizing', () => {
 describe('the Canvases item', () => {
   it('shows after Activity once a canvas of yours is on, and can be hidden', () => {
     const withCanvases = { browser: true, computers: true, running: true, canvases: true };
-    expect(rows(navRailEntries(withCanvases))).toEqual(['home', '|', 'sessions', 'upcoming', 'activity', 'canvases', 'browser', '~', 'projects', 'computers', 'running']);
+    expect(rows(navRailEntries(withCanvases))).toEqual(['home', '|', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', '~', 'projects', 'computers', 'running']);
     expect(rows(navRailEntries(withCanvases, ['canvases']))).not.toContain('canvases');
     expect(rows(navRailEntries({ ...withCanvases, canvases: false }))).not.toContain('canvases');
   });

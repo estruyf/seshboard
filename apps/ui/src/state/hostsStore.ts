@@ -8,6 +8,7 @@ import type {
   SessionHostInfo,
 } from '@seshboard/protocol/client';
 import type { Wait } from '../components/transcript/turns.ts';
+import { RENDER_COUNTS } from '../lib/renderCounts.ts';
 
 interface HostsState {
   hosts: Map<string, SessionHostInfo>;
@@ -93,5 +94,24 @@ export function hostAsLive(host: SessionHostInfo): LiveSession | null {
     updatedAt: host.promptedAt ?? host.startedAt,
     profileId: host.profileId,
     background: host.backgroundTasks.map((t) => t.description),
+  };
+}
+
+/**
+ * The smoke test's handles on the running sessions (a smoke build only, `RENDER_COUNTS`): stand in for a session the
+ * engine runs, to show what only a real run of Claude Code would (a workflow's phases and agents), and take it away
+ * again. A release carries none of it.
+ */
+if (RENDER_COUNTS && typeof window !== 'undefined') {
+  const smoke = ((window as unknown as { __smoke?: Record<string, unknown> }).__smoke ??= {});
+  smoke.hosts = {
+    upsert: (info: SessionHostInfo) => useHosts.getState().upsertHost(info),
+    has: (sessionId: string) => useHosts.getState().hosts.has(sessionId),
+    remove: (sessionId: string) =>
+      useHosts.setState((state) => {
+        const hosts = new Map(state.hosts);
+        hosts.delete(sessionId);
+        return { hosts };
+      }),
   };
 }

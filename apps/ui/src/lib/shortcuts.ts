@@ -223,7 +223,7 @@ export const sameShortcut = (a: string, b: string) =>
 
 /** Where you are, for `when()`. Built from the stores (and where focus was) when the shortcuts sheet opens. */
 export interface ShortcutContext {
-  view: "home" | "new-session" | "session" | "settings" | "projects" | "project" | "usage" | "upcoming" | "activity" | "browser";
+  view: "home" | "new-session" | "session" | "settings" | "projects" | "project" | "usage" | "upcoming" | "triggers" | "activity" | "browser";
   /** A session is open in the session view. */
   session: boolean;
   /** Claude is working, or waiting for you, in that session. */
@@ -272,7 +272,7 @@ export const SECTION_TITLES: Record<ShortcutSection, string> = {
 };
 
 /** Where focus has to be for a key to do this. Two shortcuts on the same keys in different places don't collide. */
-export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions";
+export type ShortcutPlace = "sidebar" | "find" | "composer" | "terminal" | "upnext" | "view" | "reading" | "tab" | "rail" | "files" | "text" | "actions" | "order";
 
 export interface ShortcutDef {
   id: string;
@@ -374,6 +374,12 @@ export const SHORTCUTS = [
     id: "upcoming",
     keys: ["mod+shift+y"],
     action: "Upcoming: queued and scheduled",
+    section: "general",
+  },
+  {
+    id: "triggers",
+    keys: ["mod+alt+t"],
+    action: "Triggers: every trigger and its switches",
     section: "general",
   },
   {
@@ -1145,6 +1151,16 @@ export const SHORTCUTS = [
     note: "Or drag it",
     when: inSession,
     where: "actions",
+  },
+  {
+    id: "triggers.project-move",
+    keys: ["alt+arrowup", "alt+arrowdown"],
+    action: "Move a project in Settings › Triggers › Projects in order",
+    section: "settings",
+    context: "On a project's arrows in the list",
+    note: "Or drag it",
+    when: (ctx) => ctx.view === "settings",
+    where: "order",
   },
   {
     id: "web.toggle",

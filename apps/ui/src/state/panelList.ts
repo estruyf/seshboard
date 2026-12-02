@@ -2,18 +2,18 @@ import type { MainView } from './sessionsStore.ts';
 
 /**
  * What the panel lists, one per item on the nav rail: the sessions, the Browser view's tabs, the projects, Upcoming's and
- * Activity's project filters, Settings' sections, what is running (the focus limit), or your canvases. Computers is a hover menu on the
+ * Activity's project filters, the Triggers view's filters, Settings' sections, what is running (the focus limit), or your canvases. Computers is a hover menu on the
  * rail instead: it holds too little for a list. Pure, with tests.
  */
-export type SidebarList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'activity' | 'settings' | 'running' | 'canvases';
+export type SidebarList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'triggers' | 'activity' | 'settings' | 'running' | 'canvases';
 
 /** The lists a view renders itself into the panel (`usePanelSlot`); the panel draws the others. */
-export const VIEW_LISTS: readonly SidebarList[] = ['projects', 'upcoming', 'activity', 'settings'];
+export const VIEW_LISTS: readonly SidebarList[] = ['projects', 'upcoming', 'triggers', 'activity', 'settings'];
 
 /** The list that goes with a view in the main area: its own, or the sessions. */
 export function listForView(view: MainView): SidebarList {
   if (view === 'projects' || view === 'project') return 'projects';
-  if (view === 'upcoming' || view === 'activity' || view === 'settings' || view === 'browser') return view;
+  if (view === 'upcoming' || view === 'triggers' || view === 'activity' || view === 'settings' || view === 'browser') return view;
   // One of your canvases across the main area: the Canvases list beside it.
   if (view === 'canvas') return 'canvases';
   return 'sessions';

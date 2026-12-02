@@ -26,8 +26,13 @@ import {
   triggerCounts,
   triggerForm,
   triggerSections,
+  waitReason,
   triggerSummary,
   updateForm,
+  formFromDraft,
+  waitingChoice,
+  waitingFields,
+  NEW_TRIGGER_DEFAULTS,
   type SummaryPart,
   type TriggerSection,
 } from './triggers.ts';
@@ -38,7 +43,7 @@ const form = (over = {}) => ({ ...newTriggerForm(ROOT, null), ...over });
 describe('the trigger editor', () => {
   it('starts on issues for you, with the project defaults and a worktree', () => {
     const f = newTriggerForm(ROOT, { model: 'sonnet', effort: null, permissionMode: 'acceptEdits', workspace: null, baseRef: null, branch: null, defaultBranch: null });
-    expect(f).toMatchObject({ kind: 'issues', which: 'both', label: 'seshboard', assignee: '@me', collaboratorsOnly: true, model: 'sonnet', permissionMode: 'acceptEdits', workspace: 'worktree', maxAtOnce: 3, maxWaiting: 10, name: 'Issues for you', prompt: DEFAULT_PROMPTS.issues, stateLabels: { on: false } });
+    expect(f).toMatchObject({ kind: 'issues', which: 'both', label: 'seshboard', assignee: '@me', collaboratorsOnly: true, model: 'sonnet', permissionMode: 'acceptEdits', workspace: 'worktree', maxAtOnce: 3, waiting: 'none', maxWaiting: 10, name: 'Issues for you', prompt: DEFAULT_PROMPTS.issues, stateLabels: { on: false } });
     expect(newTriggerForm(ROOT, null, { prompt: 'Fix it' }).prompt).toBe('Fix it');
   });
 
@@ -97,6 +102,16 @@ describe('the trigger editor', () => {
   });
 });
 
+describe('priority', () => {
+  const stored = { id: 't1', projectRoot: ROOT, name: 'Mine', source: { kind: 'issues', label: 'x', assignee: null, collaboratorsOnly: true }, prompt: 'Do it', start: { kind: 'session' }, draft: { profileId: null, model: null, effort: null, permissionMode: 'plan', workspace: 'worktree', baseRef: 'fresh' }, maxAtOnce: 3, waiting: 'none', maxWaiting: 4, intervalMinutes: 5, stateLabels: { on: false, working: 'a', needsInput: 'b', prOpen: 'c', failed: 'd' }, assignOnPickUp: false, doneWhenFinished: false, paused: false, pausedReason: 'old', failures: 2, lastError: 'x', blockedUntil: null, lastCheckedAt: 5, seededAt: 6, createdAt: 1, updatedAt: 2 } as unknown as Trigger;
+
+  it('is Normal for a trigger that has none, and travels with the form', () => {
+    expect(triggerForm(stored).priority).toBe('normal');
+    expect(triggerForm({ ...stored, priority: 'high' }).priority).toBe('high');
+    expect(formToSave(form({ priority: 'low' })).priority).toBe('low');
+  });
+});
+
 describe('the summary sentence', () => {
   const say = (parts: SummaryPart[]) => parts.map((p) => (p.bold ? `**${p.text}**` : p.text)).join('');
   const ci = updateForm(form(), { kind: 'ci' });
@@ -141,11 +156,34 @@ describe('the editor’s sections', () => {
     expect(foldable(form({ which: 'label', assignOnPickUp: true }), 'github')).toBe(false);
     // Assign to me only counts with a label alone.
     expect(foldable(form({ which: 'both', assignOnPickUp: true }), 'github')).toBe(true);
-    expect(foldable(form({ maxWaiting: 4 }), 'limits')).toBe(false);
+    expect(foldable(form({ waiting: 'list', maxWaiting: 4 }), 'limits')).toBe(false);
     expect(foldable(updateForm(form(), { workspace: 'current' }), 'limits')).toBe(false);
-    expect(limitsLine(form())).toBe('3 sessions at once, up to 10 events waiting');
-    expect(limitsLine(form({ start: 'pipeline', maxWaiting: 1 }))).toBe('3 runs at once, up to 1 event waiting');
+    expect(limitsLine(form())).toBe('3 sessions at once, no waiting list');
+    expect(limitsLine(form({ waiting: 'list' }))).toBe('3 sessions at once, up to 10 events waiting');
+    expect(limitsLine(form({ start: 'pipeline', waiting: 'list', maxWaiting: 1 }))).toBe('3 runs at once, up to 1 event waiting');
+    expect(limitsLine(form({ waiting: 'list', maxWaiting: 0 }))).toBe("3 sessions at once, skips what doesn't fit");
     expect([...initialFolds(updateForm(form(), { kind: 'ci' }))]).toEqual(['limits']);
+  });
+
+  it('opens Limits for a priority that is not Normal, and says it in the folded line', () => {
+    expect(form().priority).toBe('normal');
+    expect(foldable(form({ priority: 'high' }), 'limits')).toBe(false);
+    expect(limitsLine(form({ priority: 'high' }))).toBe('3 sessions at once, no waiting list, high priority');
+    expect(limitsLine(form({ priority: 'low' }))).toBe('3 sessions at once, no waiting list, low priority');
+  });
+
+  it('starts a new trigger on Use the default after a pause, and opens Limits for its own choice', () => {
+    expect(form().afterPause).toBe('default');
+    expect(formToSave(form()).afterPause).toBe('default');
+    expect(formToSave(form({ afterPause: 'skip' })).afterPause).toBe('skip');
+    expect(triggerForm({ ...(formToSave(form()) as unknown as Trigger), id: 't1', afterPause: 'start' }).afterPause).toBe('start');
+    // One stored before the choice existed is on the default.
+    expect(triggerForm({ ...(formToSave(form()) as unknown as Trigger), id: 't1', afterPause: undefined } as unknown as Trigger).afterPause).toBe('default');
+    expect(foldable(form({ afterPause: 'skip' }), 'limits')).toBe(false);
+    expect([...initialFolds(form({ afterPause: 'start' }))]).toEqual(['github']);
+    expect([...keptFolds(initialFolds(form()), form({ afterPause: 'skip' }), null)]).toEqual(['github']);
+    expect(limitsLine(form({ afterPause: 'skip' }))).toBe('3 sessions at once, no waiting list, skips what came in after a pause');
+    expect(limitsLine(form({ afterPause: 'start' }))).toBe('3 sessions at once, no waiting list, starts what came in after a pause');
   });
 
   it('opens a section for good once it holds more, or has the problem', () => {
@@ -258,6 +296,12 @@ describe('the Triggers tab', () => {
   it('reads an event out as one line', () => {
     expect(speakEvent(event({}), null, { position: 1, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting for a slot, 1 of 10');
     expect(eventDetail(event({}), 1, { position: 1, of: 10 })).toBe('issue · waiting for a slot · 1 of 10');
+    const held = event({ reason: 'waits: usage above 80%' });
+    expect(waitReason(held)).toBe('waits: usage above 80%');
+    expect(waitReason(event({ reason: 'waits: day limit reached', status: 'queued' }))).toBeNull();
+    expect(eventDetail(held, 1, { position: 2, of: 10 })).toBe('issue · waits: usage above 80% · 2 of 10');
+    expect(eventDetail(held, 1)).toBe('issue · waits: usage above 80%');
+    expect(speakEvent(held, null, { position: 2, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting, usage above 80%, 2 of 10');
     expect(eventDetail(event({ status: 'skipped', reason: "opened by someone outside the repository's collaborators" }), 1)).toBe("skipped: opened by someone outside the repository's collaborators");
   });
 
@@ -303,5 +347,54 @@ describe('a reviews trigger in the editor', () => {
   it('reads a saved reviews trigger back', () => {
     const saved = { ...formToSave(updateForm(form(), { kind: 'reviews', which: 'both', label: 'ui', assignee: 'mara-k' })), id: 't9', createdAt: 1, updatedAt: 1 } as unknown as Trigger;
     expect(triggerForm(saved)).toMatchObject({ kind: 'reviews', which: 'both', label: 'ui', assignee: 'mara-k' });
+  });
+});
+
+describe('the waiting list', () => {
+  it('reads the three choices from the two fields, and sets the fields from a choice', () => {
+    expect(waitingChoice('none', 10)).toBe('none');
+    expect(waitingChoice('none', 0)).toBe('none');
+    expect(waitingChoice('list', 4)).toBe('list');
+    expect(waitingChoice('list', 0)).toBe('skip');
+    expect(waitingFields('none', 4)).toEqual({ waiting: 'none', maxWaiting: 4 });
+    expect(waitingFields('skip', 4)).toEqual({ waiting: 'list', maxWaiting: 0 });
+    expect(waitingFields('list', 4)).toEqual({ waiting: 'list', maxWaiting: 4 });
+    // A list of 0 is the skip choice, so keeping a list starts from the default size.
+    expect(waitingFields('list', 0)).toEqual({ waiting: 'list', maxWaiting: 10 });
+  });
+
+  it('saves the choice with the trigger', () => {
+    expect(formToSave(form({ waiting: 'list', maxWaiting: 0 }))).toMatchObject({ waiting: 'list', maxWaiting: 0 });
+    expect(formToSave(form())).toMatchObject({ waiting: 'none' });
+  });
+
+  it('reads a trigger saved before the choice as a waiting list', () => {
+    const old = { id: 't1', projectRoot: ROOT, name: 'Old', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix', draft: { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' }, maxAtOnce: 3, maxWaiting: 7, intervalMinutes: 5, stateLabels: { on: false }, assignOnPickUp: false, paused: false } as unknown as Trigger;
+    expect(triggerForm(old)).toMatchObject({ waiting: 'list', maxWaiting: 7 });
+  });
+});
+
+describe('what a new trigger starts with', () => {
+  it('takes the defaults of Triggers settings', () => {
+    const fresh = { ...NEW_TRIGGER_DEFAULTS, waiting: 'list' as const, maxWaiting: 4, intervalMinutes: 15, profileId: 'work', model: 'haiku', workspace: 'current' as const, stateLabels: true, doneWhenFinished: true };
+    const f = newTriggerForm(ROOT, { model: 'sonnet', effort: null, permissionMode: null, workspace: 'worktree', baseRef: null, branch: null, defaultBranch: null }, {}, fresh);
+    expect(f).toMatchObject({ waiting: 'list', maxWaiting: 4, intervalMinutes: 15, profileId: 'work', model: 'haiku', workspace: 'current', stateLabels: { on: true }, doneWhenFinished: true });
+  });
+
+  it('lets New session and the project win where the settings say nothing', () => {
+    expect(newTriggerForm(ROOT, { model: 'sonnet', effort: null, permissionMode: null, workspace: 'current', baseRef: null, branch: null, defaultBranch: null }).workspace).toBe('current');
+    expect(newTriggerForm(ROOT, null, { model: 'opus' }, { ...NEW_TRIGGER_DEFAULTS, model: 'haiku' }).model).toBe('opus');
+  });
+});
+
+describe('a trigger an agent drafted', () => {
+  const draft = { id: 'd1', projectRoot: ROOT, name: 'Drafted', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix', draft: { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' }, maxAtOnce: 3, waiting: 'list', maxWaiting: 7, intervalMinutes: 5, stateLabels: { on: false }, assignOnPickUp: false, paused: false } as unknown as Trigger;
+
+  it('starts a new trigger with the default waiting list of Triggers settings, whatever the draft says', () => {
+    expect(formFromDraft(draft, null, { ...NEW_TRIGGER_DEFAULTS, waiting: 'none', maxWaiting: 4 })).toMatchObject({ id: null, waiting: 'none', maxWaiting: 4, name: 'Drafted' });
+  });
+
+  it('keeps its own waiting list for a trigger that is changed', () => {
+    expect(formFromDraft(draft, 't9', { ...NEW_TRIGGER_DEFAULTS, waiting: 'none', maxWaiting: 4 })).toMatchObject({ id: 't9', waiting: 'list', maxWaiting: 7 });
   });
 });

@@ -1,5 +1,16 @@
-import { promptLabel, queueStates, type LaterItem, type QueueAuto, type QueueEntry, type QueueSession, type SessionOutcome, type SessionHostInfo, type UsageLimitHit } from '@seshboard/protocol';
+import { promptLabel, queueStates, RpcError, type LaterItem, type QueueAuto, type QueueEntry, type QueueSession, type SessionOutcome, type SessionHostInfo, type UsageLimitHit } from '@seshboard/protocol';
 import type { LaterStore } from './laterStore.ts';
+
+/**
+ * What starting a queued item throws while another start of it is under way (Start by hand while the queue starts it,
+ * or the other way round). The queue's own start then leaves the item as it was, so it still starts by itself when
+ * the other start fails.
+ */
+export class ItemStartingAlready extends RpcError {
+  constructor() {
+    super('INVALID', 'It is starting already');
+  }
+}
 
 /** A queued item started by itself. */
 export interface AutoStarted {
@@ -30,6 +41,17 @@ export interface AutoStartDeps {
   focus(): { limit: number | null; count: number };
   /** Starts the item the way Start does (`later.start`): the session is created and the item leaves the queue. */
   start(item: LaterItem): Promise<string>;
+  /**
+   * Whether something outside the queue holds a ready item for now (a trigger's item while its triggers are off): it
+   * stays armed and starts by itself once this lets go.
+   */
+  held?(item: LaterItem): boolean;
+  /**
+   * Whether the cap over all triggers is what holds a queued item (a schedule's run, or a trigger's event): such an item
+   * waits for a free slot with nothing else to start it, so after a restart it is armed again. Asked at the first look
+   * after launch; null when it can't tell yet (asked again at the next look). Without it, nothing is armed at launch.
+   */
+  capHeld?(item: LaterItem): boolean | null;
   /** Outcomes or holds changed: the windows should hear the queue again. */
   changed(): void;
   started(event: AutoStarted): void;
@@ -63,6 +85,8 @@ export class QueueAutoStarter {
   private readonly heldByLimit = new Set<string>();
   /** Items being started, so each starts once. */
   private readonly starting = new Set<string>();
+  /** Items in the queue at launch that wait for a free slot, until the first look asks whether the cap holds them. */
+  private readonly atLaunch = new Set<string>();
   private focusHeld = new Set<string>();
   private readonly hostStates = new Map<string, SessionHostInfo['state']>();
   private running: Promise<void> | null = null;
@@ -76,12 +100,31 @@ export class QueueAutoStarter {
     for (const item of deps.store.list()) {
       const id = item.waitFor.kind === 'session' ? item.waitFor.sessionId : item.waitFor.kind === 'item' ? started.get(item.waitFor.itemId) : undefined;
       if (id) this.outcomes.set(id, 'quit');
+      // One that waits only for a free slot may be one the cap holds: the first look decides (`capHeld`).
+      if (item.autoStart && item.waitFor.kind === 'slot') this.atLaunch.add(item.id);
     }
   }
 
   /** What the windows show: how the sessions items wait on ended, and the items held at the focus limit. */
   auto(): QueueAuto {
     return { outcomes: [...this.outcomes].map(([sessionId, outcome]) => ({ sessionId, outcome })), focusHeld: [...this.focusHeld] };
+  }
+
+  /**
+   * The items that would be ready to start but for the focus limit: nothing they wait on still works. For the cap over
+   * all triggers, which counts the queue's items that may start (`queueReadiness`).
+   */
+  readyButForFocus(): Set<string> {
+    const summary = queueStates({
+      items: this.deps.store.list(),
+      started: this.deps.store.startedLinks(),
+      sessions: this.deps.sessions(),
+      projectName: (root) => this.deps.projectName(root),
+      now: this.now(),
+      outcomeOf: (id) => this.outcomeOf(id),
+      focusFull: false,
+    });
+    return new Set(summary.entries.flatMap((entry) => (entry.baseState === 'ready' ? [entry.item.id] : [])));
   }
 
   /** Arms an item that waits only for a limit: it starts by itself once nothing holds it (#173's scheduled runs). */
@@ -157,6 +200,20 @@ export class QueueAutoStarter {
   }
 
   private async pass(): Promise<void> {
+    // After a restart, an item the cap over all triggers holds starts by itself once a slot frees: nothing else would
+    // ever start it. One of yours that waits for a free slot isn't armed: it was queued in another run.
+    if (this.atLaunch.size > 0) {
+      const items = new Map(this.deps.store.list().map((item) => [item.id, item]));
+      for (const id of [...this.atLaunch]) {
+        const item = items.get(id);
+        const held = item && this.deps.capHeld ? this.deps.capHeld(item) : false;
+        if (held === null) continue;
+        this.atLaunch.delete(id);
+        if (!held) continue;
+        this.heldByLimit.add(id);
+        this.armed.set(id, new Set());
+      }
+    }
     // Most queues have nothing that starts by itself: this runs on every change, so leave early.
     if (this.armed.size === 0 && this.focusHeld.size === 0 && !this.deps.store.list().some((item) => item.autoStart)) return;
     const ready: QueueEntry[] = [];
@@ -221,6 +278,7 @@ export class QueueAutoStarter {
 
     const held = new Set<string>();
     for (const entry of ready) {
+      if (this.deps.held?.(entry.item)) continue;
       // Counted again before each start: the one started before it counts now.
       const focus = this.deps.focus();
       if (focus.limit !== null && focus.count >= focus.limit) {
@@ -239,6 +297,8 @@ export class QueueAutoStarter {
 
   private async start(entry: QueueEntry): Promise<void> {
     const { item } = entry;
+    const blockers = this.armed.get(item.id);
+    const wasHeld = this.heldByLimit.has(item.id);
     this.starting.add(item.id);
     this.armed.delete(item.id);
     this.heldByLimit.delete(item.id);
@@ -249,6 +309,12 @@ export class QueueAutoStarter {
       // Items that waited on it follow the new session now: look again, so they are armed on it.
       this.again = true;
     } catch (error) {
+      if (error instanceof ItemStartingAlready) {
+        // Started by hand meanwhile: armed as it was, so it starts by itself after all if that start fails.
+        if (blockers) this.armed.set(item.id, blockers);
+        if (wasHeld) this.heldByLimit.add(item.id);
+        return;
+      }
       // It stays in the queue, ready: you can start it yourself and see what is wrong.
       this.deps.log('warn', `Queue: could not start “${promptLabel(item.prompt)}” by itself: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
