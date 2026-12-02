@@ -8,8 +8,10 @@ import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
+import { DuplicateDialogHost } from './DuplicateDialog.tsx';
+import { SyncDialogHost } from './SyncDialog.tsx';
 
-/** The three questions the switches ask, mounted once in the main window: what came in while off, which switch above, which schedules. */
+/** The three questions the switches ask, mounted once in the main window: what came in while off, which switch above, which schedules. Duplicate to… and Sync from… are here too. */
 export function TriggersDialogs() {
   const turnOn = useTriggersFlow((s) => s.turnOn);
   const projectOff = useTriggersFlow((s) => s.projectOff);
@@ -19,6 +21,8 @@ export function TriggersDialogs() {
       {turnOn && <TurnOnDialog request={turnOn} />}
       {projectOff && <ProjectOffDialog request={projectOff} />}
       {schedules && <SchedulesDialog request={schedules} />}
+      <DuplicateDialogHost />
+      <SyncDialogHost />
     </>
   );
 }

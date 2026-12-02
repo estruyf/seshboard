@@ -8,6 +8,68 @@ import { isSameOrInside } from './paths.ts';
 import type { Pipeline, PipelineRun } from './pipelineSchema.ts';
 import type { StateLabels, Trigger, TriggerEvent, TriggerEventKind, TriggerSource } from './triggerSchema.ts';
 
+/** What Sync from… copies from an original to a copy: everything but the copy's own name, switch, priority, limits and state labels. */
+export type CopiedFields = Pick<Trigger, 'prompt' | 'source' | 'start' | 'draft' | 'assignOnPickUp' | 'doneWhenFinished'>;
+
+/** Plain data as one string, with keys in sorted order, so equal values read the same whatever order their keys came in. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((value as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** The keys of each part a copy follows, by name: a key added to a part later (or one an older version kept) doesn't change the hash until it is listed here. */
+const HASHED_DRAFT_KEYS = ['profileId', 'model', 'effort', 'permissionMode', 'workspace', 'baseRef'] as const;
+const HASHED_SOURCE_KEYS: Record<string, readonly string[]> = {
+  ci: ['kind', 'branch', 'workflows'],
+  issues: ['kind', 'label', 'assignee', 'collaboratorsOnly'],
+  reviews: ['kind', 'label', 'reviewer', 'collaboratorsOnly'],
+};
+const HASHED_START_KEYS: Record<string, readonly string[]> = {
+  session: ['kind'],
+  pipeline: ['kind', 'pipelineId', 'unattended', 'autoPush'],
+};
+
+/** Only the named keys of a part; an unknown kind keeps its kind alone. */
+function picked(value: unknown, keys: readonly string[]): unknown {
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(keys.map((k) => [k, (value as Record<string, unknown>)[k]]));
+}
+
+/**
+ * A hash of the fields Sync from… copies (`CopiedFields`), to tell whether an original changed in a way its copies
+ * should follow: a pause, a rename, a new priority or limit changes nothing here. Only the keys listed above count, so
+ * a field added to a part later doesn't make every copy look behind. Not a secret: a short fingerprint (cyrb53, two
+ * 32-bit halves in hex) that every part of Seshboard computes the same way.
+ */
+export function copiedFieldsHash(fields: CopiedFields): string {
+  const kindOf = (value: unknown) => String((value as { kind?: unknown } | null | undefined)?.kind ?? '');
+  const text = stableJson({
+    prompt: fields.prompt,
+    source: picked(fields.source, HASHED_SOURCE_KEYS[kindOf(fields.source)] ?? ['kind']),
+    start: picked(fields.start, HASHED_START_KEYS[kindOf(fields.start)] ?? ['kind']),
+    draft: picked(fields.draft, HASHED_DRAFT_KEYS),
+    assignOnPickUp: fields.assignOnPickUp,
+    doneWhenFinished: fields.doneWhenFinished,
+  });
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
 /** The state labels' names when you don't rename them. Triggers saved before the rename keep theirs (switchboard: …). */
 export const DEFAULT_STATE_LABELS = { working: 'seshboard: working', needsInput: 'seshboard: needs input', prOpen: 'seshboard: pr open', reviewed: 'seshboard: reviewed', failed: 'seshboard: failed' } as const;
 export type StateLabelKey = keyof typeof DEFAULT_STATE_LABELS;

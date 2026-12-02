@@ -10,6 +10,7 @@ import {
   BACKUP_SECTIONS,
   BUILTIN_PROFILE_ID,
   PROVIDER_NAMES,
+  TriggerSave,
   RemotePermissionMode,
   type OptionalProvider,
   type ProviderFeature,
@@ -146,9 +147,8 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
-import { readWorkflows } from './triggers/sources/ci.ts';
-import { readLogin, readRepo } from './triggers/sources/gh.ts';
-import { readCollaborators } from './triggers/sources/issues.ts';
+import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
+import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
@@ -361,6 +361,11 @@ export interface EngineOptions {
    * must never call a model. Never set in normal use.
    */
   stubCatchUp?: boolean;
+  /**
+   * Fit with AI (Duplicate to…, Sync from…) answered with a made-up fit instead of asking Claude Code: the smoke test and
+   * the screenshots, which must never call a model. Never set in normal use.
+   */
+  stubFit?: boolean;
   /**
    * Clone from GitHub clones from this folder (`<folder>/<owner>/<name>.git`) instead of GitHub, never with gh: the
    * smoke test and the screenshots, which must never clone from the network. Never set in normal use.
@@ -1695,11 +1700,6 @@ export function createEngine(options: EngineOptions): Engine {
       const working = new Set(hosts.list().hosts.filter((h) => h.state === 'running' || h.state === 'starting' || h.state === 'needs-you').map((h) => h.sessionId));
       return list.worktrees.filter((w) => !w.isMain && !w.isLocked && !w.missing && w.merged && w.uncommitted === 0 && !w.sessions.some((id) => working.has(id))).map((w) => ({ path: w.path, branch: w.branch }));
     },
-    labels: async (root) => {
-      const out = await ghIn(['label', 'list', '--json', 'name', '--limit', '200'], root);
-      if (out.code !== 0) return [];
-      return (JSON.parse(out.stdout) as Array<{ name: string }>).map((l) => l.name);
-    },
     now: () => Date.now(),
     log,
   });
@@ -2705,19 +2705,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (changed) triggersBroadcast();
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
-  const triggerRepoInfo = async (root: string) => {
-    const repo = await readRepo(ghIn, root);
-    if (!repo.ok) return { repo: null, login: null, defaultBranch: null, workflows: [], collaborators: null, problem: repo.message };
-    const [login, workflows, collaborators] = await Promise.all([readLogin(ghIn, root), readWorkflows(ghIn, root), readCollaborators(ghIn, root)]);
-    return {
-      repo: repo.value.repo,
-      login: login.ok ? login.value : null,
-      defaultBranch: repo.value.defaultBranch,
-      workflows: workflows.ok ? workflows.value : [],
-      collaborators,
-      problem: login.ok ? null : login.message,
-    };
-  };
+  const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
 
   const scheduler = new Scheduler({
     store: schedules,
@@ -3986,6 +3974,75 @@ export function createEngine(options: EngineOptions): Engine {
     stub: options.stubSideQuestions,
     log,
   });
+  // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
+  /**
+   * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
+   * (their driver's `ask`), not one question without a session, so they are left out until they can.
+   */
+  const fitUsable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+  /**
+   * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku.
+   */
+  const fitDefaults = () => {
+    const settings = automation.triggerSettings().fitWithAi;
+    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
+    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? FIT_SMALL_MODEL) : FIT_SMALL_MODEL) };
+  };
+  const fitProfiles = () => {
+    const defaults = fitDefaults();
+    // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
+    const listed = hosts.listModels().map((m) => m.value);
+    return profiles
+      .snapshot()
+      .profiles.filter((p) => p.provider === 'claude')
+      .map((p) => {
+        const defaultModel = defaults.modelFor(p.id);
+        return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
+      });
+  };
+  /** Rewrites a trigger for another project with a short helper; nothing is saved. */
+  const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    const defaults = fitDefaults();
+    const runOn = profileId ?? defaults.profileId;
+    if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
+    const { projectRoot: fromRoot, start } = TriggerSave.parse(trigger);
+    const projectName = (root: string) => listProjects().find((p) => p.root === root)?.name ?? basename(root);
+    const input = {
+      trigger,
+      from: { name: projectName(fromRoot), pipelineName: start.kind === 'pipeline' ? (pipelineStore.get(start.pipelineId)?.name ?? null) : null },
+      target: {
+        name: projectName(targetRoot),
+        ...readProjectDocs(targetRoot),
+        repo: await readFitRepo(ghIn, targetRoot),
+        branchExists: (branch: string) => branchExists(ghIn, targetRoot, branch),
+        pipelines: pipelineStore.forProject(targetRoot).map((p) => ({ id: p.id, name: p.name })),
+      },
+    };
+    try {
+      return await fitTrigger(
+        {
+          ask: (params) => hosts.answerOnce(params),
+          // Kept as Ask about this session's are, on the profile's usage scope: the helper leaves no transcript.
+          record: (usedProfile, usage) => {
+            askStore.recordUsage(scopeOf(profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
+          },
+          stub: options.stubFit,
+          log,
+        },
+        input,
+        { profileId: runOn, model: model ?? defaults.modelFor(runOn) },
+      );
+    } catch (error) {
+      if (error instanceof FitError) {
+        log('warn', `Fit with AI for ${input.target.name} failed: ${error.message}`);
+        throw new RpcError('FIT_FAILED', error.message);
+      }
+      throw error;
+    }
+  };
   /** Moves one session's transcript and subagent transcripts (another provider's: its folder) to the Trash and forgets it. */
   const deleteSession = async (sessionId: string) => {
     assertClaudeSession(sessionId, 'Deleting', 'delete');
@@ -5134,6 +5191,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
     },
+    'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
+    'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),

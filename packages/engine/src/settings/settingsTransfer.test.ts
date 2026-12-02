@@ -273,6 +273,63 @@ describe('settings export and import', () => {
     expect(changed.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: 'comes in paused' }]);
   });
 
+  it('carries where a copy came from, drops a link to an original that is nowhere, and keeps it for device sync', () => {
+    const before = mac();
+    const web = tempDir();
+    const api = tempDir();
+    const original = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    const copy = before.stores.triggers!.save({ projectRoot: api, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, copiedFrom: { triggerId: original.id, at: 5 } });
+    const file = roundTrip(before.stores);
+    expect(file.triggers).toMatchObject([{ id: original.id, copiedFrom: null }, { id: copy.id, copiedFrom: { triggerId: original.id, at: 5 } }]);
+
+    // The whole file: the original comes along, so the link stays.
+    const after = mac();
+    planImport(after.stores, file, ALL).apply();
+    expect(after.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+
+    // Without its original (neither in the file nor here): the link goes.
+    const alone = mac();
+    const onlyCopy = { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === copy.id) };
+    planImport(alone.stores, onlyCopy, ALL).apply();
+    expect(alone.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+
+    // The original is here, but Replace with a file without it takes it out: the link goes too.
+    const replaced = mac();
+    planImport(replaced.stores, file, ALL).apply();
+    planImport(replaced.stores, onlyCopy, { ...ALL, mode: 'replace' }).apply();
+    expect(replaced.stores.triggers!.get(original.id)).toBeNull();
+    expect(replaced.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+    // Merge keeps the original here, so the link stays.
+    const merged = mac();
+    planImport(merged.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === original.id) }, ALL).apply();
+    planImport(merged.stores, onlyCopy, ALL).apply();
+    expect(merged.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+    // The file has the original, but it is skipped here (its folder isn't on this computer): the link goes.
+    const skipped = mac();
+    const elsewhere = file.triggers!.map((t) => ((t as { id: string }).id === original.id ? { ...(t as object), projectRoot: join(tempDir(), 'not-here') } : t));
+    planImport(skipped.stores, { ...file, triggers: elsewhere }, ALL).apply();
+    expect(skipped.stores.triggers!.get(original.id)).toBeNull();
+    expect(skipped.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+
+    // Device sync brings the copy before its original: the link stays.
+    const synced = mac();
+    planImport(synced.stores, onlyCopy, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true }).apply();
+    expect(synced.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+
+    // Synced from its original on the other computer (only the link's time changed): changed in place, without a pause.
+    after.stores.triggers!.setPaused(copy.id, false);
+    after.stores.triggers!.checked(copy.id, { at: 7, seen: {}, seeded: true });
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(copy.id)!, copiedFrom: { triggerId: original.id, at: 9 } });
+    const quiet = planImport(after.stores, roundTrip(before.stores), { ...ALL, mode: 'replace' });
+    expect(quiet.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'CI', change: 'change', detail: null }]);
+    quiet.apply();
+    expect(after.stores.triggers!.get(copy.id)).toMatchObject({ copiedFrom: { triggerId: original.id, at: 9 }, paused: false, seededAt: 7 });
+
+    // A file from before copies keeps the link this computer has.
+    const old = { ...file, triggers: file.triggers!.map((t) => Object.fromEntries(Object.entries(t as object).filter(([k]) => k !== 'copiedFrom'))) };
+    expect(planImport(after.stores, old, { ...ALL, mode: 'replace' }).preview.changes.filter((c) => c.section === 'triggers' && c.label === 'CI' && c.detail === 'comes in paused')).toEqual([]);
+  });
+
   it('carries Triggers settings and the switches, keeps yours on Merge, and a sync of one trigger leaves them alone', () => {
     const before = mac();
     const web = tempDir();

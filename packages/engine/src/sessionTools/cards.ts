@@ -134,7 +134,15 @@ function riskyParts(trigger: Pick<TriggerSave, 'start' | 'stateLabels' | 'assign
  * ticked. `before`: the trigger as it is saved now, for a change: a change of its `afterPause` shows (also back to the
  * default), and a risky part it already has on isn't asked about again.
  */
-export function triggerCard(trigger: TriggerSave, projectName: string, pipelineName: string | null, isNew: boolean, before: Trigger | null = null): { title: string; description: string; card: ApprovalCard } {
+export function triggerCard(
+  trigger: TriggerSave,
+  projectName: string,
+  pipelineName: string | null,
+  isNew: boolean,
+  before: Trigger | null = null,
+  /** The trigger a copy's link names, by its name and project; null when there is none. */
+  original: { name: string; projectName: string } | null = null,
+): { title: string; description: string; card: ApprovalCard } {
   const draft = trigger.draft ?? {};
   const start = trigger.start ?? { kind: 'session' as const };
   const starts =
@@ -152,6 +160,10 @@ export function triggerCard(trigger: TriggerSave, projectName: string, pipelineN
   const priorityBefore = before?.priority ?? null;
   const priority = trigger.priority ?? priorityBefore ?? 'normal';
   if (priorityBefore === null ? priority !== 'normal' : priority !== priorityBefore) lines.push(line('Priority', PRIORITY_WORDS[priority]));
+  // Where a copy came from, when a save sets it or changes it (a copy's link is Sync from…'s; an agent rarely means to).
+  const copiedBefore = before?.copiedFrom?.triggerId ?? null;
+  const copied = trigger.copiedFrom === undefined ? copiedBefore : (trigger.copiedFrom?.triggerId ?? null);
+  if (copied !== copiedBefore) lines.push(line('Copy of', copied === null ? 'no longer a copy of another trigger' : original ? `“${original.name}” in ${original.projectName}` : 'another trigger'));
   // A new one's own choice, or a change of a saved one's (back to the default too).
   const afterPauseBefore = before?.afterPause ?? null;
   const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';

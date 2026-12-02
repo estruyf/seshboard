@@ -41,6 +41,7 @@ interface Row {
   seeded_at: number | null;
   seen_json: string | null;
   skip_before: number | null;
+  copied_from: string | null;
   skip_since: number | null;
   paused_at: number | null;
   after_pause: string;
@@ -112,17 +113,18 @@ export class TriggerStore {
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
         INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, priority, interval_min, state_labels_json,
-          assign_on_pickup, done_when_finished, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          assign_on_pickup, done_when_finished, copied_from, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
           prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting, priority = excluded.priority,
-          interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished,
+          interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished, copied_from = excluded.copied_from,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
           seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at, after_pause = excluded.after_pause`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
       setPriority: db.prepare('UPDATE triggers SET priority = ?, updated_at = ? WHERE id = ?'),
       rename: db.prepare('UPDATE triggers SET name = ?, updated_at = ? WHERE id = ?'),
+      setCopiedFrom: db.prepare('UPDATE triggers SET copied_from = ? WHERE id = ?'),
       skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
       setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
@@ -199,8 +201,8 @@ export class TriggerStore {
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
    * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for, and
    * deals with what came in while it was paused as `setPaused` does (`defaults.onResume` for a trigger on `default`).
-   * A save without `waiting`, `priority` or `afterPause` keeps the trigger's own; a new one gets `defaults.waiting`
-   * (Triggers settings), else a list, is Normal, and on `default`.
+   * A save without `waiting`, `priority`, `afterPause` or `copiedFrom` keeps the trigger's own; a new one gets
+   * `defaults.waiting` (Triggers settings), else a list, is Normal, on `default`, and no copy.
    */
   save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}): Trigger {
     const parsed = TriggerSave.parse(input);
@@ -217,6 +219,7 @@ export class TriggerStore {
       id: parsed.id ?? randomUUID(),
       waiting: parsed.waiting ?? before?.waiting ?? defaults.waiting ?? 'list',
       priority: parsed.priority ?? before?.priority ?? 'normal',
+      copiedFrom: parsed.copiedFrom !== undefined ? parsed.copiedFrom : (before?.copiedFrom ?? null),
       afterPause: parsed.afterPause ?? before?.afterPause ?? 'default',
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
@@ -299,6 +302,16 @@ export class TriggerStore {
   rename(id: string, name: string): Trigger | null {
     if (!this.get(id)) return null;
     this.statements.rename.run(name, this.now(), id);
+    return this.get(id);
+  }
+
+  /**
+   * Changes only where a copy came from (an import that brings nothing else new): nothing about its checks, its pause
+   * or when it changed. Null when it is gone.
+   */
+  setCopiedFrom(id: string, copiedFrom: Trigger['copiedFrom']): Trigger | null {
+    if (!this.get(id)) return null;
+    this.statements.setCopiedFrom.run(copiedFrom ? JSON.stringify(copiedFrom) : null, id);
     return this.get(id);
   }
 
@@ -486,6 +499,7 @@ export class TriggerStore {
       JSON.stringify(trigger.stateLabels),
       trigger.assignOnPickUp ? 1 : 0,
       trigger.doneWhenFinished ? 1 : 0,
+      trigger.copiedFrom ? JSON.stringify(trigger.copiedFrom) : null,
       trigger.paused ? 1 : 0,
       trigger.pausedReason,
       trigger.failures,
@@ -539,6 +553,7 @@ function toTrigger(row: Row): Trigger | null {
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
     assignOnPickUp: row.assign_on_pickup === 1,
     doneWhenFinished: row.done_when_finished === 1,
+    copiedFrom: readCopiedFrom(row.copied_from),
     paused: row.paused === 1,
     pausedReason: row.paused_reason,
     failures: row.failures,
@@ -550,6 +565,13 @@ function toTrigger(row: Row): Trigger | null {
     updatedAt: row.updated_at,
   });
   return trigger.success ? trigger.data : null;
+}
+
+/** A copy's original as stored; null for no copy, or one written in a form this build doesn't read. */
+function readCopiedFrom(text: string | null): Trigger['copiedFrom'] {
+  if (!text) return null;
+  const parsed = Trigger.shape.copiedFrom.safeParse(safeJson(text));
+  return parsed.success ? parsed.data : null;
 }
 
 function toEvent(row: EventRow): StoredEvent | null {

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
@@ -13,6 +14,7 @@ import type { SdkRuntime } from './host/hostManager.ts';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { git } from './git/gitChanges.ts';
 import { userShell } from './system/shell.ts';
+import { scopeOf } from './usage/usageScanner.ts';
 import { shellName } from './terminals/outputMessage.ts';
 
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
@@ -57,9 +59,19 @@ function fakeSdk(created: Array<{ cwd?: string; model?: string; permissionMode?:
     },
     close: () => {},
   });
+  /** One question without a session (Fit with AI): a fit that renames the project in the prompt. */
+  const once = (system: unknown) => ({
+    async *[Symbol.asyncIterator]() {
+      const reply = typeof system === 'string' && system.includes('You adapt a trigger') ? JSON.stringify({ prompt: 'Fix {{event.title}} in api.' }) : '';
+      yield { type: 'assistant', parent_tool_use_id: null, message: { id: 'once-1', model: 'claude-haiku-5', usage: { input_tokens: 700, output_tokens: 30, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: reply }] } };
+      yield { type: 'result', subtype: 'success', is_error: false, result: reply };
+    },
+    close: () => {},
+  });
   return {
     query: ({ prompt, options }) => {
       created.push({ cwd: options.cwd, model: options.model, permissionMode: options.permissionMode, worktree: options.extraArgs?.worktree, ...(options.fallbackModel ? { fallbackModel: options.fallbackModel } : {}), ...(options.planModeInstructions ? { planModeInstructions: options.planModeInstructions } : {}) });
+      if (options.maxTurns === 1 && Array.isArray(options.tools) && !options.tools.length) return once(options.systemPrompt) as never;
       return (options.forkSession && options.persistSession === false ? answer(prompt) : quiet()) as never;
     },
     startup: async ({ options }) => ({ query: () => (created.push({ cwd: options.cwd, model: options.model, permissionMode: options.permissionMode }), quiet()), close: () => {} }) as never,
@@ -941,6 +953,60 @@ describe('engine over a MessagePort', () => {
     expect(messages.map((m) => m.uuid)).toEqual(['u1', 'a1']);
     expect(readFileSync(file, 'utf8')).toBe(before);
     await expect(client.call('session.ask', { sessionId: SESSION_ID, question: '   ' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+  });
+
+  it('fits a trigger to another project with a helper on a Claude Code profile, and keeps its tokens', async () => {
+    const created: Array<{ cwd?: string; model?: string }> = [];
+    const { client, dataDir } = connect({ sdk: fakeSdk(created) });
+    const target = join(dataDir, 'api');
+    mkdirSync(target);
+    writeFileSync(join(target, 'README.md'), 'The api.');
+    const tokens: string[][] = [];
+    client.on('usage.tokens', (event) => tokens.push(event.profileIds));
+
+    const { profiles } = await client.call('triggers.fitProfiles', {});
+    expect(profiles).toEqual([{ profileId: 'default', name: 'Personal', provider: 'claude', defaultModel: 'haiku', models: expect.arrayContaining(['haiku']) }]);
+
+    const trigger = { projectRoot: join(dataDir, 'web'), name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}} in web.', paused: false };
+    const fit = await client.call('triggers.fit', { trigger, targetRoot: target });
+    expect(fit).toEqual({ proposal: { prompt: 'Fix {{event.title}} in api.' }, notes: [expect.stringMatching(/^Couldn’t check that the label “seshboard” is in api/)], inputTokens: 700, outputTokens: 30 });
+    // In the home folder, on the small model; no session started or kept.
+    expect(created).toEqual([{ cwd: homedir(), model: 'haiku', permissionMode: 'default' }]);
+    expect((await client.call('hosts.list', {})).hosts).toEqual([]);
+    expect(tokens).toContainEqual(['default']);
+    // Its tokens landed in the built-in profile's usage scope.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const fitRows = () => db.prepare("SELECT scope, input, output FROM side_question_usage WHERE id LIKE 'fit-%' ORDER BY rowid").all() as Array<{ scope: string; input: number; output: number }>;
+    expect(fitRows()).toEqual([{ scope: scopeOf(join(dataDir, 'claude')), input: expect.any(Number), output: 30 }]);
+    // Triggers settings pick the model; the dialog's pick wins.
+    await client.call('triggers.saveSettings', { settings: { fitWithAi: { profileId: null, model: 'sonnet' } } });
+    await client.call('triggers.fit', { trigger, targetRoot: target });
+    await client.call('triggers.fit', { trigger, targetRoot: target, model: 'opus' });
+    expect(created.map((c) => c.model)).toEqual(['haiku', 'sonnet', 'opus']);
+    // The settings' model goes with the settings' profile: another profile runs Haiku unless the dialog picks a model.
+    const workDir = join(dataDir, 'work-claude');
+    mkdirSync(workDir);
+    const { id: work } = await client.call('profiles.add', { name: 'Work', color: 'blue', configDir: workDir, provider: 'claude' });
+    await client.call('triggers.fit', { trigger, targetRoot: target, profileId: work });
+    expect(created.at(-1)!.model).toBe('haiku');
+    // Its tokens land in that profile's own scope.
+    expect(fitRows().at(-1)!.scope).toBe(scopeOf(workDir));
+    db.close();
+    const listed = (await client.call('triggers.fitProfiles', {})).profiles;
+    expect(listed.map((p) => [p.profileId, p.defaultModel])).toEqual([
+      ['default', 'sonnet'],
+      [work, 'haiku'],
+    ]);
+    expect(listed[0]!.models).toContain('sonnet');
+    expect(listed[0]!.models).not.toBe(listed[1]!.models);
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
+    // A profile of another provider isn't offered, and Fit refuses it: the helper runs on Claude Code only.
+    const copilotDir = join(dataDir, 'copilot-home');
+    mkdirSync(copilotDir);
+    const { id: copilot } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotDir, provider: 'copilot' });
+    expect((await client.call('triggers.fitProfiles', {})).profiles.map((p) => p.profileId)).not.toContain(copilot);
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('renames a session through Claude Code and sends the new title at once', async () => {

@@ -58,7 +58,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { AutomationSwitch, Trigger, TriggerEvent, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
+import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1527,6 +1527,18 @@ export const contract = {
     'triggers.startEvent': { params: z.object({ eventId: z.string().min(1).max(100) }), result: z.object({ event: TriggerEvent.nullable() }) },
     /** The editor's facts about a project's repository: gh's account, the default branch, the workflows, the collaborators. */
     'triggers.repoInfo': { params: z.object({ root: AbsolutePath }), result: TriggerRepoInfo },
+    /** The profiles Fit with AI can run on (a provider that answers one question without a session), for its picker. */
+    'triggers.fitProfiles': { params: z.object({}), result: z.object({ profiles: z.array(TriggerFitProfile) }) },
+    /**
+     * Fit with AI: a short helper (no session, nothing kept, tokens recorded) rewrites a trigger for another project:
+     * its prompt, branch, workflows, labels and pipeline. It reads the target's README, AGENTS.md or CLAUDE.md,
+     * workflows, labels and pipelines. Profile and model left out: Triggers settings' `fitWithAi`. Nothing is saved;
+     * `notes` says what it couldn't fit ("no workflow called CI").
+     */
+    'triggers.fit': {
+      params: z.object({ trigger: TriggerSave, targetRoot: AbsolutePath, profileId: z.string().min(1).max(100).nullable().optional(), model: z.string().max(200).nullable().optional() }),
+      result: z.object({ proposal: TriggerFitProposal, notes: z.array(z.string().max(300)).max(20), inputTokens: z.number().int().min(0), outputTokens: z.number().int().min(0) }),
+    },
 
     // --- Pipelines (#179) ------------------------------------------------------------------------
     /** The built-ins, then your pipelines; with `root`, only the ones that project can run. */

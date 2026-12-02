@@ -80,8 +80,6 @@ export interface SessionToolsDeps {
   handOff(parentId: string, cwd: string, prompt: string, title: string, profileId: string | null): Promise<string>;
   /** The worktrees of a project whose branches are merged, with nothing uncommitted and no session working in them. */
   mergedWorktrees(root: string): Promise<Array<{ path: string; branch: string | null }>>;
-  /** The repository's labels, for repo_info. */
-  labels(root: string): Promise<string[]>;
   /** The project's canvases (docs/canvases.md), from the session's folder. `open` also shows it in the session's panel. */
   canvases: {
     list(cwd: string): Array<{ id: string; source: 'project' | 'user'; name: string; description: string | null; trusted: boolean; state: string; actions: Array<{ name: string; description: string; input?: unknown }> | null }>;
@@ -661,6 +659,8 @@ export class SessionTools {
       prompt: t.prompt,
       priority: t.priority,
       afterPause: t.afterPause,
+      // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
+      copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,
       pausedReason: t.pausedReason,
       lastError: t.lastError,
@@ -694,8 +694,7 @@ export class SessionTools {
 
   private async repoInfo(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const project = this.project(sessionId, args);
-    const [info, labels] = await Promise.all([this.deps.call('triggers.repoInfo', { root: project.root }), this.deps.labels(project.root).catch(() => [])]);
-    return { text: json({ ...info, labels }) };
+    return { text: json(await this.deps.call('triggers.repoInfo', { root: project.root })) };
   }
 
   /**
@@ -730,13 +729,25 @@ export class SessionTools {
   private async saveTrigger(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     // A change keeps what the agent leaves out (its waiting list, After a pause, limits) as the trigger has it.
     const id = (args.trigger as { id?: unknown } | null)?.id;
-    const existing = typeof id === 'string' && id ? ((await this.deps.call('triggers.list', {})).triggers.find((t) => t.id === id) ?? null) : null;
+    const all = (await this.deps.call('triggers.list', {})).triggers;
+    const existing = typeof id === 'string' && id ? (all.find((t) => t.id === id) ?? null) : null;
     const read = await this.readTrigger(sessionId, args.trigger, existing && existing.projectRoot === this.project(sessionId, {}).root ? existing : null);
     if (!read.ok) return fail(read.text);
-    const { trigger, pipelineName, root } = read;
+    const { pipelineName, root } = read;
+    let { trigger } = read;
     if (trigger.id && (!existing || existing.projectRoot !== root)) return fail('No trigger with that id in this project. Leave the id out to save a new one.');
+    // Where a copy came from: the same link keeps what was stored (when, and the fingerprint that tells whether it is
+    // behind), whatever the agent sent, so it can't make a copy look up to date; a new link must name a trigger there is.
+    const link = trigger.copiedFrom ?? null;
+    let original: { name: string; projectName: string } | null = null;
+    if (link) {
+      if (existing?.copiedFrom && existing.copiedFrom.triggerId === link.triggerId) trigger = { ...trigger, copiedFrom: existing.copiedFrom };
+      const from = all.find((t) => t.id === link.triggerId);
+      if (from) original = { name: from.name, projectName: this.deps.projects().find((p) => p.root === from.projectRoot)?.name ?? from.projectRoot };
+      else if (existing?.copiedFrom?.triggerId !== link.triggerId) return fail('copiedFrom names no trigger there is. Leave it out to keep the copy\'s link as it is.');
+    }
     const isNew = !existing;
-    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew, existing);
+    const built = triggerCard(trigger, this.project(sessionId, {}).name, pipelineName, isNew, existing, original);
     // The editor opened from the card starts from the trigger as it is, with the agent's changes on top.
     const value = Trigger.parse({ ...(existing ?? {}), ...applyTriggerOptions(trigger, {}, isNew, existing), id: trigger.id ?? 'new', createdAt: existing?.createdAt ?? 0, updatedAt: existing?.updatedAt ?? 0 });
     built.card.draft = plain({ root, isNew, value });

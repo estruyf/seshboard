@@ -134,6 +134,13 @@ export const Trigger = z.object({
    * is done. It stays out of To review, and out of the focus limit's count. One stopped or failed stays for you.
    */
   doneWhenFinished: z.boolean().default(false),
+  /**
+   * The trigger this one was duplicated from, and when it was made or last synced from it (Duplicate to…, Sync
+   * from…). A trigger with copies shows them. `fieldsHash` is `copiedFieldsHash` of the original's fields the copy was
+   * made or synced from: a copy whose original's hash differs is behind. A copy without one (made before it was kept)
+   * is behind when its original changed after `at`.
+   */
+  copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().default(null),
   paused: z.boolean().default(false),
   /**
    * What happens with what came in while it was off (its own pause, its project's or all triggers' switch, a time off
@@ -177,6 +184,8 @@ export const TriggerSave = Trigger.omit({
     .enum(['high', 'normal', 'low'])
     .optional()
     .describe('Which trigger goes first when slots or starts are short: "high", "normal" (a new trigger\'s) or "low". Leave out to keep what it has.'),
+  /** Left out: a new trigger is no copy, a changed one keeps its own. */
+  copiedFrom: z.object({ triggerId: z.string().min(1).max(100), at: z.number(), fieldsHash: z.string().max(100).optional() }).nullable().optional(),
   /** Left out: a new trigger gets `default`, a changed one keeps its own. */
   afterPause: TriggerAfterPause.optional().describe(
     'What happens with what came in while it was off (paused, or its switches off): "start" starts it, oldest first; "skip" marks it as seen; "default" (a new trigger\'s) does what the turn-on or Triggers settings say. Leave out to keep what it has.',
@@ -251,6 +260,16 @@ export const TriggerRepoInfo = z.object({
   login: z.string().nullable(),
   defaultBranch: z.string().nullable(),
   workflows: z.array(z.string()),
+  /** The repository's labels, for Duplicate to… (a label the trigger uses may not exist there). */
+  labels: z.array(z.string()).default([]),
+  /** Whether gh read the workflows: false when it couldn't (an empty list then says nothing). Left out by older engines. */
+  workflowsRead: z.boolean().optional(),
+  /** Whether the workflows are all of them: false when the list reached its limit, so a name not in it may still exist. */
+  workflowsComplete: z.boolean().optional(),
+  /** Whether gh read the labels: false when it couldn't, or timed out (an empty list then says nothing). */
+  labelsRead: z.boolean().optional(),
+  /** Whether the labels are all of them: false when the list reached its limit, so a label not in it may still exist. */
+  labelsComplete: z.boolean().optional(),
   /** People who can push; null when gh can't tell (you can't see them). */
   collaborators: z.number().int().nullable(),
   /** Why the rest is missing, in words; null when gh answered. */
@@ -340,6 +359,12 @@ export const TriggerSettings = z.object({
   activeHours: ActiveHours.nullable().default(null),
   /** No new starts above this share (percent) of the 5-hour or weekly limit of the trigger's account; null: off. */
   usageGuardPercent: z.number().int().min(1).max(100).nullable().default(null),
+  /**
+   * Fit with AI's default: the profile and model the helper runs on, a Claude Code profile only (another provider's,
+   * or one that is gone, falls back to the built-in one); null: Claude Code's built-in profile with a small model. The
+   * duplicate and sync dialogs can pick another Claude Code profile.
+   */
+  fitWithAi: z.object({ profileId: z.string().min(1).max(100).nullable().default(null), model: z.string().max(200).nullable().default(null) }).default({ profileId: null, model: null }),
   /** What a new trigger starts with. */
   newTriggers: z
     .object({
@@ -419,3 +444,30 @@ export const TriggersState = z.object({
   sessions: z.array(TriggerSession),
 });
 export type TriggersState = z.infer<typeof TriggersState>;
+
+// --- Duplicate to… and Sync from… (Fit with AI) -----------------------------------------------------------------
+
+/**
+ * What Fit with AI proposes for a trigger in another project: only the fields it rewrites. Checked against
+ * `TriggerSave` and the target's repository info before it is returned; the UI shows a diff per field and saves
+ * nothing by itself.
+ */
+export const TriggerFitProposal = z.object({
+  name: Trigger.shape.name.optional(),
+  prompt: Trigger.shape.prompt.optional(),
+  source: TriggerSource.optional(),
+  start: TriggerStart.optional(),
+});
+export type TriggerFitProposal = z.infer<typeof TriggerFitProposal>;
+
+/** A profile Fit with AI can run on: Claude Code's profiles only, which can answer one question without a session. */
+export const TriggerFitProfile = z.object({
+  profileId: z.string(),
+  name: z.string(),
+  provider: z.string(),
+  /** The model it uses when none is picked; null: the provider's own default. */
+  defaultModel: z.string().nullable(),
+  /** Models it offers in the picker. */
+  models: z.array(z.string()),
+});
+export type TriggerFitProfile = z.infer<typeof TriggerFitProfile>;

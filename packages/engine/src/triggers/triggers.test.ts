@@ -303,6 +303,22 @@ describe('trigger store', () => {
     expect(w.store.setPriority('gone', 'high')).toBeNull();
   });
 
+  it('keeps where a copy came from when a save leaves it out, and no copy by default', () => {
+    const w = world();
+    const original = w.save({ source: { kind: 'ci' } });
+    expect(original.copiedFrom).toBeNull();
+    const copy = w.store.save({ ...original, id: undefined, copiedFrom: { triggerId: original.id, at: 5 } });
+    expect(w.store.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+    const { copiedFrom: _copiedFrom, createdAt: _c, updatedAt: _u, ...rest } = copy;
+    expect(w.store.save({ ...rest, prompt: 'Changed' }).copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+    expect(w.store.save({ ...rest, copiedFrom: { triggerId: original.id, at: 9 } }).copiedFrom).toEqual({ triggerId: original.id, at: 9 });
+    expect(w.store.save({ ...rest, copiedFrom: null }).copiedFrom).toBeNull();
+    // Set apart: only the link changes, not when the trigger changed.
+    const before = w.store.get(copy.id)!;
+    expect(w.store.setCopiedFrom(copy.id, { triggerId: original.id, at: 11 })).toEqual({ ...before, copiedFrom: { triggerId: original.id, at: 11 } });
+    expect(w.store.list().find((t) => t.id === copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 11 });
+  });
+
   it('keeps the last 50 events and everything waiting', () => {
     const w = world();
     const t = w.save({ source: { kind: 'issues', label: 'seshboard' } });

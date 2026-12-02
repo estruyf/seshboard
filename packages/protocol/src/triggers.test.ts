@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Trigger, TriggerSave, TriggerSource } from './triggerSchema.ts';
 import {
   assignsOnPickUp,
+  copiedFieldsHash,
   blockingStateLabel,
   effectiveMaxAtOnce,
   eventKey,
@@ -591,5 +592,54 @@ describe('active hours', () => {
 
   it('counts the day from local midnight', () => {
     expect(localDayStart(at(2, '15:30'))).toBe(at(2, '00:00'));
+  });
+});
+
+describe('copiedFieldsHash', () => {
+  const fields = {
+    prompt: 'Work on {{event.title}}',
+    source: { kind: 'issues' as const, label: 'seshboard', assignee: '@me', collaboratorsOnly: true },
+    start: { kind: 'session' as const },
+    draft: { profileId: null, model: null, effort: null, permissionMode: 'default' as const, workspace: 'worktree' as const, baseRef: 'fresh' as const },
+    assignOnPickUp: false,
+    doneWhenFinished: false,
+  };
+
+  it('is the same for the same fields, whatever order their keys come in', () => {
+    expect(copiedFieldsHash(fields)).toBe(copiedFieldsHash({ ...fields }));
+    expect(copiedFieldsHash(fields)).toBe(copiedFieldsHash({ ...fields, source: { collaboratorsOnly: true, assignee: '@me', label: 'seshboard', kind: 'issues' } }));
+    expect(copiedFieldsHash(fields)).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('hashes only the keys it knows, the same as before they were listed', () => {
+    const draft = { profileId: 'work', model: 'opus', effort: 'high', permissionMode: 'acceptEdits', workspace: 'current', baseRef: 'fresh' } as const;
+    const shapes = {
+      issues: { prompt: 'Work on {{event.title}}', source: { kind: 'issues', label: 'seshboard', assignee: '@me', collaboratorsOnly: true }, start: { kind: 'session' }, draft, assignOnPickUp: false, doneWhenFinished: true },
+      ci: { prompt: 'Fix CI', source: { kind: 'ci', branch: 'dev', workflows: ['Check', 'Build'] }, start: { kind: 'pipeline', pipelineId: 'p1', unattended: true, autoPush: false }, draft, assignOnPickUp: false, doneWhenFinished: false },
+      reviews: { prompt: 'Review it', source: { kind: 'reviews', label: null, reviewer: '@me', collaboratorsOnly: false }, start: { kind: 'session' }, draft, assignOnPickUp: true, doneWhenFinished: false },
+    } as const;
+    // Hashes copies already store: they must not change.
+    const stored = { issues: 'feb810ab0496dcbb', ci: '50a42f30b9020538', reviews: '53753ce87cc6d5a2' };
+    for (const [name, shape] of Object.entries(shapes)) {
+      const fields = shape as unknown as Parameters<typeof copiedFieldsHash>[0];
+      expect([name, copiedFieldsHash(fields)]).toEqual([name, stored[name as keyof typeof stored]]);
+      const extra = { ...fields, source: { ...fields.source, later: 'x' }, start: { ...fields.start, later: 1 }, draft: { ...fields.draft, later: true } } as unknown as typeof fields;
+      expect([name, copiedFieldsHash(extra)]).toEqual([name, stored[name as keyof typeof stored]]);
+    }
+  });
+
+  it('changes with each field a copy follows', () => {
+    const base = copiedFieldsHash(fields);
+    expect(copiedFieldsHash({ ...fields, prompt: 'Other' })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, source: { ...fields.source, collaboratorsOnly: false } })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, start: { kind: 'pipeline', pipelineId: 'p', unattended: false, autoPush: false } })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, draft: { ...fields.draft, permissionMode: 'acceptEdits' } })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, assignOnPickUp: true })).not.toBe(base);
+    expect(copiedFieldsHash({ ...fields, doneWhenFinished: true })).not.toBe(base);
+  });
+
+  it('ignores what is the copy own: a name, switch, priority, limit or state label', () => {
+    const full = { ...fields, name: 'A', paused: true, priority: 'high', maxAtOnce: 1, waiting: 'none', maxWaiting: 3, intervalMinutes: 15, stateLabels: { on: true } };
+    expect(copiedFieldsHash(full as never)).toBe(copiedFieldsHash(fields));
   });
 });

@@ -801,7 +801,7 @@ export const COMMANDS: PaletteCommand[] = [
     title: 'Triggers: pick one…',
     group: 'general',
     icon: Zap,
-    keywords: 'trigger event check now pause resume delete edit ci issues',
+    keywords: 'trigger event check now pause resume delete edit ci issues duplicate copy sync copies original fit',
     hint: (ctx) => String(ctx.triggers),
     when: (ctx) => ctx.triggers > 0 && ctx.connected,
     next: () => ({ kind: 'pick', list: 'triggers', chip: 'Triggers' }),

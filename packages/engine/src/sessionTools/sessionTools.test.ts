@@ -85,7 +85,6 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     runAction: async (_id, _root, _cwd, id) => (runs.push(id), { exitCode: 0, stopped: false, output: 'ok 12 tests' }),
     handOff: async () => 'next-1',
     mergedWorktrees: async () => [{ path: `${ROOT}/.claude/worktrees/done`, branch: 'done' }],
-    labels: async () => ['bug'],
     canvases: {
       list: () => [
         { id: 'notes', source: 'project', name: 'Notes', description: 'The notes', trusted: true, state: 'running', actions: [{ name: 'current', description: 'The open note' }] },
@@ -297,13 +296,14 @@ describe('the other saves', () => {
       stateLabels: { on: true },
       assignOnPickUp: true,
       doneWhenFinished: true,
+      copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' },
       paused: true,
       createdAt: 1,
       updatedAt: 2,
     });
     triggers.push(saved);
     await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
-    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, source: { collaboratorsOnly: false } };
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
     expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
     expect(asks[0]!.card.options).toEqual([]);
     expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });
@@ -335,9 +335,39 @@ describe('the other saves', () => {
 
   it('lists each trigger with its priority and its choice after a pause', async () => {
     const { tools, triggers } = setup();
-    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip' } as unknown as Trigger);
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
     const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
-    expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip' });
+    expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
+  });
+
+  it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {
+    const { tools, asks, triggers } = setup();
+    triggers.push({ id: 'copy', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, copiedFrom: { triggerId: 'o1', at: 5 } } as unknown as Trigger);
+    const copyLine = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'Copy of')?.detail ?? null;
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', prompt: 'Fix it now' } });
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: null } });
+    expect([copyLine(0), copyLine(1)]).toEqual([null, 'no longer a copy of another trigger']);
+  });
+
+  it('names the original of a new copy link by its name and project, and refuses one that names no trigger', async () => {
+    const { tools, asks, calls, triggers } = setup();
+    triggers.push({ id: 'orig', projectRoot: OTHER, name: 'Site CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false } as unknown as Trigger);
+    triggers.push({ id: 'copy', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false } as unknown as Trigger);
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: { triggerId: 'orig', at: 7 } } });
+    expect(asks[0]!.card.lines.find((l) => l.text === 'Copy of')?.detail).toBe('“Site CI” in site');
+    const saves = calls.filter((c) => c.method === 'triggers.save').length;
+    const refused = await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', copiedFrom: { triggerId: 'nowhere', at: 7 } } });
+    expect(refused.text).toContain('copiedFrom names no trigger there is');
+    expect(asks).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'triggers.save')).toHaveLength(saves);
+  });
+
+  it('keeps a copy’s stored link when the agent sends the same original with another time and fingerprint', async () => {
+    const { tools, asks, calls, triggers } = setup();
+    triggers.push({ id: 'copy', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, copiedFrom: { triggerId: 'gone', at: 5, fieldsHash: 'old' } } as unknown as Trigger);
+    await tools.run('s1', 'save_trigger', { trigger: { id: 'copy', prompt: 'Fix it now', copiedFrom: { triggerId: 'gone', at: 99, fieldsHash: 'fresh' } } });
+    expect(asks[0]!.card.lines.find((l) => l.text === 'Copy of')).toBeUndefined();
+    expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { copiedFrom: { triggerId: 'gone', at: 5, fieldsHash: 'old' } } } });
   });
 });
 

@@ -19,6 +19,7 @@ export const DEFAULT_TRIGGER_SETTINGS: TriggerSettings = {
   maxStartsPerDay: null,
   activeHours: null,
   usageGuardPercent: null,
+  fitWithAi: { profileId: null, model: null },
   newTriggers: { waiting: 'none', maxWaiting: 10, intervalMinutes: 5, profileId: null, model: null, workspace: 'worktree', stateLabels: false, doneWhenFinished: false },
 };
 
