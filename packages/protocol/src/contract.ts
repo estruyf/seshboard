@@ -1457,11 +1457,21 @@ export const contract = {
         trigger: TriggerSave,
         /** Who saves, for the trigger's history: an agent's tools pass `agent`; left out, you. */
         by: z.enum(['you', 'agent']).optional(),
+        /**
+         * The `updatedAt` the saver last saw (Undo): when the stored trigger's differs, the save is refused with CONFLICT
+         * and nothing changes, so a save the engine handled in between isn't overwritten. Left out, no check.
+         */
+        expectedUpdatedAt: z.number().int().nonnegative().optional(),
       }),
       result: z.object({ trigger: Trigger }),
     },
     /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
     'triggers.history': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ versions: z.array(TriggerVersion) }) },
+    /**
+     * Removes every earlier version of a trigger; the trigger itself stays as it is. Backups made before keep theirs.
+     * The windows hear `triggers.changed`. No agent tool calls it.
+     */
+    'triggers.clearHistory': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /**
      * Puts an earlier version back: saves its fields as a new version (`restore`), so it can be undone the same way.
      * The trigger's own switch (`paused`) and its copy link stay as they are now; a restore never resumes a trigger.
