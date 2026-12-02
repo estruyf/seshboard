@@ -1,4 +1,5 @@
-import { nextRuns, oneTimeDone, runsBetween, runTitle, SKIPPED_BY_YOU, type LaterDraft, type Schedule, type ScheduleRunEvent } from '@seshboard/protocol';
+import { nextRuns, oneTimeDone, runsBetween, runTitle, SKIPPED_BY_YOU, type AutomationSwitch, type LaterDraft, type Schedule, type ScheduleRunEvent } from '@seshboard/protocol';
+import { switchEnded, type AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import type { ScheduleStore } from './scheduleStore.ts';
 
 /** Why a run goes to the queue instead of starting: a short reason for the row, and a line for the notification. */
@@ -9,6 +10,8 @@ export interface RunHold {
 
 export interface SchedulerDeps {
   store: ScheduleStore;
+  /** The switch for all schedules; without it, they are always on. */
+  automation?: AutomationSettingsStore;
   /** The schedule's folder is there (and is a folder). */
   folderExists(cwd: string): boolean;
   /** A session a run started, if it is still busy: working, or waiting for you. */
@@ -46,6 +49,21 @@ export interface SchedulerDeps {
  * sessions it started keep the repeat icon (`schedule_runs`).
  */
 export const ONE_TIME_KEEP_MS = 8 * 86_400_000;
+
+/** Why a run that came due while schedules were off, and wasn't picked to run, didn't. */
+export const SKIPPED_WHILE_OFF = 'schedules were off';
+
+/** A schedule that came due while schedules were off, for the turn-on dialog. */
+export interface DueWhileOff {
+  scheduleId: string;
+  name: string;
+  cwd: string;
+  firstDueAt: number;
+  /** How often it came due; it runs at most once for all of them. */
+  count: number;
+  /** Its Missed setting is Run it: ticked in the dialog, and what happens when nobody answers. */
+  runByDefault: boolean;
+}
 
 /** A timer that fires this far from when it should have means the clock changed, or the computer slept. */
 const JUMP_MS = 10_000;
@@ -109,6 +127,72 @@ export class Scheduler {
     return next;
   }
 
+  /** The switch for all schedules. */
+  switchState(): AutomationSwitch {
+    return this.deps.automation?.schedulesSwitch() ?? { on: true, offSince: null, offUntil: null };
+  }
+
+  /**
+   * Turns all schedules on or off; each schedule's own pause stays. Off holds every schedule's `checkedAt` still, so
+   * turning on finds exactly the runs of the off period. Turned on with `run`, those schedules run once now for what
+   * came due meanwhile and the others' runs are skipped; without it (nobody answered), each follows its own Missed
+   * setting, as after Seshboard was closed.
+   */
+  setSwitch(on: boolean, offUntil: number | null = null, run?: readonly string[]): Promise<AutomationSwitch> {
+    // One at a time with the passes and with itself: a pass (a time off ending) or a second answer meanwhile would run
+    // what this one runs.
+    return this.exclusive(() => this.flip(on, offUntil, run));
+  }
+
+  private async flip(on: boolean, offUntil: number | null, run?: readonly string[]): Promise<AutomationSwitch> {
+    const automation = this.deps.automation;
+    if (!automation) throw new Error('The schedules switch is not available');
+    const wasOn = automation.schedulesSwitch().on;
+    if (!on || wasOn || run === undefined) {
+      const value = automation.setSchedulesSwitch(on, offUntil);
+      this.deps.changed();
+      this.rearm();
+      return value;
+    }
+    // Dealt with before the switch goes on, so the tick that follows doesn't deal with them again.
+    const now = this.now();
+    const picked = new Set(run);
+    const runs: ScheduleRunEvent[] = [];
+    for (const id of this.deps.store.stored().map((s) => s.schedule.id)) {
+      // Read again before each: the run before it awaited a start.
+      const stored = this.deps.store.getStored(id);
+      if (!stored || stored.schedule.paused) continue;
+      const { schedule, checkedAt } = stored;
+      const latest = runsBetween(schedule.rule, checkedAt, now).at(-1);
+      if (!latest) continue;
+      this.deps.store.setChecked(schedule.id, now);
+      const at = latest.getTime();
+      if (picked.has(schedule.id)) runs.push(await this.run(schedule, at, true));
+      else {
+        this.deps.store.setLastRun(schedule.id, { at, result: 'skipped', sessionId: null, itemId: null, reason: SKIPPED_WHILE_OFF });
+        this.deps.log('info', `Schedules: “${schedule.name}” skipped what came due while schedules were off`);
+      }
+    }
+    const value = automation.setSchedulesSwitch(true);
+    this.deps.changed();
+    if (runs.length) this.deps.ran(runs);
+    this.rearm();
+    return value;
+  }
+
+  /** What came due while schedules were off: each schedule that isn't paused once, with how often. Empty while on. */
+  dueWhileOff(): DueWhileOff[] {
+    if (this.switchState().on) return [];
+    const now = this.now();
+    return this.deps.store.stored().flatMap(({ schedule, checkedAt }) => {
+      if (schedule.paused) return [];
+      const due = runsBetween(schedule.rule, checkedAt, now);
+      const first = due[0];
+      if (!first) return [];
+      return [{ scheduleId: schedule.id, name: schedule.name, cwd: schedule.draft.cwd, firstDueAt: first.getTime(), count: due.length, runByDefault: schedule.missed === 'run' }];
+    });
+  }
+
   /** Runs a schedule now, with the same rules as at its time. It doesn't move the next run. */
   async runNow(id: string): Promise<ScheduleRunEvent | null> {
     const schedule = this.deps.store.get(id);
@@ -117,6 +201,25 @@ export class Scheduler {
     this.deps.changed();
     this.deps.ran([run]);
     return run;
+  }
+
+  /** Runs `work` while no pass runs, and holds passes off until it is done; a check asked for meanwhile follows. */
+  private async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    while (this.running) await this.running.catch(() => {});
+    const result = work();
+    this.running = result.then(
+      () => {},
+      () => {},
+    );
+    try {
+      return await result;
+    } finally {
+      this.running = null;
+      if (this.again) {
+        this.again = false;
+        void this.check();
+      }
+    }
   }
 
   /** Deals with every run that is due, then arms the timer for the next one. Calls made meanwhile fold into one more. */
@@ -147,6 +250,13 @@ export class Scheduler {
     const runs: ScheduleRunEvent[] = [];
     /** A run you skipped changed a schedule without a run to tell about. */
     let quiet = false;
+    const automation = this.deps.automation;
+    if (automation && switchEnded(automation.schedulesSwitch(), now)) {
+      // Its time off ended while nobody answered: each schedule follows its own Missed setting, below.
+      automation.setSchedulesSwitch(true);
+      this.deps.log('info', 'Schedules: all schedules are on again (their time off ended)');
+      quiet = true;
+    } else if (!this.switchState().on) return;
     for (const { schedule, checkedAt } of this.deps.store.stored()) {
       // A one-time schedule whose run is past History's days: nothing shows it any more.
       // Only once its run was dealt with (a run due while Seshboard was closed still runs or is recorded first).
@@ -261,7 +371,8 @@ export class Scheduler {
     if (this.closed) return;
     const tick = this.deps.tickMs ?? 60_000;
     const now = this.now();
-    const next = delayMs === undefined ? this.nextDue() : null;
+    // Off: what is due waits for the switch, so the timer only ticks (and sees a time off end).
+    const next = delayMs === undefined && this.switchState().on ? this.nextDue() : null;
     const wait = delayMs ?? (next === null ? tick : Math.max(0, Math.min(tick, next - now)));
     this.expected = now + wait;
     this.timer = setTimeout(() => this.tick(), wait);

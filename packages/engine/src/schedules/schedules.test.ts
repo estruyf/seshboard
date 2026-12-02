@@ -5,7 +5,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { LaterDraft, ScheduleRunEvent, ScheduleSave } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { removeDir } from '../util/removeDir.ts';
-import { Scheduler, type RunHold } from './scheduler.ts';
+import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
+import { Scheduler, SKIPPED_WHILE_OFF, type RunHold } from './scheduler.ts';
 import { ScheduleStore } from './scheduleStore.ts';
 
 // Runs are in local time: the tests use a zone with DST, and put back what was there.
@@ -104,7 +105,9 @@ describe('schedule store', () => {
 /** A store on a real SQLite file, a fake clock and a scheduler whose sessions and limits the test drives. */
 function world(options: { at: number }) {
   vi.useFakeTimers({ now: options.at });
-  const store = new ScheduleStore(openDb(cachePath()));
+  const db = openDb(cachePath());
+  const store = new ScheduleStore(db);
+  const automation = new AutomationSettingsStore(db);
   const started: { draft: LaterDraft; title: string; scheduleId: string; sessionId: string }[] = [];
   const queued: LaterDraft[] = [];
   const batches: ScheduleRunEvent[][] = [];
@@ -116,6 +119,7 @@ function world(options: { at: number }) {
   let next = 0;
   const scheduler = new Scheduler({
     store,
+    automation,
     folderExists: (cwd) => !missing.has(cwd),
     sessionState: (id) => states.get(id) ?? null,
     queued: (id) => queue.has(id),
@@ -138,6 +142,7 @@ function world(options: { at: number }) {
   });
   return {
     store,
+    automation,
     scheduler,
     started,
     queued,
@@ -442,6 +447,75 @@ describe('one-time schedules', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(w.started).toHaveLength(1);
     expect(w.store.get(saved.id)).not.toBeNull();
+    w.scheduler.close();
+  });
+});
+
+describe('the schedules switch', () => {
+  it('starts nothing while off, keeps each schedule\'s own pause, lists what came due once, and runs the picked ones once', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const daily = w.store.save(schedule());
+    const skipper = w.store.save(schedule({ name: 'Dependency check', rule: { kind: 'daily', time: '09:00' }, missed: 'skip' }));
+    const paused = w.store.save(schedule({ name: 'Paused', paused: true }));
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 7, 30));
+    expect(w.scheduler.dueWhileOff()).toEqual([]);
+    await w.scheduler.setSwitch(false);
+    await w.advanceTo(local(10, 21, 10));
+    expect(w.started).toEqual([]);
+    expect(w.store.get(paused.id)!.paused).toBe(true);
+    expect(w.scheduler.dueWhileOff()).toEqual([
+      { scheduleId: daily.id, name: 'Review open pull requests', cwd: WEB, firstDueAt: local(10, 19, 8), count: 3, runByDefault: true },
+      { scheduleId: skipper.id, name: 'Dependency check', cwd: WEB, firstDueAt: local(10, 19, 9), count: 3, runByDefault: false },
+    ]);
+    // On, with only the dependency check ticked: it runs once; the other one's runs are skipped.
+    expect(await w.scheduler.setSwitch(true, null, [skipper.id])).toEqual({ on: true, offSince: null, offUntil: null });
+    expect(w.started.map((r) => r.title)).toEqual(['Dependency check · Wed 21 Oct']);
+    expect(w.store.get(daily.id)!.lastRun).toMatchObject({ result: 'skipped', reason: SKIPPED_WHILE_OFF, at: local(10, 21, 8) });
+    await w.advanceTo(local(10, 21, 12));
+    expect(w.started).toHaveLength(1);
+    // The next runs come at their time again.
+    await w.advanceTo(local(10, 22, 8, 1));
+    expect(w.started.map((r) => r.title)).toEqual(['Dependency check · Wed 21 Oct', 'Review open pull requests · Thu 22 Oct']);
+    w.scheduler.close();
+  });
+
+  it('goes on by itself when its time off ends: each schedule follows its own Missed setting', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const daily = w.store.save(schedule());
+    const skipper = w.store.save(schedule({ name: 'Dependency check', rule: { kind: 'daily', time: '09:00' }, missed: 'skip' }));
+    w.scheduler.start();
+    await w.scheduler.setSwitch(false, local(10, 19, 12));
+    await w.advanceTo(local(10, 19, 11, 59));
+    expect(w.started).toEqual([]);
+    await w.advanceTo(local(10, 19, 12, 2));
+    expect(w.automation.schedulesSwitch().on).toBe(true);
+    expect(w.started.map((r) => r.scheduleId)).toEqual([daily.id]);
+    expect(w.store.get(skipper.id)!.lastRun).toMatchObject({ result: 'missed' });
+    w.scheduler.close();
+  });
+
+  it('turned on without an answer is the same as a time off ending', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    w.store.save(schedule());
+    w.scheduler.start();
+    await w.scheduler.setSwitch(false);
+    await w.advanceTo(local(10, 19, 10));
+    await w.scheduler.setSwitch(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.started.map((r) => r.title)).toEqual(['Review open pull requests · Mon 19 Oct']);
+    w.scheduler.close();
+  });
+
+  it('runs each picked schedule once when two answers come at once', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const a = w.store.save(schedule());
+    const b = w.store.save(schedule({ name: 'Dependency check', rule: { kind: 'daily', time: '09:00' } }));
+    w.scheduler.start();
+    await w.scheduler.setSwitch(false);
+    await w.advanceTo(local(10, 19, 10));
+    await Promise.all([w.scheduler.setSwitch(true, null, [a.id, b.id]), w.scheduler.setSwitch(true, null, [a.id, b.id]), w.scheduler.check()]);
+    expect(w.started.map((r) => r.scheduleId).sort()).toEqual([a.id, b.id].sort());
     w.scheduler.close();
   });
 });

@@ -1112,4 +1112,42 @@ export const migrations: readonly string[] = [
     detail    TEXT
   );
   `,
+
+  // v71: The Triggers view. A trigger's waiting list choice (`waiting`: 'list' keeps one, 'none' looks again at the
+  // next check); triggers from before keep their list. `automation_settings` holds Triggers settings with the switch
+  // for all triggers, and the switch for all schedules; `trigger_project_switches` the projects whose triggers are
+  // off. All three are this computer's own choices (the watcher and the scheduler run here), never synced: never dropped.
+  // `skip_before`: turned on again with Skip at that moment, so the next check marks what changed before it as seen.
+  `
+  ALTER TABLE triggers ADD COLUMN waiting TEXT NOT NULL DEFAULT 'list';
+  ALTER TABLE triggers ADD COLUMN skip_before INTEGER;
+  CREATE TABLE automation_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE trigger_project_switches (
+    root        TEXT PRIMARY KEY,
+    switch_json TEXT NOT NULL
+  );
+  `,
+
+  // v72: Skip on turn-on covers only the time a trigger was off. `skip_since`: when it went off (null: from the
+  // start), so what was there before and never recorded (no slot free) is still found; `skip_before` is where it
+  // ends. `paused_at`: when the trigger was paused, where a Skip on its Resume starts.
+  `
+  ALTER TABLE triggers ADD COLUMN skip_since INTEGER;
+  ALTER TABLE triggers ADD COLUMN paused_at INTEGER;
+  `,
+
+  // v73: `queued_prompt`: the filled prompt a trigger's event went on the queue with, so a look again before it
+  // starts can tell whether you edited the item's prompt since (it keeps yours) or not (it gets the new one).
+  `
+  ALTER TABLE trigger_events ADD COLUMN queued_prompt TEXT;
+  `,
+
+  // v74: `after_pause`: a trigger's own choice for what came in while it was off ('start' or 'skip'), followed
+  // whatever the turn-on asks; 'default' follows the turn-on, else Triggers settings.
+  `
+  ALTER TABLE triggers ADD COLUMN after_pause TEXT NOT NULL DEFAULT 'default';
+  `,
 ];

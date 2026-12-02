@@ -112,6 +112,12 @@ export const REMOTE_FEATURE_COMMANDS = 'session.commands';
 export const REMOTE_FEATURE_ORCHESTRATOR = 'session.orchestrator';
 
 /**
+ * In `hello`'s `features`: `automation.get` and the calls beside it answer, so the phone lists the triggers with Pause and
+ * Resume and flips the switches over all triggers and all schedules (off for a while, or until you turn them on).
+ */
+export const REMOTE_FEATURE_AUTOMATION = 'automation';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

@@ -58,7 +58,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { Trigger, TriggerEvent, TriggerNotice, TriggerRepoInfo, TriggerSave, TriggersState } from './triggerSchema.ts';
+import { AutomationSwitch, Trigger, TriggerEvent, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1416,7 +1416,25 @@ export const contract = {
      * Every schedule, oldest first, with the sessions they started (for the repeat icon on their rows). The engine runs
      * them; the windows only show them.
      */
-    'schedules.list': { params: z.object({}), result: z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession) }) },
+    'schedules.list': { params: z.object({}), result: z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch }) },
+    /**
+     * Turns all schedules on or off (each schedule's own pause stays). Off: no schedule starts. `offUntil` turns it on
+     * by itself then. Turned on, `run` lists the schedules that run once now for what came due meanwhile (the dialog's
+     * ticks); left out (nobody answered), each follows its own Missed setting, as after Seshboard was closed. Kept on
+     * this computer, never synced.
+     */
+    'schedules.setSwitch': {
+      params: z.object({ on: z.boolean(), offUntil: OffUntil, run: z.array(z.string().min(1).max(100)).max(500).optional() }),
+      result: z.object({ switch: AutomationSwitch }),
+    },
+    /** What came due while schedules were off, for the dialog: each schedule once, with how often it was due. */
+    'schedules.dueWhileOff': {
+      params: z.object({}),
+      result: z.object({
+        offSince: z.number().nullable(),
+        due: z.array(z.object({ scheduleId: z.string(), name: z.string(), cwd: z.string(), firstDueAt: z.number(), count: z.number().int().min(1), runByDefault: z.boolean() })),
+      }),
+    },
     /**
      * Creates a schedule (no `id`) or changes one: its name, draft, rule, missed rule and paused. It keeps its last run.
      * Saving starts counting its runs from now, so a time already past today doesn't run at once.
@@ -1447,12 +1465,57 @@ export const contract = {
      * looks at once and marks what is there as seen; only what comes after starts a session.
      */
     'triggers.save': { params: z.object({ trigger: TriggerSave }), result: z.object({ trigger: Trigger }) },
-    /** Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt. */
-    'triggers.delete': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent) }) },
-    /** Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. */
-    'triggers.restore': { params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000) }), result: z.object({ trigger: Trigger }) },
-    /** Pauses or resumes. Resumed, it looks again first: what came while it was paused is marked as seen. */
-    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt.
+     * `queuedPrompts`: the prompt each of its queued events went on the queue with, by event id, for `triggers.restore`.
+     */
+    'triggers.delete': {
+      params: z.object({ id: z.string().min(1).max(100) }),
+      result: z.object({ trigger: Trigger.nullable(), events: z.array(TriggerEvent), queuedPrompts: z.record(z.string(), z.string()).optional() }),
+    },
+    /**
+     * Puts a deleted trigger back (Undo), with its events. It looks again before it starts anything. `queuedPrompts`, as
+     * `triggers.delete` gave them, keep a queued event's prompt as it was queued, so an edit of its item stays yours.
+     */
+    'triggers.restore': {
+      params: z.object({ trigger: Trigger, events: z.array(TriggerEvent).max(1000), queuedPrompts: z.record(z.string(), z.string().max(200_000)).optional() }),
+      result: z.object({ trigger: Trigger }),
+    },
+    /**
+     * Pauses or resumes. Resumed, it looks again first. What came in while it was paused: `start` keeps its seen
+     * list, so the next check finds it (oldest first); `skip` marks it as seen. A trigger whose `afterPause` is `start`
+     * or `skip` follows that, whatever `onResume` says. On `default` it follows `onResume`; left out, Triggers settings'
+     * `whenOnAgain`, where `ask` starts (an agent, the phone or the tray can't answer a dialog, and nothing is skipped
+     * unless someone asked). Resuming one that isn't paused changes nothing. `undo`: an Undo of the pause, meant as if
+     * it was never paused: `onResume` then holds whatever the trigger's `afterPause` says.
+     */
+    'triggers.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean(), onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }), result: z.object({ trigger: Trigger }) },
+    /**
+     * Turns all triggers, or one project's, on or off. Off: no checks and no starts; what runs keeps going, waiting
+     * events stay. `offUntil` turns it on by itself then (null or left out: until you turn it on). Turned on,
+     * `onResume` says what happens with what came in meanwhile, as for `triggers.setPaused`: for the triggers on
+     * `afterPause: 'default'`; the others follow their own. Left out (and when a time off ends by itself), Triggers
+     * settings' `whenOnAgain`, where `ask` starts. `undo`: an Undo of the off, meant as if it never went off:
+     * `onResume` then holds for every trigger, whatever its `afterPause`. A trigger that another switch held off too
+     * goes on with the last of them, and a Skip covers the time of both. Each trigger's own `paused` is never changed.
+     * Kept on this computer, never synced.
+     */
+    'triggers.setSwitch': {
+      params: z.object({ scope: TriggerSwitchScope, on: z.boolean(), offUntil: OffUntil, onResume: z.enum(['start', 'skip']).optional(), undo: z.boolean().optional() }),
+      result: z.object({ switch: AutomationSwitch }),
+    },
+    /**
+     * Looks without starting, for the turn-on dialog: what the triggers behind a switch (or one paused trigger) would
+     * find now. One check per trigger through gh; nothing is recorded or marked as seen. Only triggers on
+     * `afterPause: 'default'` are counted, since the dialog decides only for them; `ownChoice` says how many follow
+     * their own.
+     */
+    'triggers.look': {
+      params: z.object({ scope: z.union([TriggerSwitchScope, z.object({ kind: z.literal('trigger'), id: z.string().min(1).max(100) })]) }),
+      result: TriggerLookResult,
+    },
+    /** Changes Triggers settings; the switch has its own call. */
+    'triggers.saveSettings': { params: z.object({ settings: TriggerSettingsChange }), result: z.object({ settings: TriggerSettings }) },
     /** Checks a trigger now, whether due or not: the trigger after it, and how many new events the check found. */
     'triggers.checkNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger, found: z.number().int().min(0) }) },
     /** Start now (a waiting event) or Start anyway (a skipped one), past `maxAtOnce`; the focus and usage limits still hold it. */
@@ -2060,7 +2123,7 @@ export const contract = {
      */
     'later.autoSkipped': z.object({ itemId: z.string(), prompt: z.string(), sessionId: z.string(), title: z.string(), outcome: z.enum(['error', 'stopped']) }),
     /** Every schedule, after any change and after each run. */
-    'schedules.changed': z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession) }),
+    'schedules.changed': z.object({ schedules: z.array(Schedule), sessions: z.array(ScheduleSession), switch: AutomationSwitch }),
     /**
      * Schedules ran (at their time, as missed runs at a start or a wake, or Run now): main's notifier says so, one
      * notification for several missed runs.

@@ -1,4 +1,4 @@
-import { forkRunsQuery, isPullRequestRun, runQuery, TRIGGER_LOG_LINES, type CiRunItem } from '@seshboard/protocol';
+import { forkRunsQuery, isPullRequestRun, RUN_FIELDS, runQuery, TRIGGER_LOG_LINES, type CiRunItem } from '@seshboard/protocol';
 import { cleanLog, tail } from '../../git/prChecks.ts';
 import { json, readFailure, type GhRun, type SourceRead } from './gh.ts';
 
@@ -35,6 +35,55 @@ export async function readFailedRuns(gh: GhRun, root: string, branch: string, wo
     ];
   });
   return { ok: true, value: runs };
+}
+
+/** The latest finished run of a workflow on a branch, and how it ended. */
+export interface LatestRun extends CiRunItem {
+  conclusion: string;
+}
+
+/** How many runs are read to find a workflow's latest finished one: its own, or (by name) the branch's of all workflows. */
+const LATEST_RUNS = 50;
+
+/**
+ * The latest finished run of a workflow on a branch, read again before a waiting failure starts: still that failure,
+ * passed on a re-run, or a later run (that passed, or failed again). Null when none of the runs read is one of it.
+ * Asked with `--workflow`, so a busy branch's other workflows can't push its runs out of the answer. Only when gh says
+ * the workflow isn't there or isn't unique (renamed, deleted, two of the name) are the branch's runs read and matched
+ * by `workflowName`, as `readFailedRuns` does: otherwise that failure would wait for good.
+ */
+export async function readLatestRun(gh: GhRun, root: string, branch: string, workflow: string): Promise<SourceRead<LatestRun | null>> {
+  const fields = ['--json', `${RUN_FIELDS},status,conclusion`, '--limit', String(LATEST_RUNS)];
+  let result = await gh(['run', 'list', '--branch', branch, '--workflow', workflow, ...fields], root, 20_000);
+  if (result.code !== 0 || result.missing) {
+    const failure = readFailure(result);
+    if (!failure.notFound) return failure;
+    result = await gh(['run', 'list', '--branch', branch, ...fields], root, 20_000);
+    if (result.code !== 0 || result.missing) return readFailure(result);
+  }
+  const raw = json(result.stdout);
+  if (!Array.isArray(raw)) return { ok: false, message: "gh's answer didn't read", rateLimited: false };
+  const wanted = workflow.toLowerCase();
+  for (const r of raw) {
+    const run = r as Partial<CiRunItem> & { status?: unknown; conclusion?: unknown };
+    if (!run || typeof run.databaseId !== 'number' || typeof run.headSha !== 'string' || run.status !== 'completed') continue;
+    if (typeof run.workflowName !== 'string' || run.workflowName.toLowerCase() !== wanted) continue;
+    return {
+      ok: true,
+      value: {
+        databaseId: run.databaseId,
+        number: typeof run.number === 'number' ? run.number : undefined,
+        workflowName: run.workflowName,
+        headSha: run.headSha,
+        headBranch: typeof run.headBranch === 'string' ? run.headBranch : branch,
+        url: typeof run.url === 'string' ? run.url : '',
+        createdAt: typeof run.createdAt === 'string' ? run.createdAt : '',
+        displayTitle: typeof run.displayTitle === 'string' ? run.displayTitle : '',
+        conclusion: typeof run.conclusion === 'string' ? run.conclusion.toLowerCase() : '',
+      },
+    };
+  }
+  return { ok: true, value: null };
 }
 
 /** The end of a failed run's log (`gh run view --log-failed`), its last `TRIGGER_LOG_LINES` lines; null when it can't be read. */

@@ -5,11 +5,14 @@
  * `<file>.calls` as a JSON line, for the test to look at.
  *
  * The file: { repo, login, defaultBranch, fail: null | 'signed-out' | 'rate-limit' | 'not-found' | 'offline',
- *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, updatedAt, comments: [{ author, body }] }],
- *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, fork }], logs: { [runId]: text },
+ *   issues: [{ number, title, body, labels: [name], assignees: [login], author, association, createdAt, updatedAt, comments: [{ author, body }] }]
+ *     (listed oldest first, or newest first with sort:created-desc in --search),
+ *   runs: [{ databaseId, number, workflowName, headSha, headBranch, createdAt, displayTitle, status, conclusion, fork }] (newest
+ *     first; a run is a finished failure unless it says otherwise), logs: { [runId]: text },
  *   labels: [name], collaborators, workflows: [name],
  *   prs: [{ number, title, body, labels: [name], reviewers: [login], author, association, headRefName, baseRefName,
- *     headRefOid, fork, headOwner, draft, updatedAt, comments: [{ author, body }], reviews: [{ author, state, body }] }] }
+ *     headRefOid, fork, headOwner, draft, closed, merged, teams: [slug], updatedAt, comments: [{ author, body }],
+ *     reviews: [{ author, state, body }] }] }
  */
 const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
 
@@ -45,6 +48,7 @@ const issueJson = (issue) => ({
   assignees: (issue.assignees || []).map((login) => ({ login })),
   author: { login: issue.author || state.login },
   body: issue.body || '',
+  createdAt: issue.createdAt || issue.updatedAt || new Date().toISOString(),
   updatedAt: issue.updatedAt || new Date().toISOString(),
   comments: (issue.comments || []).map((c) => ({ author: { login: c.author }, body: c.body })),
   state: issue.closed ? 'CLOSED' : 'OPEN',
@@ -56,6 +60,7 @@ const prJson = (pr) => ({
   labels: (pr.labels || []).map((name) => ({ name, color: 'ededed' })),
   author: { login: pr.author || 'mara-k' },
   body: pr.body || '',
+  createdAt: pr.createdAt || pr.updatedAt || new Date().toISOString(),
   updatedAt: pr.updatedAt || new Date().toISOString(),
   headRefName: pr.headRefName || `feat/${pr.number}`,
   baseRefName: pr.baseRefName || 'main',
@@ -64,6 +69,9 @@ const prJson = (pr) => ({
   headRepositoryOwner: { login: pr.headOwner || repo.split('/')[0] },
   comments: (pr.comments || []).map((c) => ({ author: { login: c.author }, body: c.body })),
   reviews: (pr.reviews || []).map((r) => ({ author: { login: r.author }, state: r.state, body: r.body || '' })),
+  state: pr.merged ? 'MERGED' : pr.closed ? 'CLOSED' : 'OPEN',
+  isDraft: !!pr.draft,
+  reviewRequests: [...(pr.reviewers || []).map((login) => ({ __typename: 'User', login })), ...(pr.teams || []).map((slug) => ({ __typename: 'Team', name: slug, slug }))],
 });
 const pick = (item) => Object.fromEntries((flag('--json') || '').split(',').map((k) => [k, item[k]]));
 const findIssue = (n) => (state.issues || []).find((i) => i.number === Number(n)) || fail(`GraphQL: Could not resolve to an issue or pull request with the number of ${n}.`);
@@ -94,6 +102,7 @@ else if (a === 'api' && /actions\/runs$/.test(argv[argv.indexOf('GET') + 1] || '
   const list = (state.prs || []).filter(
     (p) => !p.closed && !(p.draft && /draft:false/.test(search)) && (!reviewer || (p.reviewers || []).includes(reviewer === '@me' ? me : reviewer)) && (!label || (p.labels || []).includes(label)),
   );
+  if (/sort:created-desc/.test(search)) list.reverse();
   out(list.slice(0, Number(flag('--limit') || 30)).map(prJson).map(pick));
 } else if (a === 'pr' && b === 'view') {
   const pr = (state.prs || []).find((p) => p.number === Number(argv[2])) || fail(`no pull requests found for branch "${argv[2]}"`);
@@ -114,6 +123,7 @@ else if (a === 'api' && /actions\/runs$/.test(argv[argv.indexOf('GET') + 1] || '
   const assignee = flag('--assignee');
   const me = state.login || 'estruyf';
   const list = (state.issues || []).filter((i) => !i.closed && (!label || (i.labels || []).includes(label)) && (!assignee || (i.assignees || []).includes(assignee === '@me' ? me : assignee)));
+  if (/sort:created-desc/.test(flag('--search') || '')) list.reverse();
   out(list.slice(0, Number(flag('--limit') || 30)).map(issueJson).map(pick));
 } else if (a === 'issue' && b === 'view') out(pick(issueJson(findIssue(argv[2]))));
 else if (a === 'issue' && b === 'edit') {
@@ -139,8 +149,12 @@ else if (a === 'label' && b === 'create') {
   save();
 } else if (a === 'run' && b === 'list') {
   const branch = flag('--branch');
-  const runs = (state.runs || []).filter((r) => !branch || (r.headBranch || 'main') === branch);
-  out(runs.map((r) => ({ headBranch: 'main', url: `https://github.com/${repo}/actions/runs/${r.databaseId}`, ...r })).map(pick));
+  const workflow = flag('--workflow');
+  const status = flag('--status');
+  const runs = (state.runs || []).filter(
+    (r) => (!branch || (r.headBranch || 'main') === branch) && (!workflow || r.workflowName === workflow) && (!status || (r.conclusion || 'failure') === status),
+  );
+  out(runs.slice(0, Number(flag('--limit') || 20)).map((r) => ({ headBranch: 'main', url: `https://github.com/${repo}/actions/runs/${r.databaseId}`, status: 'completed', conclusion: 'failure', ...r })).map(pick));
 } else if (a === 'run' && b === 'view') {
   const log = (state.logs || {})[argv[2]];
   if (log === undefined) fail(`run ${argv[2]} not found`);
