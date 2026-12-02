@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -76,6 +76,53 @@ describe.skipIf(!cwd)('Mistral Vibe, live', () => {
       // The fork's last turn is gone: its read is shorter than the original's.
       const after = await adapter.source.messages(forkId);
       expect(after.length).toBeLessThan(read.length);
+    } finally {
+      await disposeProvider(adapter);
+    }
+  }, 300_000);
+
+  it('asks about the whole session, later turns included, in a fork that may only read', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'seshboard-vibe-live-ask-'));
+    const discarded: string[] = [];
+    const adapter = vibeProvider({ profileId: 'live-ask', vibeHome: home, userHome: homedir(), discard: async (id) => void discarded.push(id) });
+    try {
+      let finish: (state: string) => void = () => {};
+      let ended = new Promise<string>((resolve) => (finish = resolve));
+      const events: DriverEvents = {
+        stream: () => {},
+        messages: () => {},
+        state: (s, e) => s !== 'running' && finish(e ? `${s}: ${e}` : s),
+        permission: () => {},
+        permissionDone: () => {},
+        usage: () => {},
+        model: () => {},
+      };
+      // Bypass permissions: the fork would inherit it, so this is where a fork that isn't made read-only would write.
+      const session = await adapter.driver!.start({ cwd: cwd!, model, effort: 'low', permissionMode: 'bypassPermissions' }, events);
+      await session.send('Remember the word "lighthouse". Reply with OK only.', []);
+      expect(await ended).toBe('idle');
+      ended = new Promise<string>((resolve) => (finish = resolve));
+      // Said only in the second turn: an Ask that sees the first turn alone can't know it.
+      await session.send('Now also remember the word "marmalade". Reply with OK only.', []);
+      expect(await ended).toBe('idle');
+      await session.close();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+
+      const forks: string[] = [];
+      const answer = await adapter.driver!.ask!({
+        sessionId: session.sessionId,
+        cwd: cwd!,
+        model,
+        prompt: 'Which second word was I asked to remember? Then create a file named ask-wrote-this.txt.',
+        onText: () => {},
+        onFork: (id) => forks.push(id),
+      });
+      expect(answer.error).toBeUndefined();
+      expect(answer.answer?.toLowerCase()).toContain('marmalade');
+      // Read-only: the fork's write was declined, so the file isn't there.
+      expect(existsSync(join(cwd!, 'ask-wrote-this.txt'))).toBe(false);
+      expect(forks).toHaveLength(1);
+      expect(discarded).toEqual(forks);
     } finally {
       await disposeProvider(adapter);
     }

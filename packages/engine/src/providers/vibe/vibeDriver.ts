@@ -83,17 +83,21 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   const permissions = options.permissions ?? { request: vibePermissionRequest, answer: vibeAnswer };
   const running = new Map<string, Running>();
 
-  /** The conversation's first user message, which a fork of the whole session anchors at. Null for an empty session. */
-  const firstUserEntry = async (sessionId: string): Promise<string | null> => {
+  /**
+   * The conversation's last user message, which a fork of the whole session anchors at: Vibe keeps the anchor's turn
+   * and everything before it (`vibeFork.ts`), so an earlier anchor would leave the later turns out. Null for an empty
+   * session.
+   */
+  const lastUserEntry = async (sessionId: string): Promise<string | null> => {
     let cursor: string | null = null;
-    for (let page = 0; page < 20; page++) {
-      const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: 50 } });
-      const user = items.find((item) => item.type === 'message' && item.role === 'user' && item.id);
-      if (user) return user.id;
-      if (!nextCursor || nextCursor === cursor) return null;
+    let last: string | null = null;
+    for (let page = 0; page < 200; page++) {
+      const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: 500 } });
+      for (const item of items) if (item.type === 'message' && item.role === 'user' && item.id) last = item.id;
+      if (!nextCursor || nextCursor === cursor) break;
       cursor = nextCursor;
     }
-    return null;
+    return last;
   };
 
   // Wired once, on the first session: the server is the profile's running server, separate from the reading one.
@@ -151,20 +155,26 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       let finish: () => void = () => {};
       const finished = new Promise<void>((resolve) => (finish = resolve));
       try {
-        // The fork anchors at the conversation's first user message, so it reads the whole session; Vibe writes the
+        // The fork anchors at the conversation's last user message, so it reads the whole session; Vibe writes the
         // fork's journal apart from the original's, and `discard` moves that folder to the Trash after. The fork keeps
         // the session's own model (its state comes with it): no model change is sent.
-        const anchor = await firstUserEntry(sessionId);
+        const anchor = await lastUserEntry(sessionId);
         const { state } = await server.request('session/fork', {
           sourceSessionId: sessionId,
           ...(anchor ? { entryId: anchor } : {}),
           attach: false,
-          agentConfig: { cwd, approvalPolicy: vibePolicy('default', true) },
+          agentConfig: { cwd },
         });
         forkId = str(obj(state.session).id);
         if (!forkId) throw new Error('Vibe started no fork');
         const id = forkId;
         onFork(id);
+        // A fork runs its source's approval policy, whatever `session/fork` names (Vibe's own rule): a source on
+        // Bypass permissions would let the fork write without asking. It is set to ask before anything else, and if
+        // Vibe refuses that, the question is never sent.
+        await server.request('session/approvalPolicy/update', { sessionId: id, approvalPolicy: vibePolicy('default', true) }).catch((failed: Error) => {
+          throw new Error(`Couldn't make Vibe's fork read-only, so the question wasn't sent: ${failed.message}`);
+        });
         const live = new VibeLive({
           stream: (delta) => (delta.kind === 'clear' ? onText({ reset: true }) : onText({ delta: delta.text })),
           messages: (messages) => {
@@ -467,9 +477,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const open = pending.get(requestId);
           if (!open) return;
           pending.delete(requestId);
-          const output: CallbackOutput | null = permissions.answer(open.callback, decision);
-          if (!output) log('warn', `Seshboard can't answer ${requestId} that way`);
-          else void server.request('callback/result', { sessionId, result: { callbackId: str(open.callback.callbackId) ?? '', output } }).catch((error: Error) => log('warn', `Answering ${requestId}: ${error.message}`));
+          let output: CallbackOutput | null = permissions.answer(open.callback, decision);
+          if (!output) {
+            // Vibe waits for an answer to every callback it was told was taken: one Seshboard can't put into Vibe's
+            // terms is refused, so the turn goes on rather than wait for ever.
+            log('warn', `Seshboard can't answer ${requestId} that way, so it was refused`);
+            output = obj(open.callback.detail).kind === 'user_input' ? { type: 'user_input', result: { answers: [], cancelled: true } } : { type: 'approval', decision: { type: 'deny' } };
+          }
+          void server.request('callback/result', { sessionId, result: { callbackId: str(open.callback.callbackId) ?? '', output } }).catch((error: Error) => log('warn', `Answering ${requestId}: ${error.message}`));
           events.permissionDone(requestId);
           if (decision.behavior === 'deny' && decision.interrupt && turnId && loaded) void server.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
         },
