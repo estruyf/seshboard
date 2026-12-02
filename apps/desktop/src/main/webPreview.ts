@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, webContents, type DownloadItem, type Session, type WebContents } from 'electron';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, session, shell, webContents, type DownloadItem, type Session, type WebContents } from 'electron';
 import { IpcChannel, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
-import { isBrowserPartition, isCanvasPartition, localPreviewUrl, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
+import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
+import type { LocalFilePages } from './localFilePages.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
 import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
 
@@ -38,6 +40,8 @@ export interface WebPreviewGuardDeps {
   siteActions(): SiteAction[];
   /** The page menu's site action: New session in the main window, from the page. */
   startFromPage(request: StartFromPageRequest): void;
+  /** Files on this computer in the browser (`localFilePages.ts`): served on `seshboard-file:` in every browser profile's partition. */
+  localFiles: LocalFilePages;
 }
 
 /** Files pages downloaded this run: the only paths Show in Finder will reveal. */
@@ -97,7 +101,22 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   });
   // A dev server's self-signed certificate on this computer is fine; anywhere else Chromium's verdict stands (-3).
   pageSession.setCertificateVerifyProc((request, callback) => callback(request.errorCode !== 0 && acceptsLocalCertificate(request.hostname) ? 0 : -3));
+  // Files on this computer, in the browser's partitions only (a canvas's page never reads files this way).
+  if (isBrowserPartition(partition)) pageSession.protocol.handle(LOCAL_FILE_SCHEME, (request) => localFileResponse(request, deps));
   return pageSession;
+}
+
+/**
+ * A request a page makes on `seshboard-file:`: the file, when its tag is that of a folder it is in (`LocalFilePages`),
+ * with the browser on; never from the cache, so a page the agent just rewrote shows its changes on a reload.
+ */
+async function localFileResponse(request: Request, deps: WebPreviewGuardDeps): Promise<Response> {
+  const file = deps.browser() ? await deps.localFiles.fileFor(request.url) : null;
+  if (!file) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const found = await net.fetch(pathToFileURL(file).href);
+  const headers = new Headers(found.headers);
+  headers.set('cache-control', 'no-store');
+  return new Response(found.body, { status: found.status, headers });
 }
 
 /**
@@ -110,6 +129,21 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
  */
 export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
   guardPartition(WEB_PREVIEW_PARTITION, deps);
+
+  // A file on this computer, from the address bar or a file link: its page's address (`seshboard-file:`), or why not.
+  ipcMain.handle(IpcChannel.browserFilePage, async (event, path: unknown) => {
+    if (event.sender.getType() !== 'window') return { error: 'Not from a window.' };
+    if (!deps.browser()) return { error: 'The browser is off. Turn it on in Settings › General.' };
+    if (typeof path !== 'string' || !isLocalAbsolutePath(path, process.platform)) return { error: 'That isn’t a full path to a file on this computer.' };
+    return deps.localFiles.pageFor(path);
+  });
+  // A file link's Open in system browser: only pages and pictures (`opensInBrowser`), never a program the system would run.
+  ipcMain.handle(IpcChannel.browserFileExternal, async (event, path: unknown) => {
+    if (event.sender.getType() !== 'window' || typeof path !== 'string' || !isLocalAbsolutePath(path, process.platform) || !opensInBrowser(path)) return false;
+    if (!existsSync(path)) return false;
+    await shell.openExternal(pathToFileURL(path).href);
+    return true;
+  });
 
   // A page's keys go to its window (the palette took the focus from it), or, with null, every page of that window's are its own again.
   ipcMain.on(IpcChannel.webPreviewKeysToWindow, (event, contentsId: unknown) => {

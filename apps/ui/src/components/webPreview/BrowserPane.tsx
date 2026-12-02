@@ -2,7 +2,7 @@ import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, E
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
-import { askClearData, askRename, copyAddress, findInPage, pickElement, reloadPage, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
+import { askClearData, askRename, copyAddress, findInPage, openInSystemBrowser, pickElement, reloadPage, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
 import { browserPopoutSession } from '../../state/popoutsStore.ts';
 import { bookmarkPage, useBookmarkOf } from '../../state/browserBookmarksStore.ts';
@@ -66,6 +66,12 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
   // What is being typed in the address bar; null shows the page's own address.
   const [draft, setDraft] = useState<string | null>(null);
   const [refused, setRefused] = useState<Refusal | null>(null);
+  // Why a file typed in the address bar didn't open (no such file), in main's words.
+  const [fileError, setFileError] = useState<string | null>(null);
+  const clearRefusal = () => {
+    setRefused(null);
+    setFileError(null);
+  };
   const slot = useCallback((element: HTMLDivElement | null) => {
     if (tab) registerSlot(tab.id, element);
   }, [tab?.id]);
@@ -134,7 +140,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
   const open = (suggestion: AddressSuggestion) => {
     if (!tab) return;
     closeList();
-    setRefused(null);
+    clearRefusal();
     setDraft(null);
     if (suggestion.tabId) useWebPreview.getState().selectTab(suggestion.tabId);
     else useWebPreview.getState().navigate(tab.id, suggestion.url);
@@ -147,12 +153,26 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
     closeList();
     // Enter on the page's own address, untouched, loads it again, as a browser does.
     if (draft === null && tab.url) {
-      setRefused(null);
+      clearRefusal();
       return reload();
     }
     const read = readAddress(draft ?? '', browser, search);
-    if ('refused' in read) return setRefused(read.refused);
-    setRefused(null);
+    if ('refused' in read) return (setFileError(null), setRefused(read.refused));
+    if ('file' in read) {
+      // A file on this computer: main makes its page's address, or says why it can't (no such file).
+      const tabId = tab.id;
+      void (window.seshboard?.browserFilePage(read.file) ?? Promise.resolve({ error: 'The browser isn’t available here.' })).then(
+        (page) => {
+          if ('error' in page) return setFileError(page.error);
+          clearRefusal();
+          setDraft(null);
+          useWebPreview.getState().navigate(tabId, page.url);
+        },
+        () => setFileError("Couldn't open the file."),
+      );
+      return;
+    }
+    clearRefusal();
     setDraft(null);
     useWebPreview.getState().navigate(tab.id, read.url);
   };
@@ -170,11 +190,11 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
       return closeList();
     }
     // Escape gives back the page's own address first; a second one closes the panel (the aside's handler).
-    if (event.key !== 'Escape' || (draft === null && !refused)) return;
+    if (event.key !== 'Escape' || (draft === null && !refused && !fileError)) return;
     event.preventDefault();
     event.stopPropagation();
     setDraft(null);
-    setRefused(null);
+    clearRefusal();
   };
   // The bar shows the address without its scheme: a copy of it takes the full address, so other apps paste a link.
   const onAddressCopy = (event: ClipboardEvent<HTMLInputElement>) => {
@@ -187,7 +207,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
     event.clipboardData.setData('text/plain', full);
     if (event.type !== 'cut') return;
     setDraft(field.value.slice(0, start) + field.value.slice(end));
-    setRefused(null);
+    clearRefusal();
   };
   /** Loads the page again; `hard` (Shift-click, ⌘⇧R) skips the cache. */
   const reload = (hard = false) => tab && reloadPage(tab, hard);
@@ -233,7 +253,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
             disabled={!tab}
             onChange={(e) => {
               setDraft(e.target.value);
-              setRefused(null);
+              clearRefusal();
               setListOpen(true);
               setPicked(null);
             }}
@@ -244,7 +264,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
             onBlur={() => {
               window.seshboard?.setAddressFocus(false);
               closeList();
-              if (!refused) setDraft(null);
+              if (!refused && !fileError) setDraft(null);
             }}
             onKeyDown={onAddressKey}
             onCopy={onAddressCopy}
@@ -252,14 +272,14 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
             placeholder={browser ? (searchName ? `Search ${searchName} or type an address` : 'Type an address') : 'localhost:5173'}
             spellCheck={false}
             aria-label="Address"
-            aria-invalid={refused ? true : undefined}
+            aria-invalid={refused || fileError ? true : undefined}
             role={browser ? 'combobox' : undefined}
             aria-autocomplete={browser ? 'list' : undefined}
             aria-expanded={browser ? showList : undefined}
             aria-controls={showList ? listId : undefined}
             aria-activedescendant={showList && highlighted >= 0 ? `${listId}-${highlighted}` : undefined}
             aria-keyshortcuts={browser ? formatKeys(keysFor('browser.address')) : undefined}
-            className={`field h-7 w-full bg-card px-2 font-mono text-ui outline-none placeholder:text-faint ${browser && tab?.url ? 'pl-7' : ''} ${refused ? 'border-error' : ''}`}
+            className={`field h-7 w-full bg-card px-2 font-mono text-ui outline-none placeholder:text-faint ${browser && tab?.url ? 'pl-7' : ''} ${refused || fileError ? 'border-error' : ''}`}
             data-web-preview-address=""
             data-browser-address=""
             data-tab-id={tab?.id}
@@ -366,7 +386,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
             data-web-preview-pick=""
           />
         )}
-        <Button variant="quiet" size="sm" iconOnly icon={<ExternalLink size={13} aria-hidden />} aria-label="Open in browser" data-tooltip="Open in browser" disabled={!tab?.url} onClick={() => tab?.url && window.open(tab.url, '_blank')} className={browser && tab ? NARROW_HIDDEN : ''} data-web-preview-open-external="" />
+        <Button variant="quiet" size="sm" iconOnly icon={<ExternalLink size={13} aria-hidden />} aria-label="Open in browser" data-tooltip="Open in browser" disabled={!tab?.url} onClick={() => tab?.url && openInSystemBrowser(tab)} className={browser && tab ? NARROW_HIDDEN : ''} data-web-preview-open-external="" />
         {browser && tab && (
           <Button
             variant="quiet"
@@ -396,6 +416,11 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
         </Notice>
       )}
       {tab?.url && page.find.open && <FindBar key={tab.id} tabId={tab.id} focus={page.find.focus} matches={page.find.matches} active={page.find.active} />}
+      {fileError && !refused && (
+        <Notice inline tone="error" className="shrink-0 px-3 py-1.5 text-meta" data-web-preview-refused="file">
+          {fileError}
+        </Notice>
+      )}
       {refused && (
         <Notice inline tone="error" className="shrink-0 px-3 py-1.5 text-meta" data-web-preview-refused={refused}>
           {refused === 'local-only' ? 'Only addresses on this computer open here, such as localhost:3000.' : refused === 'scheme' ? "Seshboard can't open this address" : 'Type an address. To search, pick an engine in Settings › Browser.'}
@@ -655,7 +680,7 @@ function pageMenu(tab: BrowserTab, bookmarked: boolean): MenuEntry[] {
   return [
     { label: tab.pinned ? 'Unpin tab' : 'Pin tab', icon: <Pin size={13} aria-hidden />, disabled: blank, onSelect: () => (tab.pinned ? useWebPreview.getState().unpin(tab.id) : useWebPreview.getState().pin(tab.id)), data: { 'data-page-pin': true } },
     { label: bookmarked ? 'Edit bookmark…' : 'Bookmark this page…', icon: <Star size={13} aria-hidden />, hint: formatKeys(keysFor('browser.bookmark')), disabled: blank, onSelect: () => bookmarkPage(tab), data: { 'data-page-bookmark': true } },
-    { label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, disabled: blank, onSelect: () => tab.url && window.open(tab.url, '_blank'), data: { 'data-page-open-external': true } },
+    { label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, disabled: blank, onSelect: () => tab.url && openInSystemBrowser(tab), data: { 'data-page-open-external': true } },
     ...(tab.owner !== BROWSER_OWNER && !browserPopoutSession ? [{ label: 'Open browser in new window', icon: <AppWindow size={13} aria-hidden />, onSelect: () => popOutBrowser(tab.owner), data: { 'data-page-pop-out': true } }] : []),
     // The toolbar's profile switch, which the narrowest toolbar hides.
     { label: 'Browser profile', icon: <UserRound size={13} aria-hidden />, submenu: profileSwitchMenu(tab, useBrowserProfiles.getState().profiles).filter((entry) => typeof entry !== 'object' || !('heading' in entry)), data: { 'data-page-profile': true } },

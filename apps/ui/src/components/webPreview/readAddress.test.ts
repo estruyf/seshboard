@@ -23,7 +23,16 @@ describe('readAddress', () => {
 
   it('keeps refusing another kind of address', () => {
     expect(readAddress('mailto:someone@example.com', true, ddg)).toEqual({ refused: 'scheme' });
-    expect(readAddress('file:///etc/hosts', true, ddg)).toEqual({ refused: 'scheme' });
+    expect(readAddress('file://server/share/x.html', true, ddg)).toEqual({ refused: 'scheme' });
+  });
+
+  it('hands back a file on this computer, for main to make its page', () => {
+    expect(readAddress('file:///etc/hosts', true, ddg)).toEqual({ file: '/etc/hosts' });
+    expect(readAddress('E:\\repos\\x\\index.html', true, ddg)).toEqual({ file: 'E:\\repos\\x\\index.html' });
+    expect(readAddress('"E:\\repos\\x\\index.html"', true, ddg)).toEqual({ file: 'E:\\repos\\x\\index.html' });
+    expect(readAddress('/Users/a/index.html', true, off)).toEqual({ file: '/Users/a/index.html' });
+    // The local preview (the browser off) opens only this computer's servers.
+    expect(readAddress('/Users/a/index.html', false, off)).toEqual({ refused: 'local-only' });
   });
 
   it('searches nothing in the local preview (the browser off)', () => {

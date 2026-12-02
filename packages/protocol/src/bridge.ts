@@ -100,6 +100,8 @@ export const IpcChannel = {
   webPreviewEvent: "seshboard:web-preview-event",
   webPreviewAddressFocus: "seshboard:web-preview-address-focus",
   webPreviewClearData: "seshboard:web-preview-clear-data",
+  browserFilePage: "seshboard:browser-file-page",
+  browserFileExternal: "seshboard:browser-file-external",
   webPreviewShowDownload: "seshboard:web-preview-show-download",
   webPreviewResetPartition: "seshboard:web-preview-reset-partition",
   webPreviewKeysToWindow: "seshboard:web-preview-keys-to-window",
@@ -1646,6 +1648,13 @@ export interface SeshboardBridge {
    * Default one's when left out). Resolves once it is done.
    */
   clearBrowsingData(origin: string | null, partition?: string): Promise<void>;
+  /**
+   * The browser's address of a file on this computer (`seshboard-file:`, docs/browser.md, Files in the browser), for the
+   * address bar and a file link's Open in browser, or why it can't open: no such file, the browser off.
+   */
+  browserFilePage(path: string): Promise<{ url: string } | { error: string }>;
+  /** Opens a page or picture on this computer in the system's browser (a file link's Open in system browser). False when it may not. */
+  openFileInSystemBrowser(path: string): Promise<boolean>;
   /** Shows a file a browser page downloaded this run in Finder (only those, never any other path). */
   showDownload(path: string): void;
   /**

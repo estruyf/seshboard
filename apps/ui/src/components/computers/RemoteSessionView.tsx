@@ -507,6 +507,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       return item && (item.kind === 'user' || item.kind === 'text') ? item.text : null;
     },
     onQuote: (text) => useDrafts.getState().requestQuote(draftKey, text),
+    // The session's browser is on this computer, under the row's id, as a click on a link opens it.
+    onOpenInBrowser: (url) => useWebPreview.getState().open(rowId, url),
   });
   const turnDetails = usePreferences((s) => s.prefs.turnDetails);
   const width = useWidth(scroller);

@@ -947,6 +947,11 @@
       "page": "browser/in-a-session"
     },
     {
+      "id": "feature:browser-local-files",
+      "name": "Files on this computer in the browser: type a path or file: address, Open in Seshboard browser on a file link or an HTML preview, and the agent's open takes a path",
+      "page": "browser/tabs-and-pages"
+    },
+    {
       "id": "palette:reload-browser-page",
       "name": "Reload page",
       "page": "browser/tabs-and-pages"

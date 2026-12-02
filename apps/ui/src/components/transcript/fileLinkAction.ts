@@ -9,6 +9,10 @@ export interface FileLinkContext {
   fileManagerAvailable?: boolean;
   /** Whether Seshboard can preview the file (`previewKind(path) !== null`). Default false. */
   previewable?: boolean;
+  /** Whether a browser shows the file (a page or a picture, `opensInBrowser`): the menu offers both browsers. Default false. */
+  page?: boolean;
+  /** Settings › General › Enable browser: the menu offers Seshboard's browser. Default false. */
+  browser?: boolean;
 }
 
 /** The names the wording needs; the platform's file manager, and the default editor once the list is known. */
@@ -67,18 +71,21 @@ export function fileLinkChipLabel(action: FileLinkAction): string {
 
 /** One item of a file link's context menu. */
 export interface FileLinkMenuItem {
-  id: 'preview' | 'show' | 'editor' | 'copy';
+  id: 'preview' | 'browser' | 'system-browser' | 'show' | 'editor' | 'copy';
   label: string;
 }
 
 /**
- * The context menu of a file link: open it in Seshboard (previewable files only), show it in the file manager,
- * open it in the default editor, copy the path. Always every way that applies, whatever the setting says, so the
- * other action is one right-click away.
+ * The context menu of a file link: open it in Seshboard (previewable files only), in Seshboard's browser (a page or a
+ * picture, with the browser on: its scripts run there, unlike in the preview) or the system's, show it in the file
+ * manager, open it in the default editor, copy the path. Always every way that applies, whatever the setting says, so
+ * the other action is one right-click away.
  */
-export function fileLinkMenu(names: FileLinkNames, { fileManagerAvailable = true, previewable = false }: FileLinkContext = {}): FileLinkMenuItem[] {
+export function fileLinkMenu(names: FileLinkNames, { fileManagerAvailable = true, previewable = false, page = false, browser = false }: FileLinkContext = {}): FileLinkMenuItem[] {
   return [
     ...(previewable ? [{ id: 'preview' as const, label: 'Open in Seshboard' }] : []),
+    ...(page && browser ? [{ id: 'browser' as const, label: 'Open in Seshboard browser' }] : []),
+    ...(page ? [{ id: 'system-browser' as const, label: 'Open in browser' }] : []),
     ...(fileManagerAvailable ? [{ id: 'show' as const, label: `Show in ${names.fileManager}` }] : []),
     { id: 'editor', label: `Open in ${editorName(names)}` },
     { id: 'copy', label: 'Copy path' },

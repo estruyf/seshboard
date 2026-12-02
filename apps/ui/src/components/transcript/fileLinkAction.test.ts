@@ -110,6 +110,13 @@ describe('the context menu of a file link', () => {
     expect(fileLinkMenu(windows, { fileManagerAvailable: false }).map((item) => item.id)).toEqual(['editor', 'copy']);
     expect(fileLinkMenu(windows, { fileManagerAvailable: false, previewable: true }).map((item) => item.id)).toEqual(['preview', 'editor', 'copy']);
   });
+
+  it('offers both browsers for a page or picture, the in-app one only with the browser on', () => {
+    expect(fileLinkMenu(windows, { previewable: true, page: true, browser: true }).map((item) => item.id)).toEqual(['preview', 'browser', 'system-browser', 'show', 'editor', 'copy']);
+    expect(fileLinkMenu(windows, { previewable: true, page: true, browser: true })[1]!.label).toBe('Open in Seshboard browser');
+    expect(fileLinkMenu(windows, { page: true }).map((item) => item.id)).toEqual(['system-browser', 'show', 'editor', 'copy']);
+    expect(fileLinkMenu(windows, { browser: true }).map((item) => item.id)).toEqual(['show', 'editor', 'copy']);
+  });
 });
 
 describe('a failed preview, show or open', () => {

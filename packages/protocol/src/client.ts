@@ -98,6 +98,7 @@ export * from './triggerOrigin.ts';
 export * from './visuals.ts';
 export * from './skimMarks.ts';
 export * from './webPreview.ts';
+export * from './localFiles.ts';
 export * from './browserProfiles.ts';
 export type * from './sync.ts';
 export { SYNC_GROUPS, SYNC_PASSPHRASE_MIN } from './syncConstants.ts';

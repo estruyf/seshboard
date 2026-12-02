@@ -102,6 +102,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'githubRepo.ts',
   'lineTransport.ts',
   'listContinue.ts',
+  'localFiles.ts',
   'locale.ts',
   'looseEnds.ts',
   'memoryText.ts',
