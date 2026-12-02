@@ -6338,6 +6338,40 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
 }
 
 async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
+  const result = await otherComputerChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // It removes what it made at its end; a check that fails earlier leaves the computer paired and the saved prompt,
+  // and the next steps pair the same computer again (on CI: a row that says Updated, or no Update button to read).
+  if (!result.startsWith('ok')) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+  return result;
+}
+
+/** Puts Settings back after a computers step that failed midway: its saved prompt deleted, every paired computer removed. */
+async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promise<void> {
+  const js = (code: string) => win.webContents.executeJavaScript(code).catch(() => undefined);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  pressKey(win, 'Escape');
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+  if (await waitInPage(win, `document.querySelector('[data-settings-section="prompts"]')`, 3_000)) {
+    await click('[data-settings-section="prompts"]');
+    if (await waitInPage(win, `document.querySelector(${JSON.stringify(`${savedRow} [data-saved-prompt-menu]`)})`, 2_000)) {
+      await click(`${savedRow} [data-saved-prompt-menu]`);
+      if (await waitInPage(win, "document.querySelector('[role=menu] [data-prompt-delete]')", 2_000)) await click('[role=menu] [data-prompt-delete]');
+    }
+  }
+  await click('[data-settings-section="remote"]');
+  for (let i = 0; i < 3 && (await waitInPage(win, "document.querySelector('[data-computer] [data-computer-more]')", 2_000)); i++) {
+    await click('[data-computer] [data-computer-more]');
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 2_000))) break;
+    await click('[role=menu] [data-computer-forget]');
+    if (await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000)) await click('[data-confirm-strip] [data-confirm]');
+    await waitInPage(win, "!document.querySelector('[data-confirm-strip]')", 3_000);
+  }
+  await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) await click('[data-close-settings]');
+}
+
+async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
