@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import { waitInPage } from './pageDriver.ts';
+import { settle, waitInPage } from './pageDriver.ts';
 
 // The smoke steps for the rail of tools at a session's right edge. They open and close panels in the session on screen
 // and change nothing else.
@@ -161,6 +161,15 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
   // Its left edge resizes it, as every panel's does: ← widens it by one step, → narrows it back.
   const resize = q('[data-panel-launcher-panel] [data-panel-resize]');
   if (!(await js(`!!${resize}`))) return 'the empty side panel has no edge to drag';
+  // An earlier step can leave a stored width wider than the room lets the panel be (it shows at most half the session
+  // area), so ← would change the stored width and not what is on screen: narrow it with → until the screen shows it.
+  await js(`${resize}.focus()`);
+  for (let i = 0; i < 12 && (await js(`Number(${resize}.getAttribute('aria-valuenow')) > ${panel}.getBoundingClientRect().width - 10`)); i++) {
+    const stored = await js(`${resize}.getAttribute('aria-valuenow')`);
+    await js(`${resize}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    await waitInPage(win, `${resize}.getAttribute('aria-valuenow') !== ${JSON.stringify(stored)}`, 1_000);
+  }
+  await settle(win);
   const before = (await js(`${panel}.getBoundingClientRect().width`)) as number;
   await js(`${resize}.focus(); ${resize}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
   if (!(await waitInPage(win, `${panel}.getBoundingClientRect().width > ${before} + 10`, 3_000))) return '← on the edge did not widen the empty side panel';

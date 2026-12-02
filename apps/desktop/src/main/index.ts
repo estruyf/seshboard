@@ -2970,11 +2970,15 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
     if (settled) break;
   }
   await js("document.querySelector('[data-terminal-resize]').focus()");
-  // Widen first: docked right it has the side panel's width, which can start at the terminal's minimum.
+  // Docked right it takes the side panel's width, which an earlier step can leave under the terminal's minimum (it shows
+  // that width as it is); ← then goes to the minimum at least, and to the maximum at most.
+  const limits = (await js("(() => { const h = document.querySelector('[data-terminal-resize]'); return { min: Number(h.getAttribute('aria-valuemin')), max: Number(h.getAttribute('aria-valuemax')) }; })()")) as { min: number; max: number };
+  wide = (await box())!;
+  const widened = Math.min(limits.max, Math.max(limits.min, wide.width + 24));
   key('Left');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width + 24}`, 2_000))) return `failed: ← on the handle did not widen the panel (${wide.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${widened}`, 2_000))) return `failed: ← on the handle did not widen the panel to ${widened}px (${wide.width}px)`;
   key('Right');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${Math.max(limits.min, widened - 24)}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
   await shot(win, 'terminal-right-light.png');
 
   // Changes also lives on the right: the terminal stays open there, behind Changes, until you pick it on the rail.
