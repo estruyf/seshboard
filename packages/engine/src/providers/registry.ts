@@ -22,7 +22,8 @@ import { vibeTrashPaths } from './vibe/vibeFiles.ts';
 import { VIBE_INSTALL, VIBE_RESUME, vibeHome, vibeProvider } from './vibe/vibeProvider.ts';
 import { VIBE_MODES } from './vibe/vibeModes.ts';
 import type { VibeAppServer, VibeAppServerOptions } from './vibe/vibeAppServer.ts';
-import type { VibeBinary } from './vibe/vibeBinary.ts';
+import { findVibe, type VibeBinary } from './vibe/vibeBinary.ts';
+import { vibeUpdater, type VibeLatestVersion } from './vibe/vibeUpdate.ts';
 import type { ForkRecord } from './providerForks.ts';
 
 export interface ProviderOptions {
@@ -37,8 +38,8 @@ export interface ProviderOptions {
   codex?: { binary?: () => Promise<CodexBinary | null>; createAppServer?: (options: AppServerOptions) => AppServer; latestVersion?: CodexLatestVersion };
   /** A fake `agy` and `agy acp` (tests and the demo), and the newest version its update check finds (the demo). */
   antigravity?: { binary?: () => Promise<AgyBinary | null>; createConnection?: (options: AcpConnectionOptions) => AcpConnection; latestVersion?: AgyLatestVersion };
-  /** A fake `vibe` and `vibe-app-server` (tests and the demo). */
-  vibe?: { binary?: () => Promise<VibeBinary | null>; createAppServer?: (options: VibeAppServerOptions) => VibeAppServer };
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo), and the newest version its update check finds (the demo). */
+  vibe?: { binary?: () => Promise<VibeBinary | null>; createAppServer?: (options: VibeAppServerOptions) => VibeAppServer; latestVersion?: VibeLatestVersion };
   /** Moves a provider's own throwaway files to the Trash (Antigravity's Ask session), checked by main with its folder. */
   discard?: (provider: OptionalProvider, home: string, paths: string[]) => Promise<void>;
   /** Where a provider says what went wrong while it reads (a Codex that won't start). */
@@ -50,7 +51,7 @@ export interface ProviderOptions {
 }
 
 /** The update check of a provider's CLI (Settings › About), for a provider with a profile. Null for one without it yet. */
-export function createProviderUpdater(provider: OptionalProvider, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {} }: ProviderOptions, deps: ProviderUpdaterDeps) {
+export function createProviderUpdater(provider: OptionalProvider, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {} }: ProviderOptions, deps: ProviderUpdaterDeps) {
   const stringEnv = async () => Object.fromEntries(Object.entries(await shellEnv()).filter((e): e is [string, string] => typeof e[1] === 'string'));
   switch (provider) {
     case 'copilot':
@@ -77,9 +78,14 @@ export function createProviderUpdater(provider: OptionalProvider, { env, home, s
         env: stringEnv,
         ...(antigravity.latestVersion ? { latest: antigravity.latestVersion } : {}),
       });
-    // No update check for Vibe yet: `uv` keeps its tools up to date.
     case 'vibe':
-      return null;
+      return vibeUpdater({
+        ...deps,
+        binary: vibe.binary ?? (async () => findVibe(await shellEnv(), home)),
+        env: stringEnv,
+        home,
+        ...(vibe.latestVersion ? { latest: vibe.latestVersion } : {}),
+      });
   }
 }
 

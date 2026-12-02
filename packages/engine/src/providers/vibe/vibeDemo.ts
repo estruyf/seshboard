@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { VibeAppServer, VibeAppServerOptions } from './vibeAppServer.ts';
 import type { VibeBinary } from './vibeBinary.ts';
 import { vibeJournalDir, vibeSessionsDir } from './vibeFiles.ts';
+import type { VibeLatestVersion } from './vibeUpdate.ts';
 import type { HistoryItem, Methods, VibeSessionItem } from './vibeProtocol.ts';
 
 /**
@@ -156,6 +157,6 @@ function demoAppServer(options: VibeAppServerOptions): VibeAppServer {
 const DEMO_VERSION = '3.2.0';
 
 /** The made-up Vibe, as `ProviderOptions['vibe']`. */
-export function demoVibe(): { binary: () => Promise<VibeBinary>; createAppServer: (options: VibeAppServerOptions) => VibeAppServer } {
-  return { binary: async () => ({ path: '/demo/bin/vibe', version: DEMO_VERSION, appServer: '/demo/bin/vibe-app-server' }), createAppServer: demoAppServer };
+export function demoVibe(): { binary: () => Promise<VibeBinary>; createAppServer: (options: VibeAppServerOptions) => VibeAppServer; latestVersion: VibeLatestVersion } {
+  return { binary: async () => ({ path: '/demo/bin/vibe', version: DEMO_VERSION, appServer: '/demo/bin/vibe-app-server' }), createAppServer: demoAppServer, latestVersion: async () => DEMO_VERSION };
 }
