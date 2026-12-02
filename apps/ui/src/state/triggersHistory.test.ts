@@ -10,7 +10,12 @@ const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you
 /** A trigger as the engine makes one: the schema's own defaults for everything a save leaves out. */
 const trigger = (over: Partial<Trigger> = {}): Trigger => ({ ...TriggerSchema.parse(MINIMAL), ...over });
 
-const saveOf = (t: Trigger): TriggerVersion['trigger'] => ({ id: t.id, projectRoot: t.projectRoot, ...fieldsOf(t) });
+/** A version as the engine stores it: what you edit, without the switch and the priority. */
+const saveOf = (t: Trigger): TriggerVersion['trigger'] => {
+  const { paused: _paused, priority: _priority, ...fields } = fieldsOf(t);
+  // The type has the schema's defaults filled in; the stored JSON leaves these two out.
+  return { id: t.id, projectRoot: t.projectRoot, ...fields } as TriggerVersion['trigger'];
+};
 const version = (id: string, at: number, t: Trigger, by: TriggerVersion['by'] = 'you'): TriggerVersion => ({ id, triggerId: t.id, at, by, trigger: saveOf(t) });
 const ctx: DescribeContext = { profileName: (id) => id ?? 'Default account', pipelineName: () => null, modelName: (m) => m, login: null };
 
@@ -146,10 +151,10 @@ describe('a version line', () => {
     const now = new Date(2026, 11, 1, 15, 0).getTime();
     const a = trigger({ prompt: 'One' });
     const b = trigger({ prompt: 'Two' });
-    const c = trigger({ prompt: 'Two', priority: 'high' });
+    const c = trigger({ prompt: 'Two', name: 'Renamed' });
     const rows = versionRows([version('v3', now, c, 'agent'), version('v2', now - 1000, b), version('v1', now - 2000, a, 'import')], now);
     expect(rows.map((r) => [r.by, r.line])).toEqual([
-      ['An agent', 'Changed priority'],
+      ['An agent', 'Changed name'],
       ['You', 'Changed prompt'],
       ['Import', 'Earliest version kept'],
     ]);
@@ -161,6 +166,15 @@ describe('Restore', () => {
     const now = trigger({ prompt: 'New', paused: true });
     const v = version('v1', 1, trigger({ prompt: 'Old', paused: false }));
     expect(restoreChanges(now, v, ctx).map((c) => [c.key, c.current, c.incoming])).toEqual([['prompt', 'New', 'Old']]);
+  });
+
+  it('has nothing to restore from the newest version when it is the trigger as it is, whatever its priority and switch', () => {
+    const current = trigger({ prompt: 'Two', priority: 'high', paused: true });
+    const newest = version('v2', 2, current);
+    expect(newest.trigger).not.toHaveProperty('priority');
+    expect(restoreChanges(current, newest, ctx)).toEqual([]);
+    // So the dialog opens on the older one that differs, never on a priority change that isn't there.
+    expect(firstToShow(current, [newest, version('v1', 1, trigger({ prompt: 'One' }))])?.id).toBe('v1');
   });
 
   it('opens on the newest version that differs from now', () => {

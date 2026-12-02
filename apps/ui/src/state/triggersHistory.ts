@@ -18,7 +18,13 @@ function sourceOfSave(source: TriggerSave['source']): Trigger['source'] {
   return { kind: 'reviews', label: source.label ?? SOURCE.label, reviewer: source.reviewer === undefined ? SOURCE.reviewer : source.reviewer, collaboratorsOnly: source.collaboratorsOnly ?? SOURCE.collaboratorsOnly };
 }
 
-/** A saved trigger (`TriggerSave`, with its defaults left out) as the fields the diff compares. */
+/**
+ * What a version never holds: the switch and the priority change with no version, and a restore leaves them as they
+ * are. A version read as fields has their defaults, so they are never compared.
+ */
+export const NOT_IN_A_VERSION: readonly FieldKey[] = ['paused', 'priority'];
+
+/** A saved trigger (`TriggerSave`, with its defaults left out) as the fields the diff compares; see `NOT_IN_A_VERSION`. */
 export function fieldsOfSave(save: TriggerSave): TriggerFields {
   const start = save.start ?? { kind: 'session' as const };
   return {
@@ -159,11 +165,11 @@ export const versionSummary = (row: Pick<VersionRow, 'when' | 'by' | 'line'>): s
 // --- Restore -----------------------------------------------------------------------------------------------------------
 
 /**
- * What Restore this version would change in the trigger as it is now. The switch stays as it is (a restore never
- * resumes a trigger), so it is not listed.
+ * What Restore this version would change in the trigger as it is now. The switch and the priority stay as they are (a
+ * version doesn't hold them, and a restore never resumes a trigger), so they are not listed.
  */
 export function restoreChanges(current: Trigger, version: TriggerVersion, ctx: DescribeContext): FieldChange[] {
-  return diffFields(fieldsOf(current), fieldsOfSave(version.trigger), ctx).filter((c) => c.key !== ('paused' satisfies FieldKey));
+  return diffFields(fieldsOf(current), fieldsOfSave(version.trigger), ctx).filter((c) => !NOT_IN_A_VERSION.includes(c.key));
 }
 
 /** The version to open the dialog on: the newest one that differs from the trigger as it is now, else the newest. */
