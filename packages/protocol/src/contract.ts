@@ -21,6 +21,7 @@ import {
   QueuedMessage,
   SendMode,
   SessionHostInfo,
+  WorkflowRun,
   SlashCommand,
   StreamDelta,
   WorktreeRequest,
@@ -485,6 +486,14 @@ export const contract = {
      * The tokens each subagent of a session used, from their own transcripts (the session's transcript doesn't have
      * them), counted the way the Usage view counts them. For the tokens of the turn that started each one.
      */
+    /**
+     * A session's workflow runs as Claude Code left them on disk, oldest first: for a session Seshboard doesn't run
+     * (started in a terminal), whose runs aren't in `SessionHostInfo.workflows`. A run's `taskId` is its run id here.
+     */
+    'transcript.workflows': {
+      params: z.object({ sessionId: SessionId }),
+      result: z.object({ runs: z.array(WorkflowRun) }),
+    },
     'transcript.agentUsage': {
       params: z.object({ sessionId: SessionId }),
       result: z.object({ agents: z.array(AgentUsage) }),

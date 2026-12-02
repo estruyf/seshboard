@@ -2737,6 +2737,11 @@
       "page": "sessions/agents"
     },
     {
+      "id": "feature:agents-workflows-terminal",
+      "name": "Workflows of a session started in a terminal, read from Claude Code's files, in the Agents panel",
+      "page": "sessions/agents"
+    },
+    {
       "id": "feature:agents-open-from-conversation",
       "name": "Open in Agents panel, from an agent's call",
       "page": "sessions/agents"
