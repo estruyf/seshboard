@@ -5702,6 +5702,11 @@
       "page": "sessions/pipelines"
     },
     {
+      "id": "feature:claude-app-sub-sessions",
+      "name": "Sessions the Claude app started from another nest under it, with Started by",
+      "page": "sessions/sidebar"
+    },
+    {
       "id": "feature:pipeline-another-round",
       "name": "Another round when a verdict still asks for changes after its rounds",
       "page": "sessions/pipelines"

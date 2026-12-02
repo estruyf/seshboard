@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, statSync, watch, type FSWatcher } f
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { BUILTIN_PROFILE_ID, withoutContext, type LogLevel, type SessionsChanged, type SessionSummary } from '@seshboard/protocol';
-import { originFromEntrypoint, readHead, readLastActivity, type TranscriptHead } from '../claude/origin.ts';
+import { EMPTY_HEAD, originFromEntrypoint, readHead, readLastActivity, type TranscriptHead } from '../claude/origin.ts';
 import type { ProjectResolver } from '../claude/projectResolver.ts';
 import type { RawSessionInfo, SessionSource } from '../claude/sessionSource.ts';
 import type { ProviderFiles } from '../providers/provider.ts';
@@ -86,7 +86,7 @@ export interface SessionIndexOptions {
   isOwned?: (sessionId: string) => boolean;
   /** Sessions started elsewhere that the user continued in this app. */
   isContinued?: (sessionId: string) => boolean;
-  /** The session (or pipeline run) a session sits under: a pipeline's sub-sessions (#179). */
+  /** The session (or pipeline run) a session sits under: a pipeline's sub-sessions (#179). Else a fork's source. */
   parentOf?: (sessionId: string) => string | null;
   /** The paired device that started it from afar (`SessionSummary.startedBy`); null when it was started here. */
   startedBy?: (sessionId: string) => string | null;
@@ -218,7 +218,7 @@ export class SessionIndex {
     const { hiddenAt: _hidden, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
     const seen = flags.viewedAt ?? this.options.baseline;
     const inApp = raw.origin === 'app' || (this.options.isContinued?.(raw.id) ?? false);
-    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null };
+    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null };
   }
 
   /** The transcript file behind a session, when known. */
@@ -546,8 +546,10 @@ export class SessionIndex {
     // huge (a pasted image), and the session would then be filed under "Unknown folder".
     let head: TranscriptHead | undefined;
     // Another provider's source read its own files: none of Claude Code's format is read for it.
-    const readOnce = () => (head ??= file && !info.provider ? readHead(file.path) : { entrypoint: null, cwd: null });
+    const readOnce = () => (head ??= file && !info.provider ? readHead(file.path) : EMPTY_HEAD);
     const entrypoint = previous?.entrypoint ?? readOnce().entrypoint;
+    // Read once per session; a summary cached before Seshboard read it has none (undefined) and reads it now.
+    const forkedFrom = previous && previous.summary.forkedFrom !== undefined ? previous.summary.forkedFrom : readOnce().forkedFrom;
     const cwd = info.cwd ?? previous?.summary.cwd ?? readOnce().cwd;
     const location = cwd ? this.options.resolver.resolve(cwd) : null;
     // A linked session's brief is part of the first message, but not what you asked (session linking).
@@ -575,6 +577,7 @@ export class SessionIndex {
       fileSize: info.fileSize ?? null,
       tag: info.tag ?? null,
       profileId: info.profileId ?? file?.profileId ?? previous?.summary.profileId ?? BUILTIN_PROFILE_ID,
+      forkedFrom: forkedFrom && forkedFrom !== info.sessionId ? forkedFrom : null,
       ...(info.provider ? { provider: info.provider } : {}),
     };
     return { summary, path: file?.path ?? previous?.path ?? null, mtime: file?.mtime ?? previous?.mtime ?? null, size: file?.size ?? previous?.size ?? null, entrypoint };

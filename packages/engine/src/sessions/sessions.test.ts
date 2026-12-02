@@ -114,6 +114,15 @@ describe('SessionIndex', () => {
     expect(index.get(ID_A)).toMatchObject({ cwd: '/work/app', projectRoot: '/work/app', origin: 'sdk' });
   });
 
+  it('puts a fork under the session it came from, unless something else set its parent', async () => {
+    const { index, projectsDir } = setup([info(ID_A), info(ID_B)]);
+    writeFileSync(join(projectsDir, '-repo', `${ID_A}.jsonl`), '{"entrypoint":"cli","cwd":"/work/app"}\n');
+    writeFileSync(join(projectsDir, '-repo', `${ID_B}.jsonl`), `${JSON.stringify({ entrypoint: 'cli', cwd: '/work/app', forkedFrom: { sessionId: ID_A, messageUuid: 'm1' } })}\n`);
+    await index.refresh();
+    expect(index.get(ID_B)).toMatchObject({ forkedFrom: ID_A, parentId: ID_A });
+    expect(index.get(ID_A)).toMatchObject({ forkedFrom: null, parentId: null });
+  });
+
   it('only emits what changed on later refreshes', async () => {
     const { index, changes, infos } = setup([info(ID_A), info(ID_B)]);
     await index.refresh();

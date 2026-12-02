@@ -64,6 +64,11 @@ export const SessionSummary = z.object({
    */
   parentId: z.string().nullable().optional(),
   /**
+   * The session it was forked from, as its transcript says (`forkedFrom`, written by Claude Code's forks and the
+   * SDK's). Without a parent Seshboard or the Claude app set, it is the parent. Null: not a fork; left out: not read yet.
+   */
+  forkedFrom: z.string().nullable().optional(),
+  /**
    * The paired device that started it from afar (a phone, or another computer sharing this one), by its name; null or
    * left out: started here. Inherited from the session or run it sits under.
    */
