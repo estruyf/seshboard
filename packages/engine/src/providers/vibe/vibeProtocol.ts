@@ -38,7 +38,18 @@ export interface VibeSessionItem {
   rootSessionId: string | null;
   /** Set once Vibe archived it: left out of the list. */
   archivedAt: number | null;
-  tokenUsage: unknown;
+  /** What the session has spent so far (`token_usage`): its prompt and completion tokens, cached ones named. */
+  tokenUsage: TokenUsage | null;
+  /** What the session's context window holds (`context_usage`): what a later `session/context/read` answers too. */
+  contextUsage?: TokenUsage | null;
+}
+
+/** What a session's tokens are, as `tokenUsage` and `contextUsage` have them. */
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedInputTokens: number;
 }
 
 /** `session/history/list`'s page. */
@@ -87,6 +98,8 @@ export interface Methods {
   'config/model/write': { params: { sessionId: string; modelAlias: string | null; reasoningEffort?: string | null; sessionOnly?: boolean }; result: Record<string, unknown> };
   /** The model catalogue (without a session: the default config's). */
   'config/read': { params: { cwd?: string }; result: { config: { models: ModelConfigView[]; activeModel: ModelConfigView | null } } };
+  /** What fills the session's context window: what the meter shows, before the first `session/statsUpdated` arrives. */
+  'session/context/read': { params: { sessionId: string }; result: { breakdown: { contextWindow: number; usedTokens: number; measured: boolean } } };
   /** Names a session (`Vibe's own rename). Its answer names it and when. */
   'session/title/update': { params: { sessionId: string; title: string }; result: { title: string; updatedAt?: string | null; lastEventId?: number | null } };
   /**

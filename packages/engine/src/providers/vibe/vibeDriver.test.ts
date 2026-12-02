@@ -21,16 +21,17 @@ function recorder() {
   const permissions: Array<Omit<PermissionRequest, 'sessionId'>> = [];
   const done: string[] = [];
   const models: string[] = [];
+  const usages: Array<{ contextTokens?: number; contextMax?: number }> = [];
   const events: DriverEvents = {
     stream: () => {},
     messages: () => {},
     state: (state, error) => void states.push(error ? `${state}: ${error}` : state),
     permission: (request) => void permissions.push(request),
     permissionDone: (requestId) => void done.push(requestId),
-    usage: () => {},
+    usage: (usage) => void usages.push(usage),
     model: (model) => void models.push(model),
   };
-  return { events, states, permissions, done, models };
+  return { events, states, permissions, done, models, usages };
 }
 
 /** A driver over a fake app-server, with cards and notifications that only record what they get. */
@@ -45,6 +46,7 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'session/approvalPolicy/update': () => ({}),
     'config/model/write': () => ({}),
     'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high', 'max'] }, { name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] }], activeModel: null } }),
+    'session/context/read': () => ({ breakdown: { contextWindow: 128_000, usedTokens: 1_200, measured: true } }),
     'callback/result': () => ({}),
     'session/title/update': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
     'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
@@ -101,11 +103,15 @@ describe('vibeDriver', () => {
     expect(driver.sessions().size).toBe(0);
   });
 
-  it('resumes the session named, with the folder and the policy', async () => {
+  it('resumes the session named, with the folder and the policy, and its context as the meter starts', async () => {
     const { server, driver } = setup();
-    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions', resume: OTHER }, recorder().events);
+    const { events, usages } = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions', resume: OTHER }, events);
     expect(session.sessionId).toBe(OTHER);
     expect(server.calls[0]).toEqual({ method: 'session/resume', params: { sessionId: OTHER, agentConfig: { cwd: CWD, approvalPolicy: 'auto-approve' } } });
+    // What the session's context holds now, before the first `session/statsUpdated` arrives.
+    expect(server.calls.some((c) => c.method === 'session/context/read' && (c.params as { sessionId?: string }).sessionId === OTHER)).toBe(true);
+    expect(usages).toEqual([{ contextTokens: 1_200, contextMax: 128_000 }]);
     await session.close();
   });
 

@@ -301,6 +301,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         // The session lives in this process: it must not stop for being idle while it runs here.
         release?.();
         release = server.hold();
+        // The meter starts at what the session's context holds now (`session/context/read`); a running session's
+        // `session/statsUpdated` keeps it up to date from then on.
+        await server
+          .request('session/context/read', { sessionId })
+          .then(({ breakdown }) => {
+            if (breakdown.contextWindow > 0) events.usage({ contextTokens: breakdown.usedTokens, contextMax: breakdown.contextWindow });
+          })
+          .catch(() => {});
         return state;
       };
 
