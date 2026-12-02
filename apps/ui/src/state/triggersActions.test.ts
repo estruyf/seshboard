@@ -37,7 +37,8 @@ const { useTriggersFlow } = await import('./triggersFlowStore.ts');
 const { DEFAULT_TRIGGER_SETTINGS } = await import('./triggerSwitches.ts');
 
 const none = (): TriggerLookResult => ({ offForMs: 0, issues: 0, prs: 0, runs: 0, waiting: 0, ownChoice: 0, complete: true });
-const ACME = '/dev/acme';
+/** This platform's absolute path: the schema takes only that. */
+const ACME = process.platform === 'win32' ? 'C:\\dev\\acme' : '/dev/acme';
 const trigger = (over: Partial<Trigger> = {}): Trigger =>
   ({ id: 'ci', projectRoot: ACME, name: 'CI', paused: false, pausedReason: null, afterPause: 'default', failures: 0, lastError: null, blockedUntil: null, ...over }) as Trigger;
 const OFF = { on: false, offSince: Date.now() - 3_600_000, offUntil: null };

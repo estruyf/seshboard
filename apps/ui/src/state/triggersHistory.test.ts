@@ -5,7 +5,9 @@ import { Trigger as TriggerSchema } from '@seshboard/protocol';
 import { byLabel, changedLabels, clearHistoryQuestion, priorityUndoPlan, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
 import { fieldsOf, type DescribeContext } from './triggersDuplicate.ts';
 
-const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you', source: { kind: 'issues', label: 'seshboard', assignee: '@me' }, prompt: 'Work on {{event.title}}', createdAt: 1000, updatedAt: 2000 } as const;
+/** This platform's absolute path: the schema takes only that. */
+const ROOT = process.platform === 'win32' ? 'C:\\dev\\seshboard' : '/dev/seshboard';
+const MINIMAL = { id: 't1', projectRoot: ROOT, name: 'Issues for you', source: { kind: 'issues', label: 'seshboard', assignee: '@me' }, prompt: 'Work on {{event.title}}', createdAt: 1000, updatedAt: 2000 } as const;
 
 /** A trigger as the engine makes one: the schema's own defaults for everything a save leaves out. */
 const trigger = (over: Partial<Trigger> = {}): Trigger => ({ ...TriggerSchema.parse(MINIMAL), ...over });
@@ -40,7 +42,7 @@ describe('Undo', () => {
   it('saves the fields it had, with the switch as it is now', () => {
     const before = trigger({ prompt: 'Old', paused: false });
     const save = undoSaveOf(before, { paused: true });
-    expect(save).toMatchObject({ id: 't1', projectRoot: '/dev/seshboard', prompt: 'Old', paused: true });
+    expect(save).toMatchObject({ id: 't1', projectRoot: ROOT, prompt: 'Old', paused: true });
     expect(save).not.toHaveProperty('copiedFrom');
   });
 

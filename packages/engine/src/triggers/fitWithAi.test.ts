@@ -18,8 +18,10 @@ const tempDir = () => {
   return dir;
 };
 
-const ISSUES: TriggerSave = { projectRoot: '/work/web', name: 'Web issues', source: { kind: 'issues', label: 'seshboard', assignee: null }, prompt: 'Fix {{event.title}} in web. Run npm test in web.', paused: false };
-const CI: TriggerSave = { projectRoot: '/work/web', name: 'CI', source: { kind: 'ci', branch: null, workflows: ['CI'] }, prompt: 'Fix the failed run {{event.url}}.', start: { kind: 'pipeline', pipelineId: 'web-fix', unattended: false, autoPush: false }, paused: false };
+/** This platform's absolute path: the schema takes only that. */
+const WEB = process.platform === 'win32' ? 'C:\\work\\web' : '/work/web';
+const ISSUES: TriggerSave = { projectRoot: WEB, name: 'Web issues', source: { kind: 'issues', label: 'seshboard', assignee: null }, prompt: 'Fix {{event.title}} in web. Run npm test in web.', paused: false };
+const CI: TriggerSave = { projectRoot: WEB, name: 'CI', source: { kind: 'ci', branch: null, workflows: ['CI'] }, prompt: 'Fix the failed run {{event.url}}.', start: { kind: 'pipeline', pipelineId: 'web-fix', unattended: false, autoPush: false }, paused: false };
 
 /** Duplicating to the api project, whose repository has these labels, workflows, branches and pipelines. */
 function input(trigger: TriggerSave, over: Partial<FitInput['target']> = {}, branches: Array<string> | null = ['main', 'dev']): FitInput {

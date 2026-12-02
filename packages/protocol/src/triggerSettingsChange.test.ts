@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { contract } from './contract.ts';
 import { TriggerSettingsChange } from './triggerSchema.ts';
 
+/** Two projects, by this platform's absolute paths: the schema takes only those. */
+const ORDER = process.platform === 'win32' ? ['C:\\a', 'C:\\b'] : ['/a', '/b'];
+
 describe('a change to Triggers settings', () => {
   it('holds only the fields given, so saving one does not wipe the others', () => {
     expect(TriggerSettingsChange.parse({ highSlots: 2 })).toEqual({ highSlots: 2 });
     expect(TriggerSettingsChange.parse({})).toEqual({});
-    expect(TriggerSettingsChange.parse({ maxAtOnce: null, projectOrder: ['/a', '/b'] })).toEqual({ maxAtOnce: null, projectOrder: ['/a', '/b'] });
+    expect(TriggerSettingsChange.parse({ maxAtOnce: null, projectOrder: ORDER })).toEqual({ maxAtOnce: null, projectOrder: ORDER });
   });
 
   it('holds only the fields given inside newTriggers too', () => {

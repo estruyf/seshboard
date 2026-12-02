@@ -20,7 +20,8 @@ const { useTriggersFlow } = await import('./triggersFlowStore.ts');
 const { useToasts } = await import('./toastStore.ts');
 const { DEFAULT_TRIGGER_SETTINGS } = await import('./triggerSwitches.ts');
 
-const ROOT = '/dev/seshboard';
+/** This platform's absolute path: the schema takes only that. */
+const ROOT = process.platform === 'win32' ? 'C:\\dev\\seshboard' : '/dev/seshboard';
 const trigger = (id: string, over: Partial<Trigger> = {}): Trigger => ({
   ...TriggerSchema.parse({ id, projectRoot: ROOT, name: `Trigger ${id}`, source: { kind: 'issues', label: 'x' }, prompt: 'p', createdAt: 1, updatedAt: 1 }),
   ...over,
