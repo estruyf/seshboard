@@ -110,6 +110,7 @@ import { BackgroundTaskList } from './BackgroundTaskList.tsx';
 import { agentForTask } from './agentRuns.ts';
 import { useAgentRuns } from './useAgentRuns.ts';
 import { workflowForTask, workflowKey } from '../agents/workflowView.ts';
+import { useDiskWorkflows } from '../agents/useDiskWorkflows.ts';
 import { useMarkRead } from './useMarkRead.ts';
 import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
@@ -609,12 +610,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const setRightWidth = useRightPanel((s) => s.setWidth);
   // Agents joins them: the agents Claude started in this session, with the running ones counted on their tab.
   const { agents, running: agentsOnly } = useAgentRuns(items, live !== null);
-  const workflows = activeHost?.workflows ?? EMPTY_WORKFLOWS;
-  // A running workflow counts as one: its own agents show inside it.
-  const agentsRunning = agentsOnly + workflows.filter((run) => run.status === 'running').length;
   const agentsState = useSessionAgents(sessionId);
   // Their open state is per session, so unlike Changes (one flag for the window) they stay when another pane is focused.
   const showAgents = agentsState.open;
+  // A session Seshboard doesn't run reports nothing live: its workflows are read from disk, once it called the tool.
+  const workflowCalls = useMemo(() => items.filter((i) => i.kind === 'tool' && !i.subagent && i.name === 'Workflow').length, [items]);
+  const diskWorkflows = useDiskWorkflows(sessionId, !activeHost && workflowCalls > 0, showAgents, items.length);
+  const workflows = activeHost ? (activeHost.workflows ?? EMPTY_WORKFLOWS) : diskWorkflows;
+  // A running workflow counts as one: its own agents show inside it.
+  const agentsRunning = agentsOnly + workflows.filter((run) => run.status === 'running').length;
   // And Commands: the shell commands and monitors Claude ran in the background, with their output.
   const { commands: backgroundCommands, running: commandsRunning } = useCommandRuns(items, live !== null, activeHost?.backgroundTasks ?? null);
   const commandsState = useSessionCommands(sessionId);
@@ -1800,7 +1804,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     web: showWeb || browserAway || ((serverOffers.length > 0 || browserPreview) && webAllowed),
     // Ask forks the session in its own tool: another provider's only when it can.
     ask: canAsk || ask.open,
-    agents: agents.length > 0 || agentsState.open,
+    agents: agents.length + workflows.length > 0 || agentsState.open,
     commands: backgroundCommands.length > 0 || commandsState.open,
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),

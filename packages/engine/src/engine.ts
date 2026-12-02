@@ -112,6 +112,7 @@ import {
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
+import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
@@ -4337,6 +4338,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (!agentId || !source.subagentMessages) return { agentId, agentType, messages: [] };
       const sink = transcripts.images.sink(sessionId);
       return { agentId, agentType, messages: (await source.subagentMessages(sessionId, agentId)).map((m) => normaliseMessage(m, sink)) };
+    },
+    'transcript.workflows': async ({ sessionId }) => {
+      if (providerAdapterOf(sessionId)) return { runs: [] };
+      const transcript = sessions.pathFor(sessionId);
+      if (!transcript) return { runs: [] };
+      const live = liveList().some((l) => l.sessionId === sessionId);
+      return { runs: readWorkflowRuns(transcript.replace(/\.jsonl$/, ''), live) };
     },
     'transcript.agentUsage': async ({ sessionId }) => ({ agents: await agentUsage(sessions.pathFor(sessionId)) }),
     'transcript.diagnose': async ({ sessionId }) =>

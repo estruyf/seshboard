@@ -31,7 +31,7 @@ import { Notifier, type RecordedAlert } from './notifier.ts';
 import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
-import { runWorkflowViewStep } from './workflowSmoke.ts';
+import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -17691,6 +17691,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('changes panel', () => runChangesStep(win));
   await step('changes reload: an open diff shows an edit that keeps its counts', () => runChangesReloadStep(win));
   await step('workflow: the background row opens the Agents panel on its phases and agents, an agent opens and goes back', () => runWorkflowViewStep(win, (name) => shot(win, name)));
+  await step('workflow from disk: a session Seshboard doesn\'t run lists its workflow in the Agents panel, an agent\'s conversation loads', () => runWorkflowFromDiskStep(win, (name) => shot(win, name)));
   await step('diff comments: comment on lines in Changes, edit, keep after closing, submit to the message box', () => runDiffCommentsStep(win, (name) => shot(win, name)));
   await step('fewer lines: a line under the header, Changes on the sidebar surface, a fade over the composer', () => runFewerLinesStep(win));
   await step('branch button', () => runBranchStep(win));

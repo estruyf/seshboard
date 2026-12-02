@@ -122,3 +122,44 @@ export async function runWorkflowViewStep(win: BrowserWindow, shot: (name: strin
     if (await js(`!!${q('[data-agents-close]')}`)) await js(`${q('[data-agents-close]')}.click()`);
   }
 }
+
+/**
+ * A workflow in a session Seshboard doesn't run, read from the files Claude Code leaves next to its transcript: the
+ * demo's "Investigate flaky checkout test" ran one (`demoWorkflow` in the demo home). The Agents panel lists it with
+ * its phases and agents, and an agent's own conversation opens from its transcript file. Only in the demo home, which
+ * has it; the session open before comes back after.
+ */
+export async function runWorkflowFromDiskStep(win: BrowserWindow, shot: (name: string) => Promise<void>): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, only in the demo home (it has a session with a workflow)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = (await js(`document.querySelector('${S}')?.dataset.currentSession ?? null`)) as string | null;
+  const row = "[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((r) => r.innerText.includes('Investigate flaky checkout test'))";
+  const id = (await js(`${row}?.dataset.sessionId ?? null`)) as string | null;
+  if (!id) return 'the demo session with a workflow is not in the list';
+  try {
+    await js(`${row}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('${S}')?.dataset.currentSession === ${JSON.stringify(id)} && ${q('[data-transcript-item]')}`, 5_000))) return 'the session with a workflow did not open';
+    if (!(await js(`!!${q('[data-agents-panel]')}`))) {
+      // The runs are read from disk after the session opens: the Agents button comes with them.
+      if (!(await waitInPage(win, q('[data-toggle-agents]'), 5_000))) return `the session has no Agents button on its rail: ${await js(`[...document.querySelectorAll('${S} [data-tool-rail] button')].map((b) => b.getAttribute('aria-label')).join(', ')`)}`;
+      await js(`${q('[data-toggle-agents]')}.click()`);
+    }
+    if (!(await waitInPage(win, q('[data-agents-panel] [data-workflow-row="wf_demo-flaky1"]'), 5_000))) return 'the Agents panel does not list the workflow read from disk';
+    await js(`${q('[data-workflow-row="wf_demo-flaky1"]')}.click()`);
+    if (!(await waitInPage(win, q('[data-workflow-detail="wf_demo-flaky1"]'), 3_000))) return 'picking the workflow did not show it';
+    const detail = (await js(`${q('[data-workflow-detail="wf_demo-flaky1"]')}.innerText.replace(/\\s+/g, ' ')`)) as string;
+    if (!detail.includes('flaky-checkout') || !detail.includes('Finished') || !detail.includes('3 of 3 agents done')) return `the workflow does not say its name, that it finished and its agents: ${detail.slice(0, 200)}`;
+    if (await js(`!!${q('[data-workflow-stop]')}`)) return 'a finished workflow offers Stop';
+    // A finished run keeps its phases open, so each agent is one click away.
+    if ((await js(`document.querySelectorAll('${S} [data-workflow-agent]').length`)) !== 3) return 'the finished workflow does not list its three agents';
+    await shot('workflow-disk.png');
+    await js(`${q('[data-workflow-agent="3"]')}.click()`);
+    if (!(await waitInPage(win, `${q('[data-workflow-agent-detail="3"] [data-subagent-run]')}?.innerText.includes('50 runs in a row passed')`, 5_000))) {
+      return `the agent's own conversation did not load from its transcript: ${await js(`${q('[data-workflow-agent-detail="3"]')}?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'no detail'`)}`;
+    }
+    return 'ok: the Agents panel lists the demo\'s finished workflow read from disk, with its name, 3 of 3 agents and no Stop, and an agent\'s conversation loads from its own transcript';
+  } finally {
+    if (await js(`!!${q('[data-agents-close]')}`)) await js(`${q('[data-agents-close]')}.click()`);
+    if (before && before !== id) await js(`document.querySelector('[data-session-list] [data-session-id="${before}"]')?.click()`);
+  }
+}
