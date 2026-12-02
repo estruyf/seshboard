@@ -2926,6 +2926,8 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await setColorScheme(win, 'light');
   await js("document.querySelector('[data-toggle-terminal]')?.click()");
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 5_000))) return 'failed: the panel did not open with a terminal';
+  // The panel slides in: wait for its handle to have its size before measuring it.
+  await waitInPage(win, "(() => { const r = document.querySelector('[data-terminal-panel] [data-terminal-resize] > span')?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; })()", 3_000);
   await settle(win);
 
   // Its own surface: the terminal background, a shadow on the top edge, a 36x4 pill centred on it, and padding round the terminal.
@@ -2983,6 +2985,7 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await shot(win, 'terminal-bottom-light.png');
 
   // Dock right: full height under the header, the footer row back under the message box, the handle on the left edge.
+  await settle(win);
   const dock = await clickLikeAUser(win, '[data-terminal-dock]');
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel]')?.dataset.terminalDockSide === 'right' && document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 3_000))) {
     return `failed: Dock right did not move the panel (the click landed on ${dock.at})`;
@@ -3005,11 +3008,15 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
     if (settled) break;
   }
   await js("document.querySelector('[data-terminal-resize]').focus()");
-  // Widen first: docked right it has the side panel's width, which can start at the terminal's minimum.
+  // Docked right it takes the side panel's width, which an earlier step can leave under the terminal's minimum (it shows
+  // that width as it is); ← then goes to the minimum at least, and to the maximum at most.
+  const limits = (await js("(() => { const h = document.querySelector('[data-terminal-resize]'); return { min: Number(h.getAttribute('aria-valuemin')), max: Number(h.getAttribute('aria-valuemax')) }; })()")) as { min: number; max: number };
+  wide = (await box())!;
+  const widened = Math.min(limits.max, Math.max(limits.min, wide.width + 24));
   key('Left');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width + 24}`, 2_000))) return `failed: ← on the handle did not widen the panel (${wide.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${widened}`, 2_000))) return `failed: ← on the handle did not widen the panel to ${widened}px (${wide.width}px)`;
   key('Right');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${Math.max(limits.min, widened - 24)}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
   await shot(win, 'terminal-right-light.png');
 
   // Changes also lives on the right: the terminal stays open there, behind Changes, until you pick it on the rail.
@@ -3546,6 +3553,20 @@ async function runQuitStep(win: BrowserWindow): Promise<boolean> {
  * change), and turning off the quit prompt. Everything must be saved, then is put back.
  */
 async function runSettingsStep(win: BrowserWindow): Promise<string> {
+  // A check that fails midway returns early, past the clicks that put things back: the sidebar would stay Compact
+  // (no second line, so no provider, browser or "started by" marks on the rows), the scheme dark, Every step on. Later
+  // steps need them as they were, so whatever this step changed goes back here when it fails.
+  const before = preferences.get();
+  const result = await settingsStepChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (!result.startsWith('ok')) {
+    const { colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake } = before;
+    updatePreferences({ colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake });
+    await win.webContents.executeJavaScript("document.querySelector('[data-close-settings]')?.click()").catch(() => {});
+  }
+  return result;
+}
+
+async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const background = 'getComputedStyle(document.body).backgroundColor';
@@ -6362,6 +6383,42 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
 }
 
 async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
+  const result = await otherComputerChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // It removes what it made at its end; a check that fails earlier leaves the computer paired and the saved prompt,
+  // and the next steps pair the same computer again (on CI: a row that says Updated, or no Update button to read).
+  if (!result.startsWith('ok')) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+  return result;
+}
+
+/** Puts Settings back after a computers step that failed midway: its saved prompt deleted, every paired computer removed. */
+async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promise<void> {
+  const js = (code: string) => win.webContents.executeJavaScript(code).catch(() => undefined);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  // Whatever the failed check left open goes first; the Escape lands later than the script below, so wait for it.
+  pressKey(win, 'Escape');
+  await settle(win);
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+  if (await waitInPage(win, `document.querySelector('[data-settings-section="prompts"]')`, 3_000)) {
+    await click('[data-settings-section="prompts"]');
+    if (await waitInPage(win, `document.querySelector(${JSON.stringify(`${savedRow} [data-saved-prompt-menu]`)})`, 2_000)) {
+      await click(`${savedRow} [data-saved-prompt-menu]`);
+      if (await waitInPage(win, "document.querySelector('[role=menu] [data-prompt-delete]')", 2_000)) await click('[role=menu] [data-prompt-delete]');
+    }
+  }
+  await click('[data-settings-section="remote"]');
+  for (let i = 0; i < 3 && (await waitInPage(win, "document.querySelector('[data-computer] [data-computer-more]')", 2_000)); i++) {
+    await click('[data-computer] [data-computer-more]');
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 2_000))) break;
+    await click('[role=menu] [data-computer-forget]');
+    if (await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000)) await click('[data-confirm-strip] [data-confirm]');
+    await waitInPage(win, "!document.querySelector('[data-confirm-strip]')", 3_000);
+  }
+  await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) await click('[data-close-settings]');
+}
+
+async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -6919,6 +6976,15 @@ async function lightShot(win: BrowserWindow, name: string): Promise<void> {
 /** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
 const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
 
+/**
+ * A bare repository for a smoke sync, on `main` as an empty GitHub repository is. Sync's first device pushes `main`;
+ * with Git's own default (`master`, when `init.defaultBranch` isn't set, as on CI) the repository's HEAD would name a
+ * branch nobody pushes, and reading HEAD here, or another device's clone of it, would find nothing.
+ */
+function initSyncRepo(repo: string): void {
+  execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', repo]);
+}
+
 /** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
 function syncDriver(win: BrowserWindow) {
   const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
@@ -6998,7 +7064,7 @@ async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'restart.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   // This profile's items in the sync: their prefix is its Sync as name.
@@ -7051,7 +7117,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   const repo = smokeSyncRepo();
   rmSync(join(app.getPath('userData'), 'smoke-sync'), { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   if (!(await d.openSync())) return 'Settings has no Sync section';
   if (!(await d.wait(d.has('[data-sync-off] [data-sync-setup]')))) return 'Sync is not off with Set up sync…';
   await d.click('[data-sync-setup]');
@@ -7160,7 +7226,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'notices.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   if (!(await d.wait(d.has('[data-footer-sync="synced"]'), 10_000))) return `the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
@@ -9555,6 +9621,8 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
   };
   try {
     if (!(await openReply())) return 'failed: the finished turn did not fold';
+    // A side panel an earlier step left open (Files) covers the conversation in the narrow window below: Hide panel.
+    await hideSidePanel(win);
     // The reply ends with a keep line (Skim's marks): what it leaves out fades, and the line never shows.
     if (!(await waitInPage(win, `${faded} > 0 && document.querySelector('${view} [data-skim-show-all]')`, 5_000))) return 'failed: the reply did not fade by its keep line';
     if (((await js(`document.querySelector('${view} [data-transcript]')?.innerText ?? ''`)) as string).includes('keep:')) return 'failed: the keep line shows';
@@ -9569,8 +9637,9 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
     if (await js(`[...document.querySelectorAll('${view} [data-skim-faded]')].some((el) => el.innerText.includes('?'))`)) return 'failed: a question faded';
 
     // The fade shows in dark and light, and a narrow pane neither clips the line nor scrolls sideways.
+    // Waited for: right after a switch of scheme the colours are still on their way.
     const fadeShows = `(() => { const span = document.querySelector('${view} [data-skim-faded]'); return !!span && getComputedStyle(span).color !== getComputedStyle(span.parentElement).color; })()`;
-    if (!(await js(fadeShows))) return 'failed: the faded sentence looks like the rest in dark';
+    if (!(await waitInPage(win, fadeShows, 3_000))) return 'failed: the faded sentence looks like the rest in dark';
     const [width, height] = win.getContentSize() as [number, number];
     const scheme = preferences.get().colorScheme;
     updatePreferences({ colorScheme: 'light' });
@@ -9578,7 +9647,7 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
     try {
       if (!(await waitInPage(win, `getComputedStyle(document.querySelector('${view} [data-transcript]')).backgroundColor === 'rgb(255, 255, 255)' || getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`, 2_000))) return 'failed: Light did not apply';
       await settle(win);
-      if (!(await js(fadeShows))) return 'failed: the faded sentence looks like the rest in light';
+      if (!(await waitInPage(win, fadeShows, 3_000))) return 'failed: the faded sentence looks like the rest in light';
       const fits = (await js(`(() => { const list = document.querySelector('${view} [data-transcript]'); const line = [...document.querySelectorAll('${view} [data-skim-stats]')].at(-1); const row = [...document.querySelectorAll('${view} [data-skim-fade-row]')].at(-1); const box = list.getBoundingClientRect(); return list.scrollWidth <= list.clientWidth && [line, row].every((el) => el && el.getBoundingClientRect().right <= box.right); })()`)) as boolean;
       await shot(win, 'skim-light-narrow.png');
       if (!fits) return 'failed: the stats line or Show all text overflows a narrow pane';
@@ -13326,6 +13395,7 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`${total} === ${stat}`))) return `the projects count ${await js(total)} sessions, the day ${await js(stat)}`;
   const dayTitleText = (await js(`document.querySelector('${view} [data-activity-title]').innerText`)) as string;
   const daySessions = (await js(stat)) as number;
+  const dayDate = (await js(`document.querySelector('${view} [data-activity-day][aria-current="date"]')?.dataset.activityDay ?? ''`)) as string;
 
   // Week: the title, the numbers, the bars and the list are all of the week, and it has no day in short.
   await js(`document.querySelector('${view} [data-activity-span="week"]').click()`);
@@ -13415,8 +13485,15 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`Number(${rangeBusy}.dataset.activityRangeDayScore) > 0 && !!${rangeBusy}.querySelector('[data-activity-bar-part]')`))) return 'a day of the range with sessions has no score bar';
   await js(`${rangeBusy}.click()`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-span="day"]').getAttribute('aria-checked') === 'true' && document.querySelectorAll('${view} [data-activity-day]').length === 7 && !document.querySelector('${view} [data-activity-loading]')`, 5_000))) return 'a bar of the range did not show its day';
-  await js(`${busiest}.click()`);
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-title]').innerText === ${JSON.stringify(dayTitleText)} && !!document.querySelector('${list} [data-activity-session]')`, 5_000))) return 'back from the range, the day did not return';
+  // The bar's day is an earlier week in the strip: step the strip on until the first day is in it, then pick that day.
+  const firstDay = `document.querySelector('${view} [data-activity-day="${dayDate}"]')`;
+  for (let i = 0; i < 6 && !(await js(`!!${firstDay}`)); i++) {
+    await js(`document.querySelector('${view} [data-activity-later]').click()`);
+    await waitInPage(win, `!document.querySelector('${view} [data-activity-loading]')`, 2_000);
+  }
+  if (!dayDate || !(await js(`!!${firstDay}`))) return `the strip did not get back to ${dayDate}`;
+  await js(`${firstDay}.click()`);
+  if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-title]').innerText === ${JSON.stringify(dayTitleText)} && !!document.querySelector('${list} [data-activity-session]')`, 5_000))) return `back from the range, the day did not return: ${await js(`document.querySelector('${view} [data-activity-title]').innerText + ' vs ' + ${JSON.stringify(dayTitleText)} + ' / ' + [...document.querySelectorAll('${view} [data-activity-day]')].map((d) => d.dataset.activityDayCount).join()`)}`;
 
   // Scrolled down, the title and the actions are still there, and a bar keeps the strip and the numbers.
   await js(addFiller);
@@ -15375,7 +15452,7 @@ async function runCatchUpPassStep(win: BrowserWindow): Promise<string> {
           else await closePalette(win);
         }
       }
-      await setFieldValue(win, 'input[placeholder="Search sessions"]', '');
+      await filterSessions(win, '');
       if (!(await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${current.id}"][data-archived]')`, 3_000))) return 'the archived session did not come back';
     }
     await js(`${footer}.click()`);
@@ -15416,6 +15493,7 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   const row = `document.querySelector('[data-session-list] [data-session-id="${smokeSessionId}"]')`;
   const dialog = "document.querySelector('[data-session-note-dialog]')";
   const text = 'smoke note: push after review';
+  if (!(await showSessionsList(win))) return 'the sessions list is not in the panel';
   await js("document.querySelector('[data-session-list]').scrollTop = 0");
   if (!(await waitInPage(win, `!!${row}`, 3_000))) return 'the smoke session has no row in the sidebar';
   await js(`${row}.focus()`);
@@ -15428,9 +15506,9 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`(${row}.getAttribute('aria-label') ?? '').includes('note: ${text}')`))) return 'the row\'s label does not read the note';
   await shot(win, 'session-note.png');
   // Search finds it by the note alone.
-  await setFieldValue(win, 'input[placeholder="Search sessions"]', 'push after review');
+  await filterSessions(win, 'push after review');
   const found = await waitInPage(win, `!!${row} && [...document.querySelectorAll('[data-session-list] [data-session-id]')].every((r) => r.dataset.sessionId === ${JSON.stringify(smokeSessionId)} || (r.innerText + (r.dataset.tooltip ?? '')).toLowerCase().includes('push after review'))`, 3_000);
-  await setFieldValue(win, 'input[placeholder="Search sessions"]', '');
+  await filterSessions(win, '');
   if (!found) return 'search did not find the session by its note';
   // The header shows it too; a click opens the Note panel, where a change shows on the row.
   const view = `document.querySelector('[data-current-session="${smokeSessionId}"]')`;
@@ -16093,12 +16171,20 @@ async function runSplitEdgeStep(win: BrowserWindow): Promise<string> {
 
     // Aiming anywhere over a pane finds it: over its message box, its header and its terminal, a session's row from the sidebar still shows where it lands.
     const view = `[data-current-session="${smoke}"]`;
+    // A catch-up banner the catch-up step left open is tall enough to push the terminal out of this short pane: fold it.
+    await js(`document.querySelector('${view} [data-catchup-banner] [data-catchup-collapse]')?.click()`);
+    await waitInPage(win, `!document.querySelector('${view} [data-catchup-banner]')`, 3_000);
     await js(`document.querySelector('${view} [data-toggle-terminal]')?.click()`);
     if (!(await waitInPage(win, `document.querySelector('${view} [data-terminal-panel] .xterm')`, 5_000))) return 'failed: the terminal did not open in the first pane';
     await settle(win);
+    // The middle of the part on screen: a catch-up banner an earlier step left open can push the terminal partly out of
+    // a short pane, and a point outside the window finds nothing.
+    const [viewW, viewH] = win.getContentSize() as [number, number];
     const centreOf = async (selector: string) => {
       const b = await box(selector);
-      return b ? { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } : null;
+      if (!b) return null;
+      const top = Math.max(b.top, 0), bottom = Math.min(b.top + b.height, viewH), left = Math.max(b.left, 0), right = Math.min(b.left + b.width, viewW);
+      return bottom - top < 8 || right - left < 8 ? null : { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
     };
     const probes: Array<[string, string, string]> = [
       ['message box', one, `[data-pane-slot="${one}"] [data-composer]`],
@@ -16527,6 +16613,19 @@ async function runSplitLayoutStep(win: BrowserWindow): Promise<string> {
  * it is put back. The themed dropdown is checked in the projects step, on a throwaway project's defaults.
  */
 async function runControlsStep(win: BrowserWindow): Promise<string> {
+  const result = await controlsChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // A check that fails after the drags would leave the sidebar at 520px, which narrows the session area for every step
+  // after it (the browser panel turns into a sheet, New session stacks its columns): a double-click on its edge resets it.
+  if (!result.startsWith('ok')) {
+    await win.webContents
+      .executeJavaScript("document.querySelector('[data-sidebar-resize]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+      .catch(() => {});
+    await settle(win);
+  }
+  return result;
+}
+
+async function controlsChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const pause = () => settle(win);
   const center = async (selector: string) => (await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
@@ -16586,6 +16685,13 @@ async function runControlsStep(win: BrowserWindow): Promise<string> {
     await js("document.documentElement.removeAttribute('data-keyboard-nav'); document.querySelector('[data-composer]').focus()");
     await win.webContents.insertText('/');
     if (!(await waitInPage(win, "document.querySelector('[data-palette] [role=option]')", 15_000))) return 'slash palette did not open';
+    // Saved prompts and Seshboard's own (/create-canvas) come first and fill the box with a prompt instead of text: go down to the first command.
+    const skip = (await js("[...document.querySelectorAll('[data-palette] [role=option]')].findIndex((o) => !o.matches('[data-saved-prompt-option], [data-built-in-prompt], [data-link-option]'))")) as number;
+    for (let i = 0; i < Math.max(skip, 0); i++) {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+    }
+    await pause();
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
     await pause();
@@ -17084,11 +17190,12 @@ async function runUltrathinkStep(win: BrowserWindow): Promise<string> {
     if (await js(`!!document.querySelector('${pane} [data-ultrathink-mirror]')`)) return 'a longer word, ultrathinking, was coloured';
     await empty();
     // A known slash command at the start is coloured apart from its prompt; a path that only looks like one is not. The
-    // command is the first one the / list offers, so the step works with whatever the session knows.
+    // command is the first one the / list offers, so the step works with whatever the session knows. Seshboard's own
+    // prompts (/create-canvas) fill the box instead of running as a command, so they are not coloured and are skipped.
     await js(`${box}.focus()`);
     await win.webContents.insertText('/');
-    await waitInPage(win, `!!document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]) .font-mono')`, 3_000);
-    const command = (await js(`document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]) .font-mono')?.textContent ?? ''`)) as string;
+    await waitInPage(win, `!!document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]):not([data-built-in-prompt]) .font-mono')`, 3_000);
+    const command = (await js(`document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]):not([data-built-in-prompt]) .font-mono')?.textContent ?? ''`)) as string;
     await empty();
     const commandNote = command ? `, ${command} at the start is coloured (a path is not)` : ', no command offered to colour';
     if (command) {
@@ -17418,6 +17525,13 @@ async function runArchiveManyStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, open(smokeSessionId), 3_000))) return 'the smoke session did not open again';
   }
   return 'ok: ⌘-click picked two sessions, archived both from the menu (closing the open one) and unarchived them from the selection bar';
+}
+
+/** Closes whatever the current session's side shows, with the title bar's Hide panel; nothing when it shows nothing. */
+async function hideSidePanel(win: BrowserWindow): Promise<void> {
+  if (!(await win.webContents.executeJavaScript("Boolean(document.querySelector('[data-title-tools-panel=\"hide\"]'))"))) return;
+  await win.webContents.executeJavaScript("document.querySelector('[data-title-tools-panel=\"hide\"]').click()");
+  await waitInPage(win, "!document.querySelector('[data-title-tools-panel=\"hide\"]')", 3_000);
 }
 
 /** Closes a dialog, menu or palette a step left open (with Escape, as a person would), so the next step starts clean. */
