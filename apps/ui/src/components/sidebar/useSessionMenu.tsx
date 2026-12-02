@@ -221,10 +221,10 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void)
   const openSessionMenu = (at: { x: number; y: number }, data: SessionRowData) => {
     // A session on another computer: only what its remote contract offers (no rename, delete or folder here).
     if (data.remote) {
-      const { computerId, computerName, offline, sessionId, projectId, projectName, runRow, treeRunId, done } = data.remote;
+      const { computerId, computerName, offline, sessionId, projectId, projectName, runRow, treeRunId, done, mine } = data.remote;
       const features = useComputers.getState().status?.computers.find((c) => c.id === computerId)?.features ?? [];
       const computer = { id: computerId, name: computerName, state: offline ? ('offline' as const) : ('connected' as const), features };
-      const session = { id: sessionId, title: data.title, pinned: data.pinned, unread: data.unread, projectId, projectName, runRow: runRow ?? false, treeRunId: treeRunId ?? null, done: done ?? null };
+      const session = { id: sessionId, title: data.title, pinned: data.pinned, unread: data.unread, projectId, projectName, runRow: runRow ?? false, treeRunId: treeRunId ?? null, done: done ?? null, mine: mine ?? false };
       setMenu({ ...at, label: `${runRow ? 'Pipeline run' : 'Session'} “${data.title}” on ${computerName}`, entries: remoteSessionEntries(client, computer, session, { open: true }) });
       return;
     }

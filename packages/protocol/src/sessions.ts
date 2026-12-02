@@ -63,6 +63,11 @@ export const SessionSummary = z.object({
    * from (#179). Kept in Seshboard's database; Claude Code doesn't know about it.
    */
   parentId: z.string().nullable().optional(),
+  /**
+   * The paired device that started it from afar (a phone, or another computer sharing this one), by its name; null or
+   * left out: started here. Inherited from the session or run it sits under.
+   */
+  startedBy: z.string().max(200).nullable().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */
   provider: z.enum(SESSION_PROVIDERS).optional(),
 });
