@@ -220,6 +220,9 @@ export async function runSetupLookStep(win: BrowserWindow, deps: SetupSmoke): Pr
 export async function runSetupNotifyStep(win: BrowserWindow, deps: SetupSmoke): Promise<string> {
   const before = deps.prefs();
   const was = { sounds: { enabled: before.sounds.enabled }, dockActivity: before.dockActivity, focusLimit: before.focusLimit };
+  // The stepper remembers the limit it ends on (the page's localStorage), which a later step would find as its default.
+  const rememberedKey = 'focus.lastLimit';
+  const remembered = (await js(win, `localStorage.getItem('${rememberedKey}')`)) as string | null;
   try {
     deps.update({ focusLimit: null });
     if (!(await open(win, 4))) return 'the setup did not open on step 4';
@@ -247,6 +250,7 @@ export async function runSetupNotifyStep(win: BrowserWindow, deps: SetupSmoke): 
   } finally {
     await close(win);
     deps.update(was);
+    await js(win, remembered === null ? `localStorage.removeItem('${rememberedKey}')` : `localStorage.setItem('${rememberedKey}', ${JSON.stringify(remembered)})`);
   }
 }
 
