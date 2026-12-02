@@ -22,6 +22,11 @@ export const useTriggersHistory = create<{ open: string | null }>()(() => ({ ope
 export const openHistory = (trigger: Pick<Trigger, 'id'>) => useTriggersHistory.setState({ open: trigger.id });
 export const closeHistory = () => useTriggersHistory.setState({ open: null });
 
+/** Removes every earlier version of a trigger (Clear history); the trigger stays as it is. */
+export async function clearHistory(id: string): Promise<void> {
+  await clientNow().call('triggers.clearHistory', { id });
+}
+
 /** A trigger's earlier versions, newest first. */
 export async function loadHistory(id: string): Promise<TriggerVersion[]> {
   const { versions } = await clientNow().call('triggers.history', { id });

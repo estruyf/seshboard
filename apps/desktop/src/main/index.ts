@@ -14209,7 +14209,21 @@ async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
     if (!after?.paused) return 'a restore resumed the trigger';
     await c.click('[data-trigger-restored-toast] [data-toast-undo]');
     if (!(await promptIs('Smoke history: D {{event.title}}'))) return `Undo after a restore did not put the last prompt back (it is "${await promptNow()}")`;
-    return 'ok: a changed prompt says so in a toast and Undo puts it back; History… lists the versions by you with what changed, the arrow keys move through them, a version shows its prompt as the diff, Restore this version brings it back without resuming the trigger, and its Undo puts the last prompt back';
+
+    // Clear history…: it asks, and then the dialog has nothing left to show, nor has the engine.
+    await c.click(`${row} [data-trigger-more]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-history]')", 2_000))) return "the row's menu has no History… the second time";
+    await c.click('[role=menu] [data-trigger-menu-history]');
+    if (!(await c.wait(`!!document.querySelector('${dialog} [data-history-clear]')`, 6_000))) return 'History… has no Clear history…';
+    await c.click(`${dialog} [data-history-clear]`);
+    if (!(await c.wait("/^Clear the history of /.test(document.querySelector('[data-history-clear-confirm] h2')?.innerText ?? '')", 3_000))) return 'Clear history… did not ask first';
+    await c.click('[data-history-clear-confirm] [data-confirm]');
+    if (!(await c.wait(`!document.querySelector('[data-history-clear-confirm]') && !!document.querySelector('${dialog} [data-history-empty]')`, 5_000))) return 'clearing did not leave the dialog empty';
+    const left = (await c.client.call('triggers.history', { id })).versions.length;
+    if (left !== 0) return `the engine still has ${left} versions after Clear history`;
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close History…';
+    return 'ok: a changed prompt says so in a toast and Undo puts it back; History… lists the versions by you with what changed, the arrow keys move through them, a version shows its prompt as the diff, Restore this version brings it back without resuming the trigger, and its Undo puts the last prompt back; Clear history… asks, then leaves no versions';
   });
 }
 

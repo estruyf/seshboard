@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Trigger, TriggerVersion } from '@seshboard/protocol/client';
 // The schema itself (with zod, so only a test imports it): the fixtures below are what it makes of a minimal trigger, so a default that changes fails here.
 import { Trigger as TriggerSchema } from '@seshboard/protocol';
-import { byLabel, changedLabels, priorityUndoPlan, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
+import { byLabel, changedLabels, clearHistoryQuestion, priorityUndoPlan, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
 import { fieldsOf, type DescribeContext } from './triggersDuplicate.ts';
 
 const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you', source: { kind: 'issues', label: 'seshboard', assignee: '@me' }, prompt: 'Work on {{event.title}}', createdAt: 1000, updatedAt: 2000 } as const;
@@ -196,6 +196,11 @@ describe('Restore', () => {
     expect(firstToShow(current, versions)?.id).toBe('v1');
     expect(firstToShow(current, [versions[0]!])?.id).toBe('v3');
     expect(firstToShow(current, [])).toBeNull();
+  });
+
+  it('asks before clearing the history, with how many versions go', () => {
+    expect(clearHistoryQuestion('Fix CI', 4)).toEqual({ title: 'Clear the history of Fix CI?', body: 'Its 4 earlier versions are removed. Backups made before keep them.' });
+    expect(clearHistoryQuestion('Fix CI', 1).body).toBe('Its 1 earlier version is removed. Backups made before keep them.');
   });
 
   it('says what was restored', () => {
