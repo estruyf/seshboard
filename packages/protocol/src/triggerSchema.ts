@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AbsolutePath } from './absolutePath.ts';
 import { Effort, PermissionMode, WorktreeBaseSchema } from './host.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
-import { DEFAULT_STATE_LABELS, TRIGGER_EVENTS_KEPT, TRIGGER_LIMITS } from './triggers.ts';
+import { DEFAULT_STATE_LABELS, TRIGGER_DEFAULTS, TRIGGER_EVENTS_KEPT, TRIGGER_LIMITS } from './triggers.ts';
 
 // Event triggers (#180): what is stored and sent. The rules (which issues are new, what starts, the state labels) are
 // in `triggers.ts`, without zod, for the UI.
@@ -23,23 +23,23 @@ export const TriggerSource = z
   .discriminatedUnion('kind', [
     z.object({
       kind: z.literal('ci'),
-      branch: z.string().trim().min(1).max(250).nullable().default(null),
-      workflows: z.array(z.string().trim().min(1).max(200)).max(50).default([]),
+      branch: z.string().trim().min(1).max(250).nullable().default(TRIGGER_DEFAULTS.source.branch),
+      workflows: z.array(z.string().trim().min(1).max(200)).max(50).default([...TRIGGER_DEFAULTS.source.workflows]),
     }),
     z.object({
       kind: z.literal('issues'),
-      label: LabelName.nullable().default(null),
-      assignee: Login.nullable().default(null),
+      label: LabelName.nullable().default(TRIGGER_DEFAULTS.source.label),
+      assignee: Login.nullable().default(TRIGGER_DEFAULTS.source.assignee),
       /** Only issues opened by the repository's owners, members and collaborators. */
-      collaboratorsOnly: z.boolean().default(true),
+      collaboratorsOnly: z.boolean().default(TRIGGER_DEFAULTS.source.collaboratorsOnly),
     }),
     z.object({
       kind: z.literal('reviews'),
-      label: LabelName.nullable().default(null),
+      label: LabelName.nullable().default(TRIGGER_DEFAULTS.source.label),
       /** Whose review the pull request asks for; a request to one of their teams counts too. */
-      reviewer: Login.nullable().default('@me'),
+      reviewer: Login.nullable().default(TRIGGER_DEFAULTS.source.reviewer),
       /** Only pull requests opened by the repository's owners, members and collaborators. */
-      collaboratorsOnly: z.boolean().default(true),
+      collaboratorsOnly: z.boolean().default(TRIGGER_DEFAULTS.source.collaboratorsOnly),
     }),
   ])
   .superRefine((source, ctx) => {
@@ -53,12 +53,12 @@ export type TriggerSource = z.infer<typeof TriggerSource>;
  * trigger starts work from text other people wrote, while nobody watches.
  */
 export const TriggerDraft = z.object({
-  profileId: z.string().min(1).max(100).nullable().default(null),
-  model: z.string().max(200).nullable().default(null),
-  effort: Effort.nullable().default(null),
-  permissionMode: PermissionMode.exclude(['bypassPermissions']).default('default'),
-  workspace: z.enum(['current', 'worktree']).default('worktree'),
-  baseRef: WorktreeBaseSchema.default('fresh'),
+  profileId: z.string().min(1).max(100).nullable().default(TRIGGER_DEFAULTS.draft.profileId),
+  model: z.string().max(200).nullable().default(TRIGGER_DEFAULTS.draft.model),
+  effort: Effort.nullable().default(TRIGGER_DEFAULTS.draft.effort),
+  permissionMode: PermissionMode.exclude(['bypassPermissions']).default(TRIGGER_DEFAULTS.draft.permissionMode),
+  workspace: z.enum(['current', 'worktree']).default(TRIGGER_DEFAULTS.draft.workspace),
+  baseRef: WorktreeBaseSchema.default(TRIGGER_DEFAULTS.draft.baseRef),
 });
 export type TriggerDraft = z.infer<typeof TriggerDraft>;
 
@@ -109,23 +109,23 @@ export const Trigger = z.object({
   /** What a session starts with. A pipeline's steps set their own; only the profile is used for a run. */
   draft: TriggerDraft.default(TriggerDraft.parse({})),
   /** How many of its sessions (or runs) may be busy at once. Always 1 for sessions in the project's folder (`effectiveMaxAtOnce`). */
-  maxAtOnce: z.number().int().min(TRIGGER_LIMITS.atOnce.min).max(TRIGGER_LIMITS.atOnce.max).default(3),
+  maxAtOnce: z.number().int().min(TRIGGER_LIMITS.atOnce.min).max(TRIGGER_LIMITS.atOnce.max).default(TRIGGER_DEFAULTS.maxAtOnce),
   /**
    * What happens to events that don't fit under `maxAtOnce`. `list`: they wait, up to `maxWaiting` (0: skipped and
    * marked as seen). `none`: they are not recorded, so the next check finds them again if they still match, oldest
    * first. Triggers saved before this read as `list`; a new trigger gets `TriggerSettings.newTriggers.waiting`.
    */
-  waiting: z.enum(['list', 'none']).default('list'),
+  waiting: z.enum(['list', 'none']).default(TRIGGER_DEFAULTS.waiting),
   /** How many events may wait for a slot (`waiting: 'list'`); beyond that they are skipped. */
-  maxWaiting: z.number().int().min(TRIGGER_LIMITS.waiting.min).max(TRIGGER_LIMITS.waiting.max).default(10),
+  maxWaiting: z.number().int().min(TRIGGER_LIMITS.waiting.min).max(TRIGGER_LIMITS.waiting.max).default(TRIGGER_DEFAULTS.maxWaiting),
   /**
    * Which trigger goes first when something is short (the cap over all triggers, starts per day, the usage guard,
    * gh's rate limit, the order after turning on again): High, then Normal, then Low, then the project order in
    * Triggers settings, then oldest first. Travels with the trigger.
    */
-  priority: z.enum(['high', 'normal', 'low']).default('normal'),
+  priority: z.enum(['high', 'normal', 'low']).default(TRIGGER_DEFAULTS.priority),
   /** How often its source is checked, in minutes. Due on the clock: every 5 minutes is :00, :05, :10… */
-  intervalMinutes: z.number().int().min(TRIGGER_LIMITS.interval.min).max(TRIGGER_LIMITS.interval.max).default(5),
+  intervalMinutes: z.number().int().min(TRIGGER_LIMITS.interval.min).max(TRIGGER_LIMITS.interval.max).default(TRIGGER_DEFAULTS.intervalMinutes),
   stateLabels: StateLabels.default(StateLabels.parse({})),
   /** Assign the issue to you when its work is picked up; issues that already have an assignee are skipped. */
   assignOnPickUp: z.boolean().default(false),
@@ -147,7 +147,7 @@ export const Trigger = z.object({
    * ending by itself) when it runs again. `start`: it starts, oldest first; `skip`: it is marked as seen. Either is
    * followed whatever the turn-on asked. `default`: the turn-on's choice, else Triggers settings' `whenOnAgain`.
    */
-  afterPause: TriggerAfterPause.default('default'),
+  afterPause: TriggerAfterPause.default(TRIGGER_DEFAULTS.afterPause),
   /** Why Seshboard paused it ("gh is signed out"); null when you paused it, or it runs. */
   pausedReason: z.string().max(300).nullable().default(null),
   /** Checks that failed in a row; five pause it. */
@@ -471,3 +471,23 @@ export const TriggerFitProfile = z.object({
   models: z.array(z.string()),
 });
 export type TriggerFitProfile = z.infer<typeof TriggerFitProfile>;
+
+// --- History (undo and earlier versions) -------------------------------------------------------------------------
+
+/** Who made a version of a trigger: you (the app, the phone), an agent (MCP), device sync, an import, or a restore. */
+export const TriggerVersionBy = z.enum(['you', 'agent', 'sync', 'import', 'restore']);
+export type TriggerVersionBy = z.infer<typeof TriggerVersionBy>;
+
+/**
+ * One saved version of a trigger: what it was right after a save (the last `TRIGGER_VERSIONS_KEPT` per trigger).
+ * Switch changes and checks make no version. Kept on this computer with the trigger, in backup, never synced.
+ */
+export const TriggerVersion = z.object({
+  id: z.string().min(1).max(100),
+  triggerId: z.string().min(1).max(100),
+  at: z.number(),
+  by: TriggerVersionBy,
+  /** The trigger as it was saved, without what Seshboard keeps about its checks. */
+  trigger: TriggerSave,
+});
+export type TriggerVersion = z.infer<typeof TriggerVersion>;

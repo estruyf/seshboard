@@ -755,7 +755,7 @@ export class SessionTools {
     if (!answer.allowed) return DENIED('save the trigger', answer);
     if (answer.reply.saved) return { text: `The user changed it in the editor and saved it as "${answer.reply.saved.name}" (${answer.reply.saved.id}).` };
     const ticked = applyTriggerOptions(trigger, answer.reply.options ?? {}, isNew, existing);
-    const { trigger: saved } = await this.deps.call('triggers.save', { trigger: existing ? { ...ticked, paused: existing.paused } : ticked });
+    const { trigger: saved } = await this.deps.call('triggers.save', { trigger: existing ? { ...ticked, paused: existing.paused } : ticked, by: 'agent' });
     return { text: `Saved "${saved.name}" (${saved.id}), ${saved.paused ? 'paused: the user resumes it on the Triggers tab, or set_paused asks to' : 'watching now'}.` };
   }
 

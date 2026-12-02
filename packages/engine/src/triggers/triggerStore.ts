@@ -5,15 +5,18 @@ import {
   StateLabels,
   Trigger,
   TRIGGER_EVENTS_KEPT,
+  TRIGGER_VERSIONS_KEPT,
   TriggerDraft,
   TriggerEvent,
   TriggerSave,
   TriggerSession,
   TriggerSource,
   TriggerStart,
+  TriggerVersion,
   type FoundEvent,
   type SeenState,
   type TriggerEventStatus,
+  type TriggerVersionBy,
 } from '@seshboard/protocol';
 
 interface Row {
@@ -70,6 +73,40 @@ interface EventRow {
   started_at: number | null;
   item_at: number | null;
   queued_prompt: string | null;
+}
+
+interface VersionRow {
+  id: string;
+  trigger_id: string;
+  at: number;
+  made_by: string;
+  trigger_json: string;
+}
+
+/**
+ * A trigger as a version keeps it: what you edit (its choice after a pause too, like its waiting list), without what
+ * Seshboard keeps about its checks, and without its switch (`paused`) and its priority, which change with no version and which a restore leaves as they are. Built field
+ * by field, so two versions with the same choices compare as the same text.
+ */
+export function versionFields(trigger: Trigger | TriggerSave): TriggerSave {
+  return {
+    id: trigger.id,
+    projectRoot: trigger.projectRoot,
+    name: trigger.name,
+    source: trigger.source,
+    prompt: trigger.prompt,
+    start: trigger.start,
+    draft: trigger.draft,
+    maxAtOnce: trigger.maxAtOnce,
+    waiting: trigger.waiting,
+    afterPause: trigger.afterPause,
+    maxWaiting: trigger.maxWaiting,
+    intervalMinutes: trigger.intervalMinutes,
+    stateLabels: trigger.stateLabels,
+    assignOnPickUp: trigger.assignOnPickUp,
+    doneWhenFinished: trigger.doneWhenFinished,
+    copiedFrom: trigger.copiedFrom,
+  };
 }
 
 /** An event with what Claude gets to read about it, which the windows don't need. */
@@ -134,6 +171,16 @@ export class TriggerStore {
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
       blocked: db.prepare('UPDATE triggers SET last_checked_at = ?, last_error = ?, blocked_until = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM triggers WHERE id = ?'),
+      removeVersions: db.prepare('DELETE FROM trigger_versions WHERE trigger_id = ?'),
+      versionsOf: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC'),
+      allVersions: db.prepare('SELECT * FROM trigger_versions ORDER BY trigger_id, rowid DESC'),
+      version: db.prepare('SELECT * FROM trigger_versions WHERE id = ?'),
+      newestVersion: db.prepare('SELECT * FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC LIMIT 1'),
+      addVersion: db.prepare('INSERT OR IGNORE INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)'),
+      pruneVersions: db.prepare(`
+        DELETE FROM trigger_versions WHERE trigger_id = ? AND id NOT IN (
+          SELECT id FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC LIMIT ?
+        )`),
       removeEvents: db.prepare('DELETE FROM trigger_events WHERE trigger_id = ?'),
       events: db.prepare('SELECT * FROM trigger_events ORDER BY created_at, rowid'),
       eventsOf: db.prepare('SELECT * FROM trigger_events WHERE trigger_id = ? ORDER BY created_at, rowid'),
@@ -204,7 +251,7 @@ export class TriggerStore {
    * A save without `waiting`, `priority`, `afterPause` or `copiedFrom` keeps the trigger's own; a new one gets
    * `defaults.waiting` (Triggers settings), else a list, is Normal, on `default`, and no copy.
    */
-  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}): Trigger {
+  save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}, by: TriggerVersionBy | null = 'you'): Trigger {
     const parsed = TriggerSave.parse(input);
     const before = parsed.id ? this.get(parsed.id) : null;
     const now = this.now();
@@ -231,10 +278,76 @@ export class TriggerStore {
       createdAt: before?.createdAt ?? now,
       updatedAt: now,
     });
+    // One from before its history (or brought back after a restart) has none yet: what it was comes first, so this save can be undone.
+    if (by && before) this.keepCurrent(before.id);
     this.write(trigger, fresh ? null : this.seen(trigger.id));
     if (trigger.paused !== !!before?.paused) this.statements.setPausedAt.run(trigger.paused ? now : null, trigger.id);
     if (keepsSeen && resumeChoice(trigger, defaults.onResume) === 'skip') this.skip(trigger.id, pausedSince, now);
+    if (by) this.recordVersion(trigger.id, by);
     return trigger;
+  }
+
+  /**
+   * A trigger with no history yet keeps what it is now as its first version (by you, at its last change), before
+   * something changes it. Nothing for a trigger that has a history, or is gone.
+   */
+  keepCurrent(id: string): void {
+    const trigger = this.get(id);
+    if (!trigger || this.statements.newestVersion.get(id)) return;
+    this.statements.addVersion.run(randomUUID(), id, trigger.updatedAt, 'you', JSON.stringify(versionFields(trigger)));
+  }
+
+  /**
+   * Keeps the trigger as it is now as a version in its history, with who made it. Nothing when it is gone, or when its
+   * choices are the same as the newest version's (a save that changed nothing). Only the last `TRIGGER_VERSIONS_KEPT`
+   * stay. Null when nothing was recorded.
+   */
+  recordVersion(id: string, by: TriggerVersionBy): TriggerVersion | null {
+    const trigger = this.get(id);
+    if (!trigger) return null;
+    const fields = JSON.stringify(versionFields(trigger));
+    const newest = this.statements.newestVersion.get(id) as unknown as VersionRow | undefined;
+    if (newest?.trigger_json === fields) return null;
+    const versionId = randomUUID();
+    this.statements.addVersion.run(versionId, id, this.now(), by, fields);
+    this.statements.pruneVersions.run(id, id, TRIGGER_VERSIONS_KEPT);
+    return this.version(versionId);
+  }
+
+  /** A trigger's versions, newest first: by when they were made here, not by `at`, which is what a version says it was made at. */
+  history(id: string): TriggerVersion[] {
+    return (this.statements.versionsOf.all(id) as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
+  }
+
+  /** Removes every version of a trigger; the trigger stays as it is. Its next change keeps what it is then as the first. */
+  clearHistory(id: string): void {
+    this.statements.removeVersions.run(id);
+  }
+
+  /** Every trigger's versions (for a backup), each trigger's newest first. */
+  allVersions(): TriggerVersion[] {
+    return (this.statements.allVersions.all() as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
+  }
+
+  version(id: string): TriggerVersion | null {
+    const row = this.statements.version.get(id) as unknown as VersionRow | undefined;
+    return row ? toVersion(row) : null;
+  }
+
+  /**
+   * Puts versions back (Undo of a delete, a backup's history): those already kept stay, and each trigger keeps its
+   * newest `TRIGGER_VERSIONS_KEPT`. Given newest first, as `history` returns them; they go in oldest first, so a version
+   * made after (an import's) comes before them in the history. Which is newest is the order they are added in here,
+   * never their `at` (another computer's clock). The caller says which triggers they are for.
+   */
+  addVersions(versions: readonly TriggerVersion[]): void {
+    const touched = new Set<string>();
+    for (const v of [...versions].reverse()) {
+      // Written as a save writes it (`versionFields`), so the next save that changes nothing matches it.
+      this.statements.addVersion.run(v.id, v.triggerId, v.at, v.by, JSON.stringify(versionFields({ ...v.trigger, id: v.triggerId })));
+      touched.add(v.triggerId);
+    }
+    for (const id of touched) this.statements.pruneVersions.run(id, id, TRIGGER_VERSIONS_KEPT);
   }
 
   /**
@@ -243,17 +356,37 @@ export class TriggerStore {
    */
   restore(trigger: Trigger, events: readonly StoredEvent[] = []): Trigger {
     const parsed = Trigger.parse({ ...trigger, seededAt: null, lastCheckedAt: null });
-    this.write(parsed, null);
-    for (const { event, context, itemAt, queuedPrompt } of events) {
-      if (event.triggerId !== parsed.id) continue;
-      this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
-      this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
-      if (event.label) this.statements.setLabel.run(event.label, event.id);
-      if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
-      // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
-      if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
+    // All or nothing: one event that can't go in leaves no trigger behind with some of its events.
+    return this.atomically(() => {
+      this.write(parsed, null);
+      for (const { event, context, itemAt, queuedPrompt } of events) {
+        if (event.triggerId !== parsed.id) continue;
+        this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
+        this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
+        if (event.label) this.statements.setLabel.run(event.label, event.id);
+        if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
+        // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
+        if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
+      }
+      return this.get(parsed.id)!;
+    });
+  }
+
+  /**
+   * Runs `fn` in one transaction: when it throws, none of its writes stay. Inside one already (a settings import's), it
+   * runs as part of that one, which rolls back as a whole.
+   */
+  atomically<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec('BEGIN');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
-    return this.get(parsed.id)!;
   }
 
   /**
@@ -361,10 +494,11 @@ export class TriggerStore {
     this.statements.blocked.run(at, message.slice(0, 300), until, id);
   }
 
-  /** Deletes a trigger and its events. The sessions it started keep their bolt and their line. */
+  /** Deletes a trigger, its events and its history. The sessions it started keep their bolt and their line. */
   remove(id: string): void {
     this.statements.remove.run(id);
     this.statements.removeEvents.run(id);
+    this.statements.removeVersions.run(id);
   }
 
   /** Every event, oldest first: the last `TRIGGER_EVENTS_KEPT` of each trigger and everything waiting. */
@@ -525,6 +659,12 @@ export function resumeChoice(trigger: Pick<Trigger, 'afterPause'>, onResume: 'st
 
 /** Fields as stored: each value within what the schema takes. */
 const clipFields = (fields: Record<string, string>) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v).slice(0, 2000)]));
+
+/** A row as a version; null for one a newer build wrote differently, skipped rather than failing the whole history. */
+function toVersion(row: VersionRow): TriggerVersion | null {
+  const parsed = TriggerVersion.safeParse({ id: row.id, triggerId: row.trigger_id, at: row.at, by: row.made_by, trigger: safeJson(row.trigger_json) });
+  return parsed.success ? parsed.data : null;
+}
 
 /** A row as a trigger; null for one a newer build wrote differently, skipped rather than failing the whole list. */
 function toTrigger(row: Row): Trigger | null {

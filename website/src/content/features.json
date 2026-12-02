@@ -5752,6 +5752,16 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:triggers-undo",
+      "name": "Undo for triggers: a toast with Undo after saving a trigger in the editor, Duplicate to… (removes the copies), Sync from… (puts the copy's earlier fields back), a pause or resume of one trigger and a change of its priority, next to the Undo that switches, bulk pause and resume and Delete already have",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-history",
+      "name": "History… in a trigger's ⋯ menu: its last 20 versions, newest first, with when, who (You, An agent, Sync, Import or Restore) and what changed against the version before, a diff of a picked version against the trigger as it is, Restore this version with an Undo (a restore never resumes a trigger), and Clear history… after asking",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:triggers-switches",
       "name": "Three switches over a trigger: all triggers, its project's and its own; off for 1 hour, until tomorrow morning or until you turn it on, with what each row says when it does not run",
       "page": "projects/triggers"

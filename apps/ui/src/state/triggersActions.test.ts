@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Trigger, TriggerLookResult } from '@seshboard/protocol/client';
+// The schema (with zod, so only a test imports it), for whole triggers.
+import { Trigger as TriggerSchema } from '@seshboard/protocol';
 
 // The flows talk to the engine through `engineConnection`: a fake client answers here and records each call.
 const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+/** The `updatedAt` the fake engine has stored for a trigger a test saves. */
+let storedUpdatedAt = 0;
 const lookOf = new Map<string, TriggerLookResult>();
 const client = {
   call: async (method: string, params: Record<string, unknown>) => {
@@ -12,6 +16,11 @@ const client = {
       return lookOf.get(scope.kind === 'trigger' ? `trigger:${scope.id}` : scope.kind === 'project' ? `project:${scope.root}` : 'all') ?? none();
     }
     if (method === 'triggers.setSwitch' || method === 'schedules.setSwitch') return { switch: { on: params.on as boolean, offSince: null, offUntil: null } };
+    if (method === 'triggers.save') {
+      // The engine refuses a save whose expectedUpdatedAt is not the stored trigger's.
+      if (params.expectedUpdatedAt !== undefined && params.expectedUpdatedAt !== storedUpdatedAt) throw Object.assign(new Error('It changed'), { code: 'CONFLICT' });
+      return { trigger: { ...(params.trigger as object), updatedAt: storedUpdatedAt + 1 } };
+    }
     if (method === 'triggers.delete') return { trigger: null, events: [], queuedPrompts: { [`e-${params.id as string}`]: `Queued prompt of ${params.id as string}` } };
     return {};
   },
@@ -19,8 +28,9 @@ const client = {
 vi.mock('../engine/connection.ts', () => ({ engineConnection: { getSnapshot: () => ({ status: 'connected', client, generation: 1 }), subscribe: () => () => {} } }));
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connected', client, generation: 1 }) }));
 
-const { deleteTriggers, pauseTriggers, resumeTriggers, turnAllAutomationOff, turnTriggersOff } = await import('./triggersActions.ts');
+const { changePriority, deleteTriggers, pauseTriggers, resumeTriggers, turnAllAutomationOff, turnTriggersOff } = await import('./triggersActions.ts');
 const { deleteTrigger, useTriggers } = await import('./triggersStore.ts');
+const { putBack } = await import('./triggersHistoryStore.ts');
 const { useSchedules } = await import('./schedulesStore.ts');
 const { useToasts } = await import('./toastStore.ts');
 const { useTriggersFlow } = await import('./triggersFlowStore.ts');
@@ -139,6 +149,8 @@ describe('Undo puts things back as if they never went off', () => {
     const a = trigger({ id: 'a' });
     const b = trigger({ id: 'b', afterPause: 'skip' });
     await pauseTriggers([a, b], { announce: true });
+    // The engine's change reaches the store: the Undo works on them as they are then.
+    useTriggers.setState({ triggers: [{ ...a, paused: true }, { ...b, paused: true }] });
     const mark = calls.length;
     await undoLast();
     expect(sent(mark).map((c) => c.params)).toEqual([
@@ -171,5 +183,92 @@ describe('Undo of a delete', () => {
       ['triggers.restore', 'a', { 'e-a': 'Queued prompt of a' }],
       ['triggers.restore', 'b', { 'e-b': 'Queued prompt of b' }],
     ]);
+  });
+});
+
+describe('Undo of Priority ›', () => {
+  const lastText = () => useToasts.getState().toasts.at(-1)?.message;
+
+  it('puts the old priority back while the trigger still has the one it set', async () => {
+    const ci = trigger({ priority: 'normal' });
+    await changePriority(ci, 'high');
+    useTriggers.setState({ triggers: [{ ...ci, priority: 'high' }] });
+    const mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => [c.method, c.params])).toEqual([['triggers.setPriority', { id: 'ci', priority: 'normal' }]]);
+  });
+
+  it('does nothing when the priority changed again since, and says so', async () => {
+    const ci = trigger({ priority: 'normal' });
+    await changePriority(ci, 'high');
+    useTriggers.setState({ triggers: [{ ...ci, priority: 'low' }] });
+    const undo = useToasts.getState().toasts.at(-1)!.undo!;
+    const mark = calls.length;
+    undo();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent(mark)).toEqual([]);
+    expect(lastText()).toBe('It changed since. Use History… to go back.');
+  });
+
+  it('does nothing for a trigger that was deleted, and says so', async () => {
+    const ci = trigger({ priority: 'normal' });
+    await changePriority(ci, 'low');
+    useTriggers.setState({ triggers: [] });
+    const undo = useToasts.getState().toasts.at(-1)!.undo!;
+    const mark = calls.length;
+    undo();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent(mark)).toEqual([]);
+    expect(lastText()).toBe('It was deleted.');
+  });
+});
+
+describe('a Resume under a switch that stays off', () => {
+  it('says in its one toast that what was skipped stays skipped, beside Undo', async () => {
+    const ci = trigger({ paused: true });
+    useTriggers.setState({ triggers: [ci], projectSwitches: [{ root: ACME, switch: OFF }], settings: { ...DEFAULT_TRIGGER_SETTINGS, whenOnAgain: 'skip' } });
+    const done = resumeTriggers([ci], { announce: true });
+    (await dialog('projectOff')).resolve('only');
+    expect(await done).toBe(true);
+    const toasts = useToasts.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]!.data?.['data-triggers-quiet-toast']).toBe(true);
+    expect(toasts[0]!.body).toBe('Undo pauses it again. What was skipped stays skipped.');
+    expect(toasts[0]!.actions?.some((a) => a.label === 'Undo')).toBe(true);
+  });
+
+  it('says nothing of it when nothing was skipped', async () => {
+    const ci = trigger({ paused: true });
+    useTriggers.setState({ triggers: [ci], projectSwitches: [{ root: ACME, switch: OFF }], settings: { ...DEFAULT_TRIGGER_SETTINGS, whenOnAgain: 'start' } });
+    const done = resumeTriggers([ci], { announce: true });
+    (await dialog('projectOff')).resolve('only');
+    await done;
+    expect(useToasts.getState().toasts.at(-1)!.body).toBeUndefined();
+  });
+});
+
+describe('Undo of a save', () => {
+  // A whole trigger, as the engine makes one: an Undo saves all its fields.
+  const full = (over: Partial<Trigger>): Trigger => ({ ...TriggerSchema.parse({ id: 'ci', projectRoot: ACME, name: 'CI', source: { kind: 'ci' }, prompt: 'x', createdAt: 1, updatedAt: 1 }), ...over });
+  const before = full({ prompt: 'Old', updatedAt: 100 });
+  const saved = full({ prompt: 'New', updatedAt: 200 });
+
+  it('sends the time of the trigger it checked, so the engine can refuse it', async () => {
+    storedUpdatedAt = 200;
+    useTriggers.setState({ triggers: [saved] });
+    const mark = calls.length;
+    putBack(before, saved);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent(mark).map((c) => [c.method, c.params.expectedUpdatedAt, (c.params.trigger as Trigger).prompt])).toEqual([['triggers.save', 200, 'Old']]);
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
+
+  it('says it changed since when another save came in between (CONFLICT)', async () => {
+    // The store hasn't heard of the save the engine took a moment ago.
+    storedUpdatedAt = 300;
+    useTriggers.setState({ triggers: [saved] });
+    putBack(before, saved);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(useToasts.getState().toasts.at(-1)?.message).toBe('It changed since. Use History… to go back.');
   });
 });

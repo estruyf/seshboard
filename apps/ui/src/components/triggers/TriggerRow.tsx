@@ -84,7 +84,7 @@ export function TriggerRow({
         <Switch
           checked={!trigger.paused}
           label={trigger.paused ? `Resume ${trigger.name}` : `Pause ${trigger.name}`}
-          onChange={(on) => void (on ? resumeTriggers([trigger]) : pauseTriggers([trigger]))}
+          onChange={(on) => void (on ? resumeTriggers([trigger], { announce: true }) : pauseTriggers([trigger], { announce: true }))}
           dataAttrs={{ 'data-trigger-switch': true, 'data-trigger-switch-on': !trigger.paused }}
         />
       </span>

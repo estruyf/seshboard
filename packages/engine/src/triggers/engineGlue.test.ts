@@ -6,7 +6,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { LaterStore } from '../later/laterStore.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { AutomationSettingsStore } from './automationSettings.ts';
-import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem, type QueuedLookDeps } from './engineGlue.ts';
+import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem, type QueuedLookDeps } from './engineGlue.ts';
 import { TriggerStore } from './triggerStore.ts';
 
 const dirs: string[] = [];
@@ -131,22 +131,37 @@ describe('Undo of a delete', () => {
     const s = stores();
     const t = s.triggers.save({ projectRoot: s.dir, name: 'Issues', prompt: 'Fix', source: { kind: 'issues', label: 'x' }, paused: false });
     s.triggers.addEvent(t.id, { key: '#7', kind: 'issue', title: 'Seven', url: '', fields: { number: '7' }, at: 42_000, context: null }, 'waiting');
-    const times = new DeletedItemTimes();
+    const deleted = new DeletedTriggers();
     // As triggers.delete and triggers.restore do.
     const stored = s.triggers.eventsOf(t.id);
     const { events, queuedPrompts } = eventsForUndo(stored);
-    times.keep(t.id, stored);
+    deleted.keep(t.id, stored, s.triggers.history(t.id));
     s.triggers.remove(t.id);
-    s.triggers.restore(t, eventsFromUndo(events, queuedPrompts, times.take(t.id)));
+    s.triggers.restore(t, eventsFromUndo(events, queuedPrompts, deleted.take(t.id).itemAts));
     expect(s.triggers.eventsOf(t.id).map((e) => e.itemAt)).toEqual([42_000]);
     // Given once.
-    expect(times.take(t.id)).toEqual({});
+    expect(deleted.take(t.id)).toEqual({ versions: [], itemAts: {} });
   });
 
   it('keeps only the last deletes', () => {
-    const times = new DeletedItemTimes(2);
+    const deleted = new DeletedTriggers(2);
     const one = (id: string) => [{ event: { id: `e-${id}` }, context: null, itemAt: 1 }] as never;
-    for (const id of ['a', 'b', 'c']) times.keep(id, one(id));
-    expect([times.take('a'), times.take('b'), times.take('c')]).toEqual([{}, { 'e-b': 1 }, { 'e-c': 1 }]);
+    for (const id of ['a', 'b', 'c']) deleted.keep(id, one(id), []);
+    expect([deleted.take('a'), deleted.take('b'), deleted.take('c')].map((d) => d.itemAts)).toEqual([{}, { 'e-b': 1 }, { 'e-c': 1 }]);
+  });
+
+  it('keeps no more prompt text than its limit, dropping the oldest deletes first, the newest always', () => {
+    const deleted = new DeletedTriggers(500, 100);
+    const versions = (id: string, length: number) => [{ id: `v-${id}`, triggerId: id, at: 1, by: 'you', trigger: { prompt: 'x'.repeat(length) } }] as never;
+    deleted.keep('a', [], versions('a', 40));
+    deleted.keep('b', [], versions('b', 40));
+    deleted.keep('c', [], versions('c', 40));
+    expect(['a', 'b', 'c'].map((id) => deleted.peek(id).versions.length)).toEqual([0, 1, 1]);
+    // Taken, its text no longer counts.
+    deleted.take('b');
+    deleted.keep('d', [], versions('d', 50));
+    expect(['c', 'd'].map((id) => deleted.peek(id).versions.length)).toEqual([1, 1]);
+    deleted.keep('huge', [], versions('huge', 500));
+    expect(['c', 'd', 'huge'].map((id) => deleted.peek(id).versions.length)).toEqual([0, 0, 1]);
   });
 });

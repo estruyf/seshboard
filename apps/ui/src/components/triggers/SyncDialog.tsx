@@ -6,6 +6,7 @@ import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { closeSync, nextSync, useTriggersCopy } from '../../state/triggersCopyStore.ts';
 import { aiTakenLine, applyPicks, buildSync, checkAgainstTarget, copiedFromOf, fieldsOf, originOf, repoProblem, syncPicks, syncPlan, takeFields, takenFromAi, targetWarning, toSave, type FieldKey } from '../../state/triggersDuplicate.ts';
+import { putBack } from '../../state/triggersHistoryStore.ts';
 import { saveTrigger, useTriggers } from '../../state/triggersStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -76,8 +77,8 @@ function SyncDialog({ copy, original, more }: { copy: Trigger; original: Trigger
       const plan = syncPlan(liveCopy, liveOriginal, { checks, picks, afterFit, proposal, ticks }, describe);
       const keys = plan.changes.filter((c) => c.ticked).map((c) => c.key);
       const pause = takenFromAi(plan.changes).length > 0 || problem !== null;
-      await saveTrigger(buildSync(liveCopy, liveOriginal, plan.incoming, keys, Date.now(), { pause }));
-      toast(`${keys.length > 0 ? `Synced ${copy.name} from ${original.name}` : `${copy.name} is marked as synced`}${pause ? '. It is paused: check it, then resume.' : ''}`, { tone: 'ok', data: { 'data-trigger-synced-toast': true } });
+      const saved = await saveTrigger(buildSync(liveCopy, liveOriginal, plan.incoming, keys, Date.now(), { pause }));
+      toast(`${keys.length > 0 ? `Synced ${copy.name} from ${original.name}` : `${copy.name} is marked as synced`}${pause ? '. It is paused: check it, then resume.' : ''}`, { tone: 'ok', undo: () => putBack(liveCopy, saved, { copyLink: true }), data: { 'data-trigger-synced-toast': true } });
       nextSync();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

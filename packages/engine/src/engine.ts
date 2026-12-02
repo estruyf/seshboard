@@ -152,7 +152,7 @@ import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './trigge
 import { TriggerStore } from './triggers/triggerStore.ts';
 import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
-import { DeletedItemTimes, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
 import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
@@ -2543,6 +2543,40 @@ export function createEngine(options: EngineOptions): Engine {
   const triggersState = () => ({ settings: automation.triggerSettings(), projectSwitches: automation.projectSwitches(), triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
   /**
+   * Triggers deleted a moment ago, with their history and their events' item times, for Undo (`triggers.restore`);
+   * kept in memory only, for the last 500 deletes (enough for Undo of a bulk delete).
+   */
+  const deletedTriggers = new DeletedTriggers();
+  /**
+   * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
+   * history (`by`), and a first look when it is new or its source changed. `expectedUpdatedAt`: the change the saver
+   * last saw (Undo); another one since refuses the save with CONFLICT, before anything changes.
+   */
+  const saveTrigger = (raw: TriggerSave, by: 'you' | 'agent' | 'restore', expectedUpdatedAt?: number): { trigger: Trigger } => {
+    const input = TriggerSave.parse(raw);
+    const stored = input.id ? triggers.get(input.id) : null;
+    if (input.id && !stored) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+    if (stored && expectedUpdatedAt !== undefined && stored.updatedAt !== expectedUpdatedAt) {
+      throw new RpcError('CONFLICT', 'The trigger changed since. Look at it again first.', { updatedAt: stored.updatedAt });
+    }
+    const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
+    if (problem) throw new RpcError('INVALID', problem);
+    if (input.start?.kind === 'pipeline') {
+      const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
+      if (unfit) throw new RpcError('INVALID', `${unfit}.`);
+    }
+    // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
+    // New session on any folder) becomes one.
+    if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
+    // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
+    // Resumed by the save: what came in while it was paused is dealt with as on Resume without a choice.
+    const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting, onResume: triggerWatcher?.resumeChoice() }, by);
+    triggersBroadcast();
+    // Its first look marks what is there as seen: at once, so new events count from now.
+    if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
+    return { trigger };
+  };
+  /**
    * What the smoke test's stand-in starts got (`stubQueueStarts` only), a JSON line each in the data folder, since it
    * never sends a prompt to Claude: the step reads the filled prompt there.
    */
@@ -2565,8 +2599,6 @@ export function createEngine(options: EngineOptions): Engine {
    * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
    * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
    */
-  /** When the items of deleted triggers' events were opened, for their Undo (`triggers.restore`). */
-  const deletedItemTimes = new DeletedItemTimes();
   const scheduleRuns = () => {
     const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
     return scheduleRunsOf({
@@ -5090,36 +5122,27 @@ export function createEngine(options: EngineOptions): Engine {
       return { run };
     },
     'triggers.list': () => triggersState(),
-    'triggers.save': ({ trigger: input }) => {
-      if (input.id && !triggers.get(input.id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
-      const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
-      if (problem) throw new RpcError('INVALID', problem);
-      if (input.start?.kind === 'pipeline') {
-        const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
-        if (unfit) throw new RpcError('INVALID', `${unfit}.`);
-      }
-      // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
-      // New session on any folder) becomes one.
-      if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
-      // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
-      // Resumed by the save: what came in while it was paused is dealt with as on Resume without a choice.
-      const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting, onResume: triggerWatcher?.resumeChoice() });
-      triggersBroadcast();
-      // Its first look marks what is there as seen: at once, so new events count from now.
-      if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
-      return { trigger };
-    },
+    'triggers.save': ({ trigger: input, by, expectedUpdatedAt }) => saveTrigger(input, by ?? 'you', expectedUpdatedAt),
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
       const stored = triggers.eventsOf(id);
       const { events, queuedPrompts } = eventsForUndo(stored);
-      deletedItemTimes.keep(id, stored);
+      // Its history and its events' item times go with it; Undo brings them back from here.
+      if (trigger) deletedTriggers.keep(id, stored, triggers.history(id));
       triggers.remove(id);
       triggersBroadcast();
       return { trigger, events, queuedPrompts };
     },
     'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
-      const trigger = triggers.restore(input, eventsFromUndo(events, queuedPrompts, deletedItemTimes.take(input.id)));
+      // Taken only once it is back: a restore that throws leaves its history for the next try.
+      const kept = deletedTriggers.peek(input.id);
+      // The trigger, its events and its history go in together, or nothing does.
+      const trigger = triggers.atomically(() => {
+        const back = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
+        if (kept.versions.length > 0 && triggers.history(back.id).length === 0) triggers.addVersions(kept.versions);
+        return back;
+      });
+      deletedTriggers.take(input.id);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
@@ -5193,6 +5216,25 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
+    'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.clearHistory': ({ id }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggers.clearHistory(id);
+      // A window that shows the history reads it again.
+      triggersBroadcast();
+      return {};
+    },
+    'triggers.restoreVersion': ({ id, versionId }) => {
+      const current = triggers.get(id);
+      if (!current) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const version = triggers.version(versionId);
+      if (!version) throw new RpcError('NOT_FOUND', 'That version is gone');
+      if (version.triggerId !== id) throw new RpcError('INVALID', 'That version belongs to another trigger');
+      // Its fields come back, through the same checks as a save. Its folder, its switch, its priority and its copy link
+      // stay as they are now: a restore never moves a trigger to another folder unseen, nor resumes a paused one. A
+      // version keeps no priority, but one from a backup or an older build may carry one.
+      return saveTrigger({ ...version.trigger, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
+    },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
@@ -5954,6 +5996,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'settings.export': ({ path, sections, preferences, themes, appVersion }) => {
+      // A file you share leaves a trigger's history out: old prompts stay with this computer. Only the automatic backup
+      // before an import (below) keeps it.
       writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion }));
       log('info', `Exported settings (${sections.join(', ')}) to ${path}`);
       return { path };
@@ -5962,7 +6006,7 @@ export function createEngine(options: EngineOptions): Engine {
       const plan = planImport(settingsStores, readSettingsFile(path), { sections, mode, relocate, preferences, themes });
       if (!apply) return { preview: plan.preview, backupPath: null, preferences: null, themes: [] };
       // Everything as it is now, so the import can be undone by importing this file with Replace.
-      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion }));
+      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion, withTriggerVersions: true }));
       const result = plan.apply();
       // Owned and continued sessions and session flags are also held in memory.
       for (const { id } of cache.db.prepare('SELECT id FROM owned_sessions').all() as Array<{ id: string }>) owned.add(id);

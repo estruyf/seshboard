@@ -104,8 +104,8 @@ export async function loadRepoInfo(root: string, fresh = false): Promise<Trigger
 }
 
 /** Creates or changes a trigger. A new one says what its first check does. */
-export async function saveTrigger(trigger: TriggerSave): Promise<Trigger> {
-  const { trigger: saved } = await clientNow().call('triggers.save', { trigger });
+export async function saveTrigger(trigger: TriggerSave, options: { expectedUpdatedAt?: number } = {}): Promise<Trigger> {
+  const { trigger: saved } = await clientNow().call('triggers.save', { trigger, ...(options.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: options.expectedUpdatedAt } : {}) });
   // A folder that wasn't a project became one, for its Triggers tab.
   if (!trigger.id && !useProjects.getState().listed.some((p) => p.root === saved.projectRoot)) useProjects.getState().reload();
   return saved;

@@ -93,6 +93,11 @@ export const SettingsFile = z.object({
    */
   triggers: z.array(z.unknown()).max(1000).optional(),
   /**
+   * The history of those triggers (with the triggers section): their last versions, each a `TriggerVersion`; a list of
+   * unknowns so one bad entry is skipped. Left out by versions from before. Device sync never carries it.
+   */
+  triggerVersions: z.array(z.unknown()).max(30_000).optional(),
+  /**
    * Triggers settings with the switch for all triggers (with the triggers section), read whole on import; left out by
    * versions from before. Device sync never carries it: the switches belong to the computer that runs the triggers.
    */

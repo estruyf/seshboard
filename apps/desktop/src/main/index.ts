@@ -13639,6 +13639,11 @@ async function withSwitchProject(win: BrowserWindow, body: (ctx: SwitchCtx) => P
     await client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
     return await body(ctx);
   } finally {
+    // A step that failed with History… or the editor open leaves it over the next step: close it first (a menu takes the first Escape).
+    for (let i = 0; i < 3 && (await js("!!document.querySelector('[data-history-dialog], [data-trigger-editor]')").catch(() => false)); i++) {
+      pressKey(win, 'Escape');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
     const put = async (what: string, work: Promise<unknown>) => void (await work.catch((e: Error) => console.error(`[smoke] switches cleanup: ${what}: ${e.message}`)));
     for (const id of made.schedules) await put('delete schedule', client.call('schedules.delete', { id }));
     for (const id of made.triggers) await put('delete trigger', client.call('triggers.delete', { id }));
@@ -13765,6 +13770,9 @@ async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string>
     if (!(await c.wait(`!document.querySelector('[data-triggers-project-off-dialog]') && document.querySelector('${row(one)}')?.dataset.triggerState === 'off-project' && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return `Only this trigger did not resume it under the switch that is off with a toast (state ${await c.js(`document.querySelector('${row(one)}')?.dataset.triggerState`)})`;
     const toastText = await c.text('[data-triggers-quiet-toast]');
     if (!/^Runs when .+'s triggers are on/.test(toastText)) return `the toast says "${toastText}"`;
+    // One toast for the resume: the quiet one carries the Undo, and there is no Resumed toast beside it.
+    if (!(await c.has('[data-triggers-quiet-toast] [data-toast-undo]'))) return 'the quiet toast has no Undo';
+    if (await c.has('[data-triggers-resumed-toast]')) return 'a resume under a quiet window stacked a Resumed toast beside the quiet one';
     const toasts = (await c.js("document.querySelectorAll('[data-triggers-quiet-toast]').length")) as number;
 
     // The second one, within the ten quiet minutes: no dialog, a toast.
@@ -14120,6 +14128,116 @@ async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
         // A temp folder left behind is harmless.
       }
     }
+  });
+}
+
+/**
+ * Undo and history of a trigger. A prompt changed in the editor says so with an Undo that puts it back. After two more
+ * saves, History… in the ⋯ menu lists the versions (all by you, each with what changed), the arrow keys move through
+ * them, picking the first prompt shows it as the diff against the current one, and Restore this version brings it back
+ * with a toast whose Undo puts the latest back. Needs the engine's history (`triggers.history`, `triggers.restoreVersion`).
+ */
+async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke history: trigger', true);
+    const original = 'Smoke switches: {{event.title}}';
+    const view = '[data-triggers-view]';
+    const row = `${view} [data-trigger-row="${id}"]`;
+    const editor = '[data-trigger-editor]';
+    const promptNow = async () => (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id)?.prompt;
+    const promptIs = async (expected: string, ms = 5_000) => {
+      const started = Date.now();
+      while (Date.now() - started < ms) {
+        if ((await promptNow()) === expected) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
+    const setPrompt = (text: string) => c.js(`(() => { const el = document.querySelector('${editor} [data-trigger-prompt]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const editPrompt = async (text: string): Promise<string | null> => {
+      await c.click(`${row} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-prompt]')`, 4_000))) return 'Edit… did not open the editor';
+      await setPrompt(text);
+      if (!(await c.wait(`document.querySelector('${editor} [data-trigger-prompt]')?.value === ${JSON.stringify(text)}`, 2_000))) return 'the prompt did not take the new text';
+      await c.click(`${editor} [data-trigger-save]`);
+      if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'saving did not close the editor';
+      return null;
+    };
+    await c.click('[data-triggers-nav]');
+    if (!(await c.wait(`!!document.querySelector('${row}')`, 8_000))) return 'the Triggers view did not list the trigger';
+
+    // Save, then Undo.
+    const first = 'Smoke history: B {{event.title}}';
+    let problem = await editPrompt(first);
+    if (problem) return problem;
+    if (!(await c.wait("!!document.querySelector('[data-trigger-saved-toast] [data-toast-undo]')", 4_000))) return 'saving a change did not say so in a toast with an Undo';
+    if (!(await promptIs(first))) return 'the save did not change the prompt';
+    await c.click('[data-trigger-saved-toast] [data-toast-undo]');
+    if (!(await promptIs(original))) return `Undo did not put the first prompt back (it is "${await promptNow()}")`;
+
+    // Two more saves, so there is something to go back to.
+    problem = (await editPrompt('Smoke history: C {{event.title}}')) ?? (await editPrompt('Smoke history: D {{event.title}}'));
+    if (problem) return problem;
+    if (!(await promptIs('Smoke history: D {{event.title}}'))) return 'the last save did not change the prompt';
+
+    // History…: the versions, newest first, all by you, each with what changed.
+    await c.click(`${row} [data-trigger-more]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-history]')", 2_000))) return "the row's menu has no History…";
+    await c.click('[role=menu] [data-trigger-menu-history]');
+    const dialog = '[data-history-dialog]';
+    const versions = `[...document.querySelectorAll('${dialog} [data-history-version]')]`;
+    if (!(await c.wait(`${versions}.length >= 3`, 6_000))) return `History… lists ${await c.js(`${versions}.length`)} versions after four saves, not at least three`;
+    const by = (await c.js(`${versions}.map((v) => v.dataset.historyBy).join(',')`)) as string;
+    if (by.split(',').some((b) => b !== 'you')) return `a version was not made by you: ${by}`;
+    const lines = (await c.js(`${versions}.map((v) => v.querySelector('[data-history-line]')?.innerText ?? '')`)) as string[];
+    if (!lines.slice(0, 3).every((l) => /^Changed prompt/.test(l))) return `the lines do not say what changed: ${JSON.stringify(lines)}`;
+    await shot(win, 'trigger-history.png');
+
+    // The arrow keys move the selection, from the list.
+    await c.js(`document.querySelector('${dialog} [data-history-list]').focus()`);
+    const selected = () => c.js(`document.querySelector('${dialog} [data-history-selected]')?.dataset.historyVersion ?? ''`) as Promise<string>;
+    const at = await selected();
+    pressKey(win, 'Down');
+    if (!(await c.wait(`document.querySelector('${dialog} [data-history-selected]')?.dataset.historyVersion !== ${JSON.stringify(at)}`, 2_000))) return 'ArrowDown did not move to another version';
+
+    // Pick the version with the first prompt: its diff shows it as the change, and Restore brings it back.
+    const ids = (await c.js(`${versions}.map((v) => v.dataset.historyVersion)`)) as string[];
+    let found = false;
+    for (const version of ids) {
+      await c.click(`${dialog} [data-history-version=${JSON.stringify(version)}]`);
+      // The diff is drawn with the picked version: once it shows that one, its prompt row is there or not.
+      if (!(await c.wait(`document.querySelector('${dialog} [data-history-changes]')?.dataset.historyShown === ${JSON.stringify(version)}`, 3_000))) return `picking a version did not show what it changes (${version})`;
+      if (await c.js(`(document.querySelector('${dialog} [data-history-change="prompt"] [data-diff-kind="add"]')?.innerText ?? '').includes('Smoke switches')`)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return 'no version shows the first prompt as the change against the current one';
+    if (await c.has(`${dialog} [data-history-change="paused"]`)) return 'the diff lists the switch, which a restore leaves alone';
+    await c.click(`${dialog} [data-history-restore]`);
+    if (!(await c.wait(`!document.querySelector('${dialog}') && !!document.querySelector('[data-trigger-restored-toast] [data-toast-undo]')`, 6_000))) return 'Restore this version did not close the dialog and say so in a toast with an Undo';
+    if (!(await promptIs(original))) return `Restore did not bring the first prompt back (it is "${await promptNow()}")`;
+    const after = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+    if (!after?.paused) return 'a restore resumed the trigger';
+    await c.click('[data-trigger-restored-toast] [data-toast-undo]');
+    if (!(await promptIs('Smoke history: D {{event.title}}'))) return `Undo after a restore did not put the last prompt back (it is "${await promptNow()}")`;
+
+    // Clear history…: it asks, and then the dialog has nothing left to show, nor has the engine.
+    await c.click(`${row} [data-trigger-more]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-history]')", 2_000))) return "the row's menu has no History… the second time";
+    await c.click('[role=menu] [data-trigger-menu-history]');
+    if (!(await c.wait(`!!document.querySelector('${dialog} [data-history-clear]')`, 6_000))) return 'History… has no Clear history…';
+    await c.click(`${dialog} [data-history-clear]`);
+    if (!(await c.wait("/^Clear the history of /.test(document.querySelector('[data-history-clear-confirm] h2')?.innerText ?? '')", 3_000))) return 'Clear history… did not ask first';
+    await c.click('[data-history-clear-confirm] [data-confirm]');
+    if (!(await c.wait(`!document.querySelector('[data-history-clear-confirm]') && !!document.querySelector('${dialog} [data-history-empty]')`, 5_000))) return 'clearing did not leave the dialog empty';
+    const left = (await c.client.call('triggers.history', { id })).versions.length;
+    if (left !== 0) return `the engine still has ${left} versions after Clear history`;
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close History…';
+    return 'ok: a changed prompt says so in a toast and Undo puts it back; History… lists the versions by you with what changed, the arrow keys move through them, a version shows its prompt as the diff, Restore this version brings it back without resuming the trigger, and its Undo puts the last prompt back; Clear history… asks, then leaves no versions';
   });
 }
 
@@ -18477,6 +18595,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
   await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Undo after a save puts the prompt back, History… lists the versions and Restore this version brings an earlier prompt back, then Undo', () => runTriggerHistoryStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s After a pause or time off saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));

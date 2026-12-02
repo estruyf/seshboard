@@ -1,4 +1,4 @@
-import { RpcError, type AutomationSwitch, type LaterItem, type Trigger, type TriggerEvent } from '@seshboard/protocol';
+import { RpcError, type AutomationSwitch, type LaterItem, type Trigger, type TriggerEvent, type TriggerVersion } from '@seshboard/protocol';
 import { ItemStartingAlready } from '../later/autoStart.ts';
 import type { StoredEvent, TriggerStore } from './triggerStore.ts';
 import type { TriggerWatcher } from './watcher.ts';
@@ -103,27 +103,62 @@ export function eventsFromUndo(events: readonly TriggerEvent[], queuedPrompts: R
   return events.map((event) => ({ event, context: null, queuedPrompt: queuedPrompts?.[event.id] ?? null, itemAt: itemAts[event.id] ?? null }));
 }
 
+/** What a deleted trigger leaves for its Undo that the windows never see: its history and its events' item times. */
+export interface DeletedTrigger {
+  /** Its versions, newest first, as `TriggerStore.history` gave them. */
+  versions: TriggerVersion[];
+  /** When each event's item was opened, by event id, so they keep their place in the line. */
+  itemAts: Record<string, number>;
+}
+
+/** How much prompt text the deleted triggers' history may hold in all (characters): the oldest deletes go first past it. */
+export const DELETED_TRIGGERS_MAX_TEXT = 50 * 1024 * 1024;
+
 /**
- * When the items of deleted triggers' events were opened, kept in the engine for their Undo (the windows never need it):
- * the last `max` deletes, until the engine restarts.
+ * Deleted triggers' history and item times, kept in the engine for their Undo (`triggers.restore`): the last `max`
+ * deletes, enough for Undo of a bulk delete, up to `maxText` of prompt text in all, until the engine restarts.
  */
-export class DeletedItemTimes {
-  private readonly kept = new Map<string, Record<string, number>>();
+export class DeletedTriggers {
+  private readonly kept = new Map<string, DeletedTrigger & { text: number }>();
+  private text = 0;
 
-  constructor(private readonly max = 500) {}
+  constructor(
+    private readonly max = 500,
+    private readonly maxText = DELETED_TRIGGERS_MAX_TEXT,
+  ) {}
 
-  keep(triggerId: string, stored: readonly StoredEvent[]): void {
-    const times: Record<string, number> = {};
-    for (const { event, itemAt } of stored) if (itemAt !== null && itemAt !== undefined) times[event.id] = itemAt;
-    this.kept.delete(triggerId);
-    this.kept.set(triggerId, times);
-    for (const old of [...this.kept.keys()].slice(0, -this.max)) this.kept.delete(old);
+  keep(triggerId: string, stored: readonly StoredEvent[], versions: readonly TriggerVersion[]): void {
+    const itemAts: Record<string, number> = {};
+    for (const { event, itemAt } of stored) if (itemAt !== null && itemAt !== undefined) itemAts[event.id] = itemAt;
+    this.drop(triggerId);
+    const text = versions.reduce((sum, v) => sum + (v.trigger.prompt?.length ?? 0), 0);
+    this.kept.set(triggerId, { versions: [...versions], itemAts, text });
+    this.text += text;
+    // Oldest first: past the count, or past the text (the newest delete always stays).
+    for (const old of [...this.kept.keys()]) {
+      if (this.kept.size <= this.max && this.text <= this.maxText) break;
+      if (old === triggerId) break;
+      this.drop(old);
+    }
+  }
+
+  /** What is kept for a trigger, left in place (until `take`), so a restore that fails can be tried again. */
+  peek(triggerId: string): DeletedTrigger {
+    const kept = this.kept.get(triggerId);
+    return kept ? { versions: kept.versions, itemAts: kept.itemAts } : { versions: [], itemAts: {} };
   }
 
   /** What was kept for a trigger, given once. */
-  take(triggerId: string): Record<string, number> {
-    const times = this.kept.get(triggerId) ?? {};
+  take(triggerId: string): DeletedTrigger {
+    const kept = this.peek(triggerId);
+    this.drop(triggerId);
+    return kept;
+  }
+
+  private drop(triggerId: string): void {
+    const kept = this.kept.get(triggerId);
+    if (!kept) return;
+    this.text -= kept.text;
     this.kept.delete(triggerId);
-    return times;
   }
 }

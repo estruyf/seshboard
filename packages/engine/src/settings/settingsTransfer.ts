@@ -8,6 +8,7 @@ import {
   Schedule,
   Trigger,
   TriggerSettings,
+  TriggerVersion,
   AutomationSwitch,
   OFF_UNTIL_MAX_MS,
   Pipeline,
@@ -213,6 +214,11 @@ export interface ExportOptions {
   themes?: readonly unknown[];
   appVersion: string;
   now?: Date;
+  /**
+   * Put the triggers' history in the file: only the automatic backup before an import does. Left out: no history, so a
+   * file you export to share, or device sync's entries, never carry old prompts by accident.
+   */
+  withTriggerVersions?: boolean;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -324,6 +330,7 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
   if (want.has('triggers') && stores.triggers) {
     // What its checks found stays here: it points at issues and sessions on this computer.
     file.triggers = stores.triggers.list().map(exportedTrigger);
+    if (options.withTriggerVersions) file.triggerVersions = stores.triggers.allVersions();
     if (stores.automation) {
       file.triggerSettings = stores.automation.triggerSettings();
       file.triggerSwitches = stores.automation.projectSwitches().map(({ root, switch: value }) => ({ path: root, switch: value }));
@@ -421,6 +428,8 @@ export interface ImportOptions {
    * brings one entry at a time (docs/device-sync.md), and a file of one schedule must not remove the others.
    */
   keepUnlisted?: boolean;
+  /** Who a trigger's new version is credited to in its history: `import` (the default), or `sync` for device sync. */
+  versionBy?: 'import' | 'sync';
 }
 
 export interface ImportPlan {
@@ -1058,7 +1067,11 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
   // at it and resumed it; resumed, its first check marks what is there as seen.
   if (has('triggers') && stores.triggers) {
     const triggerStore = stores.triggers;
+    const versionBy = options.versionBy ?? 'import';
     const current = new Map(triggerStore.list().map((t) => [t.id, t]));
+    // A trigger with a history here keeps its own: a file's (older, or from another computer) would push recent
+    // versions out. The import adds its one version on top, as a save does.
+    const withHistory = new Set([...current.keys()].filter((id) => triggerStore.history(id).length > 0));
     const seen = new Set<string>();
     // A trigger that starts a pipeline needs it here: one of yours, a built-in, or one this file brings.
     const pipelinesHere = new Set([
@@ -1088,6 +1101,12 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     // one of yours the import doesn't take out (ids travel as they are). Device sync brings one trigger at a time, so
     // the original may come after its copy and the link stays.
     const triggersAfter = new Set([...read.flatMap((r) => (r.skip === null && r.trigger ? [r.trigger.id] : [])), ...(removeUnlisted ? [] : current.keys())]);
+    /** The triggers that are here after the import (added, changed or as they were), by id, with their folder here. */
+    const landed = new Map<string, string>();
+    /** Where this section's writes start: the history goes in before them, so the import's own version is the newest. */
+    const firstWrite = writes.length;
+    /** Triggers here that the import changes: what they are now goes into their history first, before anything else. */
+    const changing: string[] = [];
     for (const { raw, label, skip, trigger } of read) {
       if (skip !== null || !trigger) {
         note('triggers', label, 'skip', skip ?? 'not readable');
@@ -1099,22 +1118,32 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       const incoming: Trigger = { ...trigger, copiedFrom: copiedFrom && !options.keepUnlisted && !triggersAfter.has(copiedFrom.triggerId) ? null : copiedFrom };
       if (seen.has(incoming.id)) continue;
       seen.add(incoming.id);
+      if (!existing || replace || same(exportedTrigger(existing), exportedTrigger(incoming))) landed.set(incoming.id, incoming.projectRoot);
       if (!existing) {
         note('triggers', label, 'add', 'comes in paused');
-        writes.push(() => triggerStore.restore(incoming));
+        writes.push(() => {
+          triggerStore.restore(incoming);
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else if (same(exportedTrigger(existing), exportedTrigger(incoming))) unchanged++;
       else if (replace && same(withoutLabels(existing), withoutLabels(incoming))) {
         // Only its priority, name or original changed (on another computer): changed in place, so it keeps running here
         // as it was, without a pause or a new first look.
         note('triggers', label, 'change', null);
+        changing.push(existing.id);
         writes.push(() => {
           triggerStore.rename(existing.id, incoming.name);
           triggerStore.setPriority(existing.id, incoming.priority);
           triggerStore.setCopiedFrom(existing.id, incoming.copiedFrom);
+          triggerStore.recordVersion(existing.id, versionBy);
         });
       } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
-        writes.push(() => triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id)));
+        changing.push(existing.id);
+        writes.push(() => {
+          triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id));
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else note('triggers', label, 'keep', 'yours differs');
     }
     if (removeUnlisted) {
@@ -1124,6 +1153,20 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         writes.push(() => triggerStore.remove(id));
       }
     }
+    // The history a backup carries, for the triggers that are here after the import and have none here yet (as Undo of
+    // a delete brings one back): the folder is this computer's, and each keeps its newest ones. Device sync's carry none.
+    if (Array.isArray(file.triggerVersions)) {
+      const versions = file.triggerVersions.flatMap((raw) => {
+        // The folder is swapped before the version is read, as a trigger's is: a path from another platform isn't one here.
+        const entry = raw && typeof raw === 'object' ? (raw as { triggerId?: unknown; trigger?: unknown }) : null;
+        const root = typeof entry?.triggerId === 'string' && !withHistory.has(entry.triggerId) ? landed.get(entry.triggerId) : undefined;
+        if (!entry || root === undefined || !entry.trigger || typeof entry.trigger !== 'object') return [];
+        const parsed = TriggerVersion.safeParse({ ...entry, trigger: { ...entry.trigger, id: entry.triggerId, projectRoot: root } });
+        return parsed.success ? [parsed.data] : [];
+      });
+      if (versions.length > 0) writes.splice(firstWrite, 0, () => triggerStore.addVersions(versions));
+    }
+    if (changing.length > 0) writes.splice(firstWrite, 0, () => changing.forEach((id) => triggerStore.keepCurrent(id)));
   }
 
   // --- Triggers settings and the switches ---------------------------------------------------

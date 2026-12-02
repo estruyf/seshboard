@@ -58,7 +58,7 @@ import { BackupSectionSchema, FolderMapping, ImportMode, ImportPreview } from '.
 import { SYNC_PASSPHRASE_MIN, SyncActivityEntry, SyncApplied, SyncBackendInput, SyncDevice, SyncGitCheck, SyncGroupSchema, SyncHistoryEntry, SyncPreview, SyncProject, SyncStatus, SyncUnlock, SyncWhatInfo } from './sync.ts';
 import { LaterDraft, LaterItem, QueueAuto, QueueStarted, QueueWaitFor } from './later.ts';
 import { Schedule, ScheduleRunEvent, ScheduleSave, ScheduleSession } from './scheduleSchema.ts';
-import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope } from './triggerSchema.ts';
+import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitProposal, TriggerLookResult, TriggerNotice, TriggerRepoInfo, TriggerSave, OffUntil, TriggerSettings, TriggerSettingsChange, TriggersState, TriggerSwitchScope, TriggerVersion } from './triggerSchema.ts';
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
@@ -1464,7 +1464,31 @@ export const contract = {
      * Creates a trigger (no `id`) or changes one. Never with bypass permissions. A new one, or one whose source changed,
      * looks at once and marks what is there as seen; only what comes after starts a session.
      */
-    'triggers.save': { params: z.object({ trigger: TriggerSave }), result: z.object({ trigger: Trigger }) },
+    'triggers.save': {
+      params: z.object({
+        trigger: TriggerSave,
+        /** Who saves, for the trigger's history: an agent's tools pass `agent`; left out, you. */
+        by: z.enum(['you', 'agent']).optional(),
+        /**
+         * The `updatedAt` the saver last saw (Undo): when the stored trigger's differs, the save is refused with CONFLICT
+         * and nothing changes, so a save the engine handled in between isn't overwritten. Left out, no check.
+         */
+        expectedUpdatedAt: z.number().int().nonnegative().optional(),
+      }),
+      result: z.object({ trigger: Trigger }),
+    },
+    /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
+    'triggers.history': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ versions: z.array(TriggerVersion) }) },
+    /**
+     * Removes every earlier version of a trigger; the trigger itself stays as it is. Backups made before keep theirs.
+     * The windows hear `triggers.changed`. No agent tool calls it.
+     */
+    'triggers.clearHistory': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    /**
+     * Puts an earlier version back: saves its fields as a new version (`restore`), so it can be undone the same way.
+     * The trigger's own switch (`paused`) and its copy link stay as they are now; a restore never resumes a trigger.
+     */
+    'triggers.restoreVersion': { params: z.object({ id: z.string().min(1).max(100), versionId: z.string().min(1).max(100) }), result: z.object({ trigger: Trigger }) },
     /**
      * Deletes a trigger and its events; what it was is returned for Undo. The sessions it started keep their bolt.
      * `queuedPrompts`: the prompt each of its queued events went on the queue with, by event id, for `triggers.restore`.

@@ -179,7 +179,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
           <Switch
             checked={!trigger.paused}
             label={trigger.paused ? `Resume ${trigger.name}` : `Pause ${trigger.name}`}
-            onChange={(on) => void (on ? resumeTriggers([trigger]) : pauseTriggers([trigger])).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
+            onChange={(on) => void (on ? resumeTriggers([trigger], { announce: true }) : pauseTriggers([trigger], { announce: true })).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
             dataAttrs={{ 'data-trigger-switch': true }}
           />
           <Button

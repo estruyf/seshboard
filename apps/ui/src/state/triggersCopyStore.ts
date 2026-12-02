@@ -3,6 +3,7 @@ import type { Trigger, TriggerFitProfile, TriggerFitProposal, TriggerRepoInfo, T
 import { engineConnection } from '../engine/connection.ts';
 import { toast } from './toastStore.ts';
 import { copiesOf, duplicatedLine, originOf } from './triggersDuplicate.ts';
+import { deleteCopies } from './triggersHistoryStore.ts';
 import { loadRepoInfo, saveTrigger, useTriggers } from './triggersStore.ts';
 
 // Duplicate to… and Sync from…: which dialog is open, what Fit with AI can run on, and the calls the dialogs make.
@@ -84,16 +85,17 @@ export async function fitTrigger(trigger: TriggerSave, targetRoot: string, choic
 export async function saveDuplicates(items: Array<{ root: string; name: string; save: TriggerSave; pausedBecause: string | null }>, originalName: string): Promise<Map<string, string>> {
   const failed = new Map<string, string>();
   const done: typeof items = [];
+  const made: Trigger[] = [];
   const failures: Array<{ name: string; reason: string }> = [];
   for (const item of items) {
     try {
-      await saveTrigger(item.save);
+      made.push(await saveTrigger(item.save));
       done.push(item);
     } catch (error) {
       failed.set(item.root, reason(error));
       failures.push({ name: item.name, reason: reason(error) });
     }
   }
-  toast(duplicatedLine(originalName, done, failures), { tone: failures.length === 0 ? 'ok' : undefined, data: { 'data-trigger-duplicated-toast': true } });
+  toast(duplicatedLine(originalName, done, failures), { tone: failures.length === 0 ? 'ok' : undefined, ...(made.length > 0 ? { undo: () => deleteCopies(made) } : {}), data: { 'data-trigger-duplicated-toast': true } });
   return failed;
 }

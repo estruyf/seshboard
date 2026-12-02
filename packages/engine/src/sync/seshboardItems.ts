@@ -230,7 +230,7 @@ export class SeshboardSource implements ItemSource {
   /** Brings one entry in with the settings import (Replace for that entry, nothing else taken out). */
   private importEntry(section: BackupSection, part: Partial<SettingsFile>, relocate: FolderMapping[]): void {
     const file: SettingsFile = { kind: 'switchboard-settings', format: SETTINGS_FILE_FORMAT, appVersion: this.o.appVersion, exportedAt: new Date().toISOString(), ...part };
-    planImport(this.o.stores, file, { sections: [section], mode: 'replace', relocate, preferences: {}, keepUnlisted: true }).apply();
+    planImport(this.o.stores, file, { sections: [section], mode: 'replace', relocate, preferences: {}, keepUnlisted: true, versionBy: 'sync' }).apply();
     this.o.changed();
   }
 

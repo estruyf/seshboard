@@ -38,7 +38,8 @@ import {
   type TriggerPriority,
   type TriggerSection,
 } from '../../state/triggers.ts';
-import { closeTriggerEditor, loadRepoInfo, saveTrigger, useTriggers, type TriggerEditorRequest } from '../../state/triggersStore.ts';
+import { saveTriggerWithUndo } from '../../state/triggersHistoryStore.ts';
+import { closeTriggerEditor, loadRepoInfo, useTriggers, type TriggerEditorRequest } from '../../state/triggersStore.ts';
 import { afterPauseDefaultWords } from '../../state/triggerSwitches.ts';
 import { globalMode, layeredDefaults } from '../newSession/choices.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -257,7 +258,7 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveTrigger(formToSave(runnable(form)));
+      const saved = await saveTriggerWithUndo(formToSave(runnable(form)));
       request.onSaved?.(saved);
       onClose();
     } catch (e) {
