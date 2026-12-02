@@ -38,6 +38,9 @@ function HistoryDialog({ id }: { id: string }) {
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
 
+  // Read again at every `triggers.changed` (each brings the trigger anew): a save, a restore or Clear history in another
+  // window while this is open. The list shown stays until the new one comes, and so does the version picked, while it is
+  // still there.
   useEffect(() => {
     let current = true;
     loadHistory(id).then(
@@ -47,7 +50,7 @@ function HistoryDialog({ id }: { id: string }) {
     return () => {
       current = false;
     };
-  }, [id]);
+  }, [id, trigger]);
 
   const versions = loaded.state === 'done' ? loaded.versions : [];
   const now = useMemo(() => Date.now(), [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
