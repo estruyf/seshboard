@@ -6870,6 +6870,15 @@ async function lightShot(win: BrowserWindow, name: string): Promise<void> {
 /** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
 const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
 
+/**
+ * A bare repository for a smoke sync, on `main` as an empty GitHub repository is. Sync's first device pushes `main`;
+ * with Git's own default (`master`, when `init.defaultBranch` isn't set, as on CI) the repository's HEAD would name a
+ * branch nobody pushes, and reading HEAD here, or another device's clone of it, would find nothing.
+ */
+function initSyncRepo(repo: string): void {
+  execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', repo]);
+}
+
 /** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
 function syncDriver(win: BrowserWindow) {
   const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
@@ -6949,7 +6958,7 @@ async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'restart.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   // This profile's items in the sync: their prefix is its Sync as name.
@@ -7002,7 +7011,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   const repo = smokeSyncRepo();
   rmSync(join(app.getPath('userData'), 'smoke-sync'), { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   if (!(await d.openSync())) return 'Settings has no Sync section';
   if (!(await d.wait(d.has('[data-sync-off] [data-sync-setup]')))) return 'Sync is not off with Set up sync…';
   await d.click('[data-sync-setup]');
@@ -7111,7 +7120,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'notices.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   if (!(await d.wait(d.has('[data-footer-sync="synced"]'), 10_000))) return `the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
