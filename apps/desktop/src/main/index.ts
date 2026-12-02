@@ -9506,6 +9506,8 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
   };
   try {
     if (!(await openReply())) return 'failed: the finished turn did not fold';
+    // A side panel an earlier step left open (Files) covers the conversation in the narrow window below: Hide panel.
+    await hideSidePanel(win);
     // The reply ends with a keep line (Skim's marks): what it leaves out fades, and the line never shows.
     if (!(await waitInPage(win, `${faded} > 0 && document.querySelector('${view} [data-skim-show-all]')`, 5_000))) return 'failed: the reply did not fade by its keep line';
     if (((await js(`document.querySelector('${view} [data-transcript]')?.innerText ?? ''`)) as string).includes('keep:')) return 'failed: the keep line shows';
@@ -16602,6 +16604,13 @@ async function runArchiveManyStep(win: BrowserWindow): Promise<string> {
 }
 
 /** Closes a dialog, menu or palette a step left open (with Escape, as a person would), so the next step starts clean. */
+/** Closes whatever the current session's side shows, with the title bar's Hide panel; nothing when it shows nothing. */
+async function hideSidePanel(win: BrowserWindow): Promise<void> {
+  if (!(await win.webContents.executeJavaScript("Boolean(document.querySelector('[data-title-tools-panel=\"hide\"]'))"))) return;
+  await win.webContents.executeJavaScript("document.querySelector('[data-title-tools-panel=\"hide\"]').click()");
+  await waitInPage(win, "!document.querySelector('[data-title-tools-panel=\"hide\"]')", 3_000);
+}
+
 async function closeOverlays(win: BrowserWindow | undefined): Promise<string | null> {
   if (!win || win.isDestroyed()) return null;
   // The panel back on the sessions, where every step starts (a step on Upcoming or Computers leaves its list there).
