@@ -141,12 +141,13 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // Edit and resend) copies a session at one of its messages keeping that message's whole turn, Rewind drops it and
       // everything after and restores the files (which Codex cannot), Delete moves its folder under
       // `logs/session/unified/` to the Trash (never Vibe's own delete, which removes it for good), the thinking level
-      // goes on `session/start` and a running session's `config/model/write`, and Ask about this session asks a
-      // throwaway fork behind a read-only policy, which goes to the Trash after. A worktree or a branch is Seshboard's
-      // own git step at start: the session starts in the folder it made (`agentConfig.cwd`), as for the others.
+      // goes on `session/start` and a running session's `config/model/write`, Ask about this session asks a
+      // throwaway fork behind a read-only policy, which goes to the Trash after, and a worktree or a branch is
+      // Seshboard's own git step at start: the session starts in the folder it made (`agentConfig.cwd`). Start later,
+      // a schedule and a trigger go through the same start as New session, so they need nothing of Vibe's own.
       canStart: true,
       modes: VIBE_MODES,
-      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask', 'worktree', 'branch'],
+      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
   ];
 }

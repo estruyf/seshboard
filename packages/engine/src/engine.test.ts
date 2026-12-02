@@ -529,6 +529,37 @@ describe('engine over a MessagePort', () => {
     expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('feature');
   });
 
+  it('starts a queued item and a schedule with a Vibe profile through Vibe', async () => {
+    const starts: Array<{ model?: string | null; reasoningEffort?: string | null; agentConfig?: { cwd?: string; approvalPolicy?: string } }> = [];
+    const ids = ['019a0000-0000-7000-8000-00000000000e', '019a0000-0000-7000-8000-00000000000f'];
+    let made = 0;
+    const server = fakeVibeServer({
+      'session/list': () => ({ items: [], nextCursor: null }),
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+      'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high'] }], activeModel: null } }),
+      'session/start': ({ agentConfig, model, reasoningEffort }) => {
+        const id = ids[made++]!;
+        starts.push({ model, reasoningEffort, agentConfig: agentConfig as { cwd?: string; approvalPolicy?: string } });
+        return { state: { session: { id, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } };
+      },
+      'turn/start': ({ sessionId }) => ({ turn: { id: `t-${sessionId}`, sessionId, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
+    });
+    const { client, dataDir } = connect({ vibe: { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer: () => server } });
+    const { id: profileId } = await client.call('profiles.add', { name: 'Vibe', color: 'orange', configDir: join(dataDir, 'vibe'), provider: 'vibe' });
+
+    // A queued item with the Vibe profile starts Vibe, with its model, effort and mode.
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Queued for Vibe', model: 'mistral-large-latest', effort: 'high', permissionMode: 'default', profileId } });
+    expect(await client.call('later.start', { id: item.id })).toEqual({ sessionId: ids[0] });
+    expect(starts[0]).toMatchObject({ model: 'mistral-large-latest', reasoningEffort: 'high', agentConfig: { cwd: dataDir, approvalPolicy: 'ask' } });
+
+    // A schedule's run too: the same start as New session, through the profile.
+    const draft = { cwd: dataDir, prompt: 'Review open pull requests', model: 'mistral-large-latest', permissionMode: 'default' as const, profileId };
+    const { schedule } = await client.call('schedules.save', { schedule: { name: 'Review', draft, rule: { kind: 'weekdays', time: '08:00' }, missed: 'run', paused: false } });
+    const { run } = await client.call('schedules.runNow', { id: schedule.id });
+    expect(run).toMatchObject({ result: 'started', sessionId: ids[1] });
+    expect(starts[1]).toMatchObject({ agentConfig: { cwd: dataDir } });
+  });
+
   it('runs a pipeline step with Copilot when the step says so, read-only, with the first Copilot profile', async () => {
     const created: CopilotSessionOptions[] = [];
     const prompts: string[] = [];
