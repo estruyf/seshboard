@@ -3508,6 +3508,20 @@ async function runQuitStep(win: BrowserWindow): Promise<boolean> {
  * change), and turning off the quit prompt. Everything must be saved, then is put back.
  */
 async function runSettingsStep(win: BrowserWindow): Promise<string> {
+  // A check that fails midway returns early, past the clicks that put things back: the sidebar would stay Compact
+  // (no second line, so no provider, browser or "started by" marks on the rows), the scheme dark, Every step on. Later
+  // steps need them as they were, so whatever this step changed goes back here when it fails.
+  const before = preferences.get();
+  const result = await settingsStepChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (!result.startsWith('ok')) {
+    const { colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake } = before;
+    updatePreferences({ colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake });
+    await win.webContents.executeJavaScript("document.querySelector('[data-close-settings]')?.click()").catch(() => {});
+  }
+  return result;
+}
+
+async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const background = 'getComputedStyle(document.body).backgroundColor';
