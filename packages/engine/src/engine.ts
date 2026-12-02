@@ -2539,11 +2539,16 @@ export function createEngine(options: EngineOptions): Engine {
   const deletedTriggers = new DeletedTriggers();
   /**
    * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
-   * history (`by`), and a first look when it is new or its source changed.
+   * history (`by`), and a first look when it is new or its source changed. `expectedUpdatedAt`: the change the saver
+   * last saw (Undo); another one since refuses the save with CONFLICT, before anything changes.
    */
-  const saveTrigger = (raw: TriggerSave, by: 'you' | 'agent' | 'restore'): { trigger: Trigger } => {
+  const saveTrigger = (raw: TriggerSave, by: 'you' | 'agent' | 'restore', expectedUpdatedAt?: number): { trigger: Trigger } => {
     const input = TriggerSave.parse(raw);
-    if (input.id && !triggers.get(input.id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+    const stored = input.id ? triggers.get(input.id) : null;
+    if (input.id && !stored) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+    if (stored && expectedUpdatedAt !== undefined && stored.updatedAt !== expectedUpdatedAt) {
+      throw new RpcError('CONFLICT', 'The trigger changed since. Look at it again first.', { updatedAt: stored.updatedAt });
+    }
     const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
     if (problem) throw new RpcError('INVALID', problem);
     if (input.start?.kind === 'pipeline') {
@@ -5094,7 +5099,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { run };
     },
     'triggers.list': () => triggersState(),
-    'triggers.save': ({ trigger: input, by }) => saveTrigger(input, by ?? 'you'),
+    'triggers.save': ({ trigger: input, by, expectedUpdatedAt }) => saveTrigger(input, by ?? 'you', expectedUpdatedAt),
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
       const stored = triggers.eventsOf(id);
@@ -5183,6 +5188,13 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
     'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
     'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.clearHistory': ({ id }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggers.clearHistory(id);
+      // A window that shows the history reads it again.
+      triggersBroadcast();
+      return {};
+    },
     'triggers.restoreVersion': ({ id, versionId }) => {
       const current = triggers.get(id);
       if (!current) throw new RpcError('NOT_FOUND', 'That trigger was deleted');

@@ -1003,6 +1003,40 @@ describe('engine over a MessagePort', () => {
     for (const { trigger: t } of many) expect((await client.call('triggers.history', { id: t.id })).versions).toHaveLength(1);
   });
 
+  it('refuses a save whose expectedUpdatedAt is not the stored one, and changes nothing', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    // A save the engine handled in between (an agent's, another window's).
+    const { trigger: between } = await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Changed in between' }, by: 'agent' });
+    const history = (await client.call('triggers.history', { id: trigger.id })).versions;
+    await expect(client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Undo' }, expectedUpdatedAt: between.updatedAt - 1 })).rejects.toMatchObject({ code: 'CONFLICT' });
+    const listed = (await client.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id)!;
+    expect(listed).toMatchObject({ prompt: 'Changed in between', updatedAt: between.updatedAt });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual(history);
+    // The one it last saw: saved.
+    const { trigger: undone } = await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Undo' }, expectedUpdatedAt: between.updatedAt });
+    expect(undone.prompt).toBe('Undo');
+  });
+
+  it('clears a trigger\'s history and tells the windows, leaving the trigger and other triggers\' history', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Fix it: {{event.title}}' } });
+    const { trigger: other } = await client.call('triggers.save', { trigger: { ...draft, name: 'Other' } });
+    // Replies and events come in order: what the saves sent is in by the time this one answers.
+    await client.call('triggers.list', {});
+    let changed = 0;
+    client.on('triggers.changed', () => changed++);
+    expect(await client.call('triggers.clearHistory', { id: trigger.id })).toEqual({});
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual([]);
+    expect((await client.call('triggers.history', { id: other.id })).versions).toHaveLength(1);
+    expect((await client.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id)).toMatchObject({ prompt: 'Fix it: {{event.title}}' });
+    expect(changed).toBe(1);
+    await expect(client.call('triggers.clearHistory', { id: 'gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
   it('Undo of a delete brings back its history, its events\' item times and the prompts its queued events were queued with', async () => {
     const { client, dataDir } = connect();
     const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };

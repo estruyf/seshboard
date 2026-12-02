@@ -319,6 +319,11 @@ export class TriggerStore {
     return (this.statements.versionsOf.all(id) as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
   }
 
+  /** Removes every version of a trigger; the trigger stays as it is. Its next change keeps what it is then as the first. */
+  clearHistory(id: string): void {
+    this.statements.removeVersions.run(id);
+  }
+
   /** Every trigger's versions (for a backup), each trigger's newest first. */
   allVersions(): TriggerVersion[] {
     return (this.statements.allVersions.all() as unknown as VersionRow[]).flatMap((row) => toVersion(row) ?? []);
