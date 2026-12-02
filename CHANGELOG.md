@@ -4,7 +4,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ## [Unreleased]
 
-- Mistral Vibe joins as a provider: add a Vibe profile in Settings › Profiles and its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript with prompts, replies and tool calls. Start a session from New session with Vibe's models and the Ask before edits, Accept edits and Bypass permissions modes, continue one from the message box, steer a running turn, and answer Vibe's permission and question cards there. Signing in stays Vibe's own: Sign in on the profile runs `vibe --setup`, and Seshboard never sees the key. A session you aren't running here still opens in Vibe's own CLI with `vibe --resume <id>`.
+- Mistral Vibe joins as a provider: add a Vibe profile in Settings › Profiles and its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript with prompts, replies and tool calls. Start a session from New session with Vibe's models and the Ask before edits, Accept edits and Bypass permissions modes, continue one from the message box, steer a running turn, and answer Vibe's permission and question cards there. Rename, Fork, Rewind (it restores the files too) and Delete to the Trash work on Vibe's sessions, effort and the model change mid-session, and Ask about this session answers from a throwaway fork. Signing in stays Vibe's own: Sign in on the profile runs `vibe --setup`, and Seshboard never sees the key. A session you aren't running here still opens in Vibe's own CLI with `vibe --resume <id>`.
 
 ### Added
 

@@ -2143,7 +2143,7 @@
     },
     {
       "id": "feature:vibe-sessions",
-      "name": "Mistral Vibe sessions: Settings: Profiles offers Mistral Vibe when it finds the vibe CLI, uses its own folder (~/.vibe), and ends on whether Vibe is installed and signed in, with Sign in running vibe --setup in the profile's terminal; its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript shows prompts, replies and tool calls; New session starts one with Vibe's models and the Ask before edits, Accept edits and Bypass permissions modes, and the message box continues a session, steers a running turn, and shows Vibe's permission and question cards; the read-only notice shows the resume command, vibe --resume <id>, for sessions Seshboard isn't running",
+      "name": "Mistral Vibe sessions: Settings: Profiles offers Mistral Vibe when it finds the vibe CLI, uses its own folder (~/.vibe), and ends on whether Vibe is installed and signed in, with Sign in running vibe --setup in the profile's terminal; its sessions show in the sidebar with Vibe's mark, with title, folder, model and last activity, and their transcript shows prompts, replies and tool calls; New session starts one with Vibe's models and the Ask before edits, Accept edits and Bypass permissions modes, and the message box continues a session, steers a running turn, and shows Vibe's permission and question cards; Rename, Fork, Rewind (it restores the files too) and Delete to the Trash work on Vibe's sessions, effort and the model change mid-session, and Ask about this session answers from a throwaway fork; the read-only notice shows the resume command, vibe --resume <id>, for sessions Seshboard isn't running",
       "page": "settings/other-agents"
     },
     {
