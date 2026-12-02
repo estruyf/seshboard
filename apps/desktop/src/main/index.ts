@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
 import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
@@ -14005,7 +14005,8 @@ async function openComputers(win: BrowserWindow): Promise<boolean> {
 /**
  * The Claude app keeps which session started which in its own files (`spawnedFrom`). Two demo sessions get such files
  * in the demo's made-up Claude app folder: the child nests under the parent, the parent's row says "1 sub-session",
- * the child's view has Started by with Open, and removing the files puts the child back on its own.
+ * the child's view has Started by with Open, and removing the files puts the child back on its own. Then a fork of the
+ * parent (a copy of its transcript with `forkedFrom`, as Claude Code writes one) nests too, and says Forked from.
  */
 async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> {
   const appDir = process.env.SESHBOARD_CLAUDE_APP_DIR;
@@ -14020,6 +14021,7 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
   const files = [join(folder, 'local_smoke-parent.json'), join(folder, 'local_smoke-child.json')];
   const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
   const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
+  let forkFile: string | null = null;
   try {
     mkdirSync(folder, { recursive: true });
     writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
@@ -14036,9 +14038,26 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     if (await js(`!!document.querySelector('[data-current-session="${parent}"] [data-sub-session-of]')`)) return 'the parent shows a Started by bar of its own';
     for (const file of files) rmSync(file, { force: true });
     if (!(await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 8_000))) return 'with the Claude app’s files gone, the child did not go back on its own';
-    return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again';
+
+    // A fork, as Claude Code writes one: the parent's records under a new id, each with `forkedFrom`.
+    const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
+    const source = readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
+    if (!source) return 'the parent’s transcript is not in the demo home';
+    const forkId = randomUUID();
+    forkFile = join(dirname(source), `${forkId}.jsonl`);
+    const records = readFileSync(source, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+    writeFileSync(forkFile, `${records.map((r) => JSON.stringify({ ...r, ...(r.sessionId ? { sessionId: forkId } : {}), forkedFrom: { sessionId: parent, messageUuid: r.uuid ?? 'smoke' } })).join('\n')}\n`);
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && !!${row}.querySelector('[data-tree-toggle]')`, 10_000))) return 'the parent’s row did not count the fork';
+    if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    const fork = `document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${forkId}"]')`;
+    if (!(await waitInPage(win, `!!${fork}`, 5_000))) return 'the fork did not show under its parent';
+    await js(`${fork}.click()`);
+    const forkBar = `document.querySelector('[data-current-session="${forkId}"] [data-sub-session-of="${parent}"]')`;
+    if (!(await waitInPage(win, `!!${forkBar} && ${forkBar}.innerText.includes('Forked from')`, 5_000))) return 'the fork’s view does not say Forked from its parent';
+    return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again; a fork with forkedFrom nested too and said Forked from';
   } finally {
     for (const file of files) rmSync(file, { force: true });
+    if (forkFile) rmSync(forkFile, { force: true });
     if (smokeSessionId) {
       await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
       await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -17783,7 +17802,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
-  await step('claude app sub-sessions: a session the Claude app spawned nests under its parent, the row counts it, Started by leads back', () => runClaudeAppSubSessionsStep(win));
+  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
