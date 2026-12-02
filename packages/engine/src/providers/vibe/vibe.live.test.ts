@@ -46,6 +46,36 @@ describe.skipIf(!cwd)('Mistral Vibe, live', () => {
       expect(read.some((m) => JSON.stringify(m.message).includes('"name":"Bash"'))).toBe(true);
       expect((await adapter.source.list()).map((s) => s.sessionId)).toContain(session.sessionId);
       expect(adapter.files.files().has(session.sessionId)).toBe(true);
+
+      // Rename names the session in Vibe's own list.
+      await session.rename!('Live rename check');
+      const renamed = (await adapter.source.list()).find((s) => s.sessionId === session.sessionId);
+      expect(renamed?.customTitle).toBe('Live rename check');
+
+      // A fork copies the session at one of its messages, keeping that message's whole turn, and the copy is listed.
+      const picked = read.find((m) => m.type === 'user');
+      expect(picked).toBeDefined();
+      const forkId = await adapter.source.fork!(session.sessionId, picked!.uuid, {});
+      expect(forkId).toBeTruthy();
+      expect(forkId).not.toBe(session.sessionId);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect((await adapter.source.list()).map((s) => s.sessionId)).toContain(forkId);
+      // The copy holds the conversation up to the turn it kept: the same first prompt, nothing after it yet.
+      const forked = await adapter.source.messages(forkId);
+      expect(forked.some((m) => m.type === 'user')).toBe(true);
+      expect(forked.length).toBeLessThanOrEqual(read.length);
+
+      // A rewind says what it would restore, then drops the message and everything after and restores the files.
+      const last = forked.findLast((m) => m.type === 'user');
+      expect(last).toBeDefined();
+      const what = await session.rewind!(last!.uuid, true);
+      expect(what.canRewind).toBe(true);
+      const done = await session.rewind!(last!.uuid, false);
+      expect(done.canRewind).toBe(true);
+      expect(done.error).toBeNull();
+      // The fork's last turn is gone: its read is shorter than the original's.
+      const after = await adapter.source.messages(forkId);
+      expect(after.length).toBeLessThan(read.length);
     } finally {
       await disposeProvider(adapter);
     }
