@@ -14003,6 +14003,50 @@ async function openComputers(win: BrowserWindow): Promise<boolean> {
 }
 
 /**
+ * The Claude app keeps which session started which in its own files (`spawnedFrom`). Two demo sessions get such files
+ * in the demo's made-up Claude app folder: the child nests under the parent, the parent's row says "1 sub-session",
+ * the child's view has Started by with Open, and removing the files puts the child back on its own.
+ */
+async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> {
+  const appDir = process.env.SESHBOARD_CLAUDE_APP_DIR;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !appDir) return 'ok: skipped, only in the demo home, which has a made-up Claude app folder (npm run smoke:demo)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  await showSessionsList(win);
+  const idOf = async (title: string) => (await js(`[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((row) => row.textContent.includes(${JSON.stringify(title)}))?.dataset.sessionId ?? null`)) as string | null;
+  const parent = await idOf('Refactor auth middleware');
+  const child = await idOf('Investigate flaky checkout test');
+  if (!parent || !child) return 'the demo sessions "Refactor auth middleware" and "Investigate flaky checkout test" are not in the sidebar';
+  const folder = join(appDir, 'claude-code-sessions', 'smoke-account', 'smoke-org');
+  const files = [join(folder, 'local_smoke-parent.json'), join(folder, 'local_smoke-child.json')];
+  const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
+  const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
+    writeFileSync(files[1]!, JSON.stringify({ sessionId: 'local_smoke-child', cliSessionId: child, title: 'Investigate flaky checkout test', spawnedFrom: { sessionId: 'local_smoke-parent', taskId: 'task_smoke', title: 'Investigate flaky checkout test', sideSession: true, name: 'flaky-checkout' } }));
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && ${row}.innerText.includes('1 sub-session') && !!${row}.querySelector('[data-tree-toggle]')`, 8_000))) return 'the parent’s row did not say 1 sub-session with a chevron';
+    if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, nested, 5_000))) return 'the child did not show under its parent';
+    await js(`document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]').click()`);
+    const bar = `document.querySelector('[data-current-session="${child}"] [data-sub-session-of="${parent}"]')`;
+    if (!(await waitInPage(win, `!!${bar} && ${bar}.innerText.includes('Started by') && ${bar}.innerText.includes('Refactor auth middleware')`, 5_000))) return 'the child’s view has no Started by bar naming its parent';
+    await shot(win, 'claude-app-sub-session.png');
+    await js(`${bar}.querySelector('[data-sub-session-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${parent}"]')`, 5_000))) return 'Open in the Started by bar did not open the parent';
+    if (await js(`!!document.querySelector('[data-current-session="${parent}"] [data-sub-session-of]')`)) return 'the parent shows a Started by bar of its own';
+    for (const file of files) rmSync(file, { force: true });
+    if (!(await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 8_000))) return 'with the Claude app’s files gone, the child did not go back on its own';
+    return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again';
+  } finally {
+    for (const file of files) rmSync(file, { force: true });
+    if (smokeSessionId) {
+      await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    }
+  }
+}
+
+/**
  * The panel open on the sessions: on a project's page it lists the projects, as the Browser view lists its tabs, so a
  * step that picks a session's row there clicks Sessions on the nav rail first, as a person would.
  */
@@ -17739,6 +17783,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
+  await step('claude app sub-sessions: a session the Claude app spawned nests under its parent, the row counts it, Started by leads back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
