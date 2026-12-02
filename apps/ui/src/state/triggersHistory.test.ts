@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Trigger, TriggerVersion } from '@seshboard/protocol/client';
 // The schema itself (with zod, so only a test imports it): the fixtures below are what it makes of a minimal trigger, so a default that changes fails here.
 import { Trigger as TriggerSchema } from '@seshboard/protocol';
-import { byLabel, changedLabels, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
+import { byLabel, changedLabels, priorityUndoPlan, changedLine, copiesStayLine, fieldsOfSave, firstToShow, restoreChanges, restoredLine, savedSomething, splitCopies, undoPlan, undoSaveOf, versionRows, versionSummary, whenLine } from './triggersHistory.ts';
 import { fieldsOf, type DescribeContext } from './triggersDuplicate.ts';
 
 const MINIMAL = { id: 't1', projectRoot: '/dev/seshboard', name: 'Issues for you', source: { kind: 'issues', label: 'seshboard', assignee: '@me' }, prompt: 'Work on {{event.title}}', createdAt: 1000, updatedAt: 2000 } as const;
@@ -92,6 +92,16 @@ describe('Undo', () => {
 
   it('does nothing for a trigger that is deleted', () => {
     expect(undoPlan(before, saved, undefined)).toEqual({ kind: 'gone' });
+  });
+});
+
+describe('Undo of Priority ›', () => {
+  it('puts the old one back only while the priority is the one it set', () => {
+    expect(priorityUndoPlan(trigger({ priority: 'high' }), 'high')).toBe('put-back');
+    expect(priorityUndoPlan(trigger({ priority: 'low' }), 'high')).toBe('changed');
+    expect(priorityUndoPlan(undefined, 'high')).toBe('gone');
+    // One saved before priorities is Normal.
+    expect(priorityUndoPlan({ priority: undefined as unknown as Trigger['priority'] }, 'normal')).toBe('put-back');
   });
 });
 

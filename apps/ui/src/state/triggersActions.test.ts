@@ -19,7 +19,7 @@ const client = {
 vi.mock('../engine/connection.ts', () => ({ engineConnection: { getSnapshot: () => ({ status: 'connected', client, generation: 1 }), subscribe: () => () => {} } }));
 vi.mock('../engine/useEngine.ts', () => ({ useEngineConnection: () => ({ status: 'connected', client, generation: 1 }) }));
 
-const { deleteTriggers, pauseTriggers, resumeTriggers, turnAllAutomationOff, turnTriggersOff } = await import('./triggersActions.ts');
+const { changePriority, deleteTriggers, pauseTriggers, resumeTriggers, turnAllAutomationOff, turnTriggersOff } = await import('./triggersActions.ts');
 const { deleteTrigger, useTriggers } = await import('./triggersStore.ts');
 const { useSchedules } = await import('./schedulesStore.ts');
 const { useToasts } = await import('./toastStore.ts');
@@ -173,5 +173,42 @@ describe('Undo of a delete', () => {
       ['triggers.restore', 'a', { 'e-a': 'Queued prompt of a' }],
       ['triggers.restore', 'b', { 'e-b': 'Queued prompt of b' }],
     ]);
+  });
+});
+
+describe('Undo of Priority ›', () => {
+  const lastText = () => useToasts.getState().toasts.at(-1)?.message;
+
+  it('puts the old priority back while the trigger still has the one it set', async () => {
+    const ci = trigger({ priority: 'normal' });
+    await changePriority(ci, 'high');
+    useTriggers.setState({ triggers: [{ ...ci, priority: 'high' }] });
+    const mark = calls.length;
+    await undoLast();
+    expect(sent(mark).map((c) => [c.method, c.params])).toEqual([['triggers.setPriority', { id: 'ci', priority: 'normal' }]]);
+  });
+
+  it('does nothing when the priority changed again since, and says so', async () => {
+    const ci = trigger({ priority: 'normal' });
+    await changePriority(ci, 'high');
+    useTriggers.setState({ triggers: [{ ...ci, priority: 'low' }] });
+    const undo = useToasts.getState().toasts.at(-1)!.undo!;
+    const mark = calls.length;
+    undo();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent(mark)).toEqual([]);
+    expect(lastText()).toBe('It changed since. Use History… to go back.');
+  });
+
+  it('does nothing for a trigger that was deleted, and says so', async () => {
+    const ci = trigger({ priority: 'normal' });
+    await changePriority(ci, 'low');
+    useTriggers.setState({ triggers: [] });
+    const undo = useToasts.getState().toasts.at(-1)!.undo!;
+    const mark = calls.length;
+    undo();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sent(mark)).toEqual([]);
+    expect(lastText()).toBe('It was deleted.');
   });
 });

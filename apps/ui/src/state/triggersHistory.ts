@@ -85,6 +85,15 @@ export function undoPlan(before: Trigger, saved: Trigger, live: Trigger | undefi
   return { kind: 'save', save: undoSaveOf(before, live, options), staysPaused: live.paused && !before.paused };
 }
 
+/**
+ * What Undo of Priority › does, decided when it is clicked from the trigger as it is then: put the old priority back,
+ * or nothing when it is deleted, or when its priority is no longer the one this change set (changed again since).
+ */
+export function priorityUndoPlan(live: Pick<Trigger, 'priority'> | undefined, set: Trigger['priority']): 'gone' | 'changed' | 'put-back' {
+  if (!live) return 'gone';
+  return (live.priority ?? 'normal') === set ? 'put-back' : 'changed';
+}
+
 /** Whether a save changed anything a person can see (the fields, not the checks): a save that did not has nothing to undo. */
 export const savedSomething = (before: Trigger, after: Trigger): boolean => changedLabels(fieldsOf(before), fieldsOf(after)).length > 0;
 

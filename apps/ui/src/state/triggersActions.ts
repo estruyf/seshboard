@@ -47,6 +47,7 @@ import {
   type TurnOnAnswer,
   type TurnOnSubject,
 } from './triggersFlowStore.ts';
+import { priorityUndoPlan, UNDO_CHANGED_LINE, UNDO_GONE_LINE } from './triggersHistory.ts';
 import { checkedNowLine, priorityOf, PRIORITIES } from './triggers.ts';
 import { setTriggerPaused, setTriggerPriority, useTriggers } from './triggersStore.ts';
 
@@ -503,13 +504,23 @@ export async function pauseTriggers(triggers: readonly Trigger[], options: BulkO
   if (options.announce && done.length > 0) toast(done.length === 1 ? `Paused ${done[0]!.name}` : `Paused ${done.length} triggers`, { undo, data: { 'data-triggers-paused-toast': true } });
 }
 
-/** Changes a trigger's priority (the ⋯ menu's Priority ›), with an Undo that puts the old one back. */
+/**
+ * Changes a trigger's priority (the ⋯ menu's Priority ›), with an Undo that puts the old one back. Undo reads the trigger
+ * when it is clicked: one deleted, or whose priority changed again since, is left alone and the toast says why.
+ */
 export async function changePriority(trigger: Trigger, priority: Trigger['priority']): Promise<void> {
   const was = priorityOf(trigger);
   if (was === priority) return;
   await setTriggerPriority(trigger, priority);
   const label = (p: Trigger['priority']) => PRIORITIES.find((x) => x.value === p)?.label ?? p;
-  toast(`${trigger.name} is now ${label(priority).toLowerCase()} priority`, { undo: () => void setTriggerPriority({ ...trigger, priority }, was).catch(failed('put it back')), data: { 'data-trigger-priority-toast': true } });
+  const undo = () => {
+    const live = useTriggers.getState().triggers.find((t) => t.id === trigger.id);
+    const plan = priorityUndoPlan(live, priority);
+    if (plan === 'gone') return void toast(UNDO_GONE_LINE, { data: { 'data-trigger-undo-gone-toast': true } });
+    if (plan === 'changed') return void toast(UNDO_CHANGED_LINE, { data: { 'data-trigger-undo-changed-toast': true } });
+    void setTriggerPriority(live!, was).catch(failed('put it back'));
+  };
+  toast(`${trigger.name} is now ${label(priority).toLowerCase()} priority`, { undo, data: { 'data-trigger-priority-toast': true } });
 }
 
 /**
