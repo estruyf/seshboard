@@ -9,7 +9,7 @@ import type { ProviderFiles } from '../providers/provider.ts';
 import { coalesce } from '../util/coalesce.ts';
 
 /** What the index derives from disk; user flags are added on the way out (see `decorate`). */
-type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId'>;
+type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId' | 'startedBy'>;
 
 interface Flags {
   pinned: boolean;
@@ -88,6 +88,8 @@ export interface SessionIndexOptions {
   isContinued?: (sessionId: string) => boolean;
   /** The session (or pipeline run) a session sits under: a pipeline's sub-sessions (#179). Else a fork's source. */
   parentOf?: (sessionId: string) => string | null;
+  /** The paired device that started it from afar (`SessionSummary.startedBy`); null when it was started here. */
+  startedBy?: (sessionId: string) => string | null;
   /** Safety-net full rescan, in case file events were missed. */
   refreshIntervalMs?: number;
   /** How long a change of only the time and size may wait (`ACTIVITY_DELAY_MS`; tests shorten it). */
@@ -216,7 +218,7 @@ export class SessionIndex {
     const { hiddenAt: _hidden, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
     const seen = flags.viewedAt ?? this.options.baseline;
     const inApp = raw.origin === 'app' || (this.options.isContinued?.(raw.id) ?? false);
-    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null };
+    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null };
   }
 
   /** The transcript file behind a session, when known. */

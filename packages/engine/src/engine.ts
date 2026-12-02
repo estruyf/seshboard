@@ -227,6 +227,7 @@ import { continueInEditor, detectEditors, openInEditor } from './system/editors.
 import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
+import { deviceStarter } from './remote/sessionOrigins.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -874,6 +875,7 @@ export function createEngine(options: EngineOptions): Engine {
     isOwned: (id) => owned.has(id),
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
+    startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -5694,6 +5696,10 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'computers.update': ({ id, name, color, notify }) => {
       requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}) });
+      return {};
+    },
+    'computers.setMine': ({ id, sessionId, mine }) => {
+      requireComputers().setMine(id, sessionId, mine);
       return {};
     },
     'computers.retry': ({ id }) => {
