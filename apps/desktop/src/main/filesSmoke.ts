@@ -48,6 +48,19 @@ function press(win: BrowserWindow, keyCode: string, modifiers: Array<'meta' | 'a
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: platformModifiers(modifiers) });
 }
 
+/**
+ * The editor's first line on screen. Monaco reuses its line elements as it scrolls and edits, so the first
+ * `.view-line` in the DOM can be any line: the one nearest the top is line 1 while the file is scrolled to the top.
+ */
+const topLine = (viewerExpression: string) =>
+  `[...${viewerExpression}.querySelectorAll('.monaco-editor .view-line')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)[0]`;
+
+/** The start of the file in the editor: ⌘↑ on macOS, Ctrl+Home elsewhere (Ctrl+↑ only scrolls there). */
+function toStartOfFile(win: BrowserWindow) {
+  if (process.platform === 'darwin') press(win, 'Up', ['meta']);
+  else press(win, 'Home', ['meta']);
+}
+
 /** Presses and lets go of the mouse in the middle of the element `expression` finds, as a real click does. */
 async function clickAt(win: BrowserWindow, expression: string): Promise<void> {
   const box = (await js(win, `(() => { const r = (${expression}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
@@ -387,12 +400,12 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
 
     // A character typed at the start of the file marks it unsaved; ⌘S writes it.
     // A real click in the text, then ⌘↑ to the start of the file.
-    await clickAt(win, `${v}.querySelector('.monaco-editor .view-line')`);
+    await clickAt(win, `${topLine(v)}`);
     if (!(await waitInPage(win, `${v}.querySelector('.monaco-editor')?.classList.contains('focused')`, 3_000))) return 'a click in the text did not focus the editor';
     // The app's single-letter keys (the catch-up's Space, C, S…) skip a focused textarea: Monaco must type through one.
     if (!(await js(win, `document.activeElement?.tagName === 'TEXTAREA' && !!document.activeElement.closest('[data-file-editor]')`)))
       return `the editor types through a ${String(await js(win, 'document.activeElement?.tagName'))}, not a textarea: the app's single-letter keys would fire while you type`;
-    press(win, 'Up', ['meta']);
+    toStartOfFile(win);
     await settle(win);
     await win.webContents.insertText('/* smoke */ ');
     if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'typing did not mark the file unsaved';
@@ -407,7 +420,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
       return '⌘K in the editor did not open the command palette';
     press(win, 'Escape');
     if (!(await waitInPage(win, "!document.querySelector('[data-command-palette]')", 3_000))) return 'Esc did not close the command palette';
-    await clickAt(win, `${v}.querySelector('.monaco-editor .view-line')`);
+    await clickAt(win, `${topLine(v)}`);
 
     // ⌘F in the editor opens the viewer's find bar (as in the read-only view): it marks the matches in the editor, Enter
     // steps to the next, and its close button (a real click) closes it and gives the editor its focus back.
@@ -428,7 +441,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     const tabOf = (p: string) => `[...${PANEL}.querySelectorAll('[data-files-tab]')].find((t) => t.dataset.filesTab === ${JSON.stringify(p)})`;
     const other = join(cwd, 'package.json');
     if (other !== path && existsSync(other)) {
-      press(win, 'Up', ['meta']);
+      toStartOfFile(win);
       await settle(win);
       await win.webContents.insertText('y');
       if (!(await waitInPage(win, `!!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'typing did not mark the file unsaved before another tab came in front';
@@ -449,7 +462,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
       press(win, 'Escape');
       if (!(await waitInPage(win, `!document.querySelector('[data-files-close-unsaved]') && !!${v}?.querySelector('[data-files-dirty]')`, 3_000))) return 'Cancel on the close question did not keep the tab with its edits';
       // ⌘Z takes the y back: the file is as saved again.
-      await clickAt(win, `${v}.querySelector('.monaco-editor .view-line')`);
+      await clickAt(win, `${topLine(v)}`);
       press(win, 'Z', ['meta']);
       if (!(await waitInPage(win, `!${v}.querySelector('[data-files-dirty]')`, 3_000))) return 'undo back to the saved text still shows the file unsaved';
       // package.json is still in edit mode behind it; Done takes it out.
@@ -458,14 +471,14 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
       await js(win, `${otherViewer}.querySelector('[data-files-edit-done]').click()`);
       await js(win, `${tabOf(path)}.click()`);
       if (!(await waitInPage(win, `!!${v}?.querySelector('[data-file-editor="ready"]')`, 5_000))) return `${name} left edit mode`;
-      await clickAt(win, `${v}.querySelector('.monaco-editor .view-line')`);
+      await clickAt(win, `${topLine(v)}`);
     }
 
     // The path bar keeps the file's name whole at this width; the folders give way first.
     if (!(await js(win, `(() => { const n = ${v}.querySelector('[data-files-crumb-name] .truncate'); return !!n && n.scrollWidth <= n.clientWidth; })()`))) return `the path bar cut the file's name ("${String(await js(win, `${v}.querySelector('[data-files-crumb-name]')?.innerText`))}")`;
 
     // Lines picked in the editor go to the message: ⇧↓ picks the first two, and Add to message names them.
-    press(win, 'Up', ['meta']);
+    toStartOfFile(win);
     press(win, 'Down', ['shift']);
     press(win, 'Down', ['shift']);
     if (!(await waitInPage(win, `${v}.querySelector('[data-files-add-to-message]')?.getAttribute('aria-label') === 'Add lines 1–2 to message'`, 3_000)))
@@ -479,7 +492,7 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     // Esc is the editor's while it has something to close: the lines still picked go first. With nothing left, Esc
     // leaves the editor, and the panel stays (with the file still in edit mode).
     // A click in the lines picked gives the editor its focus back and keeps them picked.
-    await clickAt(win, `${v}.querySelector('.monaco-editor .view-line')`);
+    await clickAt(win, `${topLine(v)}`);
     if (!(await waitInPage(win, `${v}.querySelector('[data-files-add-to-message]')?.getAttribute('aria-label') === 'Add lines 1–2 to message' && !!${v}.querySelector('.monaco-editor')?.classList.contains('focused')`, 3_000)))
       return 'a click in the picked lines lost them or did not focus the editor';
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
@@ -489,9 +502,9 @@ export async function runFilesEditStep(win: BrowserWindow, pics?: FilesPictures)
     press(win, 'Escape');
     if (!(await waitInPage(win, `!!${PANEL} && !${v}.querySelector('.monaco-editor')?.classList.contains('focused') && !!${v}.querySelector('[data-file-editor="ready"]')`, 3_000)))
       return `the second Esc did not leave the editor, or closed the panel or edit mode (${String(await js(win, `JSON.stringify({ panel: !!${PANEL}, focused: ${PANEL} ? !!${v}?.querySelector('.monaco-editor')?.classList.contains('focused') : null, editing: ${PANEL} ? !!${v}?.querySelector('[data-file-editor]') : null })`))})`;
-    await clickAt(win, `${v}.querySelector('.monaco-editor .view-line')`);
+    await clickAt(win, `${topLine(v)}`);
 
-    press(win, 'Up', ['meta']);
+    toStartOfFile(win);
     await settle(win);
 
     // Changed on disk while there are edits: a notice says so, and a save doesn't overwrite it.
