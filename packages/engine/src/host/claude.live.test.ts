@@ -70,6 +70,8 @@ describe.skipIf(!cwd)('live Claude Code session', () => {
       prompt: 'Run exactly this with the Bash tool: touch live-e2e.txt — then reply with exactly the word CREATED.',
     });
     await client.call('transcript.watch', { sessionId });
+    // The engine streams a session's text only to the connections that watch it, as a window does.
+    await client.call('stream.watch', { sessionId });
 
     // 1. A real permission prompt arrives and approving it lets the tool run.
     await until('permission prompt', () => permissions.some((p) => p.sessionId === sessionId));
