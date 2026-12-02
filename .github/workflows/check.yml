@@ -10,6 +10,9 @@ name: Check
 
 on:
   pull_request:
+  # Most work lands on dev without a pull request: a run on each push shows the same day when a change breaks a step.
+  push:
+    branches: [dev]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +31,10 @@ jobs:
         os: [macos-15, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # The renderer's build needs more than Node's default heap on the macOS runner, which has the least memory (as in
+    # release.yml).
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v7
 

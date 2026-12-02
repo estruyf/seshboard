@@ -79,6 +79,10 @@ if (process.argv.includes('--demo')) {
   // Claude Code sees the real one.
   Object.assign(childEnv, { HOME: world.home, USERPROFILE: world.home, CLAUDE_CONFIG_DIR: join(world.home, '.claude'), COPILOT_HOME: join(world.home, '.copilot'), CODEX_HOME: join(world.home, '.codex'), SESHBOARD_SMOKE_DEMO: '1', SESHBOARD_STUB_COPILOT: '1', SESHBOARD_STUB_CODEX: '1', SESHBOARD_STUB_AGY: '1' });
   console.log(`demo home: ${world.home}`);
+  // A made-up Claude app folder (claude.ai's desktop app), so its session links come from the demo, not this computer.
+  const claudeApp = join(world.home, 'claude-app');
+  mkdirSync(join(claudeApp, 'claude-code-sessions'), { recursive: true });
+  childEnv.SESHBOARD_CLAUDE_APP_DIR = claudeApp;
   // Two sessions Auto started that grew past their first prompt, with their picks, for the step-up note's step.
   const autoSuggest = writeAutoSuggestDemo(world.home);
   const demoUsage = join(world.home, 'smoke-demo-usage.json');

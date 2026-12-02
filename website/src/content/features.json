@@ -2192,6 +2192,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computer-add-mine",
+      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-filter",
       "name": "Computers strip and Show sessions from: filter the sidebar by computer",
       "page": "other-computers"
@@ -5700,6 +5705,11 @@
       "id": "feature:pipeline-sidebar-tree",
       "name": "Steps nested under their parent in the sidebar",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "feature:claude-app-sub-sessions",
+      "name": "Sessions the Claude app started from another nest under it, with Started by",
+      "page": "sessions/sidebar"
     },
     {
       "id": "feature:pipeline-another-round",

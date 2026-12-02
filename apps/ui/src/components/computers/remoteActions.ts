@@ -1,4 +1,4 @@
-import { REMOTE_FEATURE_MARK_UNREAD, runIsActive, type Computer, type Contract, type PermissionDecision, type RemotePrompt, type RemoteRunState, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
+import { isMine, REMOTE_FEATURE_MARK_UNREAD, runIsActive, type Computer, type Contract, type PermissionDecision, type RemotePrompt, type RemoteRunState, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useRunOn } from '../../state/runOnStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -93,6 +93,31 @@ export function setRemoteFlags(client: RpcClient<Contract> | null, computerId: s
   void callComputer(client, computerId, 'session.setFlags', { sessionId, ...flags }).catch((e: Error) => toast(e.message));
 }
 
+/**
+ * Adds a session on another computer to my sessions here, or takes it out (`computers.setMine`): someone else started
+ * it there, but it works on your task. Only this app's view changes; the toast offers the way back.
+ */
+export function setRemoteMine(client: RpcClient<Contract> | null, computerId: string, sessionId: string, mine: boolean, undo = true): void {
+  if (!client) return;
+  void client.call('computers.setMine', { id: computerId, sessionId, mine }).then(
+    () => toast(mine ? 'Added to my sessions' : 'Removed from my sessions', undo ? { undo: () => setRemoteMine(client, computerId, sessionId, !mine, false), data: { 'data-remote-mine-toast': mine ? 'added' : 'removed' } } : {}),
+    (e: Error) => toast(e.message),
+  );
+}
+
+/**
+ * Add to or Remove from my sessions, for a session (or run row) on another computer. Remove only for one that is mine
+ * by itself: a sub-session of mine stays mine through its parent. `mine` overrides what the store says (the sidebar
+ * row knows it already).
+ */
+function mineEntry(client: RpcClient<Contract> | null, computerId: string, session: { id: string; parentId?: string | null; mine?: boolean }): MenuEntry[] {
+  const mineHere = useComputers.getState().status?.computers.find((c) => c.id === computerId)?.mineHere ?? [];
+  const mine = session.mine ?? isMine(session.id, session.parentId, { mineHere });
+  if (!mine) return [{ label: 'Add to my sessions', onSelect: () => setRemoteMine(client, computerId, session.id, true), data: { 'data-remote-add-mine': true } }];
+  if (mineHere.includes(session.id)) return [{ label: 'Remove from my sessions', onSelect: () => setRemoteMine(client, computerId, session.id, false), data: { 'data-remote-remove-mine': true } }];
+  return [];
+}
+
 /** Marks a remote session read or unread, through its computer. */
 export function setRemoteUnread(client: RpcClient<Contract> | null, computerId: string, sessionId: string, unread: boolean): void {
   if (!client) return;
@@ -101,12 +126,13 @@ export function setRemoteUnread(client: RpcClient<Contract> | null, computerId: 
 
 /**
  * The menu entries of a remote session: Open and Open beside (unless it is open already), Mark as read or unread
- * (unread only on a computer that takes it), Pin, Archive, Copy title, and New session in its project.
+ * (unread only on a computer that takes it), Pin, Archive, Add to or Remove from my sessions, Copy title, and New
+ * session in its project.
  */
 export function remoteSessionEntries(
   client: RpcClient<Contract> | null,
   computer: Pick<Computer, 'id' | 'name' | 'state' | 'features'>,
-  session: Pick<RemoteSession, 'id' | 'title' | 'pinned' | 'unread' | 'projectId' | 'projectName'> & Pick<RemoteTarget, 'runRow' | 'treeRunId'> & { done?: { steps: number } | null },
+  session: Pick<RemoteSession, 'id' | 'title' | 'pinned' | 'unread' | 'projectId' | 'projectName'> & Pick<RemoteTarget, 'runRow' | 'treeRunId'> & { done?: { steps: number } | null; parentId?: string | null; mine?: boolean },
   options: { open: boolean },
 ): MenuEntry[] {
   const away = computer.state !== 'connected';
@@ -133,6 +159,7 @@ export function remoteSessionEntries(
         : []),
       ...(run && runIsActive(run) ? [{ label: 'Stop the run', disabled: away, onSelect: () => void stopRemote(client, target).catch((e: Error) => toast(e.message)), data: { 'data-remote-run-stop': true } } satisfies MenuEntry] : []),
       { label: 'Done', hint: `with its steps, on ${computer.name}`, disabled: away, onSelect: () => archiveRemote(client, target, true), data: { 'data-remote-archive': true } },
+      ...mineEntry(client, computer.id, session),
       { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(session.title) },
       'separator',
       { label: `New session in ${session.projectName}`, disabled: away, onSelect: () => newSessionOn(computer.id, session.projectId), data: { 'data-remote-new-session': true } },
@@ -153,6 +180,7 @@ export function remoteSessionEntries(
     ...read,
     { label: session.pinned ? 'Unpin' : 'Pin', disabled: away, onSelect: () => setRemoteFlags(client, computer.id, session.id, { pinned: !session.pinned }) },
     { label: 'Done', hint: target.treeRunId ? `with its steps, on ${computer.name}` : `on ${computer.name}`, disabled: away, onSelect: () => archiveRemote(client, target, true), data: { 'data-remote-archive': true } },
+    ...mineEntry(client, computer.id, session),
     { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(session.title) },
     'separator',
     { label: `New session in ${session.projectName}`, disabled: away, onSelect: () => newSessionOn(computer.id, session.projectId), data: { 'data-remote-new-session': true } },
