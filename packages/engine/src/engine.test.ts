@@ -497,6 +497,38 @@ describe('engine over a MessagePort', () => {
     expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('feature');
   });
 
+  it('starts a Vibe session in a worktree Seshboard makes, or on a branch it checks out first', async () => {
+    const starts: Array<{ cwd?: string }> = [];
+    const server = fakeVibeServer({
+      'session/list': () => ({ items: [], nextCursor: null }),
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+      // Seshboard's git steps make the worktree (or switch the branch) and start the session in that folder.
+      'session/start': ({ agentConfig }) => (starts.push(agentConfig as { cwd?: string }), { state: { session: { id: NEW, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: NEW, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+      'turn/start': () => ({ turn: { id: 't1', sessionId: NEW, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
+      'session/stop': () => ({ closed: true }),
+    });
+    const NEW = '019a0000-0000-7000-8000-00000000000d';
+    // git runs with the login shell's PATH: this machine's here.
+    const { client, dataDir } = connect({ path: process.env.PATH ?? '', vibe: { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer: () => server } });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-vibe-git-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'first']);
+    await git(repo, ['branch', 'feature']);
+    const { id: profileId } = await client.call('profiles.add', { name: 'Vibe', color: 'orange', configDir: join(dataDir, 'vibe'), provider: 'vibe' });
+
+    // A new worktree: Seshboard makes it, and Vibe starts in it (`agentConfig.cwd`).
+    await client.call('session.create', { cwd: repo, prompt: 'In a worktree', profileId, worktree: { name: 'vibe-try', baseRef: 'head' } });
+    const worktree = join(repo, '.claude', 'worktrees', 'vibe-try');
+    expect(starts[0]).toMatchObject({ cwd: worktree });
+    expect((await git(worktree, ['branch', '--show-current'])).trim()).toBe('worktree-vibe-try');
+
+    // A branch to check out: switched first, then Vibe starts in the folder.
+    await client.call('session.create', { cwd: repo, prompt: 'On the branch', profileId, checkoutBranch: 'feature' });
+    expect(starts[1]).toMatchObject({ cwd: repo });
+    expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('feature');
+  });
+
   it('runs a pipeline step with Copilot when the step says so, read-only, with the first Copilot profile', async () => {
     const created: CopilotSessionOptions[] = [];
     const prompts: string[] = [];

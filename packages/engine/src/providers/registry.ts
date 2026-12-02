@@ -142,10 +142,11 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // everything after and restores the files (which Codex cannot), Delete moves its folder under
       // `logs/session/unified/` to the Trash (never Vibe's own delete, which removes it for good), the thinking level
       // goes on `session/start` and a running session's `config/model/write`, and Ask about this session asks a
-      // throwaway fork behind a read-only policy, which goes to the Trash after.
+      // throwaway fork behind a read-only policy, which goes to the Trash after. A worktree or a branch is Seshboard's
+      // own git step at start: the session starts in the folder it made (`agentConfig.cwd`), as for the others.
       canStart: true,
       modes: VIBE_MODES,
-      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask'],
+      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask', 'worktree', 'branch'],
     },
   ];
 }
