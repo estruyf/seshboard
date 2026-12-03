@@ -53,6 +53,11 @@ describe('gitFailure', () => {
     expect(gitFailure(args, 'Updating files: 40%', { killed: true, signal: 'SIGTERM', code: null, message: 'Command failed' }, 120_000)).toBe('Updating files: 40%\ngit worktree add took longer than 120s and was stopped.');
   });
 
+  it('leaves the login out of a remote written with one', () => {
+    expect(gitFailure(['fetch', 'origin'], "fatal: repository 'https://me:ghp_secret@github.com/o/r.git/' not found", failed, 20_000)).toBe("fatal: repository 'https://github.com/o/r.git/' not found");
+    expect(gitFailure(['fetch', 'origin'], 'fatal: Could not read from remote repository git@github.com:o/r.git', failed, 20_000)).toBe('fatal: Could not read from remote repository git@github.com:o/r.git');
+  });
+
   it('says the exit code when git printed nothing, never only that a command failed', () => {
     expect(gitFailure(args, '', failed, 20_000)).toBe('git worktree add failed with exit code 128 and printed nothing.');
   });

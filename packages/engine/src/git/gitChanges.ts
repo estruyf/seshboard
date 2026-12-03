@@ -65,7 +65,8 @@ export function gitFailure(args: readonly string[], stderr: string, error: { kil
         : typeof error.code === 'number'
           ? `${command} failed with exit code ${error.code} and printed nothing.`
           : error.message.trim();
-  return [said, why].filter(Boolean).join('\n');
+  // A remote written with its login (`https://user:token@host/…`) must not carry the token into a reason or a log.
+  return [said, why].filter(Boolean).join('\n').replace(/(\/\/)[^/\s@]+@/g, '$1');
 }
 
 function run(cwd: string, args: string[], options: GitOptions, encoding: 'utf8'): Promise<string>;

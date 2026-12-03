@@ -28,6 +28,7 @@ import {
   TRIGGER_FAILURES_TO_PAUSE,
   TRIGGER_RATE_LIMIT_MS,
   TRIGGER_START_TRIES,
+  RpcError,
   triggerContextBlock,
   triggerDue,
   triggerNextDue,
@@ -204,6 +205,15 @@ export const DONE_QUIET_MS = 10_000;
  * with the last reason. Until then it keeps its place, but never holds the line: the next in line starts meanwhile.
  */
 export const TRIGGER_LATER_TO_SKIP = 5;
+
+/** A start the watcher itself refuses: trying again gives the same answer. */
+class StartRefused extends Error {}
+
+/** Answers of the engine that trying again won't change: a profile or project gone, a request it refuses. */
+const LASTING_CODES = new Set(['NOT_FOUND', 'INVALID', 'INVALID_PARAMS', 'NOT_A_REPO', 'READ_ONLY', 'READ_ONLY_SESSION', 'UNSUPPORTED', 'UNTRUSTED']);
+
+/** Whether a failed start's error stays the same when tried again, so the event fails at once without retries. */
+const lastingError = (error: unknown): boolean => error instanceof StartRefused || (error instanceof RpcError && LASTING_CODES.has(error.code));
 
 /** A failed start that the trigger's next check tries again: fewer than `TRIGGER_START_TRIES` starts failed. */
 const mayRetry = (event: Pick<TriggerEvent, 'status' | 'startTries'>): boolean => event.status === 'failed' && event.startTries < TRIGGER_START_TRIES;
@@ -1322,13 +1332,13 @@ export class TriggerWatcher {
         const run = await this.startRun(trigger, trigger.start, event, !!options.byHand, () => (launched = true));
         return run === null ? undefined : run ? 'started' : 'later';
       }
-      if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
+      if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new StartRefused('A trigger never bypasses permissions');
       const context = await this.context(trigger, event);
       // The look and the context awaited gh: switched off or deleted meanwhile, it keeps waiting (or is gone); changed
       // meanwhile, it starts as it is saved now.
       if (!this.mayStart(trigger, !!options.byHand)) return;
       trigger = this.deps.store.get(trigger.id) ?? trigger;
-      if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
+      if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new StartRefused('A trigger never bypasses permissions');
       const prompt = triggerPrompt(trigger.prompt, event, context);
       const draft: LaterDraft = {
         cwd: trigger.projectRoot,
@@ -1366,7 +1376,7 @@ export class TriggerWatcher {
         this.deps.log('warn', `Triggers: after starting ${eventRef(event)} of “${trigger.name}”: ${reason}`);
         return 'started';
       }
-      await this.failStart(trigger, event, reason);
+      await this.failStart(trigger, event, reason, lastingError(error));
       return 'failed';
     } finally {
       this.starting.delete(event.id);
@@ -1459,14 +1469,16 @@ export class TriggerWatcher {
    * isn't skipped: it fails with the reason and the trigger's next check tries again, `TRIGGER_START_TRIES` starts in
    * all. After that it stays failed until Start anyway. Its state label comes off meanwhile.
    */
-  private async failStart(trigger: Trigger, event: TriggerEvent, reason: string): Promise<void> {
+  private async failStart(trigger: Trigger, event: TriggerEvent, reason: string, lasting = false): Promise<void> {
     const { store } = this.deps;
-    const tries = (store.event(event.id)?.event.startTries ?? event.startTries) + 1;
+    // A lasting error uses up the tries at once: the same answer three times only flips the state label.
+    const tried = (store.event(event.id)?.event.startTries ?? event.startTries) + 1;
+    const tries = lasting ? Math.max(tried, TRIGGER_START_TRIES) : tried;
     store.setStartTries(event.id, tries);
     this.failedThisPass.add(event.id);
     const again = tries < TRIGGER_START_TRIES;
     this.deps.log('warn', `Triggers: couldn't start ${eventRef(event)} of “${trigger.name}” (try ${tries} of ${TRIGGER_START_TRIES}${again ? ', tries again at the next check' : ', giving up'}): ${reason}`);
-    const failed = store.setStatus(event.id, 'failed', { reason: again ? `couldn't start, tries again at the next check (${tries} of ${TRIGGER_START_TRIES}): ${reason}` : `couldn't start after ${tries} tries: ${reason}` });
+    const failed = store.setStatus(event.id, 'failed', { reason: again ? `couldn't start, tries again at the next check (${tries} of ${TRIGGER_START_TRIES}): ${reason}` : lasting ? `couldn't start: ${reason}` : `couldn't start after ${tries} tries: ${reason}` });
     if (failed) await this.moveLabel(trigger, failed, 'gone');
   }
 

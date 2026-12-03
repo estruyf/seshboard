@@ -518,20 +518,22 @@ export function cardEvents(events: readonly TriggerEvent[]): TriggerEvent[] {
   return [...events].sort((a, b) => rank(a) - rank(b) || (a.status === 'waiting' && b.status === 'waiting' ? a.createdAt - b.createdAt : b.createdAt - a.createdAt));
 }
 
-/** How many of a trigger's sessions are busy, and how many events wait. */
+/** How many of a trigger's sessions are busy, how many events wait, and how many failed to start. */
 export function triggerCounts(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, events: readonly TriggerEvent[], busy: (event: TriggerEvent) => boolean) {
   return {
     busy: events.filter(busy).length,
     max: effectiveMaxAtOnce(trigger),
     waiting: events.filter((e) => e.status === 'waiting').length,
     skipped: events.filter((e) => e.status === 'skipped').length,
+    failed: events.filter((e) => e.status === 'failed').length,
   };
 }
 
-/** The pill after a trigger's name: "2 of 3 busy", "1 waiting", "Paused", or nothing. */
-export function statusPill(trigger: Pick<Trigger, 'paused'>, counts: { busy: number; max: number; waiting: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
+/** The pill after a trigger's name: "2 of 3 busy", "1 failed to start", "1 waiting", "Paused", or nothing. */
+export function statusPill(trigger: Pick<Trigger, 'paused'>, counts: { busy: number; max: number; waiting: number; failed?: number }): { text: string; tone: 'working' | 'muted' | 'caution' } | null {
   if (trigger.paused) return { text: 'Paused', tone: 'caution' };
   if (counts.busy > 0) return { text: `${counts.busy} of ${counts.max} busy`, tone: 'working' };
+  if (counts.failed) return { text: `${counts.failed} failed to start`, tone: 'caution' };
   if (counts.waiting > 0) return { text: `${counts.waiting} waiting`, tone: 'muted' };
   return null;
 }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaterDraft, Pipeline, PipelineRunState, PipelineRunStatus, TriggerNotice, TriggerSave } from '@seshboard/protocol';
-import { contract } from '@seshboard/protocol';
+import { contract, RpcError } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { runGh, type RunResult } from '../git/pullRequest.ts';
 import { builtInPipelines } from '../pipelines/pipelineStore.ts';
@@ -1124,6 +1124,22 @@ describe('reviews for you', () => {
     await w.tick();
     expect(w.runStarts).toHaveLength(1);
     expect(w.store.events().find((e) => e.fields.number === '88')).toMatchObject({ status: 'started', runId: 'run-1', startTries: 0 });
+  });
+
+  it('fails a start at once, without tries, when trying again gives the same answer', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    // The trigger's profile was deleted: the engine refuses every start the same way.
+    w.hooks.start = () => {
+      throw new RpcError('NOT_FOUND', 'No profile work');
+    };
+    await w.tick();
+    const event = () => w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event()).toMatchObject({ status: 'failed', startTries: 3, reason: "couldn't start: No profile work" });
+    await w.tick();
+    expect(w.started).toHaveLength(1);
   });
 
   it('keeps a long reason short enough to read back', async () => {

@@ -71,7 +71,7 @@ const trigger = (over: Record<string, unknown> = {}): Trigger =>
     ...over,
   }) as unknown as Trigger;
 const event = (over: Partial<TriggerEvent>): TriggerEvent => ({ id: 'e', triggerId: 't1', status: 'started', createdAt: NOW - 1000, startedAt: NOW - 500, ...over }) as TriggerEvent;
-const stats = (over: Partial<RowStats> = {}): RowStats => ({ lastStartedAt: null, events7d: 0, busy: 0, max: 3, waiting: 0, queued: 0, waitReason: null, ...over });
+const stats = (over: Partial<RowStats> = {}): RowStats => ({ lastStartedAt: null, events7d: 0, busy: 0, max: 3, waiting: 0, queued: 0, waitReason: null, failed: 0, ...over });
 
 describe('what a row says', () => {
   it('says what it watches', () => {
@@ -99,8 +99,9 @@ describe('what a row says', () => {
       event({ id: 'b', status: 'waiting', startedAt: null }),
       event({ id: 'c', status: 'queued', startedAt: null }),
       event({ id: 'd', createdAt: NOW - 8 * 86_400_000, startedAt: NOW - 8 * 86_400_000 }),
+      event({ id: 'f', status: 'failed', createdAt: NOW - 8 * 86_400_000, startedAt: null }),
     ];
-    expect(rowStats(trigger(), events, (e) => e.id === 'a', NOW)).toEqual({ lastStartedAt: NOW - 500, events7d: 3, busy: 1, max: 3, waiting: 1, queued: 1, waitReason: null });
+    expect(rowStats(trigger(), events, (e) => e.id === 'a', NOW)).toEqual({ lastStartedAt: NOW - 500, events7d: 3, busy: 1, max: 3, waiting: 1, queued: 1, waitReason: null, failed: 1 });
     expect(rowStats(trigger(), [], () => false, NOW).lastStartedAt).toBeNull();
   });
 
@@ -121,6 +122,7 @@ describe('what a row says', () => {
   it('writes the status: checked, busy, waiting', () => {
     expect(statusParts(trigger(), stats({ busy: 1, waiting: 2 }), switches, NOW)).toEqual([{ text: 'checked 2m ago' }, { text: '1 of 3 busy' }, { text: '2 waiting', link: 'waiting' }]);
     expect(statusParts(trigger(), stats(), switches, NOW).map((p) => p.text)).toEqual(['checked 2m ago', 'idle']);
+    expect(statusParts(trigger(), stats({ failed: 2 }), switches, NOW)).toEqual([{ text: 'checked 2m ago' }, { text: 'idle' }, { text: '2 failed to start', tone: 'warn' }]);
     expect(statusParts(trigger(), stats({ queued: 1 }), switches, NOW).at(-1)).toEqual({ text: '1 in the queue', link: 'queue' });
   });
 

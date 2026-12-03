@@ -263,6 +263,8 @@ describe('the Triggers tab', () => {
     expect(statusPill({ paused: false }, { busy: 2, max: 3, waiting: 0 })).toEqual({ text: '2 of 3 busy', tone: 'working' });
     expect(statusPill({ paused: false }, { busy: 0, max: 3, waiting: 1 })).toEqual({ text: '1 waiting', tone: 'muted' });
     expect(statusPill({ paused: true }, { busy: 0, max: 3, waiting: 1 })).toEqual({ text: 'Paused', tone: 'caution' });
+    // A start that failed shows on the card, not only on its event's row.
+    expect(statusPill({ paused: false }, { busy: 0, max: 3, waiting: 1, failed: 1 })).toEqual({ text: '1 failed to start', tone: 'caution' });
     expect(statusPill({ paused: false }, { busy: 0, max: 3, waiting: 0 })).toBeNull();
   });
 
