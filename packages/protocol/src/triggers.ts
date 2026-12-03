@@ -8,6 +8,68 @@ import { isSameOrInside } from './paths.ts';
 import type { Pipeline, PipelineRun } from './pipelineSchema.ts';
 import type { StateLabels, Trigger, TriggerEvent, TriggerEventKind, TriggerSource } from './triggerSchema.ts';
 
+/** What Sync from… copies from an original to a copy: everything but the copy's own name, switch, priority, limits and state labels. */
+export type CopiedFields = Pick<Trigger, 'prompt' | 'source' | 'start' | 'draft' | 'assignOnPickUp' | 'doneWhenFinished'>;
+
+/** Plain data as one string, with keys in sorted order, so equal values read the same whatever order their keys came in. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value)
+      .filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((value as Record<string, unknown>)[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** The keys of each part a copy follows, by name: a key added to a part later (or one an older version kept) doesn't change the hash until it is listed here. */
+const HASHED_DRAFT_KEYS = ['profileId', 'model', 'effort', 'permissionMode', 'workspace', 'baseRef'] as const;
+const HASHED_SOURCE_KEYS: Record<string, readonly string[]> = {
+  ci: ['kind', 'branch', 'workflows'],
+  issues: ['kind', 'label', 'assignee', 'collaboratorsOnly'],
+  reviews: ['kind', 'label', 'reviewer', 'collaboratorsOnly'],
+};
+const HASHED_START_KEYS: Record<string, readonly string[]> = {
+  session: ['kind'],
+  pipeline: ['kind', 'pipelineId', 'unattended', 'autoPush'],
+};
+
+/** Only the named keys of a part; an unknown kind keeps its kind alone. */
+function picked(value: unknown, keys: readonly string[]): unknown {
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(keys.map((k) => [k, (value as Record<string, unknown>)[k]]));
+}
+
+/**
+ * A hash of the fields Sync from… copies (`CopiedFields`), to tell whether an original changed in a way its copies
+ * should follow: a pause, a rename, a new priority or limit changes nothing here. Only the keys listed above count, so
+ * a field added to a part later doesn't make every copy look behind. Not a secret: a short fingerprint (cyrb53, two
+ * 32-bit halves in hex) that every part of Seshboard computes the same way.
+ */
+export function copiedFieldsHash(fields: CopiedFields): string {
+  const kindOf = (value: unknown) => String((value as { kind?: unknown } | null | undefined)?.kind ?? '');
+  const text = stableJson({
+    prompt: fields.prompt,
+    source: picked(fields.source, HASHED_SOURCE_KEYS[kindOf(fields.source)] ?? ['kind']),
+    start: picked(fields.start, HASHED_START_KEYS[kindOf(fields.start)] ?? ['kind']),
+    draft: picked(fields.draft, HASHED_DRAFT_KEYS),
+    assignOnPickUp: fields.assignOnPickUp,
+    doneWhenFinished: fields.doneWhenFinished,
+  });
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+
 /** The state labels' names when you don't rename them. Triggers saved before the rename keep theirs (switchboard: …). */
 export const DEFAULT_STATE_LABELS = { working: 'seshboard: working', needsInput: 'seshboard: needs input', prOpen: 'seshboard: pr open', reviewed: 'seshboard: reviewed', failed: 'seshboard: failed' } as const;
 export type StateLabelKey = keyof typeof DEFAULT_STATE_LABELS;
@@ -30,12 +92,30 @@ export const STATE_LABEL_DESCRIPTIONS: Record<StateLabelKey, string> = {
   failed: 'Seshboard: the session working on this stopped',
 };
 
+/**
+ * What a trigger's fields are when a save leaves them out. The schema (`triggerSchema.ts`) takes its defaults from here,
+ * and the UI reads a saved version with them, so the two cannot drift apart.
+ */
+export const TRIGGER_DEFAULTS = {
+  maxAtOnce: 3,
+  waiting: 'list',
+  maxWaiting: 10,
+  priority: 'normal',
+  afterPause: 'default',
+  intervalMinutes: 5,
+  /** A source's own defaults (the schema fills in what each kind leaves out). */
+  source: { branch: null, workflows: [], label: null, assignee: null, reviewer: '@me', collaboratorsOnly: true },
+  draft: { profileId: null, model: null, effort: null, permissionMode: 'default', workspace: 'worktree', baseRef: 'fresh' },
+} as const;
+
 /** What a trigger's numbers can be. */
 export const TRIGGER_LIMITS = {
   atOnce: { min: 1, max: 10 },
   waiting: { min: 0, max: 50 },
   interval: { min: 1, max: 1440 },
 } as const;
+/** Versions a trigger keeps in its history. */
+export const TRIGGER_VERSIONS_KEPT = 20;
 /** Events a trigger keeps (plus every one still waiting). */
 export const TRIGGER_EVENTS_KEPT = 50;
 /** Checks that fail in a row before a trigger pauses. */
@@ -51,11 +131,11 @@ export const TRIGGER_RUN_LIMIT = 20;
 /** Failed runs a CI trigger remembers as seen, the ones in the last answer first: a re-run drops out while it runs. */
 export const TRIGGER_RUNS_REMEMBERED = 100;
 /** The fields of `gh issue list --json` a check reads. */
-export const ISSUE_FIELDS = 'number,title,url,labels,assignees,author,body,updatedAt';
+export const ISSUE_FIELDS = 'number,title,url,labels,assignees,author,body,createdAt,updatedAt';
 /** The fields of `gh pr list --json` a reviews check reads. */
-export const PR_FIELDS = 'number,title,url,labels,author,body,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner';
+export const PR_FIELDS = 'number,title,url,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,headRefOid,isCrossRepository,headRepositoryOwner';
 /** The fields of `gh run list --json` a check reads. */
-export const RUN_FIELDS = 'databaseId,number,workflowName,headSha,headBranch,url,createdAt,displayTitle';
+export const RUN_FIELDS = 'databaseId,number,workflowName,headSha,headBranch,url,createdAt,displayTitle,event';
 /** Who counts as a collaborator: GitHub's `authorAssociation` for the repository's owners, members and collaborators. */
 export const COLLABORATOR_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'] as const;
 
@@ -82,6 +162,9 @@ export interface IssueItem {
   /** `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …; undefined when it wasn't read. */
   authorAssociation?: string | null;
   body?: string | null;
+  /** When it was opened: the order of a check's events. */
+  createdAt?: string;
+  /** When it last changed (a label added, a comment): when it may have started to match. */
   updatedAt?: string;
 }
 
@@ -94,6 +177,7 @@ export interface PrItem {
   author?: { login: string } | null;
   authorAssociation?: string | null;
   body?: string | null;
+  createdAt?: string;
   updatedAt?: string;
   headRefName: string;
   baseRefName?: string;
@@ -108,11 +192,16 @@ export type SourceItem = CiRunItem | IssueItem | PrItem;
 const isIssue = (item: SourceItem): item is IssueItem => 'number' in item && 'assignees' in item;
 const isPr = (item: SourceItem): item is PrItem => 'headRefName' in item && !('databaseId' in item);
 
+/** GitHub's search term for oldest first: with more matches than a check reads, the oldest are the ones it sees. */
+export const OLDEST_FIRST = 'sort:created-asc';
+/** Newest first: asked as well when the oldest first answer is full, so what is new is never cut off either. */
+export const NEWEST_FIRST = 'sort:created-desc';
+
 /**
  * The arguments of `gh issue list` for an issues trigger: open issues with its label, assigned to its assignee
- * (`@me` is gh's own account), as JSON. GitHub does the filtering.
+ * (`@me` is gh's own account), oldest first (or newest first), as JSON. GitHub does the filtering.
  */
-export function issueQuery(trigger: { source: TriggerSource }): string[] {
+export function issueQuery(trigger: { source: TriggerSource }, order: 'oldest' | 'newest' = 'oldest'): string[] {
   const source = trigger.source;
   if (source.kind !== 'issues') throw new Error('Not an issues trigger');
   return [
@@ -122,6 +211,8 @@ export function issueQuery(trigger: { source: TriggerSource }): string[] {
     'open',
     ...(source.label ? ['--label', source.label] : []),
     ...(source.assignee ? ['--assignee', source.assignee] : []),
+    '--search',
+    order === 'oldest' ? OLDEST_FIRST : NEWEST_FIRST,
     '--json',
     ISSUE_FIELDS,
     '--limit',
@@ -135,12 +226,13 @@ const quoted = (value: string) => `"${value.replace(/"/g, '')}"`;
 /**
  * The arguments of `gh pr list` for a reviews trigger: open pull requests, not drafts, that ask its reviewer for a
  * review (`@me` is gh's own account; a request to one of their teams counts), with its label, as JSON. One search, so
- * GitHub does the filtering. A review takes the request off, so a pull request leaves the answer until it asks again.
+ * GitHub does the filtering, oldest first. A review takes the request off, so a pull request leaves the answer until it
+ * asks again.
  */
-export function reviewQuery(trigger: { source: TriggerSource }): string[] {
+export function reviewQuery(trigger: { source: TriggerSource }, order: 'oldest' | 'newest' = 'oldest'): string[] {
   const source = trigger.source;
   if (source.kind !== 'reviews') throw new Error('Not a reviews trigger');
-  const terms = ['draft:false', ...(source.reviewer ? [`review-requested:${source.reviewer}`] : []), ...(source.label ? [`label:${quoted(source.label)}`] : [])];
+  const terms = ['draft:false', ...(source.reviewer ? [`review-requested:${source.reviewer}`] : []), ...(source.label ? [`label:${quoted(source.label)}`] : []), order === 'oldest' ? OLDEST_FIRST : NEWEST_FIRST];
   return ['pr', 'list', '--state', 'open', '--search', terms.join(' '), '--json', PR_FIELDS, '--limit', String(TRIGGER_ISSUE_LIMIT)];
 }
 
@@ -148,6 +240,21 @@ export function reviewQuery(trigger: { source: TriggerSource }): string[] {
 export function runQuery(branch: string): string[] {
   return ['run', 'list', '--branch', branch, '--status', 'failure', '--json', RUN_FIELDS, '--limit', String(TRIGGER_RUN_LIMIT)];
 }
+
+/**
+ * The arguments of `gh api` that list the ids of `branch`'s failed runs whose code came from a fork. GitHub's branch
+ * filter matches a run's head branch by name only, so a pull request from a fork whose branch is also called `main`
+ * lists its runs under `main`; `gh run list` can't tell, the REST answer can. Asked only when a pull request's run shows up.
+ */
+export function forkRunsQuery(branch: string): string[] {
+  return [
+    'api', '-X', 'GET', 'repos/{owner}/{repo}/actions/runs', '-f', `branch=${branch}`, '-f', 'status=failure', '-f', 'per_page=100',
+    '--jq', '[.workflow_runs[] | select((.head_repository.full_name // "") != (.repository.full_name // "")) | .id]',
+  ];
+}
+
+/** Whether a run comes from a pull request (`gh run list`'s `event`), so its code may be a fork's. */
+export const isPullRequestRun = (event: string | undefined) => event === 'pull_request' || event === 'pull_request_target';
 
 /**
  * What tells an event apart. A failed run: its workflow and head commit, so a re-run that fails again on the same
@@ -179,7 +286,7 @@ export interface FoundEvent {
   title: string;
   url: string;
   fields: Record<string, string>;
-  /** When it happened on GitHub (the run, the issue's last update), for the order of a batch. */
+  /** When it happened on GitHub (the run, the issue or pull request was opened), for the order of a batch. */
   at: number;
   /** What Claude gets to read: the issue's or pull request's text. A run's log is read when it starts. */
   context: string | null;
@@ -247,7 +354,7 @@ export function toEvent(trigger: Pick<Trigger, 'source'>, item: SourceItem, bran
       kind: 'pr',
       title: item.title,
       url: item.url,
-      at: timeOf(item.updatedAt),
+      at: timeOf(item.createdAt ?? item.updatedAt),
       context: item.body ?? null,
       fields: {
         number: String(item.number),
@@ -293,7 +400,7 @@ export function toEvent(trigger: Pick<Trigger, 'source'>, item: SourceItem, bran
     kind: 'issue',
     title: issue.title,
     url: issue.url,
-    at: timeOf(issue.updatedAt),
+    at: timeOf(issue.createdAt ?? issue.updatedAt),
     context: issue.body ?? null,
     fields: {
       number: String(issue.number),
@@ -375,6 +482,16 @@ export function newEvents(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'ass
   return { events: events.sort(byTime), skipped: skipped.sort(byTime), seen: next };
 }
 
+/**
+ * When an item last changed on GitHub, the closest there is to when it started to match (a label added, a review
+ * asked for): an issue's or pull request's last update, a run's start. Skip, when triggers go on again, marks what
+ * changed before that moment as seen.
+ */
+export function changedAt(item: SourceItem): number {
+  if (isIssue(item) || isPr(item)) return timeOf(item.updatedAt ?? item.createdAt);
+  return timeOf(item.createdAt);
+}
+
 /** The keys of every item in an answer, as matched: the first check marks what is there as seen, and starts nothing. */
 export function seedSeen(trigger: Pick<Trigger, 'source' | 'stateLabels' | 'assignOnPickUp'>, items: readonly SourceItem[], branch: string | null = null): SeenState {
   return newEvents(trigger, items, Object.fromEntries(items.map((item) => [eventKey(trigger.source, item), 'match' as const])), branch).seen;
@@ -418,16 +535,111 @@ export interface Slots<E> {
  * `maxWaiting` wait, and the newest beyond that are skipped.
  */
 export function slots<E extends SlotEvent>(trigger: AtOnce & Pick<Trigger, 'maxWaiting'>, busy: number, line: readonly E[]): Slots<E> {
+  const { kept, replaced } = replacedFailures(line);
+  const free = Math.max(0, effectiveMaxAtOnce(trigger) - busy);
+  const start = kept.slice(0, free);
+  const rest = kept.slice(free);
+  return { start, wait: rest.slice(0, trigger.maxWaiting), skip: rest.slice(trigger.maxWaiting), replaced };
+}
+
+/** High, Normal or Low: which trigger goes first when something is short. */
+export type TriggerPriority = Trigger['priority'];
+
+/** The priorities, first to last. */
+export const TRIGGER_PRIORITIES = ['high', 'normal', 'low'] as const satisfies readonly TriggerPriority[];
+
+/** What the order reads of a trigger. One saved before priorities is Normal. */
+export type RankedTrigger = Pick<Trigger, 'id' | 'projectRoot' | 'createdAt'> & { priority?: TriggerPriority };
+
+/** What the order reads besides the triggers: Triggers settings' project order, and each project's name. */
+export interface TriggerOrderInput {
+  /** Project folders, first to last; projects not listed come after them. */
+  projectOrder: readonly string[];
+  /** The name a project goes by, for the ones not listed. */
+  projectName(root: string): string;
+}
+
+/**
+ * The one order of triggers and their events, wherever something is short: which trigger is checked first (so a rate
+ * limit hits the last ones), who gets a free slot under the cap over all triggers, and which events start first after
+ * turning on again. High, then Normal, then Low; within a priority the project order (projects not listed after it, by
+ * name); then oldest first, across triggers too: for events `createdAt` is when the item was opened on GitHub (a run's
+ * creation time), for triggers when they were made. Ties keep the order they come in (a stable sort).
+ *
+ * `rank` compares only the first two (priority, then project): what "a higher priority" means when a slot is short.
+ */
+export function triggerOrder(input: TriggerOrderInput): {
+  rank(a: RankedTrigger, b: RankedTrigger): number;
+  triggers(a: RankedTrigger, b: RankedTrigger): number;
+  events(a: { trigger: RankedTrigger; createdAt: number; id: string }, b: { trigger: RankedTrigger; createdAt: number; id: string }): number;
+} {
+  const listed = new Map<string, number>();
+  input.projectOrder.forEach((root, i) => {
+    if (!listed.has(root)) listed.set(root, i);
+  });
+  const names = new Map<string, string>();
+  const name = (root: string) => {
+    let known = names.get(root);
+    if (known === undefined) names.set(root, (known = input.projectName(root)));
+    return known;
+  };
+  const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const project = (a: string, b: string) => {
+    if (a === b) return 0;
+    const at = listed.get(a);
+    const bt = listed.get(b);
+    if (at !== undefined && bt !== undefined) return at - bt;
+    if (at !== undefined) return -1;
+    if (bt !== undefined) return 1;
+    return name(a).localeCompare(name(b), undefined, { sensitivity: 'base' }) || text(a, b);
+  };
+  const level = (t: RankedTrigger) => TRIGGER_PRIORITIES.indexOf(t.priority ?? 'normal');
+  const rank = (a: RankedTrigger, b: RankedTrigger) => level(a) - level(b) || project(a.projectRoot, b.projectRoot);
+  const triggers = (a: RankedTrigger, b: RankedTrigger) => rank(a, b) || a.createdAt - b.createdAt;
+  return {
+    rank,
+    triggers,
+    events: (a, b) => rank(a.trigger, b.trigger) || a.createdAt - b.createdAt || triggers(a.trigger, b.trigger),
+  };
+}
+
+/**
+ * A trigger's line, oldest first, without the CI failures a newer failure of the same workflow (on the same branch)
+ * replaces (`replaced`).
+ */
+export function replacedFailures<E extends SlotEvent>(line: readonly E[]): { kept: E[]; replaced: E[] } {
   const sorted = [...line].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const workflowOf = (e: E) => `${e.fields.branch ?? ''}\u0000${e.fields.workflow ?? ''}`;
   const newest = new Map<string, E>();
   for (const e of sorted) if (e.kind === 'ci') newest.set(workflowOf(e), e);
   const replaced = sorted.filter((e) => e.kind === 'ci' && newest.get(workflowOf(e)) !== e);
-  const kept = sorted.filter((e) => !replaced.includes(e));
-  const free = Math.max(0, effectiveMaxAtOnce(trigger) - busy);
-  const start = kept.slice(0, free);
-  const rest = kept.slice(free);
-  return { start, wait: rest.slice(0, trigger.maxWaiting), skip: rest.slice(trigger.maxWaiting), replaced };
+  return { kept: sorted.filter((e) => !replaced.includes(e)), replaced };
+}
+
+/** Why a CI failure that waited is replaced. */
+export const replacedReason = (event: Pick<SlotEvent, 'fields'>) => `a newer failure of ${event.fields.workflow || 'the workflow'} took its place`;
+
+/**
+ * Free slots under Triggers settings' cap over all triggers for a start of `priority`. `highSlots` of the cap are kept
+ * for High: Normal and Low share the rest, High can use them all. Kept slots are part of the cap, never on top of it,
+ * and at most the cap less one, so Normal and Low always keep a slot; without a cap there is nothing to keep. `busy.all` is everything busy against the cap,
+ * `busy.shared` the part Normal and Low keep busy (High fills its kept slots first).
+ */
+export function capRoom(limits: { cap: number | null; highSlots: number }, busy: { all: number; shared: number }, priority: TriggerPriority): number {
+  if (limits.cap === null) return Infinity;
+  const all = Math.max(0, limits.cap - busy.all);
+  if (priority === 'high') return all;
+  const kept = keptForHigh(limits);
+  return Math.min(all, Math.max(0, limits.cap - kept - busy.shared));
+}
+
+/** The slots of the cap kept for High: none without a cap, and at most the cap less one. */
+export const keptForHigh = (limits: { cap: number | null; highSlots: number }) => (limits.cap === null ? 0 : Math.max(0, Math.min(limits.highSlots, limits.cap - 1)));
+
+/** Why what waits for a slot under the cap over all triggers waits: the cap, or the slots kept for High. */
+export function capReason(limits: { cap: number | null; highSlots: number }, busy: { all: number; shared: number }): string {
+  const kept = keptForHigh(limits);
+  return kept > 0 && limits.cap !== null && busy.all < limits.cap ? `waits: ${kept} of ${limits.cap} at once kept for High` : `waits: ${limits.cap} at once across all triggers`;
 }
 
 /** Why an event past `maxWaiting` is skipped. */
@@ -608,18 +820,106 @@ export function triggerProblem(trigger: { name?: string; prompt: string; source:
   return null;
 }
 
-/** Whether a trigger is due for a check at `now`: not paused, not rate limited, and its interval has passed. */
-export function triggerDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>, now: number): boolean {
-  if (trigger.paused) return false;
-  if (trigger.blockedUntil !== null && now < trigger.blockedUntil) return false;
-  return trigger.lastCheckedAt === null || now - trigger.lastCheckedAt >= trigger.intervalMinutes * 60_000;
+/**
+ * The beat of an interval at or before `now`: checks are on the clock, in local time counted from midnight, so every 5
+ * minutes is :00, :05, :10… and every hour is on the hour. An interval that doesn't divide a day starts again at
+ * midnight (every 7 minutes: …, 23:48, 23:55, 00:00, 00:07), so the day's last gap is shorter. Worked out on the wall
+ * clock: a beat in the hour a time change skips comes when the clock has moved on (02:00 is 03:00 that day), and one in
+ * the hour it repeats comes twice.
+ */
+export function lastBeat(now: number, intervalMinutes: number): number {
+  const interval = beatInterval(intervalMinutes);
+  const day = new Date(now);
+  for (let beat = Math.floor(wallMinutes(now) / interval) * interval; beat >= 0; beat -= interval) {
+    const times = beatTimes(day, beat).filter((t) => t <= now);
+    if (times.length) return Math.max(...times);
+  }
+  return Math.min(now, new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime());
 }
 
-/** When a trigger is next due (for the timer); null when it is paused. */
+/** The first beat after `at` (see `lastBeat`): the next one, or midnight when the day's beats ran out. */
+export function nextBeat(at: number, intervalMinutes: number): number {
+  const interval = beatInterval(intervalMinutes);
+  const day = new Date(at);
+  let best = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+  // From an hour back: in the hour a time change repeats, the next beat can be one the wall clock already passed once.
+  for (let beat = Math.max(0, Math.floor((wallMinutes(at) - 60) / interval) * interval); beat < 1440; beat += interval) {
+    const times = beatTimes(day, beat);
+    for (const t of times) if (t > at && t < best) best = t;
+    if (times[0]! > best + HOUR_MS) break;
+  }
+  return best;
+}
+
+const HOUR_MS = 3_600_000;
+
+/** An interval as beats count it: at least a minute, at most a day. */
+const beatInterval = (minutes: number) => Math.max(1, Math.min(Math.floor(minutes), 1440));
+
+/** Minutes since midnight on the wall clock. */
+const wallMinutes = (at: number) => {
+  const date = new Date(at);
+  return date.getHours() * 60 + date.getMinutes();
+};
+
+/**
+ * When the beat `minutes` after midnight (wall clock) of `day` happens, earliest first: once, twice in an hour a time
+ * change repeats, and at the time the clock shows after it skipped one.
+ */
+function beatTimes(day: Date, minutes: number): number[] {
+  const first = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, minutes).getTime();
+  const same = (t: number) => wallMinutes(t) === minutes && new Date(t).getDate() === day.getDate();
+  return [first - HOUR_MS, first, first + HOUR_MS].filter((t) => t === first || same(t));
+}
+
+/**
+ * Whether a trigger is due for a check at `now`: not paused, and a beat of its interval came since its last check (one
+ * check however many beats it missed, asleep or in a long pass), so triggers with the same interval are checked
+ * together. A rate limit holds it until it ends, and then it checks at once, by itself. A last check in the future
+ * (the clock went back) is due now.
+ */
+export function triggerDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>, now: number): boolean {
+  if (trigger.paused) return false;
+  if (trigger.blockedUntil !== null) return now >= trigger.blockedUntil;
+  return trigger.lastCheckedAt === null || trigger.lastCheckedAt > now || trigger.lastCheckedAt < lastBeat(now, trigger.intervalMinutes);
+}
+
+/** Minutes since midnight of a `HH:MM` time. */
+const minutesOf = (time: string) => {
+  const [h, m] = time.split(':').map(Number);
+  return (h ?? 0) * 60 + (m ?? 0);
+};
+
+/**
+ * Whether `now` (local time) is inside Triggers settings' active hours; null is always. A window that ends before it
+ * starts runs over midnight and belongs to the day it starts on; one that starts and ends at the same time is the
+ * whole day. Days: 0 Sunday to 6 Saturday.
+ */
+export function inActiveHours(hours: { days: readonly number[]; from: string; to: string } | null, now: number): boolean {
+  if (!hours) return true;
+  const at = new Date(now);
+  const minutes = at.getHours() * 60 + at.getMinutes();
+  const day = at.getDay();
+  const from = minutesOf(hours.from);
+  const to = minutesOf(hours.to);
+  if (from === to) return hours.days.includes(day);
+  if (from < to) return hours.days.includes(day) && minutes >= from && minutes < to;
+  if (minutes >= from) return hours.days.includes(day);
+  return minutes < to && hours.days.includes((day + 6) % 7);
+}
+
+/** The start of the local day `now` is in, for starts per day. */
+export function localDayStart(now: number): number {
+  const at = new Date(now);
+  at.setHours(0, 0, 0, 0);
+  return at.getTime();
+}
+
+/** When a trigger is next due (for the timer): the end of a rate limit, else the first beat after its last check; null when it is paused. */
 export function triggerNextDue(trigger: Pick<Trigger, 'paused' | 'blockedUntil' | 'lastCheckedAt' | 'intervalMinutes'>): number | null {
   if (trigger.paused) return null;
-  const byInterval = trigger.lastCheckedAt === null ? 0 : trigger.lastCheckedAt + trigger.intervalMinutes * 60_000;
-  return Math.max(byInterval, trigger.blockedUntil ?? 0);
+  if (trigger.blockedUntil !== null) return trigger.blockedUntil;
+  return trigger.lastCheckedAt === null ? 0 : nextBeat(trigger.lastCheckedAt, trigger.intervalMinutes);
 }
 
 /** The most characters of a failed job's log a session gets. */

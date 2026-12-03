@@ -9,7 +9,7 @@ import type { Way } from '../../state/tilingGeometry.ts';
 
 /** Where you are: what the main area shows. */
 /** `projects` is the list of projects; `project` one project's page. */
-export type PaletteView = 'home' | 'new-session' | 'session' | 'settings' | 'projects' | 'project' | 'usage' | 'upcoming' | 'activity' | 'browser';
+export type PaletteView = 'home' | 'new-session' | 'session' | 'settings' | 'projects' | 'project' | 'usage' | 'upcoming' | 'triggers' | 'activity' | 'browser';
 
 /** The session in the active pane, as far as the palette's commands care. */
 export interface PaletteSession {
@@ -139,6 +139,9 @@ export interface PaletteContext {
   schedules: number;
   /** How many event triggers there are, in every project (#180). */
   triggers: number;
+  /** The switches over all triggers and over all schedules: on, or off (for a while or until turned on). */
+  triggersOn: boolean;
+  schedulesOn: boolean;
   /** How many pipelines there are, built-ins and yours (#179). */
   pipelines: number;
   /** How many of them the open session's project can run; 0 without a session. */

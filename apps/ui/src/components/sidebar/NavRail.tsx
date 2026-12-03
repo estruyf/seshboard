@@ -1,4 +1,4 @@
-import { CalendarClock, Clock, FolderCog, Globe, House, LayoutDashboard, MessageSquare, Monitor, Plus, Settings, Target } from 'lucide-react';
+import { CalendarClock, Clock, FolderCog, Globe, House, LayoutDashboard, MessageSquare, Monitor, Plus, Settings, Target, Zap, ZapOff } from 'lucide-react';
 import type { NavRailItem, NavRailSlot } from '@seshboard/protocol/bridge';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { ariaKeysFor, formatKeys, keysFor, matches, type ShortcutId } from '../../lib/shortcuts.ts';
@@ -18,9 +18,11 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { needsYouPill } from '../../state/sidebarOrder.ts';
 import { inScope, rowStatus } from '../../state/sidebarRows.ts';
 import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
+import { openTriggers } from '../../state/triggersViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
 import { useRemoteRows } from '../../state/useRemoteRows.ts';
 import { useSessionsToday } from '../../state/useSessionsToday.ts';
+import { useTriggersSummary } from '../../state/useTriggersSummary.ts';
 import { useUpcomingSummary } from '../../state/useUpcomingSummary.ts';
 import { newSessionDraftTooltip, PenBadge, remoteNewSessionDraftTooltip } from '../drafts/PenBadge.tsx';
 import { openDraft, useNewSessionDraft, useRemoteNewSessionDraft } from '../drafts/useUnsent.ts';
@@ -43,6 +45,7 @@ const ICONS: Record<NavRailItem, ReactNode> = {
   home: <House size={17} aria-hidden />,
   sessions: <MessageSquare size={17} aria-hidden />,
   upcoming: <CalendarClock size={17} aria-hidden />,
+  triggers: <Zap size={17} aria-hidden />,
   activity: <Clock size={17} aria-hidden />,
   canvases: <LayoutDashboard size={17} aria-hidden />,
   browser: <Globe size={17} aria-hidden />,
@@ -50,6 +53,16 @@ const ICONS: Record<NavRailItem, ReactNode> = {
   computers: <Monitor size={17} aria-hidden />,
   running: <Target size={15} aria-hidden />,
 };
+
+/** The Triggers item's icon: a bolt, struck through while all triggers are off, with a caution dot while one needs you. */
+function TriggersIcon({ off, attention, minimal }: { off: boolean; attention: boolean; minimal: boolean }) {
+  return (
+    <span className="relative flex">
+      {off ? <ZapOff size={17} aria-hidden /> : <Zap size={17} aria-hidden />}
+      {attention && <span aria-hidden className={`pointer-events-none absolute rounded-full ring-2 ring-chrome ${minimal ? '-top-0.5 -right-0.5 size-1.5 bg-text' : '-top-1 -right-1 size-2 bg-caution'}`} data-nav-triggers-dot />}
+    </span>
+  );
+}
 
 /** Re-renders relative counts (today's sessions, what is ready) once a minute. */
 function useNow(): number {
@@ -118,6 +131,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const panelOpen = useShownSidebar().state === 'open';
   const list = useSidebarList((s) => (s.list === 'browser' && !prefs.browserEnabled ? 'sessions' : s.list));
   const summary = useUpcomingSummary(now);
+  const triggersSummary = useTriggersSummary(now);
   const today = useSessionsToday(now);
   const needsYou = useNeedsYou();
   const newDraft = useNewSessionDraft();
@@ -168,6 +182,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     // The projects list goes with a project's page: the one open last, or the first (the `projects` view picks it).
     else if (item === 'projects' && behind !== 'projects' && behind !== 'project') useSessions.getState().setView('projects');
     else if (item === 'upcoming' && view !== 'upcoming') openUpcoming();
+    else if (item === 'triggers' && view !== 'triggers') openTriggers();
     else if (item === 'activity' && view !== 'activity') openActivity();
     else if (item === 'settings' && view !== 'settings') useSessions.getState().openSettings();
     // Sessions goes with the session view: the session open last, or Home without one (Settings closes too).
@@ -206,6 +221,16 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       badge: { count: summary.count, tone: summary.ready > 0 ? 'accent' : 'default', data: { 'data-nav-upcoming-count': true } },
       data: { 'data-upcoming-nav': true, 'data-nav': 'upcoming' },
       onClick: () => select('upcoming'),
+    },
+    triggers: {
+      label: triggersSummary.tip,
+      tip: triggersSummary.tip,
+      shortcut: 'triggers',
+      current: behind === 'triggers',
+      // Plain while on, an off mark while all triggers are off, a caution dot while one needs you.
+      icon: <TriggersIcon off={triggersSummary.rail.off} attention={triggersSummary.rail.attention} minimal={minimal} />,
+      data: { 'data-triggers-nav': true, 'data-nav': 'triggers', 'data-nav-triggers-off': triggersSummary.rail.off, 'data-nav-triggers-attention': triggersSummary.rail.attention },
+      onClick: () => select('triggers'),
     },
     activity: {
       label: today > 0 ? `Activity, ${today} today` : 'Activity',

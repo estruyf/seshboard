@@ -123,6 +123,8 @@ export function usePaletteContext(): PaletteContext {
   // One-time schedules that have run aren't listed anywhere but Upcoming's History.
   const scheduleCount = useSchedules((s) => listedSchedules(s.schedules, Date.now()).length);
   const triggerCount = useTriggers((s) => s.triggers.length);
+  const triggersOn = useTriggers((s) => s.settings.switch.on);
+  const schedulesOn = useSchedules((s) => s.switch.on);
   const pipelines = usePipelines((s) => s.pipelines);
   const orchestrators = useOrchestrators((s) => s.orchestrators);
   const unsent = useUnsentCount();
@@ -144,7 +146,7 @@ export function usePaletteContext(): PaletteContext {
   const comments = useDiffComments((s) => s.comments);
 
   const pageRoot = useProjectPage((s) => s.root);
-  const view: PaletteView = mainView === 'new' ? 'new-session' : mainView === 'settings' ? 'settings' : mainView === 'projects' ? 'projects' : mainView === 'project' ? 'project' : mainView === 'usage' ? 'usage' : mainView === 'upcoming' ? 'upcoming' : mainView === 'activity' ? 'activity' : mainView === 'browser' ? 'browser' : mainView === 'remote' ? 'home' : selectedId ? 'session' : 'home';
+  const view: PaletteView = mainView === 'new' ? 'new-session' : mainView === 'settings' ? 'settings' : mainView === 'projects' ? 'projects' : mainView === 'project' ? 'project' : mainView === 'usage' ? 'usage' : mainView === 'upcoming' ? 'upcoming' : mainView === 'triggers' ? 'triggers' : mainView === 'activity' ? 'activity' : mainView === 'browser' ? 'browser' : mainView === 'remote' ? 'home' : selectedId ? 'session' : 'home';
   // A session on another computer in the active pane has none of a local one's commands; the panes' commands stay.
   const id = view === 'session' ? localSessionId(selectedId) : null;
   const webOpen = useWebPreview((s) => (id ? s.panels.has(id) : false));
@@ -245,6 +247,8 @@ export function usePaletteContext(): PaletteContext {
     queue: { count: queue.entries.length, readyCount: queue.readyCount, firstReady: queue.firstReady ? { id: queue.firstReady.item.id, prompt: promptLabel(queue.firstReady.item.prompt, 40) } : null },
     schedules: scheduleCount,
     triggers: triggerCount,
+    triggersOn,
+    schedulesOn,
     pipelines: pipelines.length,
     sessionPipelines: session ? pipelinesFor(pipelines, session.projectRoot).length : 0,
     orchestratorId: goToOrchestrator(orchestrators, session?.projectRoot ? { id: session.id, projectRoot: session.projectRoot } : null, (id) => sessions.has(id)),

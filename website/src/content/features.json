@@ -2197,6 +2197,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:computer-add-mine",
+      "name": "Me on your sessions on a paired computer, Add to my sessions and Remove from my sessions in a session's menu, and who started a session here from another device",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computers-filter",
       "name": "Computers strip and Show sessions from: filter the sidebar by computer",
       "page": "other-computers"
@@ -2734,6 +2739,16 @@
     {
       "id": "feature:agents-failed",
       "name": "Agents panel: Failed for an agent that ended on an error, hit the usage limit or was stopped; an agent that runs again moves back to Active",
+      "page": "sessions/agents"
+    },
+    {
+      "id": "feature:agents-workflows",
+      "name": "Workflows in the Agents panel: their phases and agents, each agent's work, Stop, and the background row that opens them",
+      "page": "sessions/agents"
+    },
+    {
+      "id": "feature:agents-workflows-terminal",
+      "name": "Workflows of a session started in a terminal, read from Claude Code's files, in the Agents panel",
       "page": "sessions/agents"
     },
     {
@@ -4627,6 +4642,11 @@
       "page": "projects/actions"
     },
     {
+      "id": "shortcut:triggers.project-move",
+      "name": "Move a project in Settings › Triggers › Projects in order",
+      "page": "projects/triggers"
+    },
+    {
       "id": "shortcut:rail.move",
       "name": "Move a tool or an app on the rail up or down",
       "page": "sessions/tool-rail"
@@ -5542,6 +5562,46 @@
       "page": "projects/triggers"
     },
     {
+      "id": "palette:triggers-view",
+      "name": "Open Triggers: every trigger in one view",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "shortcut:triggers",
+      "name": "Triggers: every trigger and its switches",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-off",
+      "name": "Turn all triggers off",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-off-hour",
+      "name": "Turn all triggers off for 1 hour",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:triggers-all-on",
+      "name": "Turn all triggers on",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "palette:schedules-all-off",
+      "name": "Turn all schedules off",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:schedules-all-on",
+      "name": "Turn all schedules on",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "palette:automation-all-off",
+      "name": "Turn all automation off: triggers and schedules",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-editor",
       "name": "Trigger editor: a sentence that says what it does, then five numbered sections: when it starts, which issues or runs, what happens on GitHub, what it starts, and limits",
       "page": "projects/triggers"
@@ -5618,7 +5678,7 @@
     },
     {
       "id": "feature:upcoming-triggers",
-      "name": "Upcoming's Triggers filter: every trigger across projects, with what waits",
+      "name": "Upcoming's Triggers filter: what needs you, what waits for a slot and which triggers are off, across projects",
       "page": "sessions/upcoming"
     },
     {
@@ -5677,6 +5737,76 @@
       "page": "sessions/pipelines"
     },
     {
+      "id": "feature:triggers-view",
+      "name": "Triggers view: every trigger across projects as rows, grouped by project (with its switch), repository, source, account, provider, model, starts or status, with search, filter chips, sort and a sidebar of status and projects",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-priority",
+      "name": "Trigger priority: High, Normal or Low in the editor's Limits and the row's ⋯ menu (Priority ›), a Priority column and chip, Sort, Group by and a filter for priority in the Triggers view, Settings: Triggers: Projects in order (drag or arrows) and Keep slots for High, and why a waiting event waits when a limit over all triggers holds it",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-duplicate",
+      "name": "Duplicate to… and Sync from… in a trigger's ⋯ menu: copy a trigger to one or more projects with what doesn't exist there marked (a label, workflow, branch or pipeline) and a pick from what does, a copy that is always saved paused, with what it will start and its mode shown first, copies that remember their original (3 copies, 2 are behind), Sync from… with a diff per field to tick, and Sync copies on the original",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-fit-with-ai",
+      "name": "Fit with AI in Duplicate to… and Sync from…: an optional helper (it costs a little) rewrites a trigger's prompt, branch, workflows, labels and pipeline for another project, on the profile and model you pick (default in Settings: Triggers: Fit with AI), with a diff per field to tick before anything is saved",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-undo",
+      "name": "Undo for triggers: a toast with Undo after saving a trigger in the editor, Duplicate to… (removes the copies), Sync from… (puts the copy's earlier fields back), a pause or resume of one trigger and a change of its priority, next to the Undo that switches, bulk pause and resume and Delete already have",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-history",
+      "name": "History… in a trigger's ⋯ menu: its last 20 versions, newest first, with when, who (You, An agent, Sync, Import or Restore) and what changed against the version before, a diff of a picked version against the trigger as it is, Restore this version with an Undo (a restore never resumes a trigger), and Clear history… after asking",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-switches",
+      "name": "Three switches over a trigger: all triggers, its project's and its own; off for 1 hour, until tomorrow morning or until you turn it on, with what each row says when it does not run",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:trigger-after-pause",
+      "name": "A trigger's own choice for what came in while it was off (After a pause or time off in the editor's Limits: Use the default, Start what came in, Skip it), shown in its card",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-turn-on",
+      "name": "Turning triggers on again starts what came in meanwhile, oldest first, or with Ask asks (start it, skip it, Don't ask again), counts what a look found and how many triggers follow their own choice, and Only this trigger stays quiet for 10 minutes",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-bulk",
+      "name": "Select triggers to Pause, Resume, Check now or Delete several at once; Pause all and Resume all in a group, with Undo",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:triggers-waiting-list",
+      "name": "Waiting list in the trigger editor: no waiting list (look again at the next check), keep a list of up to N, or skip what doesn't fit",
+      "page": "projects/triggers"
+    },
+    {
+      "id": "feature:schedules-switch",
+      "name": "Schedules switch in Upcoming: off for a while, and a dialog of what came due when it goes on again (Run selected, Skip all)",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "feature:upcoming-triggers-card",
+      "name": "Upcoming's Triggers card shows only what needs you, what waits for a slot and which triggers are off, with See all in Triggers",
+      "page": "sessions/upcoming"
+    },
+    {
+      "id": "settings:triggers",
+      "name": "Settings › Triggers: the switch for all triggers and what happens when it goes on again, limits over all triggers (most at once across triggers and schedules, starts per day, active hours, usage guard) and what new triggers start with",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:pipeline-builtins-switch",
       "name": "Settings › Pipelines: the Built-in pipelines switch, to see only your own",
       "page": "sessions/pipelines"
@@ -5700,6 +5830,11 @@
       "id": "feature:pipeline-sidebar-tree",
       "name": "Steps nested under their parent in the sidebar",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "feature:claude-app-sub-sessions",
+      "name": "Sessions the Claude app started from another nest under it, with Started by",
+      "page": "sessions/sidebar"
     },
     {
       "id": "feature:pipeline-another-round",
@@ -5745,6 +5880,11 @@
       "id": "feature:pipelines-backup",
       "name": "Pipelines in the settings file",
       "page": "sessions/pipelines"
+    },
+    {
+      "id": "palette:settings-triggers",
+      "name": "Settings › Triggers",
+      "page": "projects/triggers"
     },
     {
       "id": "palette:settings-pipelines",

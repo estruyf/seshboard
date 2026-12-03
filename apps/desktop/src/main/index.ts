@@ -5,19 +5,20 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
 import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, VISUAL_SCHEME, type McpAppCsp, type ScheduleRunEvent } from '@seshboard/protocol/client';
+import { mainPortTransport } from '../shared/mainPortTransport.ts';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, trayMenu, type MenuBarCounts } from './menuBar.ts';
+import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -31,6 +32,7 @@ import { Notifier, type RecordedAlert } from './notifier.ts';
 import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 import { runChangesReloadStep } from './changesReloadSmoke.ts';
+import { runWorkflowFromDiskStep, runWorkflowViewStep } from './workflowSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
 import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep, runMinimalLayoutStep, runMinimalPreferenceStep, runMinimalSettingsStep, runMinimalThemeStep, type MinimalSmoke } from './minimalSmoke.ts';
@@ -120,6 +122,8 @@ if (scripted) {
   process.env.SESHBOARD_STUB_BTW = '1';
   // Catch-up cards are written from the tool calls, never by a model.
   process.env.SESHBOARD_STUB_CATCHUP = '1';
+  // Fit with AI (Duplicate to…, Sync from…) gets a made-up fit, never a model's.
+  process.env.SESHBOARD_STUB_FIT = '1';
   // Queued items that start by themselves leave the queue without sending their prompt to Claude.
   process.env.SESHBOARD_STUB_QUEUE = '1';
   // Clone from GitHub clones from local bare repositories in the throwaway profile, never from the network.
@@ -915,6 +919,23 @@ function bringToFront(win: BrowserWindow): void {
 let tray: Tray | null = null;
 /** What the icon says now, for its right-click menu. */
 let trayCounts: MenuBarCounts = { working: 0, needsYou: 0 };
+/** The switch over all triggers, for its submenu: kept as the engine says it (`triggers.changed`). */
+let trayTriggers: TraySwitch = { on: true, offUntil: null };
+/** The switch over all schedules, for its submenu: kept as the engine says it (`schedules.changed`). */
+let traySchedules: TraySwitch = { on: true, offUntil: null };
+/** Says the labels again at midnight while one is off until a later day (a menu on Linux is built once, not at each click). */
+let trayRefresh: NodeJS.Timeout | undefined;
+function scheduleTrayRefresh(): void {
+  clearTimeout(trayRefresh);
+  const at = nextTrayRefresh([trayTriggers, traySchedules], Date.now());
+  if (at === null) return;
+  // A timer holds at most about 24 days; a week is the most a timed off reaches.
+  trayRefresh = setTimeout(() => {
+    if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    scheduleTrayRefresh();
+  }, Math.max(1_000, Math.min(at - Date.now(), 2 ** 31 - 1)));
+  trayRefresh.unref();
+}
 /**
  * The icon: idle, working (its free jacks light up in turn) and needs you (with the count), from the Notifier's
  * `Attention`, as the Dock and its badge are.
@@ -964,13 +985,30 @@ nativeTheme.on('updated', () => menuBar.refresh());
 // Reduce motion and the Dock's file are read when the animation starts, so a change of appearance asks it to look again.
 nativeTheme.on('updated', () => dockActivity.refresh());
 
-/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, Pause notifications, Quit. */
+/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Pause notifications, Quit. */
 function trayContextMenu(): Menu {
   const paused = (preferences.get().notificationsPausedUntil ?? 0) > Date.now();
   return Menu.buildFromTemplate(
-    trayMenu(trayCounts, paused).map((item): MenuItemConstructorOptions => {
+    trayMenu(trayCounts, paused, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
       if (item.kind === 'line') return { label: item.label, enabled: false };
       if (item.kind === 'separator') return { type: 'separator' };
+      if (item.kind === 'triggers' || item.kind === 'schedules') {
+        const what = item.kind;
+        const set = what === 'triggers' ? notifier.setTriggersSwitch.bind(notifier) : notifier.setSchedulesSwitch.bind(notifier);
+        return {
+          label: item.label,
+          submenu: item.choices.map((choice) => ({
+            label: choice.label,
+            // Turning on sends nothing for what came in: Triggers settings decide, and each schedule follows its Missed setting.
+            click: () =>
+              void set(choice.id === 'on', choice.id === 'on' ? null : offUntilFor(choice.id, Date.now())).catch((error: Error) => {
+                console.error(`[main] ${what} switch failed`, error.message);
+                // The menu has closed: say it didn't work, as a notification.
+                if (Notification.isSupported()) new Notification({ title: 'Seshboard', body: `Couldn't turn ${what} ${choice.id === 'on' ? 'on' : 'off'}: ${error.message}` }).show();
+              }),
+          })),
+        };
+      }
       if (item.kind === 'pause') return { label: item.label, submenu: item.choices.map((choice) => ({ label: choice.label, click: () => pauseNotifications(choice.id === 'resume' ? null : choice.id) })) };
       const click = item.id === 'open' ? () => showWindow() : item.id === 'new-session' ? () => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'new-session', cwd: null, worktree: false } satisfies MainWindowRequest) : () => requestQuit();
       return { label: item.label, click };
@@ -2900,6 +2938,8 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await setColorScheme(win, 'light');
   await js("document.querySelector('[data-toggle-terminal]')?.click()");
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 5_000))) return 'failed: the panel did not open with a terminal';
+  // The panel slides in: wait for its handle to have its size before measuring it.
+  await waitInPage(win, "(() => { const r = document.querySelector('[data-terminal-panel] [data-terminal-resize] > span')?.getBoundingClientRect(); return !!r && r.width > 0 && r.height > 0; })()", 3_000);
   await settle(win);
 
   // Its own surface: the terminal background, a shadow on the top edge, a 36x4 pill centred on it, and padding round the terminal.
@@ -2957,6 +2997,7 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
   await shot(win, 'terminal-bottom-light.png');
 
   // Dock right: full height under the header, the footer row back under the message box, the handle on the left edge.
+  await settle(win);
   const dock = await clickLikeAUser(win, '[data-terminal-dock]');
   if (!(await waitInPage(win, "document.querySelector('[data-terminal-panel]')?.dataset.terminalDockSide === 'right' && document.querySelector('[data-terminal-panel] [data-terminal] textarea')", 3_000))) {
     return `failed: Dock right did not move the panel (the click landed on ${dock.at})`;
@@ -2979,11 +3020,15 @@ async function terminalLayoutChecks(win: BrowserWindow): Promise<string> {
     if (settled) break;
   }
   await js("document.querySelector('[data-terminal-resize]').focus()");
-  // Widen first: docked right it has the side panel's width, which can start at the terminal's minimum.
+  // Docked right it takes the side panel's width, which an earlier step can leave under the terminal's minimum (it shows
+  // that width as it is); ← then goes to the minimum at least, and to the maximum at most.
+  const limits = (await js("(() => { const h = document.querySelector('[data-terminal-resize]'); return { min: Number(h.getAttribute('aria-valuemin')), max: Number(h.getAttribute('aria-valuemax')) }; })()")) as { min: number; max: number };
+  wide = (await box())!;
+  const widened = Math.min(limits.max, Math.max(limits.min, wide.width + 24));
   key('Left');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width + 24}`, 2_000))) return `failed: ← on the handle did not widen the panel (${wide.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${widened}`, 2_000))) return `failed: ← on the handle did not widen the panel to ${widened}px (${wide.width}px)`;
   key('Right');
-  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${wide.width}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
+  if (!(await waitInPage(win, `${PANEL_BOX}.width === ${Math.max(limits.min, widened - 24)}`, 2_000))) return `failed: → on the handle did not narrow the panel again (${(await box())?.width}px)`;
   await shot(win, 'terminal-right-light.png');
 
   // Changes also lives on the right: the terminal stays open there, behind Changes, until you pick it on the rail.
@@ -3520,6 +3565,20 @@ async function runQuitStep(win: BrowserWindow): Promise<boolean> {
  * change), and turning off the quit prompt. Everything must be saved, then is put back.
  */
 async function runSettingsStep(win: BrowserWindow): Promise<string> {
+  // A check that fails midway returns early, past the clicks that put things back: the sidebar would stay Compact
+  // (no second line, so no provider, browser or "started by" marks on the rows), the scheme dark, Every step on. Later
+  // steps need them as they were, so whatever this step changed goes back here when it fails.
+  const before = preferences.get();
+  const result = await settingsStepChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  if (!result.startsWith('ok')) {
+    const { colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake } = before;
+    updatePreferences({ colorScheme, sidebarStyle, minimalMode, themeId, toolActivity, sessionScope, projectOrder, startupView, confirmQuit, keepAwake: awake });
+    await win.webContents.executeJavaScript("document.querySelector('[data-close-settings]')?.click()").catch(() => {});
+  }
+  return result;
+}
+
+async function settingsStepChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const background = 'getComputedStyle(document.body).backgroundColor';
@@ -4659,8 +4718,8 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  // 22 with Canvases (#384).
-  if (pageCount !== 22) return `the menu lists ${pageCount} pages, not 22`;
+  // 22 with Canvases (#384), 23 with Triggers.
+  if (pageCount !== 23) return `the menu lists ${pageCount} pages, not 23`;
 
   // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);
@@ -6480,6 +6539,42 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
 }
 
 async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
+  const result = await otherComputerChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // It removes what it made at its end; a check that fails earlier leaves the computer paired and the saved prompt,
+  // and the next steps pair the same computer again (on CI: a row that says Updated, or no Update button to read).
+  if (!result.startsWith('ok')) await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+  return result;
+}
+
+/** Puts Settings back after a computers step that failed midway: its saved prompt deleted, every paired computer removed. */
+async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promise<void> {
+  const js = (code: string) => win.webContents.executeJavaScript(code).catch(() => undefined);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  // Whatever the failed check left open goes first; the Escape lands later than the script below, so wait for it.
+  pressKey(win, 'Escape');
+  await settle(win);
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+  if (await waitInPage(win, `document.querySelector('[data-settings-section="prompts"]')`, 3_000)) {
+    await click('[data-settings-section="prompts"]');
+    if (await waitInPage(win, `document.querySelector(${JSON.stringify(`${savedRow} [data-saved-prompt-menu]`)})`, 2_000)) {
+      await click(`${savedRow} [data-saved-prompt-menu]`);
+      if (await waitInPage(win, "document.querySelector('[role=menu] [data-prompt-delete]')", 2_000)) await click('[role=menu] [data-prompt-delete]');
+    }
+  }
+  await click('[data-settings-section="remote"]');
+  for (let i = 0; i < 3 && (await waitInPage(win, "document.querySelector('[data-computer] [data-computer-more]')", 2_000)); i++) {
+    await click('[data-computer] [data-computer-more]');
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 2_000))) break;
+    await click('[role=menu] [data-computer-forget]');
+    if (await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000)) await click('[data-confirm-strip] [data-confirm]');
+    await waitInPage(win, "!document.querySelector('[data-confirm-strip]')", 3_000);
+  }
+  await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
+  pressKey(win, 'Escape');
+  if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) await click('[data-close-settings]');
+}
+
+async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -6686,14 +6781,25 @@ async function runOtherComputerStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-session-list]').scrollTop += 200");
     await settle(win);
   }
-  if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
+  if (!(await waitInPage(win, `Boolean(${theirs}?.querySelector('[data-row-started-by="other"]'))`, 5_000))) return 'the other computer’s own session does not say who started it';
   await js(`${theirs}.click()`);
   if (!(await waitInPage(win, "document.querySelector('[data-remote-composer] [data-computer-composer]') && !document.querySelector('[data-remote-composer] [data-computer-composer]').disabled", 5_000))) return 'someone else’s session on the other computer has no message box';
   await js("document.querySelector('[data-remote-composer] [data-computer-composer]').focus()");
   await win.webContents.insertText('Smoke: what does the tile renderer cache?');
   if (!(await waitInPage(win, "document.querySelector('[data-computer-send]') && !document.querySelector('[data-computer-send]').disabled", 3_000))) return 'Send stayed disabled in someone else’s session';
   await click('[data-computer-send]');
-  if (!(await waitInPage(win, `!${theirs}?.querySelector('[data-row-started-by]')`, 5_000))) return 'sending a message did not make someone else’s session mine';
+  if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'me' && ${theirs}.querySelector('[data-row-started-by]').innerText === 'Me'`, 5_000))) return 'sending a message did not make someone else’s session mine (Me)';
+  // Remove from my sessions, then Add to my sessions, from its menu: it says who started it again, then Me.
+  const theirsMenu = async (entry: string) => {
+    await js(`(() => { const row = ${theirs}; const r = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 10 })); })()`);
+    if (!(await waitInPage(win, `document.querySelector('[role=menu] ${entry}')`, 3_000))) return false;
+    await click(`[role=menu] ${entry}`);
+    return true;
+  };
+  if (!(await theirsMenu('[data-remote-remove-mine]'))) return 'the menu of a session of mine on the other computer has no Remove from my sessions';
+  if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'other'`, 5_000))) return 'Remove from my sessions did not take the session out of mine';
+  if (!(await theirsMenu('[data-remote-add-mine]'))) return 'the menu of someone else’s session has no Add to my sessions';
+  if (!(await waitInPage(win, `${theirs}?.querySelector('[data-row-started-by]')?.dataset.rowStartedBy === 'me'`, 5_000))) return 'Add to my sessions did not make the session mine';
   await openComputers(win);
   await click('[data-computers-strip] [data-computer-menu-button]');
   if (!(await waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-scope-option=\"mine\"]')", 3_000))) return 'the chip’s menu did not open again';
@@ -7026,6 +7132,15 @@ async function lightShot(win: BrowserWindow, name: string): Promise<void> {
 /** The sync repository of the smoke run: a bare Git repository inside the throwaway profile, never a real one. */
 const smokeSyncRepo = () => join(app.getPath('userData'), 'smoke-sync', 'agent-sync.git');
 
+/**
+ * A bare repository for a smoke sync, on `main` as an empty GitHub repository is. Sync's first device pushes `main`;
+ * with Git's own default (`master`, when `init.defaultBranch` isn't set, as on CI) the repository's HEAD would name a
+ * branch nobody pushes, and reading HEAD here, or another device's clone of it, would find nothing.
+ */
+function initSyncRepo(repo: string): void {
+  execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=main', repo]);
+}
+
 /** Drives Settings › Sync in the page: clicks, typing into a field as React reads it, and waits. */
 function syncDriver(win: BrowserWindow) {
   const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
@@ -7105,7 +7220,7 @@ async function runSyncRestartStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'restart.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   // This profile's items in the sync: their prefix is its Sync as name.
@@ -7158,7 +7273,7 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   const repo = smokeSyncRepo();
   rmSync(join(app.getPath('userData'), 'smoke-sync'), { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   if (!(await d.openSync())) return 'Settings has no Sync section';
   if (!(await d.wait(d.has('[data-sync-off] [data-sync-setup]')))) return 'Sync is not off with Set up sync…';
   await d.click('[data-sync-setup]');
@@ -7267,7 +7382,7 @@ async function runSyncNoticesStep(win: BrowserWindow): Promise<string> {
   const repo = join(root, 'notices.git');
   rmSync(root, { recursive: true, force: true });
   mkdirSync(repo, { recursive: true });
-  execFileSync('git', ['init', '--quiet', '--bare', repo]);
+  initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
   if (!(await d.wait(d.has('[data-footer-sync="synced"]'), 10_000))) return `the footer doesn't say Synced: ${String(await d.js("document.querySelector('[data-footer-sync]')?.textContent ?? 'no footer state'"))}`;
@@ -9662,6 +9777,8 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
   };
   try {
     if (!(await openReply())) return 'failed: the finished turn did not fold';
+    // A side panel an earlier step left open (Files) covers the conversation in the narrow window below: Hide panel.
+    await hideSidePanel(win);
     // The reply ends with a keep line (Skim's marks): what it leaves out fades, and the line never shows.
     if (!(await waitInPage(win, `${faded} > 0 && document.querySelector('${view} [data-skim-show-all]')`, 5_000))) return 'failed: the reply did not fade by its keep line';
     if (((await js(`document.querySelector('${view} [data-transcript]')?.innerText ?? ''`)) as string).includes('keep:')) return 'failed: the keep line shows';
@@ -9676,8 +9793,9 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
     if (await js(`[...document.querySelectorAll('${view} [data-skim-faded]')].some((el) => el.innerText.includes('?'))`)) return 'failed: a question faded';
 
     // The fade shows in dark and light, and a narrow pane neither clips the line nor scrolls sideways.
+    // Waited for: right after a switch of scheme the colours are still on their way.
     const fadeShows = `(() => { const span = document.querySelector('${view} [data-skim-faded]'); return !!span && getComputedStyle(span).color !== getComputedStyle(span.parentElement).color; })()`;
-    if (!(await js(fadeShows))) return 'failed: the faded sentence looks like the rest in dark';
+    if (!(await waitInPage(win, fadeShows, 3_000))) return 'failed: the faded sentence looks like the rest in dark';
     const [width, height] = win.getContentSize() as [number, number];
     const scheme = preferences.get().colorScheme;
     updatePreferences({ colorScheme: 'light' });
@@ -9685,7 +9803,7 @@ async function runConversationViewStep(win: BrowserWindow): Promise<string> {
     try {
       if (!(await waitInPage(win, `getComputedStyle(document.querySelector('${view} [data-transcript]')).backgroundColor === 'rgb(255, 255, 255)' || getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`, 2_000))) return 'failed: Light did not apply';
       await settle(win);
-      if (!(await js(fadeShows))) return 'failed: the faded sentence looks like the rest in light';
+      if (!(await waitInPage(win, fadeShows, 3_000))) return 'failed: the faded sentence looks like the rest in light';
       const fits = (await js(`(() => { const list = document.querySelector('${view} [data-transcript]'); const line = [...document.querySelectorAll('${view} [data-skim-stats]')].at(-1); const row = [...document.querySelectorAll('${view} [data-skim-fade-row]')].at(-1); const box = list.getBoundingClientRect(); return list.scrollWidth <= list.clientWidth && [line, row].every((el) => el && el.getBoundingClientRect().right <= box.right); })()`)) as boolean;
       await shot(win, 'skim-light-narrow.png');
       if (!fits) return 'failed: the stats line or Show all text overflows a narrow pane';
@@ -13433,6 +13551,7 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`${total} === ${stat}`))) return `the projects count ${await js(total)} sessions, the day ${await js(stat)}`;
   const dayTitleText = (await js(`document.querySelector('${view} [data-activity-title]').innerText`)) as string;
   const daySessions = (await js(stat)) as number;
+  const dayDate = (await js(`document.querySelector('${view} [data-activity-day][aria-current="date"]')?.dataset.activityDay ?? ''`)) as string;
 
   // Week: the title, the numbers, the bars and the list are all of the week, and it has no day in short.
   await js(`document.querySelector('${view} [data-activity-span="week"]').click()`);
@@ -13522,8 +13641,15 @@ async function runActivityPageStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`Number(${rangeBusy}.dataset.activityRangeDayScore) > 0 && !!${rangeBusy}.querySelector('[data-activity-bar-part]')`))) return 'a day of the range with sessions has no score bar';
   await js(`${rangeBusy}.click()`);
   if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-span="day"]').getAttribute('aria-checked') === 'true' && document.querySelectorAll('${view} [data-activity-day]').length === 7 && !document.querySelector('${view} [data-activity-loading]')`, 5_000))) return 'a bar of the range did not show its day';
-  await js(`${busiest}.click()`);
-  if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-title]').innerText === ${JSON.stringify(dayTitleText)} && !!document.querySelector('${list} [data-activity-session]')`, 5_000))) return 'back from the range, the day did not return';
+  // The bar's day is an earlier week in the strip: step the strip on until the first day is in it, then pick that day.
+  const firstDay = `document.querySelector('${view} [data-activity-day="${dayDate}"]')`;
+  for (let i = 0; i < 6 && !(await js(`!!${firstDay}`)); i++) {
+    await js(`document.querySelector('${view} [data-activity-later]').click()`);
+    await waitInPage(win, `!document.querySelector('${view} [data-activity-loading]')`, 2_000);
+  }
+  if (!dayDate || !(await js(`!!${firstDay}`))) return `the strip did not get back to ${dayDate}`;
+  await js(`${firstDay}.click()`);
+  if (!(await waitInPage(win, `document.querySelector('${view} [data-activity-title]').innerText === ${JSON.stringify(dayTitleText)} && !!document.querySelector('${list} [data-activity-session]')`, 5_000))) return `back from the range, the day did not return: ${await js(`document.querySelector('${view} [data-activity-title]').innerText + ' vs ' + ${JSON.stringify(dayTitleText)} + ' / ' + [...document.querySelectorAll('${view} [data-activity-day]')].map((d) => d.dataset.activityDayCount).join()`)}`;
 
   // Scrolled down, the title and the actions are still there, and a bar keeps the strip and the numbers.
   await js(addFiller);
@@ -13703,6 +13829,694 @@ async function runUpcomingStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * What the switch steps share: a throwaway project folder (a project of its own, so nothing real is touched), the smoke's
+ * fake gh, and a client of the engine that sets triggers and schedules up the way a window would. `body` drives the real
+ * flows in the page; whatever it leaves behind is put back after it: every switch as it was found (all triggers, the
+ * project's, schedules), Triggers settings' "When turned on again", and the triggers, schedule and project it made.
+ */
+async function withSwitchProject(win: BrowserWindow, body: (ctx: SwitchCtx) => Promise<string>): Promise<string> {
+  const stateFile = process.env.FAKE_GH_TRIGGERS;
+  // Windows can't start the fake gh script without a shell (see scripts/smoke.ts): the real gh would answer.
+  if (!stateFile) return 'ok: skipped, no fake gh on this platform';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-switches-')));
+  writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [] }, null, 2));
+  const { port1, port2 } = new MessageChannelMain();
+  engine.connect(port1);
+  const client = createClientRpc<Contract>(mainPortTransport(port2), { timeoutMs: 15_000 });
+  const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
+  const made: { triggers: string[]; schedules: string[] } = { triggers: [], schedules: [] };
+  const before = await client.call('triggers.list', {});
+  const schedulesBefore = await client.call('schedules.list', {});
+  engine.send({ type: 'smokeProject', path: folder, add: true });
+  const ctx: SwitchCtx = {
+    js,
+    client,
+    folder,
+    click: (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`),
+    has: (selector) => js(`!!document.querySelector(${JSON.stringify(selector)})`) as Promise<boolean>,
+    text: (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`) as Promise<string>,
+    wait: (expression, ms = 5_000) => waitInPage(win, expression, ms),
+    trigger: async (name, paused) => {
+      const { trigger } = await client.call('triggers.save', { trigger: { projectRoot: folder, name, source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true }, prompt: 'Smoke switches: {{event.title}}', paused } });
+      made.triggers.push(trigger.id);
+      return trigger.id;
+    },
+    schedule: async (name, time) => {
+      const { schedule } = await client.call('schedules.save', { schedule: { name, draft: { cwd: folder, prompt: 'Smoke switches schedule' }, rule: { kind: 'daily', time }, missed: 'run' } });
+      made.schedules.push(schedule.id);
+      return schedule.id;
+    },
+  };
+  try {
+    // The steps answer the turn-on question (Ask; the default is Start) unless a step says otherwise.
+    await client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
+    return await body(ctx);
+  } finally {
+    // A step that failed with History… or the editor open leaves it over the next step: close it first (a menu takes the first Escape).
+    for (let i = 0; i < 3 && (await js("!!document.querySelector('[data-history-dialog], [data-trigger-editor]')").catch(() => false)); i++) {
+      pressKey(win, 'Escape');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    const put = async (what: string, work: Promise<unknown>) => void (await work.catch((e: Error) => console.error(`[smoke] switches cleanup: ${what}: ${e.message}`)));
+    for (const id of made.schedules) await put('delete schedule', client.call('schedules.delete', { id }));
+    for (const id of made.triggers) await put('delete trigger', client.call('triggers.delete', { id }));
+    // Every switch as it was found, and nothing that came in meanwhile starts.
+    await put('project switch', client.call('triggers.setSwitch', { scope: { kind: 'project', root: folder }, on: true, onResume: 'skip' }));
+    const now = await client.call('triggers.list', {});
+    if (before.settings.switch.on !== now.settings.switch.on) {
+      await put('triggers switch', client.call('triggers.setSwitch', { scope: { kind: 'all' }, on: before.settings.switch.on, onResume: 'skip', ...(before.settings.switch.on ? {} : { offUntil: before.settings.switch.offUntil }) }));
+    }
+    const schedulesNow = await client.call('schedules.list', {});
+    if (schedulesBefore.switch.on !== schedulesNow.switch.on) await put('schedules switch', client.call('schedules.setSwitch', { on: schedulesBefore.switch.on, run: [] }));
+    await put('settings', client.call('triggers.saveSettings', { settings: { whenOnAgain: before.settings.whenOnAgain } }));
+    engine.send({ type: 'smokeProject', path: folder, add: false });
+    client.dispose();
+    rmSync(stateFile, { force: true });
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/** What `withSwitchProject` hands a step. */
+interface SwitchCtx {
+  js(code: string): Promise<unknown>;
+  client: RpcClient<Contract>;
+  folder: string;
+  click(selector: string): Promise<unknown>;
+  has(selector: string): Promise<boolean>;
+  text(selector: string): Promise<string>;
+  wait(expression: string, ms?: number): Promise<boolean>;
+  trigger(name: string, paused: boolean): Promise<string>;
+  schedule(name: string, time: string): Promise<string>;
+}
+
+/**
+ * All triggers off for an hour, from the Triggers view: the header says when they are back on, the banner and the rows say
+ * why nothing runs, the rail's icon is struck through. Undo puts the switch back as it was, also "off until tomorrow
+ * morning" after a Change… to another time. Turn on asks what to do with what came in, and Skip it turns them on.
+ */
+async function runTriggersSwitchStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke switch: issues', false);
+    const view = '[data-triggers-view]';
+    const row = `${view} [data-trigger-row="${id}"]`;
+    const sw = `${view} [data-off-switch="triggers-all"] [role=switch]`;
+    const on = (want: boolean) => c.wait(`document.querySelector('${sw}')?.getAttribute('aria-checked') === '${want}'`, 5_000);
+    await c.click('[data-triggers-nav]');
+    if (!(await c.wait(`!!document.querySelector('${row}') && document.querySelector('${row}').dataset.triggerState === 'running' && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'true'`, 8_000))) return 'the Triggers view did not list the new trigger as running with the switch on';
+
+    // Off for 1 hour.
+    await c.click(`${view} [data-triggers-all-while]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-all-off=\"hour\"]')", 2_000))) return 'the switch has no "Off for 1 hour" in its menu';
+    await c.click('[role=menu] [data-triggers-all-off="hour"]');
+    if (!(await on(false))) return 'Off for 1 hour did not turn the switch off';
+    const backOn = `${view} [data-triggers-back-on]`;
+    // An hour after 23:00 is tomorrow: "Back on tomorrow 00:09".
+    if (!(await c.wait(`/^Back on (at|tomorrow) \\d\\d:\\d\\d$/.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `the header says "${await c.text(backOn)}", not "Back on at …"`;
+    if (!(await c.wait(`!!document.querySelector('${view} [data-triggers-banner]') && document.querySelector('${row}')?.dataset.triggerState === 'off-all' && document.querySelector('${row} [data-trigger-row-status]')?.innerText.includes('Off: all triggers are off')`, 3_000))) return `the banner or the row did not say all triggers are off (row says "${await c.text(`${row} [data-trigger-row-status]`)}")`;
+    if (!(await c.has('[data-nav-triggers-off="true"]'))) return 'the rail icon has no off mark';
+    const first = await c.text(backOn);
+    await shot(win, 'triggers-all-off.png');
+
+    // Undo: back on, as it was.
+    if (!(await c.has('[data-triggers-off-toast] [data-toast-undo]'))) return 'turning triggers off showed no toast with Undo';
+    await c.click('[data-triggers-off-toast] [data-toast-undo]');
+    if (!(await on(true))) return 'Undo did not turn all triggers back on';
+    if (!(await c.wait("!document.querySelector('[data-nav-triggers-off=\"true\"]') && !document.querySelector('[data-triggers-banner]')", 3_000))) return 'after Undo the rail still has the off mark, or the banner is still there';
+
+    // Off for 1 hour, changed to tomorrow morning, and Undo puts the hour back (not "until I turn it on").
+    await c.click(`${view} [data-triggers-all-while]`);
+    await c.wait("!!document.querySelector('[role=menu] [data-triggers-all-off=\"hour\"]')", 2_000);
+    await c.click('[role=menu] [data-triggers-all-off="hour"]');
+    if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(first)}`, 3_000)) && !(await c.wait(`/^Back on (at|tomorrow) /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return 'the second Off for 1 hour did not say when it is back on';
+    const hour = await c.text(backOn);
+    await c.click(`${view} [data-triggers-change-off]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-change=\"tomorrow\"]')", 2_000))) return 'Change… has no "until tomorrow morning"';
+    await c.click('[role=menu] [data-triggers-change="tomorrow"]');
+    if (!(await c.wait(`/^Back on tomorrow /.test(document.querySelector('${backOn}')?.innerText ?? '')`, 3_000))) return `Change… did not move it to tomorrow (header: "${await c.text(backOn)}")`;
+    await c.js("[...document.querySelectorAll('[data-triggers-off-toast] [data-toast-undo]')].at(-1)?.click()");
+    if (!(await c.wait(`document.querySelector('${backOn}')?.innerText === ${JSON.stringify(hour)} && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'false'`, 4_000))) return `Undo of the change did not put "${hour}" back (header: "${await c.text(backOn)}")`;
+
+    // Turn on: the question, Skip it, and it is on.
+    await c.click(`${view} [data-triggers-turn-on]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000))) return 'Turn on now did not ask what to do with what came in';
+    const title = await c.text('[data-triggers-turn-on-dialog] h2');
+    if (!/^Triggers were off/.test(title)) return `the dialog's title is "${title}"`;
+    await c.click('[data-triggers-on-choice="skip"]');
+    await c.click('[data-triggers-turn-on-confirm]');
+    if (!(await on(true))) return 'Skip it did not turn all triggers on';
+    if (!(await c.wait("!document.querySelector('[data-triggers-turn-on-dialog]') && !document.querySelector('[data-nav-triggers-off=\"true\"]')", 3_000))) return 'the dialog or the rail mark stayed after turning on';
+    return `ok: Off for 1 hour (${first}) struck the rail icon through and made the banner and the row say "Off: all triggers are off"; Undo put it back; a Change… to tomorrow and its Undo gave "${hour}" again; Turn on now asked, Skip it turned them on`;
+  });
+}
+
+/**
+ * A project's switch off, from its group header in the Triggers view. Turning on one of its paused triggers asks (turn
+ * the project's triggers on too, or only this trigger); Only this trigger lets the next trigger of the project be turned
+ * on without asking, with a toast saying when it runs instead. "When turned on again" is Skip for the step, so the only
+ * question is the project's. Then, with Ask, a third trigger with "Turn on <project>'s triggers too": the next question is
+ * the project's own (titled for it, not for the trigger), and its answer turns both on.
+ */
+async function runTriggersProjectSwitchStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    await c.client.call('triggers.saveSettings', { settings: { whenOnAgain: 'skip' } });
+    const one = await c.trigger('Smoke switch: first', true);
+    const two = await c.trigger('Smoke switch: second', true);
+    const view = '[data-triggers-view]';
+    const group = `${view} [data-triggers-group=${JSON.stringify(c.folder)}]`;
+    const row = (id: string) => `${group} [data-trigger-row="${id}"]`;
+    await c.click('[data-triggers-nav]');
+    if (!(await c.wait(`!!document.querySelector('${row(one)}') && !!document.querySelector('${row(two)}')`, 8_000))) return 'the Triggers view did not list the two paused triggers in the project group';
+    await c.click(`${group} [data-off-switch="triggers-project"] [role=switch]`);
+    if (!(await c.wait(`!!document.querySelector('${group} [data-triggers-project-turn-on]') && document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'false'`, 5_000))) return "the project's switch did not go off (no Turn on now in its header)";
+
+    // The first one: asks which.
+    await c.click(`${row(one)} [data-trigger-switch]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-project-off-dialog]')", 3_000))) return 'turning on a trigger of a project that is off did not ask';
+    if (!/ are off$/.test(await c.text('[data-triggers-project-off-dialog] h2'))) return `the dialog's title is "${await c.text('[data-triggers-project-off-dialog] h2')}"`;
+    if (!(await c.has('[data-triggers-project-off-turn-on]')) || !(await c.has('[data-triggers-project-off-only]'))) return 'the dialog does not offer both turning the project on and Only this trigger';
+    await shot(win, 'triggers-project-off.png');
+    await c.click('[data-triggers-project-off-only]');
+    if (!(await c.wait(`!document.querySelector('[data-triggers-project-off-dialog]') && document.querySelector('${row(one)}')?.dataset.triggerState === 'off-project' && !!document.querySelector('[data-triggers-quiet-toast]')`, 5_000))) return `Only this trigger did not resume it under the switch that is off with a toast (state ${await c.js(`document.querySelector('${row(one)}')?.dataset.triggerState`)})`;
+    const toastText = await c.text('[data-triggers-quiet-toast]');
+    if (!/^Runs when .+'s triggers are on/.test(toastText)) return `the toast says "${toastText}"`;
+    // One toast for the resume: the quiet one carries the Undo, and there is no Resumed toast beside it.
+    if (!(await c.has('[data-triggers-quiet-toast] [data-toast-undo]'))) return 'the quiet toast has no Undo';
+    if (await c.has('[data-triggers-resumed-toast]')) return 'a resume under a quiet window stacked a Resumed toast beside the quiet one';
+    const toasts = (await c.js("document.querySelectorAll('[data-triggers-quiet-toast]').length")) as number;
+
+    // The second one, within the ten quiet minutes: no dialog, a toast.
+    await c.click(`${row(two)} [data-trigger-switch]`);
+    if (!(await c.wait(`document.querySelector('${row(two)}')?.dataset.triggerState === 'off-project' && document.querySelectorAll('[data-triggers-quiet-toast]').length > ${toasts}`, 5_000))) return 'the second trigger was not turned on with a toast';
+    if (await c.has('[data-triggers-project-off-dialog], [data-triggers-turn-on-dialog]')) return 'the second trigger asked again within the ten quiet minutes';
+
+    // A third one, with Ask, and "Turn on <project>'s triggers too".
+    await c.client.call('triggers.saveSettings', { settings: { whenOnAgain: 'ask' } });
+    const three = await c.trigger('Smoke switch: third', true);
+    if (!(await c.wait(`!!document.querySelector('${row(three)}')`, 8_000))) return 'the third trigger is not in the project group';
+    // The quiet ten minutes are the UI's: Turn on now ends them (the project goes on), then off again for the question.
+    await c.click(`${group} [data-triggers-project-turn-on]`);
+    if (await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000)) {
+      await c.click('[data-triggers-on-choice="skip"]');
+      await c.click('[data-triggers-turn-on-confirm]');
+    }
+    if (!(await c.wait(`document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return "the project's Turn on now did not turn it on";
+    await c.click(`${group} [data-off-switch="triggers-project"] [role=switch]`);
+    if (!(await c.wait(`!!document.querySelector('${group} [data-triggers-project-turn-on]')`, 5_000))) return "the project's switch did not go off the second time";
+    await c.click(`${row(three)} [data-trigger-switch]`);
+    if (!(await c.wait("!!document.querySelector('[data-triggers-project-off-dialog]')", 3_000))) return 'turning on the third trigger did not ask about the project';
+    await c.click('[data-triggers-project-off-turn-on]');
+    if (!(await c.wait("!!document.querySelector('[data-triggers-turn-on-dialog]')", 3_000))) return 'Turn on the project too did not ask what to do with what came in';
+    const asked = await c.text('[data-triggers-turn-on-dialog] h2');
+    if (!/^Triggers of .+ were off/.test(asked)) return `after "too", the question is titled "${asked}", not for the project`;
+    await c.click('[data-triggers-on-choice="skip"]');
+    await c.click('[data-triggers-turn-on-confirm]');
+    if (!(await c.wait(`document.querySelector('${row(three)}')?.dataset.triggerState === 'running' && document.querySelector('${group} [data-off-switch="triggers-project"] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5_000))) return `the project's answer did not turn on both the project and the trigger (state ${await c.js(`document.querySelector('${row(three)}')?.dataset.triggerState`)})`;
+    if (await c.has('[data-triggers-turn-on-dialog]')) return 'a second question came after the project\'s';
+    return `ok: the project's switch off; turning on a paused trigger asked (turn the project on too, or Only this trigger); Only this trigger resumed it with "${toastText}"; the second one turned on at once with a toast and no dialog; with "too", the question was the project's own ("${asked}") and its answer turned both on`;
+  });
+}
+
+/**
+ * The Schedules switch in Upcoming's header: off (a banner, a toast with Undo), a schedule comes due on the moved clock,
+ * and turning on lists it in a dialog; Skip all turns the switch on and runs nothing.
+ */
+async function runSchedulesSwitchStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const name = 'Smoke switch: schedule';
+    // A daily schedule is due once the engine's clock has moved a day on, whatever the earlier steps moved it to.
+    const id = await c.schedule(name, '09:00');
+    const view = '[data-upcoming]';
+    const sw = `${view} [data-off-switch="schedules"] [role=switch]`;
+    const ran = () => recordedScheduleRuns.filter((r) => r.name === name).length;
+    await c.click('[data-upcoming-nav]');
+    if (!(await c.wait(`document.querySelector('${sw}')?.getAttribute('aria-checked') === 'true'`, 5_000))) return "Upcoming's header has no Schedules switch that is on";
+    await c.click(sw);
+    if (!(await c.wait(`document.querySelector('${sw}')?.getAttribute('aria-checked') === 'false' && !!document.querySelector('[data-schedules-off-banner]')`, 4_000))) return 'turning the Schedules switch off did not show the banner';
+    if (!(await c.has('[data-schedules-off-toast] [data-toast-undo]'))) return 'turning schedules off showed no toast with Undo';
+    // Past its time while schedules are off: nothing starts.
+    engine.send({ type: 'smokeScheduleClock', ms: 25 * 60 * 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    if (ran() !== 0) return 'a schedule ran while schedules were off';
+    await shot(win, 'schedules-off.png');
+    await c.click('[data-schedules-turn-on]');
+    if (!(await c.wait(`!!document.querySelector('[data-schedules-on-dialog] [data-schedules-due="${id}"]')`, 5_000))) return `Turn on now did not list "${name}" as due in the dialog`;
+    if (!/^Schedules were off from /.test(await c.text('[data-schedules-on-dialog] h2'))) return `the dialog's title is "${await c.text('[data-schedules-on-dialog] h2')}"`;
+    await c.click('[data-schedules-skip-all]');
+    if (!(await c.wait(`!document.querySelector('[data-schedules-on-dialog]') && document.querySelector('${sw}')?.getAttribute('aria-checked') === 'true' && !document.querySelector('[data-schedules-off-banner]')`, 5_000))) return 'Skip all did not turn the Schedules switch on';
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    if (ran() !== 0) return 'Skip all still ran the schedule';
+    return `ok: the Schedules switch off (banner, Undo), "${name}" came due and did not run; Turn on now listed it in the dialog, Skip all turned the switch on and ran nothing`;
+  });
+}
+
+/** The editor's Waiting list: the stepper beside "Keep a waiting list" changes the number and keeps that choice. */
+async function runTriggerWaitingListStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    // A trigger of its own, edited from its row's ⋯ menu in the Triggers view (a project added behind the window's back isn't in its list, so New trigger can't pick it).
+    const id = await c.trigger('Smoke switch: waiting list', true);
+    await c.click('[data-triggers-nav]');
+    const more = `[data-triggers-view] [data-trigger-row="${id}"] [data-trigger-more]`;
+    if (!(await c.wait(`!!document.querySelector('${more}')`, 8_000))) return 'the Triggers view did not list the trigger';
+    await c.click(more);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+    await c.click('[role=menu] [data-trigger-menu-edit]');
+    const editor = '[data-trigger-editor]';
+    if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-section="limits"]')`, 4_000))) return 'Edit… did not open the editor';
+    if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) await c.click(`${editor} [data-trigger-section-change="limits"]`);
+    if (!(await c.wait(`document.querySelector('${editor} [data-trigger-waiting-choice="none"]')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'a trigger saved with the settings\' defaults does not start on "No waiting list"';
+    await c.click(`${editor} [data-trigger-waiting-choice="list"]`);
+    const spin = `${editor} [data-trigger-waiting] [role=spinbutton]`;
+    if (!(await c.wait(`document.querySelector('${editor} [data-trigger-waiting-choice="list"]')?.getAttribute('aria-checked') === 'true' && !!document.querySelector('${spin}')`, 3_000))) return 'Keep a waiting list did not get picked';
+    const value = (await c.js(`Number(document.querySelector('${spin}').getAttribute('aria-valuenow'))`)) as number;
+    await c.click(`${editor} [data-trigger-waiting-more]`);
+    if (!(await c.wait(`Number(document.querySelector('${spin}')?.getAttribute('aria-valuenow')) === ${value + 1}`, 2_000))) return 'the stepper did not raise the number by one';
+    // The click on the stepper does not select the choice again (and write the old number back).
+    await c.click(`${editor} [data-trigger-waiting-less]`);
+    await c.click(`${editor} [data-trigger-waiting-less]`);
+    if (!(await c.wait(`Number(document.querySelector('${spin}')?.getAttribute('aria-valuenow')) === ${value - 1} && document.querySelector('${editor} [data-trigger-waiting-choice="list"]')?.getAttribute('aria-checked') === 'true'`, 2_000))) return `the stepper did not go down to ${value - 1} and keep the choice`;
+    await shot(win, 'trigger-waiting.png');
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
+    return `ok: a trigger made with the defaults is on No waiting list; Keep a waiting list took the stepper from ${value} to ${value + 1} and down to ${value - 1} and stayed picked; nothing was saved`;
+  });
+}
+
+/**
+ * Priority, in the throwaway profile: two paused triggers in a project of their own. The second is set to High in its
+ * editor (Limits), the first to Low from its ⋯ menu (Priority ›). The Triggers view sorted by priority lists High first
+ * and Low last, grouped by priority it has a High and a Low group, and a row says its priority. The view's group and sort
+ * go back to what they were; the triggers and the project are removed again (`withSwitchProject`).
+ */
+async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const first = await c.trigger('Smoke priority: A first', true);
+    const second = await c.trigger('Smoke priority: B second', true);
+    // A second project with a trigger of its own, for Projects in order; Triggers settings as they were are put back after.
+    const other = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-priority-')));
+    const { trigger: otherTrigger } = await c.client.call('triggers.save', { trigger: { projectRoot: other, name: 'Smoke priority: other project', source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true }, prompt: 'Smoke priority: {{event.title}}', paused: true } });
+    const settingsBefore = (await c.client.call('triggers.list', {})).settings;
+    const saved = async (check: (s: TriggerSettings) => boolean, ms = 4_000) => {
+      const started = Date.now();
+      while (Date.now() - started < ms) {
+        if (check((await c.client.call('triggers.list', {})).settings)) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
+    await c.click('[data-triggers-nav]');
+    const view = '[data-triggers-view]';
+    const row = (id: string) => `${view} [data-trigger-row="${id}"]`;
+    if (!(await c.wait(`!!document.querySelector('${row(first)}') && !!document.querySelector('${row(second)}')`, 8_000))) return 'the Triggers view did not list the two triggers';
+    const choice = (hook: string) => `${view} [data-triggers-choice="${hook}"]`;
+    const pick = async (hook: string, value: string) => {
+      if ((await c.js(`document.querySelector('${choice(hook)}')?.dataset.value`)) === value) return true;
+      await c.click(choice(hook));
+      if (!(await c.wait(`!!document.querySelector('[role=menu] [data-triggers-${hook}="${value}"]')`, 2_000))) return false;
+      await c.click(`[role=menu] [data-triggers-${hook}="${value}"]`);
+      return c.wait(`document.querySelector('${choice(hook)}')?.dataset.value === '${value}'`, 2_000);
+    };
+    const sortBefore = (await c.js(`document.querySelector('${choice('sort')}')?.dataset.value`)) as string;
+    const groupBefore = (await c.js(`document.querySelector('${choice('group')}')?.dataset.value`)) as string;
+    try {
+      if (!(await pick('group', 'project')) || !(await pick('sort', 'priority'))) return 'Group by Project and Sort by Priority could not be picked';
+      const order = `[...document.querySelectorAll('${view} [data-triggers-group="${c.folder}"] [data-trigger-row]')].map((r) => r.dataset.triggerRow + ':' + r.dataset.triggerPriority).join(',')`;
+      if (!(await c.wait(`${order} === '${first}:normal,${second}:normal'`, 3_000))) return `two Normal triggers were not listed by name: ${await c.js(order)}`;
+
+      // High, in the editor's Limits.
+      await c.click(`${row(second)} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      const editor = '[data-trigger-editor]';
+      if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-section="limits"]')`, 4_000))) return 'Edit… did not open the editor';
+      if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) await c.click(`${editor} [data-trigger-section-change="limits"]`);
+      if (!(await c.wait(`document.querySelector('${editor} [data-trigger-priority-choice="normal"]')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'the editor does not start on Normal priority';
+      await c.click(`${editor} [data-trigger-priority-choice="high"]`);
+      if (!(await c.wait(`document.querySelector('${editor} [data-trigger-priority-choice="high"]')?.getAttribute('aria-checked') === 'true'`, 2_000))) return 'High did not get picked';
+      await shot(win, 'trigger-priority.png');
+      await c.click(`${editor} [data-trigger-save]`);
+      if (!(await c.wait(`!document.querySelector('${editor}') && document.querySelector('${row(second)}')?.dataset.triggerPriority === 'high'`, 5_000))) return 'saving High did not close the editor and mark the row';
+      if (!(await c.wait(`${order} === '${second}:high,${first}:normal'`, 3_000))) return `sorted by priority, High did not go first: ${await c.js(order)}`;
+
+      // Low, from the ⋯ menu's Priority ›.
+      await c.click(`${row(first)} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-priority]')", 2_000))) return "the row's menu has no Priority ›";
+      await c.click('[role=menu] [data-trigger-menu-priority]');
+      if (!(await c.wait("document.querySelector('[role=menu] [data-trigger-menu-priority-choice=\"normal\"]')?.getAttribute('aria-checked') === 'true'", 2_000))) return "Priority › does not check the trigger's own priority";
+      await c.click('[role=menu] [data-trigger-menu-priority-choice="low"]');
+      if (!(await c.wait(`${order} === '${second}:high,${first}:low'`, 5_000))) return `Low from the menu did not save: ${await c.js(order)}`;
+
+      // The column and the chips: only High is drawn in the caution colour.
+      if (!(await c.has(`${row(second)} [data-trigger-priority-chip="high"]`)) || !(await c.has(`${row(first)} [data-trigger-priority-chip="low"]`))) return 'the rows have no priority chips';
+
+      // Grouped by priority: High, then Low (Normal has none), each with its trigger.
+      if (!(await pick('group', 'priority'))) return 'Group by Priority could not be picked';
+      const groups = `[...document.querySelectorAll('${view} section[data-triggers-grouped="priority"]')].map((g) => g.dataset.triggersGroup + ':' + [...g.querySelectorAll('[data-trigger-row]')].map((r) => r.dataset.triggerRow).join('+')).filter((g) => g.includes('${first}') || g.includes('${second}')).join(',')`;
+      if (!(await c.wait(`${groups} === 'high:${second},low:${first}'`, 3_000))) return `grouped by priority, the groups were: ${await c.js(groups)}`;
+
+      // The Priority filter keeps only the ones picked.
+      await c.click(`${view} [data-triggers-chip="priority"] button`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-triggers-facet=\"priority:high\"]')", 2_000))) return 'the Priority chip has no High';
+      await c.click('[role=menu] [data-triggers-facet="priority:high"]');
+      pressKey(win, 'Escape');
+      if (!(await c.wait(`!document.querySelector('${row(first)}') && !!document.querySelector('${row(second)}')`, 3_000))) return 'filtering on High did not leave only the High trigger';
+      await c.click(`${view} [data-triggers-chip-clear="priority"]`);
+      if (!(await c.wait(`!!document.querySelector('${row(first)}') && !!document.querySelector('${row(second)}')`, 3_000))) return 'clearing the Priority chip did not bring the triggers back';
+
+      async function settingsChecks(): Promise<string | null> {
+        // Settings › Triggers: Keep slots for High needs the cap, and goes up to the cap minus one.
+        await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: null, highSlots: 0 } });
+        await c.click(`${view} button[data-triggers-settings]`);
+        const slots = '[data-triggers-settings-section="priority"] [data-triggers-high-slots]';
+        const more = '[data-triggers-settings-section="priority"] [data-triggers-high-slots-more]';
+        if (!(await c.wait(`!!document.querySelector('${slots}')`, 5_000))) return "the view's settings button did not open Settings › Triggers with its Priority section";
+        if (!(await c.wait(`document.querySelector('${slots} [role=spinbutton]')?.disabled === true && document.querySelector('${more}')?.disabled === true && document.querySelector('[data-triggers-settings-section="priority"]')?.innerText.includes('Set Most at once first')`, 3_000))) return 'Keep slots for High is not greyed out, with its line, while there is no cap';
+        await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: 4 } });
+        const spin = `${slots} [role=spinbutton]`;
+        if (!(await c.wait(`document.querySelector('${spin}')?.getAttribute('aria-valuemax') === '3' && document.querySelector('${spin}')?.disabled === false`, 4_000))) return `with a cap of 4 Keep slots for High did not go up to 3 (${await c.js(`document.querySelector('${spin}')?.getAttribute('aria-valuemax')`)})`;
+        for (let n = 1; n <= 3; n++) {
+          await c.click(`${more}`);
+          if (!(await c.wait(`document.querySelector('${spin}')?.getAttribute('aria-valuenow') === '${n}'`, 3_000))) return `Keep more slots did not go to ${n}`;
+        }
+        if (!(await c.wait(`document.querySelector('${more}')?.disabled === true`, 2_000))) return 'Keep more slots is not disabled at the cap minus one';
+        // Lowering the cap brings the kept slots down in the same save.
+        await c.click('[data-triggers-max-at-once-value-less]');
+        if (!(await c.wait(`document.querySelector('${spin}')?.getAttribute('aria-valuemax') === '2' && document.querySelector('${spin}')?.getAttribute('aria-valuenow') === '2'`, 3_000))) return 'a lower cap did not bring Keep slots for High down';
+        if (!(await saved((s) => s.maxAtOnce === 3 && s.highSlots === 2))) return 'the lower cap and the kept slots were not saved together';
+
+        // Projects in order: the arrow moves a project, keeps focus on it and saves the order.
+        const rowsOf = "[...document.querySelectorAll('[data-triggers-project-order-row]')].map((r) => r.dataset.triggersProjectOrderRow)";
+        const listed = (await c.js(rowsOf)) as string[];
+        if (!listed.includes(c.folder) || !listed.includes(other)) return `Projects in order lists ${JSON.stringify(listed)}, not the two projects with triggers`;
+        const [upper, lower] = listed.indexOf(c.folder) < listed.indexOf(other) ? [c.folder, other] : [other, c.folder];
+        const rowOf = (root: string) => `[data-triggers-project-order-row=${JSON.stringify(root)}]`;
+        for (let n = 0; n < listed.length; n++) {
+          const now = (await c.js(rowsOf)) as string[];
+          if (now.indexOf(upper) > now.indexOf(lower)) break;
+          await c.click(`${rowOf(upper)} [data-triggers-project-down]`);
+          if (!(await c.wait(`${rowsOf}.indexOf(${JSON.stringify(upper)}) === ${now.indexOf(upper) + 1}`, 3_000))) return 'the down arrow did not move the project';
+        }
+        if (!(await c.wait(`${rowsOf}.indexOf(${JSON.stringify(upper)}) > ${rowsOf}.indexOf(${JSON.stringify(lower)})`, 2_000))) return 'the project did not pass the other one';
+        if (!(await c.wait(`document.activeElement?.closest('[data-triggers-project-order-row]')?.dataset.triggersProjectOrderRow === ${JSON.stringify(upper)} && document.activeElement.tagName === 'BUTTON' && !document.activeElement.disabled`, 2_000))) return 'focus did not stay on the moved project';
+        if (!(await c.wait("/, \\d+ of \\d+$/.test(document.querySelector('[data-triggers-project-order-live]')?.textContent ?? '')", 2_000))) return 'the move was not announced';
+        if (!(await saved((s) => s.projectOrder.includes(upper) && s.projectOrder.includes(lower) && s.projectOrder.indexOf(upper) > s.projectOrder.indexOf(lower)))) return 'the new project order was not saved';
+        await shot(win, 'trigger-priority-settings.png');
+        pressKey(win, 'Escape');
+        await c.wait("!document.querySelector('[data-triggers-settings-section]')", 3_000);
+        return null;
+      }
+      const problem = await settingsChecks();
+      if (problem) return problem;
+      return "ok: two Normal triggers listed oldest first; High set in the editor's Limits and Low from the ⋯ menu's Priority › saved; sorted by priority the High one goes first, grouped by priority High and Low are groups, rows have their chips, and the Priority chip filters; in Settings › Triggers Keep slots for High is greyed out without a cap, goes up to the cap minus one and comes down with the cap, and an arrow moves a project in Projects in order, keeps focus on it and saves the order";
+    } finally {
+      // A Settings check that failed leaves Settings › Triggers open over the view (and the next step): close it first.
+      // A menu open in it takes the first Escape.
+      for (let i = 0; i < 3 && (await c.has('[data-triggers-settings-section]')); i++) {
+        pressKey(win, 'Escape');
+        await c.wait("!document.querySelector('[data-triggers-settings-section]')", 1_000);
+      }
+      await pick('group', groupBefore);
+      await pick('sort', sortBefore);
+      await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: settingsBefore.maxAtOnce, highSlots: settingsBefore.highSlots, projectOrder: settingsBefore.projectOrder } }).catch((e: Error) => console.error(`[smoke] priority cleanup: settings: ${e.message}`));
+      await c.client.call('triggers.delete', { id: otherTrigger.id }).catch((e: Error) => console.error(`[smoke] priority cleanup: trigger: ${e.message}`));
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+}
+
+/**
+ * Duplicate to… and Sync from…, in the throwaway profile with the smoke's fake gh (whose labels are `other-label`, so the
+ * trigger's `seshboard` label doesn't exist in the second project). A trigger that is on is duplicated to a second project
+ * without AI: the missing label is marked, a label that exists is picked, Duplicate saves the copy (paused) and the original says
+ * "1 copy". The original then changes (its prompt, and its priority, which Sync leaves unticked): it says "1 is behind",
+ * and the copy's Sync from… lists both with the prompt ticked and the priority not. Syncing takes the prompt only and the
+ * copy is in step again. Fit with AI is never called (it costs tokens). The copy, the second project and its folder are
+ * removed again.
+ */
+async function runTriggerDuplicateStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const stateFile = process.env.FAKE_GH_TRIGGERS!;
+    writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['other-label'], issues: [] }, null, 2));
+    const second = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-duplicate-')));
+    engine.send({ type: 'smokeProject', path: second, add: true });
+    // The original is on: its copy must still come out paused.
+    const originalId = await c.trigger('Smoke duplicate: original', false);
+    const view = '[data-triggers-view]';
+    const row = (id: string) => `${view} [data-trigger-row="${id}"]`;
+    const dialog = '[data-duplicate-dialog]';
+    const target = `${dialog} [data-duplicate-target=${JSON.stringify(second)}]`;
+    try {
+      await c.click('[data-triggers-nav]');
+      if (!(await c.wait(`!!document.querySelector('${row(originalId)}')`, 8_000))) return 'the Triggers view did not list the trigger';
+      if (await c.has(`${row(originalId)} [data-trigger-copy]`)) return 'a trigger with no copies already talks about copies';
+
+      // The row's menu: Duplicate to…, and no Sync for a trigger that is no copy.
+      await c.click(`${row(originalId)} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-duplicate]')", 2_000))) return "the row's menu has no Duplicate to…";
+      if (await c.has('[role=menu] [data-trigger-menu-sync]')) return 'an original has a Sync from… in its menu';
+      await c.click('[role=menu] [data-trigger-menu-duplicate]');
+      if (!(await c.wait(`!!document.querySelector('${dialog}')`, 3_000))) return 'Duplicate to… did not open its dialog';
+      const projectBox = `${dialog} [data-duplicate-project=${JSON.stringify(second)}] [role=checkbox]`;
+      if (!(await c.wait(`!!document.querySelector('${projectBox}')`, 5_000))) return 'the dialog does not list the second project';
+      if (await c.js(`document.querySelector('${dialog} [data-duplicate-save]')?.disabled === false`)) return 'Duplicate is enabled before a project is picked';
+      await c.click(projectBox);
+
+      // Fitted without AI: the label is not there, with a pick from what is.
+      if (!(await c.wait(`!!document.querySelector('${target}[data-duplicate-target-ready]')`, 8_000))) return 'the dialog did not read the second project';
+      const check = `${target} [data-fit-check="label"]`;
+      if (!(await c.wait(`!!document.querySelector('${check}')`, 3_000))) return "the missing label was not marked (the project's repo info may have no labels)";
+      const said = await c.text(check);
+      if (!/seshboard/.test(said) || !/doesn't exist/.test(said)) return `the label mark says "${said}"`;
+      if (!(await c.has(`${target} [data-fit-run]`)) || !/costs a little/i.test(await c.text(`${dialog} [data-fit-intro]`))) return 'Fit with AI is not offered as optional, with its cost';
+      await c.click(`${check} [data-fit-check-pick="label"]`);
+      if (!(await c.wait("!!document.querySelector('[data-select-list] [data-option-value=\"other-label\"]')", 2_000))) return 'the label picker does not offer the labels that exist there';
+      await c.click('[data-select-list] [data-option-value="other-label"]');
+      if (!(await c.wait(`document.querySelector('${check}')?.dataset.fitCheckResolved === 'true'`, 2_000))) return 'picking a label that exists did not resolve the mark';
+      // What the copy will do is on show: paused, what it starts, its mode.
+      const will = `${target} [data-copy-will]`;
+      if (!(await c.wait(`!!document.querySelector('${will} [data-copy-will-row="switch"]') && !!document.querySelector('${will} [data-copy-will-row="starts"]') && !!document.querySelector('${will} [data-copy-will-row="mode"]')`, 3_000))) return 'the dialog does not show the copy\'s switch, what it starts and its mode';
+      if (!/Paused/.test(await c.text(`${will} [data-copy-will-row="switch"]`))) return `the dialog says the copy's switch is "${await c.text(`${will} [data-copy-will-row="switch"]`)}", not paused`;
+      await shot(win, 'trigger-duplicate.png');
+      const saveButton = `${dialog} [data-duplicate-save]`;
+      if (!(await c.wait(`document.querySelector('${saveButton}')?.disabled === false`, 2_000))) return 'Duplicate stayed disabled after a project was picked';
+      await c.click(saveButton);
+      if (!(await c.wait(`!document.querySelector('${dialog}') && !!document.querySelector('[data-trigger-duplicated-toast]')`, 6_000))) return 'saving did not close the dialog and say so in a toast';
+
+      // The copy remembers where it came from, with the label that exists there.
+      const copyOf = async () => (await c.client.call('triggers.list', {})).triggers.find((t) => t.projectRoot === second);
+      const copy = await copyOf();
+      if (!copy) return 'no trigger was made in the second project';
+      if (copy.copiedFrom?.triggerId !== originalId) return `the copy's copiedFrom is ${JSON.stringify(copy.copiedFrom)}, not the original`;
+      if (copy.source.kind !== 'issues' || copy.source.label !== 'other-label') return `the copy watches ${JSON.stringify(copy.source)}, not the picked label`;
+      if (!copy.paused) return 'a copy of a trigger that is on was saved on, not paused';
+      const madeFrom = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === originalId);
+      if (!madeFrom || copy.copiedFrom.fieldsHash !== copiedFieldsHash(madeFrom)) return `the copy keeps no fingerprint of its original (${JSON.stringify(copy.copiedFrom)})`;
+      // Its card says it waits for you.
+      await c.click(`${row(copy.id)} [data-trigger-row-toggle]`);
+      if (!(await c.wait(`/Check it, then resume/.test(document.querySelector('[data-trigger-card="${copy.id}"] [data-trigger-paused-reason]')?.innerText ?? '')`, 4_000))) return `the copy's card does not say to check it, then resume (it says "${await c.text(`[data-trigger-card="${copy.id}"]`)}")`;
+      if (!(await c.wait(`document.querySelector('${row(originalId)} [data-trigger-copy="copies"]')?.innerText === '1 copy'`, 4_000))) return `the original does not say "1 copy" (it says "${await c.text(`${row(originalId)} [data-trigger-row-status]`)}")`;
+      if (await c.has(`${row(originalId)} [data-trigger-copy="behind"]`)) return 'a fresh copy is behind';
+      if (!(await c.wait(`!!document.querySelector('${row(copy.id)} [data-trigger-copy="copy-of"]')`, 3_000))) return 'the copy does not say what it is a copy of';
+
+      // A change the copy doesn't follow (the original's priority) does not make it behind.
+      const source = { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true } as const;
+      await c.client.call('triggers.save', { trigger: { id: originalId, projectRoot: c.folder, name: 'Smoke duplicate: original', source, prompt: 'Smoke switches: {{event.title}}', priority: 'high', paused: false } });
+      if (!(await c.wait(`document.querySelector('${row(originalId)}')?.dataset.triggerPriority === 'high'`, 4_000))) return 'the original did not show its new priority';
+      if (await c.has(`${row(originalId)} [data-trigger-copy="behind"]`)) return 'a new priority made the copy behind';
+      // A change it follows (the prompt) does.
+      const { trigger: original } = await c.client.call('triggers.save', { trigger: { id: originalId, projectRoot: c.folder, name: 'Smoke duplicate: original', source, prompt: 'Smoke duplicate, changed: {{event.title}}', priority: 'high', paused: false } });
+      if (!(await c.wait(`document.querySelector('${row(originalId)} [data-trigger-copy="behind"]')?.innerText === '1 is behind'`, 4_000))) return `after a change the original does not say "1 is behind" (it says "${await c.text(`${row(originalId)} [data-trigger-row-status]`)}")`;
+      if (!(await c.wait(`document.querySelector('${row(copy.id)} [data-trigger-copy="original-changed"]')?.innerText === 'Original changed'`, 3_000))) return 'the copy does not say its original changed';
+
+      // Sync from… on the copy: a diff with the prompt ticked and the priority not.
+      await c.click(`${row(copy.id)} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-sync]')", 2_000))) return "the copy's menu has no Sync from…";
+      await c.click('[role=menu] [data-trigger-menu-sync]');
+      const sync = '[data-sync-dialog]';
+      if (!(await c.wait(`!!document.querySelector('${sync} [data-change="prompt"]')`, 6_000))) return 'Sync from… does not list the changed prompt';
+      if (!(await c.wait(`document.querySelector('${sync} [data-change="prompt"]')?.dataset.changeTicked === 'true' && document.querySelector('${sync} [data-change="priority"]')?.dataset.changeTicked === 'false'`, 3_000))) return 'the prompt is not ticked by default, or the priority is';
+      if (!(await c.wait(`(document.querySelector('${sync} [data-change="prompt"] [data-change-prompt-diff] [data-diff-kind="add"]')?.innerText ?? '').includes('changed') && (document.querySelector('${sync} [data-change="prompt"] [data-change-prompt-diff] [data-diff-kind="del"]')?.innerText ?? '').includes('switches')`, 2_000))) return "the prompt diff does not mark the old prompt removed and the new one added";
+      if (await c.js(`!!document.querySelector('${sync} [data-change="prompt"] [role=checkbox] [data-change-prompt-diff]')`)) return 'the prompt diff is inside the checkbox button';
+      if (await c.has(`${sync} [data-change="name"]`)) return 'the name is listed although it is the same';
+      await shot(win, 'trigger-sync.png');
+      if (!/^Sync 1 field$/.test((await c.text(`${sync} [data-sync-save]`)).trim())) return `the button says "${await c.text(`${sync} [data-sync-save]`)}", not "Sync 1 field" (listed: ${await c.js(`[...document.querySelectorAll('${sync} [data-change]')].map((e) => e.dataset.change + ':' + e.dataset.changeTicked).join(',')`)})`;
+      await c.click(`${sync} [data-sync-save]`);
+      if (!(await c.wait(`!document.querySelector('${sync}') && !!document.querySelector('[data-trigger-synced-toast]')`, 6_000))) return 'syncing did not close the dialog and say so in a toast';
+      const synced = await copyOf();
+      if (!synced?.prompt.includes('changed')) return `the copy's prompt did not change: ${synced?.prompt}`;
+      if (synced.priority !== 'normal') return `the unticked priority changed to ${synced.priority}`;
+      if (!synced.copiedFrom || synced.copiedFrom.fieldsHash !== copiedFieldsHash(original)) return 'the copy does not keep the fingerprint of the original it was synced from';
+      if (!(await c.wait(`!document.querySelector('${row(originalId)} [data-trigger-copy="behind"]') && !document.querySelector('${row(copy.id)} [data-trigger-copy="original-changed"]')`, 4_000))) return 'after the sync the original or the copy still says it is behind';
+      return 'ok: Duplicate to… marks the missing label, a label that exists can be picked, saving makes a copy that remembers its original and the original says "1 copy"; after a change it says "1 is behind", Sync from… lists the prompt ticked and the priority not, takes the prompt only and the copy is in step again; Fit with AI is offered as optional and never run';
+    } finally {
+      const left = (await c.client.call('triggers.list', {})).triggers.filter((t) => t.projectRoot === second);
+      for (const t of left) await c.client.call('triggers.delete', { id: t.id }).catch((e: Error) => console.error(`[smoke] duplicate cleanup: trigger: ${e.message}`));
+      engine.send({ type: 'smokeProject', path: second, add: false });
+      try {
+        rmSync(second, { recursive: true, force: true });
+      } catch {
+        // A temp folder left behind is harmless.
+      }
+    }
+  });
+}
+
+/**
+ * Undo and history of a trigger. A prompt changed in the editor says so with an Undo that puts it back. After two more
+ * saves, History… in the ⋯ menu lists the versions (all by you, each with what changed), the arrow keys move through
+ * them, picking the first prompt shows it as the diff against the current one, and Restore this version brings it back
+ * with a toast whose Undo puts the latest back. Needs the engine's history (`triggers.history`, `triggers.restoreVersion`).
+ */
+async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke history: trigger', true);
+    const original = 'Smoke switches: {{event.title}}';
+    const view = '[data-triggers-view]';
+    const row = `${view} [data-trigger-row="${id}"]`;
+    const editor = '[data-trigger-editor]';
+    const promptNow = async () => (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id)?.prompt;
+    const promptIs = async (expected: string, ms = 5_000) => {
+      const started = Date.now();
+      while (Date.now() - started < ms) {
+        if ((await promptNow()) === expected) return true;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return false;
+    };
+    const setPrompt = (text: string) => c.js(`(() => { const el = document.querySelector('${editor} [data-trigger-prompt]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const editPrompt = async (text: string): Promise<string | null> => {
+      await c.click(`${row} [data-trigger-more]`);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-prompt]')`, 4_000))) return 'Edit… did not open the editor';
+      await setPrompt(text);
+      if (!(await c.wait(`document.querySelector('${editor} [data-trigger-prompt]')?.value === ${JSON.stringify(text)}`, 2_000))) return 'the prompt did not take the new text';
+      await c.click(`${editor} [data-trigger-save]`);
+      if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'saving did not close the editor';
+      return null;
+    };
+    await c.click('[data-triggers-nav]');
+    if (!(await c.wait(`!!document.querySelector('${row}')`, 8_000))) return 'the Triggers view did not list the trigger';
+
+    // Save, then Undo.
+    const first = 'Smoke history: B {{event.title}}';
+    let problem = await editPrompt(first);
+    if (problem) return problem;
+    if (!(await c.wait("!!document.querySelector('[data-trigger-saved-toast] [data-toast-undo]')", 4_000))) return 'saving a change did not say so in a toast with an Undo';
+    if (!(await promptIs(first))) return 'the save did not change the prompt';
+    await c.click('[data-trigger-saved-toast] [data-toast-undo]');
+    if (!(await promptIs(original))) return `Undo did not put the first prompt back (it is "${await promptNow()}")`;
+
+    // Two more saves, so there is something to go back to.
+    problem = (await editPrompt('Smoke history: C {{event.title}}')) ?? (await editPrompt('Smoke history: D {{event.title}}'));
+    if (problem) return problem;
+    if (!(await promptIs('Smoke history: D {{event.title}}'))) return 'the last save did not change the prompt';
+
+    // History…: the versions, newest first, all by you, each with what changed.
+    await c.click(`${row} [data-trigger-more]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-history]')", 2_000))) return "the row's menu has no History…";
+    await c.click('[role=menu] [data-trigger-menu-history]');
+    const dialog = '[data-history-dialog]';
+    const versions = `[...document.querySelectorAll('${dialog} [data-history-version]')]`;
+    if (!(await c.wait(`${versions}.length >= 3`, 6_000))) return `History… lists ${await c.js(`${versions}.length`)} versions after four saves, not at least three`;
+    const by = (await c.js(`${versions}.map((v) => v.dataset.historyBy).join(',')`)) as string;
+    if (by.split(',').some((b) => b !== 'you')) return `a version was not made by you: ${by}`;
+    const lines = (await c.js(`${versions}.map((v) => v.querySelector('[data-history-line]')?.innerText ?? '')`)) as string[];
+    if (!lines.slice(0, 3).every((l) => /^Changed prompt/.test(l))) return `the lines do not say what changed: ${JSON.stringify(lines)}`;
+    await shot(win, 'trigger-history.png');
+
+    // The arrow keys move the selection, from the list.
+    await c.js(`document.querySelector('${dialog} [data-history-list]').focus()`);
+    const selected = () => c.js(`document.querySelector('${dialog} [data-history-selected]')?.dataset.historyVersion ?? ''`) as Promise<string>;
+    const at = await selected();
+    pressKey(win, 'Down');
+    if (!(await c.wait(`document.querySelector('${dialog} [data-history-selected]')?.dataset.historyVersion !== ${JSON.stringify(at)}`, 2_000))) return 'ArrowDown did not move to another version';
+
+    // Pick the version with the first prompt: its diff shows it as the change, and Restore brings it back.
+    const ids = (await c.js(`${versions}.map((v) => v.dataset.historyVersion)`)) as string[];
+    let found = false;
+    for (const version of ids) {
+      await c.click(`${dialog} [data-history-version=${JSON.stringify(version)}]`);
+      // The diff is drawn with the picked version: once it shows that one, its prompt row is there or not.
+      if (!(await c.wait(`document.querySelector('${dialog} [data-history-changes]')?.dataset.historyShown === ${JSON.stringify(version)}`, 3_000))) return `picking a version did not show what it changes (${version})`;
+      if (await c.js(`(document.querySelector('${dialog} [data-history-change="prompt"] [data-diff-kind="add"]')?.innerText ?? '').includes('Smoke switches')`)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return 'no version shows the first prompt as the change against the current one';
+    if (await c.has(`${dialog} [data-history-change="paused"]`)) return 'the diff lists the switch, which a restore leaves alone';
+    await c.click(`${dialog} [data-history-restore]`);
+    if (!(await c.wait(`!document.querySelector('${dialog}') && !!document.querySelector('[data-trigger-restored-toast] [data-toast-undo]')`, 6_000))) return 'Restore this version did not close the dialog and say so in a toast with an Undo';
+    if (!(await promptIs(original))) return `Restore did not bring the first prompt back (it is "${await promptNow()}")`;
+    const after = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+    if (!after?.paused) return 'a restore resumed the trigger';
+    await c.click('[data-trigger-restored-toast] [data-toast-undo]');
+    if (!(await promptIs('Smoke history: D {{event.title}}'))) return `Undo after a restore did not put the last prompt back (it is "${await promptNow()}")`;
+
+    // Clear history…: it asks, and then the dialog has nothing left to show, nor has the engine.
+    await c.click(`${row} [data-trigger-more]`);
+    if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-history]')", 2_000))) return "the row's menu has no History… the second time";
+    await c.click('[role=menu] [data-trigger-menu-history]');
+    if (!(await c.wait(`!!document.querySelector('${dialog} [data-history-clear]')`, 6_000))) return 'History… has no Clear history…';
+    await c.click(`${dialog} [data-history-clear]`);
+    if (!(await c.wait("/^Clear the history of /.test(document.querySelector('[data-history-clear-confirm] h2')?.innerText ?? '')", 3_000))) return 'Clear history… did not ask first';
+    await c.click('[data-history-clear-confirm] [data-confirm]');
+    if (!(await c.wait(`!document.querySelector('[data-history-clear-confirm]') && !!document.querySelector('${dialog} [data-history-empty]')`, 5_000))) return 'clearing did not leave the dialog empty';
+    const left = (await c.client.call('triggers.history', { id })).versions.length;
+    if (left !== 0) return `the engine still has ${left} versions after Clear history`;
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close History…';
+    return 'ok: a changed prompt says so in a toast and Undo puts it back; History… lists the versions by you with what changed, the arrow keys move through them, a version shows its prompt as the diff, Restore this version brings it back without resuming the trigger, and its Undo puts the last prompt back; Clear history… asks, then leaves no versions';
+  });
+}
+
+/**
+ * The editor's After a pause or time off: a trigger starts on Use the default, Skip it is saved and read back from the
+ * engine, and the editor opens again with Limits unfolded on Skip it.
+ */
+async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke switch: after a pause', true);
+    await c.click('[data-triggers-nav]');
+    const more = `[data-triggers-view] [data-trigger-row="${id}"] [data-trigger-more]`;
+    const editor = '[data-trigger-editor]';
+    const edit = async (): Promise<string | null> => {
+      if (!(await c.wait(`!!document.querySelector('${more}')`, 8_000))) return 'the Triggers view did not list the trigger';
+      await c.click(more);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      return (await c.wait(`!!document.querySelector('${editor} [data-trigger-section="limits"]')`, 4_000)) ? null : 'Edit… did not open the editor';
+    };
+    const choice = (value: string) => `${editor} [data-trigger-after-pause-choice="${value}"]`;
+    const opened = await edit();
+    if (opened) return opened;
+    // On the default, Limits may be folded: its line has nothing to say about it.
+    if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) await c.click(`${editor} [data-trigger-section-change="limits"]`);
+    if (!(await c.wait(`document.querySelector('${choice('default')}')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'a trigger saved without a choice does not start on Use the default';
+    const said = await c.text(`${editor} [data-trigger-after-pause]`);
+    if (!/Triggers settings decide: now /.test(said)) return `Use the default does not say what the default is now ("${said}")`;
+    await c.click(choice('skip'));
+    if (!(await c.wait(`document.querySelector('${choice('skip')}')?.getAttribute('aria-checked') === 'true'`, 2_000))) return 'Skip it did not get picked';
+    await c.click(`${editor} [data-trigger-save]`);
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'Save did not close the editor';
+    const saved = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+    if (saved?.afterPause !== 'skip') return `the engine has afterPause "${saved?.afterPause}", not "skip"`;
+    // Its own choice opens Limits by itself.
+    const again = await edit();
+    if (again) return again;
+    if (await c.has(`${editor} [data-trigger-section="limits"][data-folded]`)) return 'Limits stayed folded for a trigger with its own choice';
+    if (!(await c.wait(`document.querySelector('${choice('skip')}')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'the editor did not open on Skip it';
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
+    return `ok: a new trigger was on Use the default ("${said}"); Skip it was saved and the engine has afterPause "skip"; Edit… opened Limits by itself on Skip it`;
+  });
+}
+
+/**
  * Event triggers (#180), in the throwaway profile, against a temp folder and the smoke's fake gh, whose repository is
  * the file FAKE_GH_TRIGGERS names (tests/fixtures/fake-gh-triggers.cjs): nothing reaches GitHub. A prompt in New
  * session goes through Start ▾ › Start when… to an issues trigger on the `seshboard` label with state labels on. Its first
@@ -13727,6 +14541,8 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
   const starts = () => (existsSync(startsFile) ? readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { title: string; prompt: string }) : []);
   const calls = () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
   const card = `document.querySelector('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-card]')`;
+  // The tab lists rows; a click on a row opens its card, which these steps look at (idempotent, so it can sit in a wait).
+  const expandRows = `(() => { for (const b of document.querySelectorAll('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-row-toggle][aria-expanded="false"]')) b.click(); return true; })()`;
   const clock = (ms: number) => engine.send({ type: 'smokeScheduleClock', ms });
   const startsBefore = starts().length;
   write({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [issue(1, 'Already there before the trigger')] });
@@ -13772,7 +14588,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
 
     // Its project's Triggers tab: the first check has marked issue 1 as seen.
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
-    if (!(await waitInPage(win, `!!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now')`, 8_000))) return 'the Triggers tab did not show the trigger after its first check';
+    if (!(await waitInPage(win, `${expandRows} && !!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now')`, 8_000))) return 'the Triggers tab did not show the trigger after its first check';
     if (await js(`!!${card}.querySelector('[data-trigger-event]')`)) return 'the first check made an event';
     if (starts().length !== startsBefore) return 'the first check started a session';
 
@@ -13789,6 +14605,22 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-event]')?.dataset.triggerEventStatus === 'started' && /^Issue 2, Smoke issue two, /.test(${card}.querySelector('[data-trigger-event]').getAttribute('aria-label') ?? '')`, 5_000))) return 'the card did not show the started event';
     await shot(win, 'triggers-tab.png');
 
+    // The Triggers view, from the rail: its header with the summary and the global switch, the project's group with its
+    // switch, and the trigger as a row whose click opens the same card. Read-only: nothing is switched here.
+    if (!(await js("!!document.querySelector('[data-triggers-nav]')"))) return 'the rail has no Triggers item';
+    await js("document.querySelector('[data-triggers-nav]').click()");
+    const triggersView = "document.querySelector('[data-triggers-view]')";
+    if (!(await waitInPage(win, `${triggersView}?.querySelector('[data-view-title]')?.innerText === 'Triggers' && /^\\d+ on/.test(${triggersView}.querySelector('[data-triggers-summary]')?.innerText ?? '') && ${triggersView}.querySelector('[data-off-switch="triggers-all"] [role=switch]')?.getAttribute('aria-checked') === 'true' && !!${triggersView}.querySelector('[data-triggers-settings]')`, 5_000))) return "the rail's Triggers did not open the view with its title, the summary (N on) and the switch for all triggers";
+    if (!(await js("document.querySelector('[data-triggers-nav]')?.getAttribute('aria-current') === 'page'"))) return 'the Triggers item was not selected on the rail';
+    const viewRow = `${triggersView}.querySelector('[data-triggers-group="${folder}"] [data-trigger-row]')`;
+    if (!(await waitInPage(win, `!!${viewRow} && ${viewRow}.dataset.triggerState === 'running' && !!${triggersView}.querySelector('[data-triggers-group="${folder}"] [data-off-switch="triggers-project"] [role=switch]') && ${viewRow}.querySelector('[data-trigger-row-status]')?.innerText.includes('checked')`, 5_000))) return "the view did not list the trigger as a running row in its project's group, with the project switch and its status";
+    if (!(await js(`${viewRow}.querySelector('[data-trigger-row-starts]')?.innerText.includes('Claude Code')`))) return 'the row does not say what it starts with';
+    await js(`${viewRow}.querySelector('[data-trigger-row-toggle]').click()`);
+    if (!(await waitInPage(win, `!!${triggersView}.querySelector('[data-trigger-card]')`, 3_000))) return 'a click on the row did not open its card';
+    await shot(win, 'triggers-view.png');
+    sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
+    if (!(await waitInPage(win, `${expandRows} && !!${card}`, 5_000))) return 'the Triggers tab did not come back with the trigger';
+
     // Paused: a new issue starts nothing.
     await js(`${card}.querySelector('[data-trigger-switch]').click()`);
     if (!(await waitInPage(win, `${card}?.dataset.triggerPaused === 'true' && ${card}.querySelector('[data-trigger-paused-reason]')?.innerText === 'Paused by you.'`, 3_000))) return 'the switch did not pause the trigger';
@@ -13796,7 +14628,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     clock(6 * 60_000);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     if (starts().length !== startsBefore + 1) return 'a paused trigger started a session';
-    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, paused it started nothing';
+    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
   } finally {
     // The trigger and the project go again, and the fake's repository with them.
     if (await js(`!!${card}`)) {
@@ -13847,6 +14679,8 @@ async function runTriggerPipelineStep(win: BrowserWindow): Promise<string> {
   const write = (state: State) => writeFileSync(stateFile, JSON.stringify(state, null, 2));
   const view = '[data-new-session-view]';
   const card = `document.querySelector('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-card]')`;
+  // The tab lists rows; a click on a row opens its card, which these steps look at (idempotent, so it can sit in a wait).
+  const expandRows = `(() => { for (const b of document.querySelectorAll('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-row-toggle][aria-expanded="false"]')) b.click(); return true; })()`;
   const runRow = "[...document.querySelectorAll('[data-session-list] [data-session-id^=\"run-\"]')].find((row) => row.querySelector('[data-row-triggered]'))";
   write({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [issue(1, 'Already there before the trigger')] });
   try {
@@ -13872,7 +14706,7 @@ async function runTriggerPipelineStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!document.querySelector('${editor}')`, 3_000))) return 'Create trigger did not close the editor';
 
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
-    if (!(await waitInPage(win, `!!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now') && ${card}.querySelector('[data-trigger-pipeline="builtin-execute-validate"]')?.innerText.includes('without stopping')`, 8_000))) return 'the Triggers tab did not show the trigger, with its pipeline run without stopping, after its first check';
+    if (!(await waitInPage(win, `${expandRows} && !!${card} && ${card}.querySelector('[data-trigger-meta]')?.innerText.includes('checked now') && ${card}.querySelector('[data-trigger-pipeline="builtin-execute-validate"]')?.innerText.includes('without stopping')`, 8_000))) return 'the Triggers tab did not show the trigger, with its pipeline run without stopping, after its first check';
     if (fresh().length) return 'the first check started a run';
 
     write({ ...read(), issues: [...read().issues, issue(2, 'Smoke pipeline issue')] });
@@ -13895,7 +14729,7 @@ async function runTriggerPipelineStep(win: BrowserWindow): Promise<string> {
       } else pressKey(win, 'Escape');
     }
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
-    if (await waitInPage(win, `!!${card}`, 3_000)) {
+    if (await waitInPage(win, `${expandRows} && !!${card}`, 3_000)) {
       await js(`${card}.querySelector('[data-trigger-more]').click()`);
       if (await waitInPage(win, "!!document.querySelector('[role=menu] [data-trigger-menu-delete]')", 2_000)) await js("document.querySelector('[role=menu] [data-trigger-menu-delete]').click()");
       await waitInPage(win, `!${card}`, 3_000);
@@ -14156,6 +14990,69 @@ async function openComputers(win: BrowserWindow): Promise<boolean> {
   if (await js("!!document.querySelector('[data-nav-computers-popover]')")) return true;
   await js("document.querySelector('[data-nav-rail] [data-nav-computers]')?.click()");
   return waitInPage(win, "document.querySelector('[data-nav-computers-popover]')", 3_000);
+}
+
+/**
+ * The Claude app keeps which session started which in its own files (`spawnedFrom`). Two demo sessions get such files
+ * in the demo's made-up Claude app folder: the child nests under the parent, the parent's row says "1 sub-session",
+ * the child's view has Started by with Open, and removing the files puts the child back on its own. Then a fork of the
+ * parent (a copy of its transcript with `forkedFrom`, as Claude Code writes one) nests too, and says Forked from.
+ */
+async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> {
+  const appDir = process.env.SESHBOARD_CLAUDE_APP_DIR;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !appDir) return 'ok: skipped, only in the demo home, which has a made-up Claude app folder (npm run smoke:demo)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  await showSessionsList(win);
+  const idOf = async (title: string) => (await js(`[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((row) => row.textContent.includes(${JSON.stringify(title)}))?.dataset.sessionId ?? null`)) as string | null;
+  const parent = await idOf('Refactor auth middleware');
+  const child = await idOf('Investigate flaky checkout test');
+  if (!parent || !child) return 'the demo sessions "Refactor auth middleware" and "Investigate flaky checkout test" are not in the sidebar';
+  const folder = join(appDir, 'claude-code-sessions', 'smoke-account', 'smoke-org');
+  const files = [join(folder, 'local_smoke-parent.json'), join(folder, 'local_smoke-child.json')];
+  const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
+  const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
+  let forkFile: string | null = null;
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
+    writeFileSync(files[1]!, JSON.stringify({ sessionId: 'local_smoke-child', cliSessionId: child, title: 'Investigate flaky checkout test', spawnedFrom: { sessionId: 'local_smoke-parent', taskId: 'task_smoke', title: 'Investigate flaky checkout test', sideSession: true, name: 'flaky-checkout' } }));
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && ${row}.innerText.includes('1 sub-session') && !!${row}.querySelector('[data-tree-toggle]')`, 8_000))) return 'the parent’s row did not say 1 sub-session with a chevron';
+    if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    if (!(await waitInPage(win, nested, 5_000))) return 'the child did not show under its parent';
+    await js(`document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]').click()`);
+    const bar = `document.querySelector('[data-current-session="${child}"] [data-sub-session-of="${parent}"]')`;
+    if (!(await waitInPage(win, `!!${bar} && ${bar}.innerText.includes('Started by') && ${bar}.innerText.includes('Refactor auth middleware')`, 5_000))) return 'the child’s view has no Started by bar naming its parent';
+    await shot(win, 'claude-app-sub-session.png');
+    await js(`${bar}.querySelector('[data-sub-session-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${parent}"]')`, 5_000))) return 'Open in the Started by bar did not open the parent';
+    if (await js(`!!document.querySelector('[data-current-session="${parent}"] [data-sub-session-of]')`)) return 'the parent shows a Started by bar of its own';
+    for (const file of files) rmSync(file, { force: true });
+    if (!(await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 8_000))) return 'with the Claude app’s files gone, the child did not go back on its own';
+
+    // A fork, as Claude Code writes one: the parent's records under a new id, each with `forkedFrom`.
+    const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
+    const source = readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
+    if (!source) return 'the parent’s transcript is not in the demo home';
+    const forkId = randomUUID();
+    forkFile = join(dirname(source), `${forkId}.jsonl`);
+    const records = readFileSync(source, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+    writeFileSync(forkFile, `${records.map((r) => JSON.stringify({ ...r, ...(r.sessionId ? { sessionId: forkId } : {}), forkedFrom: { sessionId: parent, messageUuid: r.uuid ?? 'smoke' } })).join('\n')}\n`);
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && !!${row}.querySelector('[data-tree-toggle]')`, 10_000))) return 'the parent’s row did not count the fork';
+    if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
+    const fork = `document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${forkId}"]')`;
+    if (!(await waitInPage(win, `!!${fork}`, 5_000))) return 'the fork did not show under its parent';
+    await js(`${fork}.click()`);
+    const forkBar = `document.querySelector('[data-current-session="${forkId}"] [data-sub-session-of="${parent}"]')`;
+    if (!(await waitInPage(win, `!!${forkBar} && ${forkBar}.innerText.includes('Forked from')`, 5_000))) return 'the fork’s view does not say Forked from its parent';
+    return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again; a fork with forkedFrom nested too and said Forked from';
+  } finally {
+    for (const file of files) rmSync(file, { force: true });
+    if (forkFile) rmSync(forkFile, { force: true });
+    if (smokeSessionId) {
+      await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+      await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    }
+  }
 }
 
 /**
@@ -14711,7 +15608,7 @@ async function runCatchUpPassStep(win: BrowserWindow): Promise<string> {
           else await closePalette(win);
         }
       }
-      await setFieldValue(win, 'input[placeholder="Search sessions"]', '');
+      await filterSessions(win, '');
       if (!(await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${current.id}"][data-archived]')`, 3_000))) return 'the archived session did not come back';
     }
     await js(`${footer}.click()`);
@@ -14752,6 +15649,7 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   const row = `document.querySelector('[data-session-list] [data-session-id="${smokeSessionId}"]')`;
   const dialog = "document.querySelector('[data-session-note-dialog]')";
   const text = 'smoke note: push after review';
+  if (!(await showSessionsList(win))) return 'the sessions list is not in the panel';
   await js("document.querySelector('[data-session-list]').scrollTop = 0");
   if (!(await waitInPage(win, `!!${row}`, 3_000))) return 'the smoke session has no row in the sidebar';
   await js(`${row}.focus()`);
@@ -14764,9 +15662,9 @@ async function runSessionNoteStep(win: BrowserWindow): Promise<string> {
   if (!(await js(`(${row}.getAttribute('aria-label') ?? '').includes('note: ${text}')`))) return 'the row\'s label does not read the note';
   await shot(win, 'session-note.png');
   // Search finds it by the note alone.
-  await setFieldValue(win, 'input[placeholder="Search sessions"]', 'push after review');
+  await filterSessions(win, 'push after review');
   const found = await waitInPage(win, `!!${row} && [...document.querySelectorAll('[data-session-list] [data-session-id]')].every((r) => r.dataset.sessionId === ${JSON.stringify(smokeSessionId)} || (r.innerText + (r.dataset.tooltip ?? '')).toLowerCase().includes('push after review'))`, 3_000);
-  await setFieldValue(win, 'input[placeholder="Search sessions"]', '');
+  await filterSessions(win, '');
   if (!found) return 'search did not find the session by its note';
   // The header shows it too; a click opens the Note panel, where a change shows on the row.
   const view = `document.querySelector('[data-current-session="${smokeSessionId}"]')`;
@@ -15429,12 +16327,20 @@ async function runSplitEdgeStep(win: BrowserWindow): Promise<string> {
 
     // Aiming anywhere over a pane finds it: over its message box, its header and its terminal, a session's row from the sidebar still shows where it lands.
     const view = `[data-current-session="${smoke}"]`;
+    // A catch-up banner the catch-up step left open is tall enough to push the terminal out of this short pane: fold it.
+    await js(`document.querySelector('${view} [data-catchup-banner] [data-catchup-collapse]')?.click()`);
+    await waitInPage(win, `!document.querySelector('${view} [data-catchup-banner]')`, 3_000);
     await js(`document.querySelector('${view} [data-toggle-terminal]')?.click()`);
     if (!(await waitInPage(win, `document.querySelector('${view} [data-terminal-panel] .xterm')`, 5_000))) return 'failed: the terminal did not open in the first pane';
     await settle(win);
+    // The middle of the part on screen: a catch-up banner an earlier step left open can push the terminal partly out of
+    // a short pane, and a point outside the window finds nothing.
+    const [viewW, viewH] = win.getContentSize() as [number, number];
     const centreOf = async (selector: string) => {
       const b = await box(selector);
-      return b ? { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) } : null;
+      if (!b) return null;
+      const top = Math.max(b.top, 0), bottom = Math.min(b.top + b.height, viewH), left = Math.max(b.left, 0), right = Math.min(b.left + b.width, viewW);
+      return bottom - top < 8 || right - left < 8 ? null : { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2) };
     };
     const probes: Array<[string, string, string]> = [
       ['message box', one, `[data-pane-slot="${one}"] [data-composer]`],
@@ -15863,6 +16769,19 @@ async function runSplitLayoutStep(win: BrowserWindow): Promise<string> {
  * it is put back. The themed dropdown is checked in the projects step, on a throwaway project's defaults.
  */
 async function runControlsStep(win: BrowserWindow): Promise<string> {
+  const result = await controlsChecks(win).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+  // A check that fails after the drags would leave the sidebar at 520px, which narrows the session area for every step
+  // after it (the browser panel turns into a sheet, New session stacks its columns): a double-click on its edge resets it.
+  if (!result.startsWith('ok')) {
+    await win.webContents
+      .executeJavaScript("document.querySelector('[data-sidebar-resize]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))")
+      .catch(() => {});
+    await settle(win);
+  }
+  return result;
+}
+
+async function controlsChecks(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const pause = () => settle(win);
   const center = async (selector: string) => (await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
@@ -15922,6 +16841,13 @@ async function runControlsStep(win: BrowserWindow): Promise<string> {
     await js("document.documentElement.removeAttribute('data-keyboard-nav'); document.querySelector('[data-composer]').focus()");
     await win.webContents.insertText('/');
     if (!(await waitInPage(win, "document.querySelector('[data-palette] [role=option]')", 15_000))) return 'slash palette did not open';
+    // Saved prompts and Seshboard's own (/create-canvas) come first and fill the box with a prompt instead of text: go down to the first command.
+    const skip = (await js("[...document.querySelectorAll('[data-palette] [role=option]')].findIndex((o) => !o.matches('[data-saved-prompt-option], [data-built-in-prompt], [data-link-option]'))")) as number;
+    for (let i = 0; i < Math.max(skip, 0); i++) {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Down' });
+    }
+    await pause();
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
     await pause();
@@ -16420,11 +17346,12 @@ async function runUltrathinkStep(win: BrowserWindow): Promise<string> {
     if (await js(`!!document.querySelector('${pane} [data-ultrathink-mirror]')`)) return 'a longer word, ultrathinking, was coloured';
     await empty();
     // A known slash command at the start is coloured apart from its prompt; a path that only looks like one is not. The
-    // command is the first one the / list offers, so the step works with whatever the session knows.
+    // command is the first one the / list offers, so the step works with whatever the session knows. Seshboard's own
+    // prompts (/create-canvas) fill the box instead of running as a command, so they are not coloured and are skipped.
     await js(`${box}.focus()`);
     await win.webContents.insertText('/');
-    await waitInPage(win, `!!document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]) .font-mono')`, 3_000);
-    const command = (await js(`document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]) .font-mono')?.textContent ?? ''`)) as string;
+    await waitInPage(win, `!!document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]):not([data-built-in-prompt]) .font-mono')`, 3_000);
+    const command = (await js(`document.querySelector('${pane} [data-palette] [role="option"]:not([data-saved-prompt-option]):not([data-link-option]):not([data-built-in-prompt]) .font-mono')?.textContent ?? ''`)) as string;
     await empty();
     const commandNote = command ? `, ${command} at the start is coloured (a path is not)` : ', no command offered to colour';
     if (command) {
@@ -16754,6 +17681,13 @@ async function runArchiveManyStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, open(smokeSessionId), 3_000))) return 'the smoke session did not open again';
   }
   return 'ok: ⌘-click picked two sessions, archived both from the menu (closing the open one) and unarchived them from the selection bar';
+}
+
+/** Closes whatever the current session's side shows, with the title bar's Hide panel; nothing when it shows nothing. */
+async function hideSidePanel(win: BrowserWindow): Promise<void> {
+  if (!(await win.webContents.executeJavaScript("Boolean(document.querySelector('[data-title-tools-panel=\"hide\"]'))"))) return;
+  await win.webContents.executeJavaScript("document.querySelector('[data-title-tools-panel=\"hide\"]').click()");
+  await waitInPage(win, "!document.querySelector('[data-title-tools-panel=\"hide\"]')", 3_000);
 }
 
 /** Closes a dialog, menu or palette a step left open (with Escape, as a person would), so the next step starts clean. */
@@ -17771,6 +18705,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   });
   await step('changes panel', () => runChangesStep(win));
   await step('changes reload: an open diff shows an edit that keeps its counts', () => runChangesReloadStep(win));
+  await step('workflow: the background row opens the Agents panel on its phases and agents, an agent opens and goes back', () => runWorkflowViewStep(win, (name) => shot(win, name)));
+  await step('workflow from disk: a session Seshboard doesn\'t run lists its workflow in the Agents panel, an agent\'s conversation loads', () => runWorkflowFromDiskStep(win, (name) => shot(win, name)));
   await step('diff comments: comment on lines in Changes, edit, keep after closing, submit to the message box', () => runDiffCommentsStep(win, (name) => shot(win, name)));
   await step('fewer lines: a line under the header, Changes on the sidebar surface, a fade over the composer', () => runFewerLinesStep(win));
   await step('branch button', () => runBranchStep(win));
@@ -17895,6 +18831,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
+  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
@@ -17916,11 +18853,20 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('quick start: Actions › Working sessions lists them, Esc goes back', () => runQuickStartListsStep());
   await step('message box: the camera takes a screenshot and attaches it', () => runComposerScreenshotStep(win));
   await step('keep awake until done: the ⋯ menu, the pill, and it goes once the session is done', () => runKeepAwakeSessionStep(win));
+  // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.
+  await step('triggers switches: all triggers off for an hour (header, banner, rows, rail), Undo, Change… and Undo, Turn on asks and Skip it turns them on', () => runTriggersSwitchStep(win), { timeoutMs: 60_000 });
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
-  await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
   await step('triggers: a trigger that starts a pipeline, from Run as and Start when…, starts one run with the issue as its task and the bolt on its run row', () => runTriggerPipelineStep(win), { timeoutMs: 60_000 });
+  await step("triggers switches: a project's switch off, a paused trigger asks, Only this trigger then turns the next on with a toast and no dialog", () => runTriggersProjectSwitchStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the Schedules switch in Upcoming off, a schedule comes due, Turn on lists it and Skip all runs nothing', () => runSchedulesSwitchStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
+  await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
+  await step('triggers: Undo after a save puts the prompt back, History… lists the versions and Restore this version brings an earlier prompt back, then Undo', () => runTriggerHistoryStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s After a pause or time off saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.
@@ -18202,6 +19148,20 @@ app.whenReady().then(() => {
       },
     },
     openTriggers: (root) => sendToWindow(showWindow(), IpcChannel.mainRequested, { kind: 'project', root, tab: 'triggers' } satisfies MainWindowRequest),
+    // The menu bar's menu says whether triggers and schedules are on; on Linux it is the only menu, so it is made again
+    // when a switch changes (not at every change of the triggers or schedules, which say their switch each time).
+    triggersSwitch: (state) => {
+      if (sameSwitch(trayTriggers, state)) return;
+      trayTriggers = state;
+      scheduleTrayRefresh();
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    },
+    schedulesSwitch: (state) => {
+      if (sameSwitch(traySchedules, state)) return;
+      traySchedules = state;
+      scheduleTrayRefresh();
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    },
     showAllSessions: () => preferences.get().sessionScope === 'all',
     alerts: () => preferences.get(),
     cachePrefs: () => ({ ...preferences.get(), locale: app.getLocale() }),

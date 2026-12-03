@@ -18,6 +18,8 @@ import {
   TRAY_FRAME_COUNT,
   TRAY_FRAME_MS,
   trayLevels,
+  nextTrayRefresh,
+  sameSwitch,
   trayMenu,
   trayTitle,
   trayTooltip,
@@ -136,10 +138,84 @@ describe('the right-click menu', () => {
   it('says the counts, then Open, New session, Pause and Quit', () => {
     const items = trayMenu({ working: 2, needsYou: 1 }, false);
     expect(items[0]).toEqual({ kind: 'line', label: '2 working · 1 needs you' });
-    expect(items.flatMap((item) => (item.kind === 'action' || item.kind === 'pause' ? [item.label] : []))).toEqual(['Open Seshboard', 'New session…', 'Pause notifications', 'Quit Seshboard']);
+    expect(items.flatMap((item) => (item.kind === 'action' || item.kind === 'pause' || item.kind === 'triggers' || item.kind === 'schedules' ? [item.label] : []))).toEqual(['Open Seshboard', 'New session…', 'Triggers: on', 'Schedules: on', 'Pause notifications', 'Quit Seshboard']);
     const pause = (paused: boolean) => trayMenu({ working: 0, needsYou: 0 }, paused).find((item) => item.kind === 'pause');
     expect(pause(false)?.kind === 'pause' && pause(false)!.choices.map((c) => c.id)).toEqual(['1h', '3h', 'tomorrow']);
     expect(pause(true)?.kind === 'pause' && pause(true)!.choices.at(-1)?.id).toBe('resume');
+  });
+});
+
+describe('the Triggers switch in the right-click menu', () => {
+  const NOW = new Date(2026, 11, 1, 11, 0).getTime();
+  const triggers = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, false, { on, offUntil }, NOW).find((item) => item.kind === 'triggers');
+
+  it('offers the three ways to turn it off while it is on', () => {
+    const item = triggers(true);
+    expect(item?.kind === 'triggers' && [item.label, item.choices.map((c) => [c.id, c.label])]).toEqual([
+      'Triggers: on',
+      [
+        ['hour', 'Off for 1 hour'],
+        ['tomorrow', 'Off until tomorrow morning'],
+        ['manual', 'Off until I turn it on'],
+      ],
+    ]);
+  });
+
+  it('says when it comes back on, and offers Turn on first while it is off', () => {
+    const timed = triggers(false, new Date(2026, 11, 1, 14, 0).getTime());
+    expect(timed?.kind === 'triggers' && [timed.label, timed.choices[0]]).toEqual(['Triggers: off until 14:00', { id: 'on', label: 'Turn on' }]);
+    const manual = triggers(false);
+    expect(manual?.kind === 'triggers' && manual.label).toBe('Triggers: off');
+    expect(manual?.kind === 'triggers' && manual.choices.map((c) => c.id)).toEqual(['on', 'hour', 'tomorrow', 'manual']);
+  });
+});
+
+describe('the Schedules switch in the right-click menu', () => {
+  const NOW = new Date(2026, 11, 1, 11, 0).getTime();
+  const schedules = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, false, { on: true, offUntil: null }, NOW, { on, offUntil }).find((item) => item.kind === 'schedules');
+
+  it('mirrors the Triggers switch: the same ways to turn it off, and Turn on first while it is off', () => {
+    const on = schedules(true);
+    expect(on?.kind === 'schedules' && [on.label, on.choices.map((c) => c.id)]).toEqual(['Schedules: on', ['hour', 'tomorrow', 'manual']]);
+    const timed = schedules(false, new Date(2026, 11, 1, 14, 0).getTime());
+    expect(timed?.kind === 'schedules' && [timed.label, timed.choices.map((c) => c.id)]).toEqual(['Schedules: off until 14:00', ['on', 'hour', 'tomorrow', 'manual']]);
+    const manual = schedules(false);
+    expect(manual?.kind === 'schedules' && manual.label).toBe('Schedules: off');
+  });
+
+  it('sits right after the Triggers switch, and leaves it as it is', () => {
+    const items = trayMenu({ working: 0, needsYou: 0 }, false, { on: false, offUntil: null }, NOW, { on: true, offUntil: null });
+    const at = items.findIndex((item) => item.kind === 'triggers');
+    const triggers = items[at];
+    expect(triggers?.kind === 'triggers' && triggers.label).toBe('Triggers: off');
+    expect(items[at + 1]?.kind).toBe('schedules');
+  });
+});
+
+describe('when the labels are said again', () => {
+  const NOW = new Date(2026, 11, 1, 11, 0).getTime();
+  const MIDNIGHT = new Date(2026, 11, 2, 0, 0).getTime();
+
+  it('waits for midnight while a switch is off until a later day', () => {
+    expect(nextTrayRefresh({ on: false, offUntil: new Date(2026, 11, 2, 8, 0).getTime() }, NOW)).toBe(MIDNIGHT);
+    expect(nextTrayRefresh([{ on: true, offUntil: null }, { on: false, offUntil: new Date(2026, 11, 3, 8, 0).getTime() }], NOW)).toBe(MIDNIGHT);
+  });
+
+  it('has nothing to wait for when no label changes with the day', () => {
+    // The engine turns it on at 14:00 and says so: that builds the menu again.
+    expect(nextTrayRefresh({ on: false, offUntil: new Date(2026, 11, 1, 14, 0).getTime() }, NOW)).toBeNull();
+    expect(nextTrayRefresh({ on: false, offUntil: NOW - 1 }, NOW)).toBeNull();
+    expect(nextTrayRefresh({ on: true, offUntil: null }, NOW)).toBeNull();
+    expect(nextTrayRefresh([{ on: false, offUntil: null }, { on: true, offUntil: null }], NOW)).toBeNull();
+  });
+});
+
+describe('when the menu is built again', () => {
+  it('only when a switch reads differently', () => {
+    expect(sameSwitch({ on: true, offUntil: null }, { on: true, offUntil: null })).toBe(true);
+    expect(sameSwitch({ on: false, offUntil: 5 }, { on: false, offUntil: 5 })).toBe(true);
+    expect(sameSwitch({ on: false, offUntil: 5 }, { on: false, offUntil: 6 })).toBe(false);
+    expect(sameSwitch({ on: false, offUntil: null }, { on: true, offUntil: null })).toBe(false);
   });
 });
 

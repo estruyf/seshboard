@@ -14,6 +14,7 @@ import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { COLOR_PATTERN } from './color.ts';
+import { AutomationSwitch } from './triggerSchema.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
@@ -464,6 +465,35 @@ export type RemoteAppUpdate = z.infer<typeof RemoteAppUpdate>;
 /** The most messages one `transcript.get` returns. */
 export const REMOTE_PAGE_LIMIT = 200;
 
+/**
+ * A trigger as the phone lists it: its name, project (by name, no folder), what it watches, and what the row says about
+ * it. `held` is the switch above it that is off (all triggers first, then its project's), so the phone says why a trigger
+ * doesn't run in the words the computer does (`triggerHoldLine`). With `REMOTE_FEATURE_AUTOMATION`.
+ */
+export const RemoteTrigger = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().max(200),
+  project: z.string().max(200),
+  source: z.enum(['ci', 'issues', 'reviews']),
+  paused: z.boolean(),
+  pausedReason: z.string().max(300).nullable(),
+  failures: z.number().int().min(0),
+  lastError: z.string().max(300).nullable(),
+  blockedUntil: z.number().nullable(),
+  held: z.enum(['all', 'project']).nullable(),
+});
+export type RemoteTrigger = z.infer<typeof RemoteTrigger>;
+
+/** Every trigger, the switch over all triggers and the one over all schedules (kept on the computer, never synced). */
+export const RemoteAutomation = z.object({
+  triggers: z.array(RemoteTrigger).max(500),
+  triggersSwitch: AutomationSwitch,
+  schedulesSwitch: AutomationSwitch,
+  /** How many schedules there are, for the line under the Schedules switch. */
+  schedules: z.number().int().min(0),
+});
+export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
+
 export const remoteContract = {
   requests: {
     /** The first request on a connection, after the handshake. */
@@ -777,6 +807,20 @@ export const remoteContract = {
     'app.update.install': { params: z.object({ when: z.enum(['now', 'idle']) }), result: z.object({}) },
     /** Stops waiting for idle. An update that already started goes on. */
     'app.update.cancel': { params: z.object({}), result: z.object({}) },
+    /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
+    'automation.get': { params: z.object({}), result: RemoteAutomation },
+    /**
+     * Pauses or resumes one trigger. Resuming sends no answer for what came in meanwhile: the trigger's own choice, else
+     * Triggers settings decide there (Ask starts, since nobody can answer a dialog from here). With `REMOTE_FEATURE_AUTOMATION`.
+     */
+    'automation.setTriggerPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
+    /**
+     * Turns all triggers, or all schedules, on or off. Off takes the choice (`off`: 1 hour, until tomorrow morning, or
+     * until you turn it on); the computer works out the time in its own time zone. Turning on never answers the questions
+     * the computer asks (what came in meanwhile, which schedules run): Triggers settings decide, and each schedule follows
+     * its own Missed setting. With `REMOTE_FEATURE_AUTOMATION`.
+     */
+    'automation.setSwitch': { params: z.object({ what: z.enum(['triggers', 'schedules']), on: z.boolean(), off: z.enum(['hour', 'tomorrow', 'manual']).optional() }), result: z.object({}) },
     /** The theme in use on the computer (null until the app showed one); `theme.changed` follows each change. With `REMOTE_FEATURE_THEME`. */
     'theme.get': { params: z.object({}), result: z.object({ theme: RemoteTheme.nullable() }) },
   },
@@ -797,6 +841,8 @@ export const remoteContract = {
     'projects.cloneProgress': RemoteCloneProgress,
     /** The app icon colourway changed on the computer (as `appIcon` in hello): the open tab swaps its icons. */
     'app.icon': z.object({ key: z.string().max(50) }),
+    /** A trigger, a switch or a schedule changed on the computer (`automation.get`). */
+    'automation.changed': RemoteAutomation,
     /** Someone picked another theme on the computer, or edited the one in use. */
     'theme.changed': RemoteTheme,
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */

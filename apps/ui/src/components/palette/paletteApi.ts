@@ -41,6 +41,8 @@ import { useSync } from '../../state/syncStore.ts';
 import { useSetup } from '../../state/setupStore.ts';
 import { openUsage } from '../../state/usageViewStore.ts';
 import { openUpcoming } from '../../state/upcomingStore.ts';
+import { openTriggers } from '../../state/triggersViewStore.ts';
+import { turnAllAutomationOff, turnSchedulesOff, turnSchedulesOn, turnTriggersOff, turnTriggersOn } from '../../state/triggersActions.ts';
 import { openActivity } from '../../state/activityStore.ts';
 import { openToSchedule } from '../../state/schedulesStore.ts';
 import { useSidebar } from '../../state/sidebarStore.ts';
@@ -114,6 +116,10 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openUsage: () => openUsage(),
     openUpcoming: (kind) => openUpcoming({ kind }),
     openActivity: () => openActivity(),
+    openTriggers: () => openTriggers(),
+    setTriggersSwitch: (on, off) => void (on ? turnTriggersOn({ kind: 'all' }) : turnTriggersOff({ kind: 'all' }, off ?? 'manual')),
+    setSchedulesSwitch: (on) => void (on ? turnSchedulesOn() : turnSchedulesOff('manual')),
+    turnAutomationOff: () => void turnAllAutomationOff(),
     showSearch: () => useOverlay.getState().show('search'),
     showMemorySearch: () => useOverlay.getState().searchMemory(),
     showShortcuts: () => useOverlay.getState().show('shortcuts'),

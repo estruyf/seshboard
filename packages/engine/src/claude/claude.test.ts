@@ -195,8 +195,15 @@ describe('origin', () => {
   it('reads the entrypoint and folder from the head of a transcript', () => {
     const file = join(tempDir(), 's.jsonl');
     writeFileSync(file, '{"type":"queue-operation"}\n{"type":"user","entrypoint":"cli","cwd":"/x"}\n');
-    expect(readHead(file)).toEqual({ entrypoint: 'cli', cwd: '/x' });
-    expect(readHead(join(tempDir(), 'missing.jsonl'))).toEqual({ entrypoint: null, cwd: null });
+    expect(readHead(file)).toEqual({ entrypoint: 'cli', cwd: '/x', forkedFrom: null });
+    expect(readHead(join(tempDir(), 'missing.jsonl'))).toEqual({ entrypoint: null, cwd: null, forkedFrom: null });
+  });
+
+  it('reads which session a fork came from', () => {
+    const file = join(tempDir(), 'fork.jsonl');
+    const forkedFrom = { sessionId: '58da8962-af4c-410e-b2fa-b10c56b248f8', messageUuid: 'd4512300-974e-4795-82cb-e078d3ca5b7d' };
+    writeFileSync(file, `${JSON.stringify({ type: 'attachment', entrypoint: 'cli', cwd: '/x', forkedFrom })}\n${JSON.stringify({ type: 'user', forkedFrom })}\n`);
+    expect(readHead(file)).toEqual({ entrypoint: 'cli', cwd: '/x', forkedFrom: forkedFrom.sessionId });
   });
 
   it('finds the folder after a first prompt with a pasted image', () => {
@@ -205,7 +212,7 @@ describe('origin', () => {
     const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(300_000) } };
     const user = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'é' }, image] }, entrypoint: 'sdk-ts', cwd: '/work/app' };
     writeFileSync(file, `{"type":"queue-operation"}\n${JSON.stringify(user)}\n`);
-    expect(readHead(file)).toEqual({ entrypoint: 'sdk-ts', cwd: '/work/app' });
+    expect(readHead(file)).toEqual({ entrypoint: 'sdk-ts', cwd: '/work/app', forkedFrom: null });
   });
 
   it('reads the last message time, ignoring what Claude Code appends on exit', () => {

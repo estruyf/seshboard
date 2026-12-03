@@ -8,7 +8,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
 // Straight from the source file: Node runs these scripts as they are, and the package's index has TypeScript it can't strip.
 import { BUILT_IN_PIPELINES, changesMessage, fillStepPrompt } from '../../../packages/protocol/src/pipelines.ts';
 import { CODEX_DEMO_THREADS, codexDemoRollout } from '../../../packages/engine/src/providers/codex/codexDemo.ts';
@@ -40,6 +40,57 @@ function write(root: string, files: Files): void {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
+}
+
+/** The run id of the demo's workflow (the smoke test's "workflow from disk"). */
+export const DEMO_WORKFLOW_RUN = 'wf_demo-flaky1';
+
+/**
+ * A finished workflow in a session: its Workflow call in the transcript, and what Claude Code leaves next to the
+ * transcript (the run's summary, its journal, and one agent's own transcript). Returns what writes the files, given
+ * the session's folder (its transcript without `.jsonl`), once the transcript is written.
+ */
+function demoWorkflow(t: Transcript): (sessionDir: string) => void {
+  const runId = DEMO_WORKFLOW_RUN;
+  const start = t.at + 5_000;
+  const agents = [
+    { id: 'ademo0ci0logs', label: 'investigate:ci-logs', phase: 1, ms: 94_000, tokens: 38_200, tools: 11, result: 'Every failed run timed out on the Pay button. The shipping request was still pending each time.' },
+    { id: 'ademo0test0code', label: 'investigate:test-code', phase: 1, ms: 121_000, tokens: 46_900, tools: 15, result: 'checkout.spec.ts clicks Pay right after the address form, without waiting for the shipping options.' },
+    { id: 'ademo0verify', label: 'verify:fix', phase: 2, ms: 203_000, tokens: 61_400, tools: 22, result: 'With the wait for the shipping request, 50 runs in a row passed.' },
+  ];
+  const script = `export const meta = {\n  name: 'flaky-checkout',\n  description: 'Find why checkout.spec.ts fails on CI, then verify the fix',\n  phases: [{ title: 'Investigate' }, { title: 'Verify' }],\n}\n`;
+  t.tool('Workflow', { script }, `Workflow launched in background. Task ID: wdemo1\nSummary: Find why checkout.spec.ts fails on CI, then verify the fix\nRun ID: ${runId}`);
+  return (sessionDir) => {
+    let at = start;
+    const rows = [
+      { type: 'workflow_phase', index: 1, title: 'Investigate' },
+      { type: 'workflow_phase', index: 2, title: 'Verify' },
+      ...agents.map((a, i) => {
+        const startedAt = a.phase === 1 ? start : start + 125_000;
+        at = Math.max(at, startedAt + a.ms);
+        return { type: 'workflow_agent', index: i + 1, label: a.label, phaseIndex: a.phase, phaseTitle: a.phase === 1 ? 'Investigate' : 'Verify', agentId: a.id, model: MODEL, state: 'done', startedAt, queuedAt: startedAt, attempt: 1, tokens: a.tokens, toolCalls: a.tools, durationMs: a.ms, promptPreview: `You look into the flaky checkout test: ${a.label}.`, resultPreview: a.result };
+      }),
+    ];
+    const flow = `subagents/workflows/${runId}`;
+    const lines = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
+    const agentLines = (a: (typeof agents)[number], startedAt: number) => {
+      const first = randomUUID();
+      const base = { isSidechain: true, agentId: a.id, userType: 'external', sessionId: basename(sessionDir), version: VERSION, entrypoint: 'cli', cwd: t.cwdOf() };
+      return lines([
+        { ...base, parentUuid: null, type: 'user', uuid: first, timestamp: new Date(startedAt).toISOString(), message: { role: 'user', content: `You look into the flaky checkout test: ${a.label}.` } },
+        { ...base, parentUuid: first, type: 'assistant', uuid: randomUUID(), timestamp: new Date(startedAt + a.ms).toISOString(), message: { id: `msg_${a.id}`, type: 'message', role: 'assistant', model: MODEL, content: [{ type: 'text', text: a.result }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 300 } } },
+      ]);
+    };
+    write(sessionDir, {
+      [`workflows/scripts/flaky-checkout-${runId}.js`]: script,
+      [`workflows/${runId}.json`]: JSON.stringify({ runId, taskId: 'wdemo1', workflowName: 'flaky-checkout', summary: 'Find why checkout.spec.ts fails on CI, then verify the fix', status: 'completed', startTime: start, durationMs: at - start, timestamp: new Date(at).toISOString(), phases: [{ title: 'Investigate' }, { title: 'Verify' }], defaultModel: MODEL, workflowProgress: rows, totalTokens: agents.reduce((n, a) => n + a.tokens, 0), totalToolCalls: agents.reduce((n, a) => n + a.tools, 0), agentCount: agents.length, logs: [] }),
+      [`${flow}/journal.jsonl`]: lines([{ type: 'launched' }, ...agents.flatMap((a) => [{ type: 'started', agentId: a.id, label: a.label, phase: a.phase === 1 ? 'Investigate' : 'Verify' }, { type: 'result', agentId: a.id, result: a.result }])]),
+      ...Object.fromEntries(agents.flatMap((a) => [
+        [`${flow}/agent-${a.id}.jsonl`, agentLines(a, a.phase === 1 ? start : start + 125_000)],
+        [`${flow}/agent-${a.id}.meta.json`, JSON.stringify({ agentType: 'workflow-subagent', isBuiltIn: true, description: a.label, workflowPhase: a.phase === 1 ? 'Investigate' : 'Verify', model: 'opus', pickedEffortModel: MODEL, inWorkflowRun: true })],
+      ])),
+    });
+  };
 }
 
 function git(cwd: string, ...args: string[]): void {
@@ -95,6 +146,10 @@ class Transcript {
   private last = 0;
   private readonly cwd: string;
   private readonly branch: string;
+  /** The folder the session runs in. */
+  cwdOf(): string {
+    return this.cwd;
+  }
   private readonly usage: TranscriptUsage;
   private turns = 0;
 
@@ -728,8 +783,10 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
       .user(prompt)
       .tool('Grep', { pattern: title.split(' ').at(-1)!.toLowerCase(), path: `${cwd}/src` }, 'Found 3 files');
     if (commits[title]) commitsAt(cwd, t.at, `refs/demo/${t.id}`, commits[title]);
+    const workflow = title === 'Investigate flaky checkout test' ? demoWorkflow(t) : null;
     t.say(answer);
-    t.write(cwd === payments ? workConfigDir : configDir, title);
+    const file = t.write(cwd === payments ? workConfigDir : configDir, title);
+    workflow?.(file.replace(/\.jsonl$/, ''));
     written[title] = { id: t.id, configDir: cwd === payments ? workConfigDir : configDir };
   }
 

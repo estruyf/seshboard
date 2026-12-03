@@ -6,8 +6,12 @@ import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
-import { checkTriggerNow, openTriggerEditor, setTriggerPaused, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
+import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, priorityOf, PRIORITY_NAME, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
+import { afterPauseDetail } from '../../state/triggerSwitches.ts';
+import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
+import { openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
+import { copiesOf, copyPausedLine, originOf } from '../../state/triggersDuplicate.ts';
+import { checkTriggerNow, openTriggerEditor, startTriggerEvent, useTriggers } from '../../state/triggersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -15,6 +19,7 @@ import { Pill } from '../ui/Pill.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { SourceIcon } from './TriggerEditor.tsx';
 import { triggerEntries } from './triggerMenu.tsx';
+import { useCopyParts } from './useCopyParts.ts';
 import { useTriggerSessions } from './useTriggerSessions.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 
@@ -46,7 +51,12 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
   const pill = statusPill(trigger, counts);
   const waiting = sorted.filter((e) => e.status === 'waiting');
   const source = trigger.source;
-  const paused = pausedLine(trigger);
+  // A copy that was never resumed says so: nothing it will do has been read yet.
+  const paused = copyPausedLine(trigger) ?? pausedLine(trigger);
+  const copyParts = useCopyParts(trigger);
+  const allTriggers = useTriggers((s) => s.triggers);
+  const behindCopies = copiesOf(trigger, allTriggers).behind;
+  const origin = originOf(trigger, allTriggers);
   /** Who the issues are assigned to, or whose review the pull requests ask for. */
   const who = source.kind === 'issues' ? source.assignee : source.kind === 'reviews' ? source.reviewer : null;
 
@@ -56,8 +66,11 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
     ...(pipelineId
       ? []
       : [trigger.draft.workspace === 'worktree' ? 'New worktree' : 'Project folder', modelLabel(models, trigger.draft.model ?? ''), MODE_LABEL[trigger.draft.permissionMode]]),
+    priorityOf(trigger) !== 'normal' ? `${PRIORITY_NAME[priorityOf(trigger)]} priority` : null,
     checkedLine(trigger.lastCheckedAt, now),
   ].filter(Boolean);
+  // Its own choice for what came in while it was off; nothing while it follows Triggers settings.
+  const afterPause = afterPauseDetail(trigger);
 
   return (
     <article
@@ -91,9 +104,16 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
             )}
           </h3>
           {paused ? (
-            <p className="text-ui text-caution" data-trigger-paused-reason>
-              {paused}
-            </p>
+            <>
+              <p className="text-ui text-caution" data-trigger-paused-reason>
+                {paused}
+              </p>
+              {afterPause && (
+                <p className="text-meta text-muted" data-trigger-after-pause>
+                  {afterPause}
+                </p>
+              )}
+            </>
           ) : (
             <p className="truncate text-meta text-muted" data-trigger-meta>
               {pipelineId && (
@@ -106,6 +126,27 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
                 </span>
               )}
               {meta.join(' · ')}
+              {afterPause && <span data-trigger-after-pause>{` · ${afterPause}`}</span>}
+            </p>
+          )}
+          {copyParts.length > 0 && (
+            <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-muted" data-trigger-copies>
+              {copyParts.map((part, i) => (
+                <span key={part.hook} className={part.tone === 'warn' ? 'text-caution' : ''} data-trigger-copy={part.hook}>
+                  {i > 0 && '· '}
+                  {part.text}
+                </span>
+              ))}
+              {behindCopies.length > 0 && (
+                <button type="button" className="text-link hover:underline" onClick={() => openSyncCopies(trigger)} data-trigger-sync-copies>
+                  Sync copies
+                </button>
+              )}
+              {origin.state === 'live' && origin.behind && (
+                <button type="button" className="text-link hover:underline" onClick={() => openSync(trigger)} data-trigger-sync-from>
+                  Sync from…
+                </button>
+              )}
             </p>
           )}
           {!trigger.paused && trigger.blockedUntil !== null && trigger.blockedUntil > now && (
@@ -138,7 +179,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
           <Switch
             checked={!trigger.paused}
             label={trigger.paused ? `Resume ${trigger.name}` : `Pause ${trigger.name}`}
-            onChange={(on) => void setTriggerPaused(trigger, !on).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
+            onChange={(on) => void (on ? resumeTriggers([trigger], { announce: true }) : pauseTriggers([trigger], { announce: true })).catch((e: Error) => toast(`Couldn't ${on ? 'resume' : 'pause'} it: ${e.message}`))}
             dataAttrs={{ 'data-trigger-switch': true }}
           />
           <Button

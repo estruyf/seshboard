@@ -31,6 +31,7 @@ import { AutoModelSettings } from './session/AutoModelSettings.tsx';
 import { CatchUpSettings } from './catchUp/CatchUpSettings.tsx';
 import { CloneSettings } from './clone/CloneSettings.tsx';
 import { FocusSettings } from './focus/FocusSettings.tsx';
+import { TriggersSettings } from './triggers/TriggersSettings.tsx';
 import { GlobalModelSettings } from './general/GlobalModelSettings.tsx';
 import { MenuBarSettings } from './general/MenuBarSettings.tsx';
 import { menuBarTitle } from './general/menuBarCopy.ts';
@@ -493,6 +494,12 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
       );
     case 'pipelines':
       return <PipelinesSettings />;
+    case 'triggers':
+      return (
+        <Section title="Triggers" description="Start a session when something happens on GitHub. These apply to every project's triggers; each trigger and each project also has its own switch.">
+          <TriggersSettings />
+        </Section>
+      );
     case 'usage':
       return (
         <>

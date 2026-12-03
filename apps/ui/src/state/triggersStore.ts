@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { Trigger, TriggerEvent, TriggerRepoInfo, TriggerSave, TriggerSession } from '@seshboard/protocol/client';
+import type { ProjectTriggerSwitch, Trigger, TriggerEvent, TriggerRepoInfo, TriggerSave, TriggerSession, TriggerSettings } from '@seshboard/protocol/client';
 import { engineConnection } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { openProject } from './projectPageStore.ts';
@@ -8,6 +8,7 @@ import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { toast } from './toastStore.ts';
 import { checkedNowLine, type TriggerForm } from './triggers.ts';
+import { DEFAULT_TRIGGER_SETTINGS } from './triggerSwitches.ts';
 
 // Event triggers (#180). The engine keeps and checks them; every window shows the same list.
 
@@ -28,6 +29,10 @@ export interface TriggerEditorRequest {
 }
 
 interface TriggersState {
+  /** Triggers settings, with the global switch (all triggers). */
+  settings: TriggerSettings;
+  /** The projects whose triggers are switched off; one not listed is on. */
+  projectSwitches: ProjectTriggerSwitch[];
   triggers: Trigger[];
   events: TriggerEvent[];
   /** The trigger each session came from, for the bolt on its row and the line in its header. */
@@ -39,10 +44,12 @@ interface TriggersState {
   repoInfo: Map<string, TriggerRepoInfo>;
   /** Triggers this window is checking now (Check now), for the button's state. */
   checking: ReadonlySet<string>;
-  replace(state: { triggers: Trigger[]; events: TriggerEvent[]; sessions: TriggerSession[] }): void;
+  replace(state: { settings: TriggerSettings; projectSwitches: ProjectTriggerSwitch[]; triggers: Trigger[]; events: TriggerEvent[]; sessions: TriggerSession[] }): void;
 }
 
 export const useTriggers = create<TriggersState>()((set) => ({
+  settings: DEFAULT_TRIGGER_SETTINGS,
+  projectSwitches: [],
   triggers: [],
   events: [],
   bySession: new Map(),
@@ -50,7 +57,7 @@ export const useTriggers = create<TriggersState>()((set) => ({
   editor: null,
   repoInfo: new Map(),
   checking: new Set(),
-  replace: ({ triggers, events, sessions }) => set({ triggers, events, bySession: new Map(sessions.map((s) => [s.sessionId, s])), loaded: true }),
+  replace: ({ settings, projectSwitches, triggers, events, sessions }) => set({ settings, projectSwitches, triggers, events, bySession: new Map(sessions.map((s) => [s.sessionId, s])), loaded: true }),
 }));
 
 /** Loads the triggers once per connection and follows changes from every window and every check. */
@@ -97,22 +104,32 @@ export async function loadRepoInfo(root: string, fresh = false): Promise<Trigger
 }
 
 /** Creates or changes a trigger. A new one says what its first check does. */
-export async function saveTrigger(trigger: TriggerSave): Promise<Trigger> {
-  const { trigger: saved } = await clientNow().call('triggers.save', { trigger });
+export async function saveTrigger(trigger: TriggerSave, options: { expectedUpdatedAt?: number } = {}): Promise<Trigger> {
+  const { trigger: saved } = await clientNow().call('triggers.save', { trigger, ...(options.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: options.expectedUpdatedAt } : {}) });
   // A folder that wasn't a project became one, for its Triggers tab.
   if (!trigger.id && !useProjects.getState().listed.some((p) => p.root === saved.projectRoot)) useProjects.getState().reload();
   return saved;
 }
 
-/** Deletes without asking; Undo puts it back with its events. */
-export async function deleteTrigger(trigger: Trigger): Promise<void> {
-  const client = clientNow();
-  const { events } = await client.call('triggers.delete', { id: trigger.id });
-  toast(`Deleted ${trigger.name}`, { undo: () => void client.call('triggers.restore', { trigger, events }).catch(() => {}), data: { 'data-trigger-deleted-toast': true } });
+/** Changes a trigger's priority and nothing else. */
+export async function setTriggerPriority(trigger: Trigger, priority: Trigger['priority']): Promise<void> {
+  if ((trigger.priority ?? 'normal') === priority) return;
+  await clientNow().call('triggers.setPriority', { id: trigger.id, priority });
 }
 
-export async function setTriggerPaused(trigger: Pick<Trigger, 'id'>, paused: boolean): Promise<void> {
-  await clientNow().call('triggers.setPaused', { id: trigger.id, paused });
+/** Deletes without asking; Undo puts it back with its events, and its queued events with the prompts they were queued with. */
+export async function deleteTrigger(trigger: Trigger): Promise<void> {
+  const client = clientNow();
+  const { events, queuedPrompts } = await client.call('triggers.delete', { id: trigger.id });
+  toast(`Deleted ${trigger.name}`, { undo: () => void client.call('triggers.restore', { trigger, events, ...(queuedPrompts ? { queuedPrompts } : {}) }).catch(() => {}), data: { 'data-trigger-deleted-toast': true } });
+}
+
+/**
+ * Pauses or resumes one trigger; `onResume` says what happens with what came in while it was paused (left out: Triggers
+ * settings decide). `undo`: an Undo of a pause, as if it was never paused, so `onResume` holds over its own After a pause.
+ */
+export async function setTriggerPaused(trigger: Pick<Trigger, 'id'>, paused: boolean, onResume?: 'start' | 'skip', options: { undo?: boolean } = {}): Promise<void> {
+  await clientNow().call('triggers.setPaused', { id: trigger.id, paused, ...(onResume ? { onResume } : {}), ...(options.undo ? { undo: true } : {}) });
 }
 
 /** Checks a trigger now, and says in a toast what the check found (the card shows the events). */

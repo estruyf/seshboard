@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction } from '@seshboard/protocol';
+import { BACKUP_SECTIONS, BUILT_IN_PIPELINES, DEFAULT_PREFERENCES, FILE_LINK_CLICK_REVISION, parseSettingsFile, ProjectAction, TriggerSettings, TRIGGER_VERSIONS_KEPT } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
@@ -15,6 +15,7 @@ import { BrowserBookmarks } from '../browser/bookmarks.ts';
 import { BrowserFavorites } from '../browser/favorites.ts';
 import { ScheduleStore } from '../schedules/scheduleStore.ts';
 import { TriggerStore } from '../triggers/triggerStore.ts';
+import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settingsTransfer.ts';
 
 const dirs: string[] = [];
@@ -43,6 +44,7 @@ function mac() {
     actions: new ActionStore(cache.db),
     schedules: new ScheduleStore(cache.db),
     triggers: new TriggerStore(cache.db),
+    automation: new AutomationSettingsStore(cache.db),
     prompts: new SavedPromptStore(cache.db),
     later: new LaterStore(cache.db),
     browser: { profiles: new BrowserProfiles(cache.db), bookmarks: new BrowserBookmarks(cache.db), favorites: new BrowserFavorites(cache.db) },
@@ -57,7 +59,8 @@ const ALL = { sections: BACKUP_SECTIONS, mode: 'merge' as const, relocate: [], p
 /** Exports through a real file, the way the app does. */
 function roundTrip(stores: SettingsStores, preferences: unknown = DEFAULT_PREFERENCES) {
   const path = join(tempDir(), 'switchboard-settings.json');
-  writeSettingsFile(path, exportSettings(stores, { sections: BACKUP_SECTIONS, preferences, appVersion: '1.2.3' }));
+  // As the automatic backup before an import writes it: with the triggers' history.
+  writeSettingsFile(path, exportSettings(stores, { sections: BACKUP_SECTIONS, preferences, appVersion: '1.2.3', withTriggerVersions: true }));
   return readSettingsFile(path);
 }
 
@@ -234,6 +237,129 @@ describe('settings export and import', () => {
     expect(planImport(after.stores, file, { ...ALL, mode: 'replace' }).preview.changes).toContainEqual({ section: 'schedules', label: 'Extra', change: 'remove', detail: null });
   });
 
+  it('credits an imported trigger\'s version to the import, and one from device sync to sync', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    // Without the history a backup carries, so only what the import itself makes shows.
+    const bare = (f: ReturnType<typeof roundTrip>) => ({ ...f, triggerVersions: undefined });
+    const file = bare(roundTrip(before.stores));
+
+    const imported = mac();
+    planImport(imported.stores, file, ALL).apply();
+    expect(imported.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['import']);
+    // The same file again, or a change that touches nothing the trigger keeps, adds nothing.
+    planImport(imported.stores, file, ALL).apply();
+    expect(imported.stores.triggers!.history(saved.id)).toHaveLength(1);
+
+    // Changed on the other computer: Replace puts it in as a new version.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, prompt: 'Fix it properly' });
+    planImport(imported.stores, bare(roundTrip(before.stores)), { ...ALL, mode: 'replace' }).apply();
+    expect(imported.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt])).toEqual([['import', 'Fix it properly'], ['import', 'Fix it']]);
+
+    const synced = mac();
+    planImport(synced.stores, file, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    expect(synced.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['sync']);
+    // Only its name changes: in place, and still a version.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, name: 'CI, renamed' });
+    planImport(synced.stores, bare(roundTrip(before.stores)), { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true, versionBy: 'sync' }).apply();
+    expect(synced.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.name])).toEqual([['sync', 'CI, renamed'], ['sync', 'CI']]);
+  });
+
+  it('carries a trigger\'s history in a backup, with the folder of this computer, and keeps it out of device sync\'s files', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    before.stores.triggers!.save({ ...saved, prompt: 'Fix it properly' }, {}, 'agent');
+    const gone = before.stores.triggers!.save({ projectRoot: web, name: 'Gone', source: { kind: 'ci' }, prompt: 'Not in the file', paused: false });
+    const file = roundTrip(before.stores);
+    expect(file.triggerVersions).toHaveLength(3);
+    // Any other export (one you share, device sync's) leaves them out unless it asks for them.
+    expect(exportSettings(before.stores, { sections: ['triggers'], preferences: {}, appVersion: '1' }).triggerVersions).toBeUndefined();
+
+    // On another computer, the folder is elsewhere: the history comes with it, pointed at the folder there.
+    const after = mac();
+    const there = tempDir();
+    planImport(after.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === saved.id) }, { ...ALL, relocate: [{ from: web, to: there }] }).apply();
+    const history = after.stores.triggers!.history(saved.id);
+    // The trigger as it comes in is its newest version: the import adds no copy of it.
+    expect(history.map((v) => [v.by, v.trigger.prompt, v.trigger.projectRoot])).toEqual([
+      ['agent', 'Fix it properly', there],
+      ['you', 'Fix it', there],
+    ]);
+    // The trigger that wasn't imported brings no history; importing again adds nothing.
+    expect(after.stores.triggers!.history(gone.id)).toEqual([]);
+    planImport(after.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === saved.id) }, { ...ALL, relocate: [{ from: web, to: there }] }).apply();
+    expect(after.stores.triggers!.history(saved.id)).toHaveLength(2);
+
+    // A backup from before history has none: the import makes its own version.
+    const old = mac();
+    const { triggerVersions: _versions, ...withoutHistory } = file;
+    planImport(old.stores, withoutHistory, ALL).apply();
+    expect(old.stores.triggers!.history(saved.id).map((v) => v.by)).toEqual(['import']);
+    // A history entry nobody can read is skipped.
+    const rough = mac();
+    planImport(rough.stores, { ...file, triggerVersions: [...file.triggerVersions!, { id: 'x' }, 7] }, ALL).apply();
+    expect(rough.stores.triggers!.history(saved.id)).toHaveLength(2);
+  });
+
+  it('keeps the history a trigger has here when a backup is imported again: recent versions stay, the import goes on top', () => {
+    const here = mac();
+    const web = tempDir();
+    let trigger = here.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it 0', paused: false });
+    for (let i = 1; i < TRIGGER_VERSIONS_KEPT; i++) trigger = here.stores.triggers!.save({ ...trigger, prompt: `Fix it ${i}` });
+    expect(here.stores.triggers!.history(trigger.id)).toHaveLength(TRIGGER_VERSIONS_KEPT);
+    const backup = roundTrip(here.stores);
+    for (let i = 0; i < 5; i++) trigger = here.stores.triggers!.save({ ...trigger, prompt: `Since the backup ${i}` });
+    const before = here.stores.triggers!.history(trigger.id);
+    planImport(here.stores, backup, { ...ALL, mode: 'replace' }).apply();
+    const after = here.stores.triggers!.history(trigger.id);
+    expect(after).toHaveLength(TRIGGER_VERSIONS_KEPT);
+    expect(after[0]).toMatchObject({ by: 'import', trigger: { prompt: `Fix it ${TRIGGER_VERSIONS_KEPT - 1}` } });
+    // Everything it had, newest first, under the import: what it was just before is the one under it.
+    expect(after.slice(1).map((v) => v.id)).toEqual(before.slice(0, TRIGGER_VERSIONS_KEPT - 1).map((v) => v.id));
+    expect(after[1]!.trigger.prompt).toBe('Since the backup 4');
+  });
+
+  it('keeps the history of a backup from another platform, with the folder of this computer', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    before.stores.triggers!.save({ ...saved, prompt: 'Fix it properly' });
+    const file = roundTrip(before.stores);
+    // The folder as the other platform writes it: a Windows path here on macOS and Linux, a POSIX one on Windows.
+    const foreign = process.platform === 'win32' ? '/Users/someone/web' : 'C:\\Users\\someone\\web';
+    const fromElsewhere = {
+      ...file,
+      triggers: file.triggers!.map((t) => ({ ...(t as object), projectRoot: foreign })),
+      triggerVersions: file.triggerVersions!.map((v) => ({ ...(v as { trigger: object }), trigger: { ...(v as { trigger: object }).trigger, projectRoot: foreign } })),
+    };
+    const after = mac();
+    const there = tempDir();
+    planImport(after.stores, fromElsewhere, { ...ALL, relocate: [{ from: foreign, to: there }] }).apply();
+    expect(after.stores.triggers!.get(saved.id)!.projectRoot).toBe(there);
+    expect(after.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt, v.trigger.projectRoot])).toEqual([
+      ['you', 'Fix it properly', there],
+      ['you', 'Fix it', there],
+    ]);
+  });
+
+  it('keeps what a trigger was as its first version when an import changes one that has no history', () => {
+    const before = mac();
+    const web = tempDir();
+    const saved = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    const file = roundTrip(before.stores);
+    const here = mac();
+    here.stores.triggers!.save({ ...saved, prompt: 'Mine, from before history' }, {}, null);
+    expect(here.stores.triggers!.history(saved.id)).toEqual([]);
+    planImport(here.stores, file, { ...ALL, mode: 'replace' }).apply();
+    // The file's newest version is what the trigger is now: the import adds no copy of it.
+    expect(here.stores.triggers!.history(saved.id).map((v) => [v.by, v.trigger.prompt])).toEqual([
+      ['you', 'Fix it'],
+      ['you', 'Mine, from before history'],
+    ]);
+  });
+
   it('carries triggers without what their checks found, and imports them paused', () => {
     const before = mac();
     const web = tempDir();
@@ -253,6 +379,154 @@ describe('settings export and import', () => {
     expect(after.stores.triggers!.events()).toEqual([]);
     // The same file again changes nothing.
     expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.section === 'triggers')).toEqual([]);
+
+    // Resumed here; then only its name and priority change on the other computer: it changes in place and keeps running.
+    after.stores.triggers!.setPaused(saved.id, false);
+    after.stores.triggers!.checked(saved.id, { at: 7, seen: { '#20': 'match' }, seeded: true });
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, name: 'Urgent issues', priority: 'high' });
+    const renamed = roundTrip(before.stores);
+    const replace = { ...ALL, mode: 'replace' as const };
+    const quiet = planImport(after.stores, renamed, replace);
+    expect(quiet.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: null }]);
+    quiet.apply();
+    expect(after.stores.triggers!.get(saved.id)).toMatchObject({ name: 'Urgent issues', priority: 'high', paused: false, seededAt: 7 });
+    expect(after.stores.triggers!.seen(saved.id)).toEqual({ '#20': 'match' });
+    // Any other change still comes in paused.
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(saved.id)!, prompt: 'Fix {{event.title}}' });
+    const changed = planImport(after.stores, roundTrip(before.stores), replace);
+    expect(changed.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'Urgent issues', change: 'change', detail: 'comes in paused' }]);
+  });
+
+  it('carries where a copy came from, drops a link to an original that is nowhere, and keeps it for device sync', () => {
+    const before = mac();
+    const web = tempDir();
+    const api = tempDir();
+    const original = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false });
+    const copy = before.stores.triggers!.save({ projectRoot: api, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, copiedFrom: { triggerId: original.id, at: 5 } });
+    const file = roundTrip(before.stores);
+    expect(file.triggers).toMatchObject([{ id: original.id, copiedFrom: null }, { id: copy.id, copiedFrom: { triggerId: original.id, at: 5 } }]);
+
+    // The whole file: the original comes along, so the link stays.
+    const after = mac();
+    planImport(after.stores, file, ALL).apply();
+    expect(after.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+
+    // Without its original (neither in the file nor here): the link goes.
+    const alone = mac();
+    const onlyCopy = { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === copy.id) };
+    planImport(alone.stores, onlyCopy, ALL).apply();
+    expect(alone.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+
+    // The original is here, but Replace with a file without it takes it out: the link goes too.
+    const replaced = mac();
+    planImport(replaced.stores, file, ALL).apply();
+    planImport(replaced.stores, onlyCopy, { ...ALL, mode: 'replace' }).apply();
+    expect(replaced.stores.triggers!.get(original.id)).toBeNull();
+    expect(replaced.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+    // Merge keeps the original here, so the link stays.
+    const merged = mac();
+    planImport(merged.stores, { ...file, triggers: file.triggers!.filter((t) => (t as { id: string }).id === original.id) }, ALL).apply();
+    planImport(merged.stores, onlyCopy, ALL).apply();
+    expect(merged.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+    // The file has the original, but it is skipped here (its folder isn't on this computer): the link goes.
+    const skipped = mac();
+    const elsewhere = file.triggers!.map((t) => ((t as { id: string }).id === original.id ? { ...(t as object), projectRoot: join(tempDir(), 'not-here') } : t));
+    planImport(skipped.stores, { ...file, triggers: elsewhere }, ALL).apply();
+    expect(skipped.stores.triggers!.get(original.id)).toBeNull();
+    expect(skipped.stores.triggers!.get(copy.id)!.copiedFrom).toBeNull();
+
+    // Device sync brings the copy before its original: the link stays.
+    const synced = mac();
+    planImport(synced.stores, onlyCopy, { ...ALL, sections: ['triggers'], mode: 'replace', keepUnlisted: true }).apply();
+    expect(synced.stores.triggers!.get(copy.id)!.copiedFrom).toEqual({ triggerId: original.id, at: 5 });
+
+    // Synced from its original on the other computer (only the link's time changed): changed in place, without a pause.
+    after.stores.triggers!.setPaused(copy.id, false);
+    after.stores.triggers!.checked(copy.id, { at: 7, seen: {}, seeded: true });
+    before.stores.triggers!.save({ ...before.stores.triggers!.get(copy.id)!, copiedFrom: { triggerId: original.id, at: 9 } });
+    const quiet = planImport(after.stores, roundTrip(before.stores), { ...ALL, mode: 'replace' });
+    expect(quiet.preview.changes.filter((c) => c.section === 'triggers')).toEqual([{ section: 'triggers', label: 'CI', change: 'change', detail: null }]);
+    quiet.apply();
+    expect(after.stores.triggers!.get(copy.id)).toMatchObject({ copiedFrom: { triggerId: original.id, at: 9 }, paused: false, seededAt: 7 });
+
+    // A file from before copies keeps the link this computer has.
+    const old = { ...file, triggers: file.triggers!.map((t) => Object.fromEntries(Object.entries(t as object).filter(([k]) => k !== 'copiedFrom'))) };
+    expect(planImport(after.stores, old, { ...ALL, mode: 'replace' }).preview.changes.filter((c) => c.section === 'triggers' && c.label === 'CI' && c.detail === 'comes in paused')).toEqual([]);
+  });
+
+  it('carries Triggers settings and the switches, keeps yours on Merge, and a sync of one trigger leaves them alone', () => {
+    const before = mac();
+    const web = tempDir();
+    const automation = before.stores.automation!;
+    automation.saveTriggerSettings({ maxAtOnce: 4, whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3, intervalMinutes: 10, profileId: null, model: null, workspace: 'worktree', stateLabels: false, doneWhenFinished: false } });
+    const inAnHour = Date.now() + 3_600_000;
+    automation.setGlobalSwitch(false, inAnHour);
+    automation.setProjectSwitch(web, false);
+    automation.setSchedulesSwitch(false);
+    const trigger = before.stores.triggers!.save({ projectRoot: web, name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', paused: false, waiting: 'none', priority: 'high', afterPause: 'skip' });
+    // The project order: a folder pointed elsewhere goes there, one that isn't on this computer drops out.
+    const moved = tempDir();
+    const gone = join(tempDir(), 'gone');
+    automation.saveTriggerSettings({ highSlots: 2, projectOrder: [gone, web, moved] });
+    const file = roundTrip(before.stores);
+    expect(file.triggerSwitches).toEqual([{ path: web, switch: expect.objectContaining({ on: false }) }]);
+    expect(file.triggers).toMatchObject([{ id: trigger.id, waiting: 'none', priority: 'high' }]);
+    const elsewhere = tempDir();
+
+    const after = mac();
+    const plan = planImport(after.stores, file, { ...ALL, relocate: [{ from: moved, to: elsewhere }] });
+    expect(plan.preview.changes.filter((c) => /Triggers settings|Triggers of|All schedules/.test(c.label))).toEqual([
+      { section: 'triggers', label: 'Triggers settings', change: 'add', detail: 'all triggers come in off' },
+      { section: 'triggers', label: `Triggers of ${basename(web)}`, change: 'add', detail: 'off' },
+      { section: 'schedules', label: 'All schedules', change: 'change', detail: 'off' },
+    ]);
+    plan.apply();
+    const mine = after.stores.automation!;
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 4, highSlots: 2, projectOrder: [web, elsewhere], whenOnAgain: 'start', newTriggers: { waiting: 'list', maxWaiting: 3 }, switch: { on: false, offUntil: inAnHour } });
+    expect(mine.projectSwitch(web).on).toBe(false);
+    expect(mine.schedulesSwitch().on).toBe(false);
+    expect(after.stores.triggers!.list()).toMatchObject([{ waiting: 'none', priority: 'high', afterPause: 'skip' }]);
+
+    // Merge keeps settings of yours that differ.
+    mine.saveTriggerSettings({ maxAtOnce: 9 });
+    expect(planImport(after.stores, file, ALL).preview.changes.filter((c) => c.label === 'Triggers settings')).toEqual([{ section: 'triggers', label: 'Triggers settings', change: 'keep', detail: 'yours differs' }]);
+
+    // Turned on by an import: through the same path as Turn on, with no choice, so Triggers settings decide.
+    const flips: unknown[][] = [];
+    after.stores.triggerSwitch = (...args) => void flips.push(args);
+    expect(mine.projectSwitch(web).on).toBe(false);
+    planImport(after.stores, { kind: 'switchboard-settings', format: 1, appVersion: 'x', exportedAt: '', triggers: file.triggers, triggerSwitches: [] }, { ...ALL, sections: ['triggers'], mode: 'replace' }).apply();
+    expect(flips).toContainEqual([{ kind: 'project', root: web }, true, null]);
+    after.stores.triggerSwitch = undefined;
+
+    // Device sync brings one trigger at a time (only `triggers`): the switches and settings stay as they are.
+    mine.setGlobalSwitch(true);
+    mine.setProjectSwitch(web, true);
+    planImport(after.stores, { kind: 'switchboard-settings', format: 1, appVersion: 'x', exportedAt: '', triggers: file.triggers }, { sections: ['triggers'], mode: 'replace', relocate: [], preferences: DEFAULT_PREFERENCES, keepUnlisted: true }).apply();
+    expect(mine.triggerSettings()).toMatchObject({ maxAtOnce: 9, switch: { on: true } });
+    expect(mine.projectSwitches()).toEqual([]);
+  });
+
+  it('brings a time off that already passed, or reaches past a week, in as off until you turn it on', () => {
+    const web = tempDir();
+    const now = Date.now();
+    const off = (offUntil: number) => ({ on: false, offSince: now - 60_000, offUntil });
+    const file = {
+      kind: 'switchboard-settings' as const,
+      format: 1,
+      appVersion: 'x',
+      exportedAt: '',
+      triggerSettings: TriggerSettings.parse({ switch: off(now - 1_000) }),
+      triggerSwitches: [{ path: web, switch: off(now + 30 * 86_400_000) }],
+      schedulesSwitch: off(now + 3_600_000),
+    };
+    const after = mac();
+    planImport(after.stores, file, ALL).apply();
+    const mine = after.stores.automation!;
+    expect(mine.globalSwitch()).toMatchObject({ on: false, offUntil: null });
+    expect(mine.projectSwitch(web)).toMatchObject({ on: false, offUntil: null });
+    // A time within the week comes in as it is.
+    expect(mine.schedulesSwitch()).toMatchObject({ on: false, offUntil: now + 3_600_000 });
   });
 
   it('keeps the pipeline a trigger starts, and skips one whose pipeline isn’t here', () => {

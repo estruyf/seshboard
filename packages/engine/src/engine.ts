@@ -10,6 +10,7 @@ import {
   BACKUP_SECTIONS,
   BUILTIN_PROFILE_ID,
   PROVIDER_NAMES,
+  TriggerSave,
   RemotePermissionMode,
   type OptionalProvider,
   type ProviderFeature,
@@ -110,7 +111,9 @@ import {
   type ProviderDetection,
   type RemoteAppUpdate,
 } from '@seshboard/protocol';
+import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
+import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
@@ -144,11 +147,13 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
-import { readWorkflows } from './triggers/sources/ci.ts';
-import { readLogin, readRepo } from './triggers/sources/gh.ts';
-import { readCollaborators } from './triggers/sources/issues.ts';
+import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
+import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
+import { AutomationSettingsStore } from './triggers/automationSettings.ts';
 import { TriggerWatcher } from './triggers/watcher.ts';
+import { DeletedTriggers, eventsForUndo, eventsFromUndo, lookAgainQueued, lookTargets, offUntilProblem, oncePerItem } from './triggers/engineGlue.ts';
+import { queueReadiness, scheduleRunsOf } from './triggers/capInputs.ts';
 import { summarise, UpNextStore } from './host/upNextStore.ts';
 import { Asker, AskStore } from './host/sideQuestions.ts';
 import { MemoryService, type MemoryTrashScope } from './memory/memoryService.ts';
@@ -225,7 +230,9 @@ import { diagnoseTranscript } from './sessions/transcriptDiagnosis.ts';
 import { continueInEditor, detectEditors, openInEditor } from './system/editors.ts';
 import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
+import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
+import { deviceStarter } from './remote/sessionOrigins.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -356,6 +363,11 @@ export interface EngineOptions {
    * must never call a model. Never set in normal use.
    */
   stubCatchUp?: boolean;
+  /**
+   * Fit with AI (Duplicate to…, Sync from…) answered with a made-up fit instead of asking Claude Code: the smoke test and
+   * the screenshots, which must never call a model. Never set in normal use.
+   */
+  stubFit?: boolean;
   /**
    * Clone from GitHub clones from this folder (`<folder>/<owner>/<name>.git`) instead of GitHub, never with gh: the
    * smoke test and the screenshots, which must never clone from the network. Never set in normal use.
@@ -625,6 +637,8 @@ export function createEngine(options: EngineOptions): Engine {
   /** What each session is writing now, so a view that starts watching mid-reply gets it whole. */
   const streamBlocks = new Map<string, StreamBlock>();
   const broadcast: RpcServer<Contract>['emit'] = (name, payload) => {
+    // The phones list triggers and the switches (`automation.get`): they hear when either changes.
+    if (name === 'triggers.changed' || name === 'schedules.changed') remote?.automationChanged();
     if (name === 'session.stream') {
       // Only to the views that show the session's streaming text: about 30 a second while a reply streams.
       const { sessionId } = payload as StreamDelta;
@@ -869,11 +883,15 @@ export function createEngine(options: EngineOptions): Engine {
   let triggerWatcher: TriggerWatcher | undefined;
   /** Titles scheduled runs once their transcript is there (set up with the schedules, below). */
   let titleRuns: ((ids: readonly string[]) => void) | undefined;
+  // Sessions the Claude app started from another (a spawned task, a side session, a fork) go under it, as they do
+  // there. A parent Seshboard set itself (a pipeline step, start_session) wins.
+  const claudeApp = new ClaudeAppLinks({ dirs: claudeAppDirs(process.platform, process.env, homedir()), log, onChange: (ids) => sessions.republishMany(ids) });
   const sessions = new SessionIndex({
     baseline,
     isOwned: (id) => owned.has(id),
     isContinued: (id) => continued.has(id),
-    parentOf: (id) => runStore.parentOf(id),
+    parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
+    startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -997,7 +1015,10 @@ export function createEngine(options: EngineOptions): Engine {
   };
   const watching = options.watchSessions !== false;
   syncRegistries(watching);
-  if (watching) sessions.start();
+  if (watching) {
+    sessions.start();
+    claudeApp.start();
+  }
   // Signing in happens in a terminal (`/login`), outside Seshboard: follow each profile's login file.
   const accounts = new AccountWatcher(
     () => profiles.accountFiles(),
@@ -1683,11 +1704,6 @@ export function createEngine(options: EngineOptions): Engine {
       const working = new Set(hosts.list().hosts.filter((h) => h.state === 'running' || h.state === 'starting' || h.state === 'needs-you').map((h) => h.sessionId));
       return list.worktrees.filter((w) => !w.isMain && !w.isLocked && !w.missing && w.merged && w.uncommitted === 0 && !w.sessions.some((id) => working.has(id))).map((w) => ({ path: w.path, branch: w.branch }));
     },
-    labels: async (root) => {
-      const out = await ghIn(['label', 'list', '--json', 'name', '--limit', '200'], root);
-      if (out.code !== 0) return [];
-      return (JSON.parse(out.stdout) as Array<{ name: string }>).map((l) => l.name);
-    },
     now: () => Date.now(),
     log,
   });
@@ -2285,7 +2301,14 @@ export function createEngine(options: EngineOptions): Engine {
   /** The usage limit a queued item's profile is at: its own profile, else its project's. */
   const queueLimit = (item: LaterItem) => limits.of(item.profileId && profiles.has(item.profileId) ? item.profileId : folderProfile(item.cwd));
   /** Starts a queued item, as Start does and as an item that starts by itself does. */
-  const startQueued = async (item: LaterItem) => {
+  const startQueued = async (queued: LaterItem) => {
+    // A trigger's event that waited in the queue is looked at again first (`engineGlue.ts`).
+    const item = await lookAgainQueued(queued, {
+      look: async (id) => (await triggerWatcher?.beforeQueuedStart(id)) ?? null,
+      get: (id) => later.get(id),
+      remove: (id) => later.remove(id),
+      changed: laterChanged,
+    });
     // The same path as New session: its folder, choices and route, and a worktree with a made-up name.
     const { sessionId } = await createSession(
       {
@@ -2314,17 +2337,22 @@ export function createEngine(options: EngineOptions): Engine {
     return sessionId;
   };
   /** Queued items that start by themselves (#172): the engine decides, so they start once, with or without a window. */
-  /** The smoke test must never send a prompt to Claude: there an item leaves the queue as if it had started. */
-  const startQueuedOrStub = options.stubQueueStarts
-    ? async (item: LaterItem) => {
-        const sessionId = `smoke-started-${randomUUID()}`;
-        later.started(item.id, sessionId);
-        laterChanged();
-        triggerWatcher?.queuedStarted(item.id, sessionId);
-        orchestrator.itemStarted(item.id, sessionId);
-        return sessionId;
-      }
-    : startQueued;
+  /**
+   * The smoke test must never send a prompt to Claude: there an item leaves the queue as if it had started. Either way
+   * one item starts once at a time: Start by hand and the auto-starter both wait for gh's look again first.
+   */
+  const startQueuedOrStub = oncePerItem(
+    options.stubQueueStarts
+      ? async (item: LaterItem) => {
+          const sessionId = `smoke-started-${randomUUID()}`;
+          later.started(item.id, sessionId);
+          laterChanged();
+          triggerWatcher?.queuedStarted(item.id, sessionId);
+          orchestrator.itemStarted(item.id, sessionId);
+          return sessionId;
+        }
+      : startQueued,
+  );
   autoStarter = new QueueAutoStarter({
     store: later,
     sessions: queueSessions,
@@ -2332,6 +2360,10 @@ export function createEngine(options: EngineOptions): Engine {
     limitOf: queueLimit,
     focus: () => ({ limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() }),
     start: startQueuedOrStub,
+    // A trigger's item stays held while its triggers are off, outside active hours or above the usage guard.
+    held: (item) => triggerWatcher?.queuedHeld(item.id) ?? false,
+    // After a restart, a schedule's run or a trigger's event the cap held starts again once a slot frees.
+    capHeld: (item) => (triggerWatcher ? triggerWatcher.capsItem(item.id) : null),
     changed: laterBroadcast,
     started: (event) => broadcast('later.autoStarted', event),
     skipped: (event) => broadcast('later.autoSkipped', event),
@@ -2440,7 +2472,10 @@ export function createEngine(options: EngineOptions): Engine {
   let scheduleClockOffset = 0;
   const scheduleNow = () => Date.now() + scheduleClockOffset;
   const schedules = new ScheduleStore(cache.db, scheduleNow);
-  const schedulesBroadcast = () => broadcast('schedules.changed', { schedules: schedules.list(), sessions: schedules.sessions() });
+  /** The switches for all schedules, all triggers and each project's triggers, and Triggers settings: this computer's own. */
+  const automation = new AutomationSettingsStore(cache.db, scheduleNow);
+  const schedulesState = () => ({ schedules: schedules.list(), sessions: schedules.sessions(), switch: automation.schedulesSwitch() });
+  const schedulesBroadcast = () => broadcast('schedules.changed', schedulesState());
   /**
    * Runs' titles ("Review open pull requests · Mon 19 Oct"), set the way Rename does once the session has a transcript to
    * write it to: a new session has none until Claude Code writes its first message.
@@ -2509,8 +2544,42 @@ export function createEngine(options: EngineOptions): Engine {
 
   // --- Event triggers (#180) -----------------------------------------------------------------------------------------
   const triggers = new TriggerStore(cache.db, scheduleNow);
-  const triggersState = () => ({ triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
+  const triggersState = () => ({ settings: automation.triggerSettings(), projectSwitches: automation.projectSwitches(), triggers: triggers.list(), events: triggers.events(), sessions: triggers.sessions() });
   const triggersBroadcast = () => broadcast('triggers.changed', triggersState());
+  /**
+   * Triggers deleted a moment ago, with their history and their events' item times, for Undo (`triggers.restore`);
+   * kept in memory only, for the last 500 deletes (enough for Undo of a bulk delete).
+   */
+  const deletedTriggers = new DeletedTriggers();
+  /**
+   * The one way a trigger is saved from a person, an agent or a restored version: the same checks, a version in its
+   * history (`by`), and a first look when it is new or its source changed. `expectedUpdatedAt`: the change the saver
+   * last saw (Undo); another one since refuses the save with CONFLICT, before anything changes.
+   */
+  const saveTrigger = (raw: TriggerSave, by: 'you' | 'agent' | 'restore', expectedUpdatedAt?: number): { trigger: Trigger } => {
+    const input = TriggerSave.parse(raw);
+    const stored = input.id ? triggers.get(input.id) : null;
+    if (input.id && !stored) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+    if (stored && expectedUpdatedAt !== undefined && stored.updatedAt !== expectedUpdatedAt) {
+      throw new RpcError('CONFLICT', 'The trigger changed since. Look at it again first.', { updatedAt: stored.updatedAt });
+    }
+    const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
+    if (problem) throw new RpcError('INVALID', problem);
+    if (input.start?.kind === 'pipeline') {
+      const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
+      if (unfit) throw new RpcError('INVALID', `${unfit}.`);
+    }
+    // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
+    // New session on any folder) becomes one.
+    if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
+    // Left out, a new trigger's waiting list is the one Triggers settings give new triggers; a changed one keeps its own.
+    // Resumed by the save: what came in while it was paused is dealt with as on Resume without a choice.
+    const trigger = triggers.save(input, { waiting: automation.triggerSettings().newTriggers.waiting, onResume: triggerWatcher?.resumeChoice() }, by);
+    triggersBroadcast();
+    // Its first look marks what is there as seen: at once, so new events count from now.
+    if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
+    return { trigger };
+  };
   /**
    * What the smoke test's stand-in starts got (`stubQueueStarts` only), a JSON line each in the data folder, since it
    * never sends a prompt to Claude: the step reads the filled prompt there.
@@ -2528,8 +2597,47 @@ export function createEngine(options: EngineOptions): Engine {
       log('info', `Triggers: let ${result.released} go in ${folder}`);
     } else if (result.skipped !== 'MAIN' && result.skipped !== 'DETACHED') log('info', `Triggers: kept the branch in ${folder}: ${result.reason}`);
   };
+  /** Schedule runs whose session is being made now (the scheduler's, set once it exists). */
+  let launchingRuns = () => 0;
+  /**
+   * Schedule runs against Triggers settings' cap: the sessions schedules started that are busy (also those the queue
+   * started for them, and runs on their way), and the items of runs that wait in the queue, in its order.
+   */
+  const scheduleRuns = () => {
+    const busy = new Set(queueSessions().flatMap((s) => (s.busy ? [s.id] : [])));
+    return scheduleRunsOf({
+      queue: later.list(),
+      startedLinks: later.startedLinks(),
+      scheduleSessions: schedules.sessions().map((s) => s.sessionId),
+      schedules: schedules.list(),
+      busy: (id) => busy.has(id),
+      launching: launchingRuns(),
+    });
+  };
+  /**
+   * The queue's items for Triggers settings' cap, in its order: each may start now when auto start is on, its account's
+   * usage limit doesn't hold it, and the focus limit has a slot left for it (`queueReadiness`). Only those count.
+   */
+  const queueItems = () => {
+    const items = later.list();
+    const byId = new Map(items.map((item) => [item.id, item]));
+    // What the queue's starter would start but for the focus limit; one that waits on a session takes no focus slot.
+    const ready = autoStarter?.readyButForFocus() ?? new Set(items.map((item) => item.id));
+    return queueReadiness(
+      items,
+      { limit: queueFocus.limit, count: queueFocus.limit === null ? 0 : focusCount() },
+      (id) => {
+        const hit = queueLimit(byId.get(id)!);
+        return !!hit && limitAhead(hit);
+      },
+      (id) => !ready.has(id) || (triggerWatcher?.heldByOwnSettings(id) ?? false),
+    );
+  };
   triggerWatcher = new TriggerWatcher({
     store: triggers,
+    automation,
+    scheduleRuns,
+    queueItems,
     gh: ghIn,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
@@ -2555,7 +2663,16 @@ export function createEngine(options: EngineOptions): Engine {
     // A pull request the session opened, or one on its branch that is still open or merged.
     sessionPr: (id) => linkStore.prsOf(id).find((pr) => pr.state !== 'closed') ?? null,
     queued: (itemId) => !!later.get(itemId),
+    queuedAt: (itemId) => later.get(itemId)?.createdAt ?? null,
     hold: scheduleHold,
+    // Triggers settings' usage guard: the 5-hour window or an unscoped weekly one of the account the trigger starts
+    // with, from its plan usage (read at most every 10 minutes; the helper sends `/usage`, which uses no tokens).
+    usageAbove: async ({ profileId, cwd }, percent) => {
+      const id = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
+      const read = await planUsage(id, false, 10 * 60_000);
+      const over = read?.usage?.limits.find((l) => (l.kind === 'session' || (l.kind.startsWith('weekly') && l.scope === null)) && l.percent >= percent);
+      return over ? `its ${over.kind === 'session' ? '5-hour' : 'weekly'} limit is at ${Math.round(over.percent)}%` : null;
+    },
     start: async (draft, title) => {
       if (!options.stubQueueStarts) return startScheduled(draft, title);
       const sessionId = `smoke-triggered-${randomUUID()}`;
@@ -2624,26 +2741,17 @@ export function createEngine(options: EngineOptions): Engine {
     if (changed) triggersBroadcast();
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
-  const triggerRepoInfo = async (root: string) => {
-    const repo = await readRepo(ghIn, root);
-    if (!repo.ok) return { repo: null, login: null, defaultBranch: null, workflows: [], collaborators: null, problem: repo.message };
-    const [login, workflows, collaborators] = await Promise.all([readLogin(ghIn, root), readWorkflows(ghIn, root), readCollaborators(ghIn, root)]);
-    return {
-      repo: repo.value.repo,
-      login: login.ok ? login.value : null,
-      defaultBranch: repo.value.defaultBranch,
-      workflows: workflows.ok ? workflows.value : [],
-      collaborators,
-      problem: login.ok ? null : login.message,
-    };
-  };
+  const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
 
   const scheduler = new Scheduler({
     store: schedules,
+    automation,
     folderExists: (cwd) => !!statSafe(cwd)?.isDirectory(),
     sessionState: scheduledState,
     queued: (itemId) => !!later.get(itemId),
     hold: scheduleHold,
+    // A run counts as High against Triggers settings' cap: at a full cap it waits in the queue for a slot.
+    capHold: () => triggerWatcher?.scheduleHold() ?? null,
     start: startScheduled,
     // At a limit it goes to the queue as an item that starts by itself (#172), once the slot frees or the limit resets.
     queue: queueHeld,
@@ -2651,8 +2759,13 @@ export function createEngine(options: EngineOptions): Engine {
     changed: schedulesBroadcast,
     ran: (runs) => broadcast('schedules.ran', { runs }),
     // Triggers share the schedules' timer: every tick (at least once a minute, on wake, after a clock jump) checks
-    // the triggers that are due.
-    tick: () => void triggerWatcher?.check(),
+    // the triggers that are due. The queue looks too: a trigger's held item may start once active hours begin.
+    tick: () => {
+      void triggerWatcher?.check();
+      void autoStarter?.check();
+    },
+    // Triggers are due on the clock (:00, :05, :10…): the timer wakes on their beat.
+    nextWake: () => triggerWatcher?.nextDue() ?? null,
     log,
     now: scheduleNow,
     // Node keeps the time zone it started with: writing TZ makes it look again, so a change is seen within a tick.
@@ -2660,6 +2773,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (process.env.TZ === undefined) delete process.env.TZ;
     },
   });
+  launchingRuns = () => scheduler.launchingCount();
   /** Skip this run, or take it back. Only a run still to come that the schedule's rule has can be skipped. */
   const skipRun = (id: string, iso: string, skip: boolean) => {
     const stored = schedules.getStored(id);
@@ -3214,6 +3328,9 @@ export function createEngine(options: EngineOptions): Engine {
     actions,
     schedules,
     triggers,
+    automation,
+    // An import that turns triggers on goes the way Turn on does: Triggers settings say what happens with what came in.
+    triggerSwitch: (scope, on, offUntil) => void triggerWatcher?.setSwitch(scope, on, offUntil),
     pipelines: pipelineStore,
     prompts: savedPrompts,
     later,
@@ -3508,6 +3625,24 @@ export function createEngine(options: EngineOptions): Engine {
       ...(options.remote.runAppUpdate ? { runAppUpdate: options.remote.runAppUpdate } : {}),
       sources: () => ({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }),
       triggerSessions: () => triggers.sessions(),
+      // The phone's triggers and switches (`automation.*`): the engine's own requests, so their rules hold. Turning on sends
+      // no `onResume` and no `run`: Triggers settings decide, and each schedule follows its own Missed setting.
+      automation: {
+        read: async () => {
+          const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
+          const names = new Map(listProjects().map((p) => [p.root, p.name]));
+          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir() });
+        },
+        trigger: async (id) => {
+          const trigger = triggers.get(id);
+          return trigger ? { name: trigger.name, paused: trigger.paused, pausedReason: trigger.pausedReason } : null;
+        },
+        setTriggerPaused: async (id, paused) => void (await callRpc!('triggers.setPaused', { id, paused })),
+        setSwitch: async (what, on, offUntil) =>
+          void (what === 'triggers'
+            ? await callRpc!('triggers.setSwitch', { scope: { kind: 'all' }, on, ...(on ? {} : { offUntil }) })
+            : await callRpc!('schedules.setSwitch', { on, ...(on ? {} : { offUntil }) })),
+      },
       orchestrators: () => orchestrator.infos(),
       startedChildren: () => orchestrator.startedChildren(),
       archiveAfterDays: () => retention.archiveAfterDays,
@@ -3875,6 +4010,75 @@ export function createEngine(options: EngineOptions): Engine {
     stub: options.stubSideQuestions,
     log,
   });
+  // --- Fit with AI (Duplicate to…, Sync from…) ------------------------------------------------------------------------
+  /**
+   * The profiles Fit with AI runs on: Claude Code's. Other providers answer only as a fork of one of their sessions
+   * (their driver's `ask`), not one question without a session, so they are left out until they can.
+   */
+  const fitUsable = (id: string) => profiles.has(id) && profiles.providerOf(id) === 'claude';
+  /**
+   * The profile Fit with AI runs on when the dialog picks none (Triggers settings', else the built-in one), and the
+   * model a profile runs with when the dialog picks no model: the settings' model on the settings' profile, else Haiku.
+   */
+  const fitDefaults = () => {
+    const settings = automation.triggerSettings().fitWithAi;
+    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
+    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? FIT_SMALL_MODEL) : FIT_SMALL_MODEL) };
+  };
+  const fitProfiles = () => {
+    const defaults = fitDefaults();
+    // Claude Code reports one model list for all its profiles; each profile gets its own, with the model it runs on.
+    const listed = hosts.listModels().map((m) => m.value);
+    return profiles
+      .snapshot()
+      .profiles.filter((p) => p.provider === 'claude')
+      .map((p) => {
+        const defaultModel = defaults.modelFor(p.id);
+        return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([defaultModel, FIT_SMALL_MODEL, ...listed])] };
+      });
+  };
+  /** Rewrites a trigger for another project with a short helper; nothing is saved. */
+  const fitTriggerFor = async (trigger: TriggerSave, targetRoot: string, profileId: string | null, model: string | null) => {
+    if (profileId && !fitUsable(profileId)) throw new RpcError('INVALID', 'Fit with AI runs on Claude Code profiles. Pick another profile.');
+    const defaults = fitDefaults();
+    const runOn = profileId ?? defaults.profileId;
+    if (!statSafe(targetRoot)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That project’s folder isn’t there.');
+    const { projectRoot: fromRoot, start } = TriggerSave.parse(trigger);
+    const projectName = (root: string) => listProjects().find((p) => p.root === root)?.name ?? basename(root);
+    const input = {
+      trigger,
+      from: { name: projectName(fromRoot), pipelineName: start.kind === 'pipeline' ? (pipelineStore.get(start.pipelineId)?.name ?? null) : null },
+      target: {
+        name: projectName(targetRoot),
+        ...readProjectDocs(targetRoot),
+        repo: await readFitRepo(ghIn, targetRoot),
+        branchExists: (branch: string) => branchExists(ghIn, targetRoot, branch),
+        pipelines: pipelineStore.forProject(targetRoot).map((p) => ({ id: p.id, name: p.name })),
+      },
+    };
+    try {
+      return await fitTrigger(
+        {
+          ask: (params) => hosts.answerOnce(params),
+          // Kept as Ask about this session's are, on the profile's usage scope: the helper leaves no transcript.
+          record: (usedProfile, usage) => {
+            askStore.recordUsage(scopeOf(profiles.runtime(usedProfile).configDir), null, `fit-${randomUUID()}`, Date.now(), usage);
+            broadcast('usage.tokens', { profileIds: [usedProfile], scan: null });
+          },
+          stub: options.stubFit,
+          log,
+        },
+        input,
+        { profileId: runOn, model: model ?? defaults.modelFor(runOn) },
+      );
+    } catch (error) {
+      if (error instanceof FitError) {
+        log('warn', `Fit with AI for ${input.target.name} failed: ${error.message}`);
+        throw new RpcError('FIT_FAILED', error.message);
+      }
+      throw error;
+    }
+  };
   /** Moves one session's transcript and subagent transcripts (another provider's: its folder) to the Trash and forgets it. */
   const deleteSession = async (sessionId: string) => {
     assertClaudeSession(sessionId, 'Deleting', 'delete');
@@ -4181,6 +4385,7 @@ export function createEngine(options: EngineOptions): Engine {
       projects.remove(root);
       pauseSchedulesIn(root, 'Project removed');
       pauseTriggersIn(root, 'Project removed');
+      automation.forgetProject(root);
       return {};
     },
     'projects.setIcon': ({ root, icon }) => {
@@ -4298,13 +4503,19 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'transcript.get': async ({ sessionId }) => ({ sessionId, messages: await transcripts.read(sessionId) }),
-    'transcript.subagent': async ({ sessionId, toolUseId }) => {
+    'transcript.subagent': async ({ sessionId, toolUseId, agentId: workflowAgent }) => {
       // Another provider's subagent is in the session's own events, by the tool call that started it.
       const adapter = providerAdapterOf(sessionId);
       if (adapter) {
         const found = adapter.subagent ? await adapter.subagent(sessionId, toolUseId) : { agentType: null, messages: [] };
         const sink = transcripts.images.sink(sessionId);
         return { agentId: found.messages.length ? toolUseId : null, agentType: found.agentType, messages: found.messages.map((m) => normaliseMessage(m, sink)) };
+      }
+      // A workflow's agent is named by its id (its transcript sits under subagents/workflows/<run>/, which the SDK finds).
+      if (workflowAgent) {
+        if (!source.subagentMessages) return { agentId: workflowAgent, agentType: null, messages: [] };
+        const sink = transcripts.images.sink(sessionId);
+        return { agentId: workflowAgent, agentType: null, messages: (await source.subagentMessages(sessionId, workflowAgent)).map((m) => normaliseMessage(m, sink)) };
       }
       // Each subagent leaves agent-<id>.meta.json next to its transcript, naming the tool call that started it.
       const transcript = sessions.pathFor(sessionId);
@@ -4326,6 +4537,13 @@ export function createEngine(options: EngineOptions): Engine {
       if (!agentId || !source.subagentMessages) return { agentId, agentType, messages: [] };
       const sink = transcripts.images.sink(sessionId);
       return { agentId, agentType, messages: (await source.subagentMessages(sessionId, agentId)).map((m) => normaliseMessage(m, sink)) };
+    },
+    'transcript.workflows': async ({ sessionId }) => {
+      if (providerAdapterOf(sessionId)) return { runs: [] };
+      const transcript = sessions.pathFor(sessionId);
+      if (!transcript) return { runs: [] };
+      const live = liveList().some((l) => l.sessionId === sessionId);
+      return { runs: readWorkflowRuns(transcript.replace(/\.jsonl$/, ''), live) };
     },
     'transcript.agentUsage': async ({ sessionId }) => ({ agents: await agentUsage(sessions.pathFor(sessionId)) }),
     'transcript.diagnose': async ({ sessionId }) =>
@@ -4865,9 +5083,15 @@ export function createEngine(options: EngineOptions): Engine {
     'later.start': async ({ id }) => {
       const item = later.get(id);
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
-      return { sessionId: await startQueuedOrStub(item) };
+      try {
+        return { sessionId: await startQueuedOrStub(item) };
+      } finally {
+        // The queue's own start of it was refused meanwhile (ItemStartingAlready): if this one failed, it starts by
+        // itself now, not at the next tick.
+        void autoStarter?.check();
+      }
     },
-    'schedules.list': () => ({ schedules: schedules.list(), sessions: schedules.sessions() }),
+    'schedules.list': () => schedulesState(),
     'schedules.save': ({ schedule: input }) => {
       if (input.id && !schedules.get(input.id)) throw new RpcError('NOT_FOUND', 'That schedule was deleted');
       const schedule = schedules.save(input);
@@ -4902,47 +5126,89 @@ export function createEngine(options: EngineOptions): Engine {
       return { run };
     },
     'triggers.list': () => triggersState(),
-    'triggers.save': ({ trigger: input }) => {
-      if (input.id && !triggers.get(input.id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
-      const problem = triggerProblem({ ...input, draft: input.draft ?? {} });
-      if (problem) throw new RpcError('INVALID', problem);
-      if (input.start?.kind === 'pipeline') {
-        const unfit = pipelineProblem(pipelineStore.get(input.start.pipelineId), input.projectRoot);
-        if (unfit) throw new RpcError('INVALID', `${unfit}.`);
-      }
-      // A trigger belongs to a project, and lives on its Triggers tab: a folder that isn't one yet (Start when… in
-      // New session on any folder) becomes one.
-      if (!input.id && !projects.addedRoots().includes(input.projectRoot) && !questions.contains(input.projectRoot)) projects.add(input.projectRoot);
-      const trigger = triggers.save(input);
-      triggersBroadcast();
-      // Its first look marks what is there as seen: at once, so new events count from now.
-      if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
-      return { trigger };
-    },
+    'triggers.save': ({ trigger: input, by, expectedUpdatedAt }) => saveTrigger(input, by ?? 'you', expectedUpdatedAt),
     'triggers.delete': ({ id }) => {
       const trigger = triggers.get(id);
-      const events = triggers.eventsOf(id).map((s) => s.event);
+      const stored = triggers.eventsOf(id);
+      const { events, queuedPrompts } = eventsForUndo(stored);
+      // Its history and its events' item times go with it; Undo brings them back from here.
+      if (trigger) deletedTriggers.keep(id, stored, triggers.history(id));
       triggers.remove(id);
       triggersBroadcast();
-      return { trigger, events };
+      return { trigger, events, queuedPrompts };
     },
-    'triggers.restore': ({ trigger: input, events }) => {
-      const trigger = triggers.restore(input, events.map((event) => ({ event, context: null })));
+    'triggers.restore': ({ trigger: input, events, queuedPrompts }) => {
+      // Taken only once it is back: a restore that throws leaves its history for the next try.
+      const kept = deletedTriggers.peek(input.id);
+      // The trigger, its events and its history go in together, or nothing does.
+      const trigger = triggers.atomically(() => {
+        const back = triggers.restore(input, eventsFromUndo(events, queuedPrompts, kept.itemAts));
+        if (kept.versions.length > 0 && triggers.history(back.id).length === 0) triggers.addVersions(kept.versions);
+        return back;
+      });
+      deletedTriggers.take(input.id);
       triggersBroadcast();
       if (!trigger.paused) void triggerWatcher?.checkNow(trigger.id);
       return { trigger };
     },
-    'triggers.setPaused': ({ id, paused }) => {
-      const trigger = triggers.setPaused(id, paused);
+    'triggers.setPriority': ({ id, priority }) => {
+      const trigger = triggers.setPriority(id, priority);
+      if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggersBroadcast();
+      return { trigger };
+    },
+    'triggers.setPaused': ({ id, paused, onResume, undo }) => {
+      // Resumed without a choice (an agent, the phone, the tray): Triggers settings say, where Ask starts. A trigger with
+      // its own `afterPause` follows that (the store), unless this is an Undo. A Skip covers the time a switch held it too.
+      const held = triggers.get(id);
+      const trigger = triggers.setPaused(id, paused, null, triggerWatcher?.resumeChoice(onResume) ?? onResume ?? 'start', {
+        undo: undo === true,
+        ...(held && triggerWatcher ? { heldSince: (pausedAt: number | null) => triggerWatcher!.heldSince(held, pausedAt) } : {}),
+      });
       if (!trigger) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       triggersBroadcast();
       if (!paused) void triggerWatcher?.checkNow(id);
       return { trigger };
     },
+    'triggers.setSwitch': ({ scope, on, offUntil, onResume, undo }) => {
+      if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
+      const problem = offUntilProblem(on, offUntil, scheduleNow());
+      if (problem) throw new RpcError('INVALID', problem);
+      const value = triggerWatcher.setSwitch(scope, on, offUntil ?? null, onResume, undo === true);
+      // A trigger's item held in the queue may start now.
+      if (on) void autoStarter?.check();
+      return { switch: value };
+    },
+    'triggers.look': async ({ scope }) => {
+      if (!triggerWatcher) throw new RpcError('INVALID', 'Triggers aren’t ready yet');
+      const now = scheduleNow();
+      // The triggers the switch would let run: all of them with a project that is on, a project's, or one paused one.
+      const targets = lookTargets(scope, { triggers, automation });
+      if (!targets) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const { list, offSince } = targets;
+      const found = await triggerWatcher.look(list);
+      return { offForMs: offSince === null ? null : Math.max(0, now - offSince), ...found };
+    },
+    'triggers.saveSettings': ({ settings: change }) => {
+      const settings = automation.saveTriggerSettings(change);
+      triggersBroadcast();
+      void autoStarter?.check();
+      // A higher limit or a wider window may let waiting events start now.
+      void triggerWatcher?.check();
+      return { settings };
+    },
+    'schedules.setSwitch': async ({ on, offUntil, run }) => {
+      const problem = offUntilProblem(on, offUntil, scheduleNow());
+      if (problem) throw new RpcError('INVALID', problem);
+      return { switch: await scheduler.setSwitch(on, offUntil ?? null, run) };
+    },
+    'schedules.dueWhileOff': () => ({ offSince: automation.schedulesSwitch().offSince, due: scheduler.dueWhileOff() }),
     'triggers.checkNow': async ({ id }) => {
       const before = triggers.get(id);
       if (!before) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
       if (before.paused) throw new RpcError('INVALID', 'Resume the trigger first');
+      const offBy = triggerWatcher?.offBy(before) ?? null;
+      if (offBy) throw new RpcError('INVALID', offBy === 'all' ? 'All triggers are off. Turn them on first' : 'The triggers of this project are off. Turn them on first');
       const known = new Set(triggers.eventsOf(id).map((e) => e.event.id));
       await triggerWatcher?.checkNow(id);
       const found = triggers.eventsOf(id).filter((e) => !known.has(e.event.id)).length;
@@ -4951,6 +5217,27 @@ export function createEngine(options: EngineOptions): Engine {
     'triggers.startEvent': async ({ eventId }) => {
       if (!triggers.event(eventId)) throw new RpcError('NOT_FOUND', 'That event is gone');
       return { event: (await triggerWatcher?.startEvent(eventId)) ?? null };
+    },
+    'triggers.fitProfiles': () => ({ profiles: fitProfiles() }),
+    'triggers.fit': ({ trigger, targetRoot, profileId, model }) => fitTriggerFor(trigger, targetRoot, profileId ?? null, model ?? null),
+    'triggers.history': ({ id }) => ({ versions: triggers.history(id) }),
+    'triggers.clearHistory': ({ id }) => {
+      if (!triggers.get(id)) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      triggers.clearHistory(id);
+      // A window that shows the history reads it again.
+      triggersBroadcast();
+      return {};
+    },
+    'triggers.restoreVersion': ({ id, versionId }) => {
+      const current = triggers.get(id);
+      if (!current) throw new RpcError('NOT_FOUND', 'That trigger was deleted');
+      const version = triggers.version(versionId);
+      if (!version) throw new RpcError('NOT_FOUND', 'That version is gone');
+      if (version.triggerId !== id) throw new RpcError('INVALID', 'That version belongs to another trigger');
+      // Its fields come back, through the same checks as a save. Its folder, its switch, its priority and its copy link
+      // stay as they are now: a restore never moves a trigger to another folder unseen, nor resumes a paused one. A
+      // version keeps no priority, but one from a backup or an older build may carry one.
+      return saveTrigger({ ...version.trigger, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
@@ -5693,6 +5980,10 @@ export function createEngine(options: EngineOptions): Engine {
       requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}) });
       return {};
     },
+    'computers.setMine': ({ id, sessionId, mine }) => {
+      requireComputers().setMine(id, sessionId, mine);
+      return {};
+    },
     'computers.retry': ({ id }) => {
       requireComputers().retry(id);
       return {};
@@ -5709,6 +6000,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'settings.export': ({ path, sections, preferences, themes, appVersion }) => {
+      // A file you share leaves a trigger's history out: old prompts stay with this computer. Only the automatic backup
+      // before an import (below) keeps it.
       writeSettingsFile(path, exportSettings(settingsStores, { sections, preferences, themes, appVersion }));
       log('info', `Exported settings (${sections.join(', ')}) to ${path}`);
       return { path };
@@ -5717,7 +6010,7 @@ export function createEngine(options: EngineOptions): Engine {
       const plan = planImport(settingsStores, readSettingsFile(path), { sections, mode, relocate, preferences, themes });
       if (!apply) return { preview: plan.preview, backupPath: null, preferences: null, themes: [] };
       // Everything as it is now, so the import can be undone by importing this file with Replace.
-      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion }));
+      const backupPath = writeBackup(join(options.dataDir, 'backups'), exportSettings(settingsStores, { sections: BACKUP_SECTIONS, preferences, themes, appVersion, withTriggerVersions: true }));
       const result = plan.apply();
       // Owned and continued sessions and session flags are also held in memory.
       for (const { id } of cache.db.prepare('SELECT id FROM owned_sessions').all() as Array<{ id: string }>) owned.add(id);
@@ -5994,6 +6287,7 @@ export function createEngine(options: EngineOptions): Engine {
       terminals.closeAll();
       clearTimeout(searchTimer);
       sessions.stop();
+      claudeApp.stop();
       for (const registry of registries.values()) registry.stop();
       accounts.stop();
       transcripts.stop();

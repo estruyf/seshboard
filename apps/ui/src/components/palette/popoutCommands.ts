@@ -73,6 +73,13 @@ const PLANS: Record<string, Plan> = {
   // Triggers: the editor is a dialog of the main window.
   'trigger-new': 'hide',
   triggers: 'hide',
+  // The switches: the turn-on dialogs are the main window's, so turning on is there; turning off works anywhere.
+  'triggers-all-on': 'hide',
+  'schedules-all-on': 'hide',
+  'triggers-all-off': 'here',
+  'triggers-all-off-hour': 'here',
+  'schedules-all-off': 'here',
+  'automation-all-off': 'here',
   // Pipelines: Settings › Pipelines opens on the one picked, in the main window's state.
   pipelines: 'hide',
   'open-in-new-window': 'hide',
@@ -81,6 +88,7 @@ const PLANS: Record<string, Plan> = {
   settings: 'main',
   'open-usage': 'main',
   upcoming: 'main',
+  'triggers-view': 'main',
   activity: 'main',
   'queue-view': 'main',
   'schedules-view': 'main',

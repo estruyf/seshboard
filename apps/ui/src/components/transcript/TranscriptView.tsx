@@ -4,7 +4,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -109,6 +109,8 @@ import { usingLabel, workingLabel } from './workingLabel.ts';
 import { BackgroundTaskList } from './BackgroundTaskList.tsx';
 import { agentForTask } from './agentRuns.ts';
 import { useAgentRuns } from './useAgentRuns.ts';
+import { workflowForTask, workflowKey } from '../agents/workflowView.ts';
+import { useDiskWorkflows } from '../agents/useDiskWorkflows.ts';
 import { useMarkRead } from './useMarkRead.ts';
 import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
@@ -187,6 +189,7 @@ import { formatKeys, keysFor, matches as isShortcut } from '../../lib/shortcuts.
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { BackToRunButton, ParentRunRows, ParentStepTree, StepCrumb, StepStopNotice, StepTopLines, StepVerdictCard, useRunPlaceholder } from '../pipelines/RunParts.tsx';
 import { OrchestratorCrumb, OrchestratorOverview } from '../orchestrator/OrchestratorOverview.tsx';
+import { SubSessionBar } from './SubSessionBar.tsx';
 import { withRunStub } from '../pipelines/runView.ts';
 import { useRunOfParent } from '../../state/pipelinesStore.ts';
 import { replyPlaceholder } from '../catchUp/catchUpModel.ts';
@@ -441,6 +444,9 @@ function useGitChanges(cwd: string | null, base: ChangesBase, activity: string, 
 const NO_FEATURES: readonly ProviderFeature[] = [];
 const NO_MESSAGES: ReadonlySet<string> = new Set();
 
+
+/** No workflows: one array, so the panel's props stay the same between renders. */
+const EMPTY_WORKFLOWS: WorkflowRun[] = [];
 export function TranscriptView({ sessionId, tiled = false, active = true, leading = true, embedded = false }: { sessionId: string; tiled?: boolean; active?: boolean; leading?: boolean; /** Beside a canvas (#384): no close of its own, the canvas view owns the layout. */ embedded?: boolean }) {
   if (RENDER_COUNTS) countRender('TranscriptView');
   const connection = useEngineConnection();
@@ -603,10 +609,16 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const rightWidth = useRightPanel((s) => s.width);
   const setRightWidth = useRightPanel((s) => s.setWidth);
   // Agents joins them: the agents Claude started in this session, with the running ones counted on their tab.
-  const { agents, running: agentsRunning } = useAgentRuns(items, live !== null);
+  const { agents, running: agentsOnly } = useAgentRuns(items, live !== null);
   const agentsState = useSessionAgents(sessionId);
   // Their open state is per session, so unlike Changes (one flag for the window) they stay when another pane is focused.
   const showAgents = agentsState.open;
+  // A session Seshboard doesn't run reports nothing live: its workflows are read from disk, once it called the tool.
+  const workflowCalls = useMemo(() => items.filter((i) => i.kind === 'tool' && !i.subagent && i.name === 'Workflow').length, [items]);
+  const diskWorkflows = useDiskWorkflows(sessionId, !activeHost && workflowCalls > 0, showAgents, items.length);
+  const workflows = activeHost ? (activeHost.workflows ?? EMPTY_WORKFLOWS) : diskWorkflows;
+  // A running workflow counts as one: its own agents show inside it.
+  const agentsRunning = agentsOnly + workflows.filter((run) => run.status === 'running').length;
   // And Commands: the shell commands and monitors Claude ran in the background, with their output.
   const { commands: backgroundCommands, running: commandsRunning } = useCommandRuns(items, live !== null, activeHost?.backgroundTasks ?? null);
   const commandsState = useSessionCommands(sessionId);
@@ -1792,7 +1804,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     web: showWeb || browserAway || ((serverOffers.length > 0 || browserPreview) && webAllowed),
     // Ask forks the session in its own tool: another provider's only when it can.
     ask: canAsk || ask.open,
-    agents: agents.length > 0 || agentsState.open,
+    agents: agents.length + workflows.length > 0 || agentsState.open,
     commands: backgroundCommands.length > 0 || commandsState.open,
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),
@@ -2115,7 +2127,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           extra={minimal && !inPopout ? [{ label: 'Open in new window', icon: <AppWindow size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-window')), data: { 'data-open-in-new-window': true }, onSelect: () => popOut(sessionId) }] : undefined}
           actions={actionsMenu}
           cwd={cwd}
-          agents={{ total: agents.length, running: agentsRunning }}
+          agents={{ total: agents.length + workflows.length, running: agentsRunning }}
           onAgents={() => openAgents(sessionId)}
           commands={{ total: backgroundCommands.length, running: commandsRunning }}
           onCommands={() => openCommands(sessionId)}
@@ -2198,6 +2210,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
       </header>
       <TriggerOriginBar sessionId={sessionId} />
+      <SubSessionBar sessionId={sessionId} />
 
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
       <div ref={bodyRef} className="flex min-h-0 flex-1" data-narrow-panel={narrowPanel || undefined}>
@@ -2417,144 +2430,150 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           )}
 
           {/* No line over the composer: the conversation fades out under a soft gradient, and the box floats on its shadow. */}
-          <div className={`group/composer relative shrink-0 bg-bg forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
+          <div className={`group/composer relative flex max-h-full shrink-0 flex-col bg-bg forced-colors:border-t ${terminalMaximized ? 'hidden' : ''}`} data-composer-area>
             <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
             {/* minmax(0,1fr): the column stays as wide as the pane, so long lines truncate instead of pushing it wider. */}
             {/* The message box at the catch-up card's width, a size wider than the conversation. A narrow pane (split
                 view, with the rail beside it) keeps less room around it, so notes above the box wrap less. */}
-            <div className="mx-auto grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
-              {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
-                <div className="grid gap-1.5">
-                  {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <ActionPills actions={actionsMenu} />
-                    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                      {showTodos && (
-                        <Pill
-                          tone="muted"
-                          selected={todosOpen}
-                          icon={<ListTodo size={12} aria-hidden />}
-                          onClick={() => useTaskStrip.getState().toggle(sessionId, 'todos')}
-                          aria-expanded={todosOpen}
-                          aria-controls={todosOpen ? todosId : undefined}
-                          data-tooltip={todosOpen ? 'Hide Claude’s task list' : 'Show Claude’s task list'}
-                          data-todo-strip
-                        >
-                          <span className="tabular-nums">
-                            Tasks {todos.filter((t) => t.status === 'completed').length} of {todos.length}
-                          </span>
-                          <ChevronDown size={11} className={`transition-transform ${todosOpen ? 'rotate-180' : ''}`} aria-hidden />
-                        </Pill>
-                      )}
-                      {keepAwake && (
-                        <Pill
-                          tone="muted"
-                          icon={<Coffee size={12} aria-hidden />}
-                          onClick={() => void client?.call('session.keepAwake', { sessionId, on: false }).catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`))}
-                          aria-label="Stop keeping awake"
-                          data-tooltip={`${keepAwakeUntilDoneDetail()} Click to stop.`}
-                          data-keep-awake-pill
-                        >
-                          Awake until done
-                        </Pill>
-                      )}
-                      {backgroundTasks.length > 0 && (
-                        <Pill
-                          tone="ok"
-                          shrink
-                          selected={backgroundOpen}
-                          icon={<LoaderCircle size={11} className="shrink-0 animate-[spin_2s_linear_infinite]" aria-hidden />}
-                          onClick={() => useTaskStrip.getState().toggle(sessionId, 'background')}
-                          aria-expanded={backgroundOpen}
-                          aria-controls={backgroundOpen ? backgroundId : undefined}
-                          data-tooltip={backgroundOpen ? 'Hide what runs in the background' : 'Show what runs in the background'}
-                          data-status-background
-                        >
-                          <span className="truncate">{backgroundSummary(backgroundTasks.map((t) => t.type))}</span>
-                          <ChevronDown size={11} className={`shrink-0 transition-transform ${backgroundOpen ? 'rotate-180' : ''}`} aria-hidden />
-                        </Pill>
-                      )}
+            {/* In a short pane the notes above the box shrink and scroll, so the box and its tray stay in the pane. */}
+            <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
+              {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
+              <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
+                {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
+                  <div className="grid gap-1.5">
+                    {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <ActionPills actions={actionsMenu} />
+                      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                        {showTodos && (
+                          <Pill
+                            tone="muted"
+                            selected={todosOpen}
+                            icon={<ListTodo size={12} aria-hidden />}
+                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'todos')}
+                            aria-expanded={todosOpen}
+                            aria-controls={todosOpen ? todosId : undefined}
+                            data-tooltip={todosOpen ? 'Hide Claude’s task list' : 'Show Claude’s task list'}
+                            data-todo-strip
+                          >
+                            <span className="tabular-nums">
+                              Tasks {todos.filter((t) => t.status === 'completed').length} of {todos.length}
+                            </span>
+                            <ChevronDown size={11} className={`transition-transform ${todosOpen ? 'rotate-180' : ''}`} aria-hidden />
+                          </Pill>
+                        )}
+                        {keepAwake && (
+                          <Pill
+                            tone="muted"
+                            icon={<Coffee size={12} aria-hidden />}
+                            onClick={() => void client?.call('session.keepAwake', { sessionId, on: false }).catch((error: Error) => toast(`Couldn't change Keep awake: ${error.message}`))}
+                            aria-label="Stop keeping awake"
+                            data-tooltip={`${keepAwakeUntilDoneDetail()} Click to stop.`}
+                            data-keep-awake-pill
+                          >
+                            Awake until done
+                          </Pill>
+                        )}
+                        {backgroundTasks.length > 0 && (
+                          <Pill
+                            tone="ok"
+                            shrink
+                            selected={backgroundOpen}
+                            icon={<LoaderCircle size={11} className="shrink-0 animate-[spin_2s_linear_infinite]" aria-hidden />}
+                            onClick={() => useTaskStrip.getState().toggle(sessionId, 'background')}
+                            aria-expanded={backgroundOpen}
+                            aria-controls={backgroundOpen ? backgroundId : undefined}
+                            data-tooltip={backgroundOpen ? 'Hide what runs in the background' : 'Show what runs in the background'}
+                            data-status-background
+                          >
+                            <span className="truncate">{backgroundSummary(backgroundTasks.map((t) => t.type))}</span>
+                            <ChevronDown size={11} className={`shrink-0 transition-transform ${backgroundOpen ? 'rotate-180' : ''}`} aria-hidden />
+                          </Pill>
+                        )}
+                      </div>
                     </div>
+                    {showTodos && todosOpen && (
+                      <div id={todosId} className="max-h-40 overflow-y-auto px-1" data-todo-list>
+                        <TodoList todos={todos} compact />
+                      </div>
+                    )}
+                    {backgroundOpen && (
+                      <BackgroundTaskList
+                        id={backgroundId}
+                        tasks={backgroundTasks}
+                        onStop={stopTask}
+                        agentFor={(task) => agentForTask(task, agents)}
+                        onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
+                        workflowFor={(task) => workflowForTask(task, workflows)}
+                        onOpenWorkflow={(run) => openAgents(sessionId, workflowKey(run.taskId))}
+                        commandFor={(task) => commandForTask(task, backgroundCommands)}
+                        onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
+                      />
+                    )}
                   </div>
-                  {showTodos && todosOpen && (
-                    <div id={todosId} className="max-h-40 overflow-y-auto px-1" data-todo-list>
-                      <TodoList todos={todos} compact />
-                    </div>
-                  )}
-                  {backgroundOpen && (
-                    <BackgroundTaskList
-                      id={backgroundId}
-                      tasks={backgroundTasks}
-                      onStop={stopTask}
-                      agentFor={(task) => agentForTask(task, agents)}
-                      onOpenAgent={(run) => openAgents(sessionId, run.item.id)}
-                      commandFor={(task) => commandForTask(task, backgroundCommands)}
-                      onOpenCommand={(run) => openCommands(sessionId, run.taskId)}
-                    />
-                  )}
-                </div>
-              )}
-              {/* Long questions scroll inside here, so the window itself never scrolls. */}
-              {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
-              {permissions.length > 0 && (
-                <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
-                  {permissions.map((request) => (
-                    <PermissionCard key={request.requestId} request={request} cwd={cwd} />
-                  ))}
-                </div>
-              )}
-              {/* Mods' bands: under Seshboard's own cards, above Up next. */}
-              <ModBands sessionId={sessionId} profileId={profileId} working={running} />
-              {openElsewhere && otherProvider && (
-                // Another provider's session can't be forked: it continues here once its own app lets go of it.
-                <Notice role="note" data-open-elsewhere>
-                  This session is open in {PROVIDER_NAMES[otherProvider]} right now. Close it there to continue it here.
-                </Notice>
-              )}
-              {openElsewhere && !otherProvider && (
-                <Notice role="note" data-open-elsewhere>
-                  This session is open in {ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'} right now. Sending here starts a{' '}
-                  <strong className="font-medium text-text">fork</strong>: a new session that continues from this conversation, leaving the original untouched.
-                </Notice>
-              )}
-              {leftover && (
-                <Notice role="note" data-leftover-host>
-                  This session is still running from before Seshboard restarted. Sending stops that process and continues the session here.
-                </Notice>
-              )}
-              {actionError && (
-                <Notice tone="error" onDismiss={() => setActionError(null)} data-action-error>
-                  {actionError}
-                </Notice>
-              )}
-              <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
-              <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
-              {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
-              {actionsMenu.overlays}
-              {restored && (
-                <DraftBanner
-                  text={sessionDraftBanner(restored, Date.now())}
-                  onDiscard={() => {
-                    useDrafts.getState().removeDraft(sessionId);
-                    setRestored(null);
-                    presetBox('', []);
-                  }}
-                />
-              )}
-              {host?.state === 'error' && (
-                <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
-              )}
-              <SyncRestartNotice sessionId={sessionId} />
-              {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
-              {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
-              {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
-              <StartsAfterBand sessionId={sessionId} />
-              <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
-              <StepStopNotice sessionId={sessionId} />
+                )}
+                {/* Long questions scroll inside here, so the window itself never scrolls. */}
+                {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
+                {permissions.length > 0 && (
+                  <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
+                    {permissions.map((request) => (
+                      <PermissionCard key={request.requestId} request={request} cwd={cwd} />
+                    ))}
+                  </div>
+                )}
+                {/* Mods' bands: under Seshboard's own cards, above Up next. */}
+                <ModBands sessionId={sessionId} profileId={profileId} working={running} />
+                {openElsewhere && otherProvider && (
+                  // Another provider's session can't be forked: it continues here once its own app lets go of it.
+                  <Notice role="note" data-open-elsewhere>
+                    This session is open in {PROVIDER_NAMES[otherProvider]} right now. Close it there to continue it here.
+                  </Notice>
+                )}
+                {openElsewhere && !otherProvider && (
+                  <Notice role="note" data-open-elsewhere>
+                    This session is open in {ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'} right now. Sending here starts a{' '}
+                    <strong className="font-medium text-text">fork</strong>: a new session that continues from this conversation, leaving the original untouched.
+                  </Notice>
+                )}
+                {leftover && (
+                  <Notice role="note" data-leftover-host>
+                    This session is still running from before Seshboard restarted. Sending stops that process and continues the session here.
+                  </Notice>
+                )}
+                {actionError && (
+                  <Notice tone="error" onDismiss={() => setActionError(null)} data-action-error>
+                    {actionError}
+                  </Notice>
+                )}
+                <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
+                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
+                {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
+                {actionsMenu.overlays}
+                {restored && (
+                  <DraftBanner
+                    text={sessionDraftBanner(restored, Date.now())}
+                    onDiscard={() => {
+                      useDrafts.getState().removeDraft(sessionId);
+                      setRestored(null);
+                      presetBox('', []);
+                    }}
+                  />
+                )}
+                {host?.state === 'error' && (
+                  <RunFailedNotice host={host} retrying={retrying} retryError={retryError} onRetry={!restart && (host.unsent ?? 0) > 0 ? () => void retry() : null} />
+                )}
+                <SyncRestartNotice sessionId={sessionId} />
+                {profileId && !otherProvider && <SignInNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} />}
+                {profileId && !otherProvider && <UsageLimitNotice sessionId={sessionId} profileId={profileId} busy={running || live?.status === 'running' || live?.status === 'needs-you'} held={upNext.length} resumeAllowed={resumeAllowed} />}
+                {/* A queued item that starts by itself once this session finishes: next to Up next, under mods' bands. */}
+                <StartsAfterBand sessionId={sessionId} />
+                <UpNext queue={upNext} hold={upNextHold} limited={limitHeld} actions={upNextActions} />
+                <StepStopNotice sessionId={sessionId} />
+              </div>
               {otherProvider && readOnly ? (
                 <ReadOnlyNotice provider={otherProvider} sessionId={sessionId} />
               ) : (
-              <div className="relative">
+              <div className="relative min-w-0 shrink-0">
                 <Composer
                   draftKey={sessionId}
                   ultrathink={!otherProvider}
@@ -2690,6 +2709,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             runs={agents}
             tokens={agentTokens}
             tasks={backgroundTasks}
+            workflows={workflows}
             picked={agentsState.picked}
             onPick={(agent) => pickAgent(sessionId, agent)}
             onStop={stopTask}

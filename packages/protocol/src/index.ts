@@ -76,6 +76,7 @@ export * from './schedules.ts';
 export * from './scheduleSchema.ts';
 export * from './triggers.ts';
 export * from './triggerSchema.ts';
+export * from './automationSwitch.ts';
 export * from './pipelines.ts';
 export * from './pipelineView.ts';
 export * from './pipelineSchema.ts';

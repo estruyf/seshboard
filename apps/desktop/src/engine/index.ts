@@ -122,6 +122,7 @@ const engine = createEngine({
   stubRouter: process.env.SESHBOARD_STUB_ROUTER === '1',
   stubSideQuestions: process.env.SESHBOARD_STUB_BTW === '1',
   stubCatchUp: process.env.SESHBOARD_STUB_CATCHUP === '1',
+  stubFit: process.env.SESHBOARD_STUB_FIT === '1',
   // The smoke test: queued items that start by themselves leave the queue without starting Claude Code.
   stubQueueStarts: process.env.SESHBOARD_STUB_QUEUE === '1',
   // The smoke test and the screenshots: a made-up Copilot CLI, signed in, that never starts a session.

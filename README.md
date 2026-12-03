@@ -218,6 +218,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 |  | Go forward (No key by default: use the title bar's Forward, the mouse's forward button, or the command palette) |
 | ⌘1 to ⌘9 | Start in a project (on Home; with what you typed in the start box as the prompt) |
 | ⌘⇧Y | Upcoming: queued and scheduled |
+| ⌘⌥T | Triggers: every trigger and its switches |
 | ⌘⇧T | Activity: what you did per day |
 |  | Open usage (No key by default: use the command palette, or click a usage bar) |
 | ⌘, | Settings |
@@ -410,6 +411,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 
 | Shortcut | What it does |
 |---|---|
+| ⌥↑ or ⌥↓ | Move a project in Settings › Triggers › Projects in order (on a project's arrows in the list; Or drag it) |
 | ⌘F | Search settings |
 | Esc | Close Settings |
 

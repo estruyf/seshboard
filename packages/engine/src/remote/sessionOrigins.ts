@@ -37,3 +37,23 @@ export class SessionOrigins {
     return new Map(rows.map((row) => [row.session_id, names.get(row.device_id) ?? row.device_name]));
   }
 }
+
+/** How far up a session's parents the device is looked for: a pipeline's step under its run, a sub-session's sub-session. */
+const PARENT_DEPTH = 6;
+
+/**
+ * The paired device that started a session on this computer from afar, by its name now (else the one it had then), for
+ * `SessionSummary.startedBy`: its own, else the nearest one of the sessions (or run) it sits under. Null: started here.
+ */
+export function deviceStarter(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
+  const one = db.prepare('SELECT COALESCE(d.name, o.device_name) AS name FROM remote_session_origins o LEFT JOIN remote_devices d ON d.id = o.device_id WHERE o.session_id = ?');
+  return (sessionId) => {
+    let id: string | null | undefined = sessionId;
+    for (let depth = 0; id && depth <= PARENT_DEPTH; depth++) {
+      const row = one.get(id) as { name: string } | undefined;
+      if (row) return row.name;
+      id = parentOf(id);
+    }
+    return null;
+  };
+}

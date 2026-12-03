@@ -7,6 +7,10 @@ import {
   DEFAULT_PREFERENCES,
   Schedule,
   Trigger,
+  TriggerSettings,
+  TriggerVersion,
+  AutomationSwitch,
+  OFF_UNTIL_MAX_MS,
   Pipeline,
   isBuiltInPipeline,
   SavedPrompt,
@@ -46,6 +50,7 @@ import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
 import type { ScheduleStore } from '../schedules/scheduleStore.ts';
 import type { TriggerStore } from '../triggers/triggerStore.ts';
+import type { AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import type { PipelineStore } from '../pipelines/pipelineStore.ts';
 import type { SavedPromptStore } from '../prompts/savedPromptStore.ts';
 import type { LaterStore } from '../later/laterStore.ts';
@@ -184,6 +189,13 @@ export interface SettingsStores {
   schedules?: ScheduleStore;
   /** Event triggers; a file's triggers are skipped without it. */
   triggers?: TriggerStore;
+  /** Triggers settings and the switches for triggers and schedules; a file's are skipped without it. */
+  automation?: AutomationSettingsStore;
+  /**
+   * Flips the switch for all triggers or a project's the way `triggers.setSwitch` does, without a choice for what came
+   * in meanwhile, so Triggers settings decide (Ask skips). Without it, the switch is only stored.
+   */
+  triggerSwitch?(scope: { kind: 'all' } | { kind: 'project'; root: string }, on: boolean, offUntil: number | null): void;
   /** Your pipelines; a file's pipelines are skipped without it. */
   pipelines?: PipelineStore;
   /** Your saved prompts; a file's prompts are skipped without it. */
@@ -202,6 +214,11 @@ export interface ExportOptions {
   themes?: readonly unknown[];
   appVersion: string;
   now?: Date;
+  /**
+   * Put the triggers' history in the file: only the automatic backup before an import does. Left out: no history, so a
+   * file you export to share, or device sync's entries, never carry old prompts by accident.
+   */
+  withTriggerVersions?: boolean;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -308,10 +325,16 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
   if (want.has('schedules') && stores.schedules) {
     // The last run stays here: it points at sessions on this computer.
     file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => schedule);
+    if (stores.automation) file.schedulesSwitch = stores.automation.schedulesSwitch();
   }
   if (want.has('triggers') && stores.triggers) {
     // What its checks found stays here: it points at issues and sessions on this computer.
     file.triggers = stores.triggers.list().map(exportedTrigger);
+    if (options.withTriggerVersions) file.triggerVersions = stores.triggers.allVersions();
+    if (stores.automation) {
+      file.triggerSettings = stores.automation.triggerSettings();
+      file.triggerSwitches = stores.automation.projectSwitches().map(({ root, switch: value }) => ({ path: root, switch: value }));
+    }
   }
   if (want.has('pipelines') && stores.pipelines) {
     // Built-ins come with every Seshboard, and runs point at sessions on this computer: neither goes in the file.
@@ -405,6 +428,8 @@ export interface ImportOptions {
    * brings one entry at a time (docs/device-sync.md), and a file of one schedule must not remove the others.
    */
   keepUnlisted?: boolean;
+  /** Who a trigger's new version is credited to in its history: `import` (the default), or `sync` for device sync. */
+  versionBy?: 'import' | 'sync';
 }
 
 export interface ImportPlan {
@@ -1042,7 +1067,11 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
   // at it and resumed it; resumed, its first check marks what is there as seen.
   if (has('triggers') && stores.triggers) {
     const triggerStore = stores.triggers;
+    const versionBy = options.versionBy ?? 'import';
     const current = new Map(triggerStore.list().map((t) => [t.id, t]));
+    // A trigger with a history here keeps its own: a file's (older, or from another computer) would push recent
+    // versions out. The import adds its one version on top, as a save does.
+    const withHistory = new Set([...current.keys()].filter((id) => triggerStore.history(id).length > 0));
     const seen = new Set<string>();
     // A trigger that starts a pipeline needs it here: one of yours, a built-in, or one this file brings.
     const pipelinesHere = new Set([
@@ -1050,32 +1079,71 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
       ...(has('pipelines') && stores.pipelines ? file.pipelines!.flatMap((raw) => (typeof (raw as { id?: unknown } | null)?.id === 'string' ? [(raw as { id: string }).id] : [])) : []),
     ]);
     const pipelineHere = (id: string) => isBuiltInPipeline(id) || pipelinesHere.has(id);
-    for (const [index, raw] of file.triggers!.entries()) {
+    // Each of the file's triggers read once: what it would be here, or why it is skipped.
+    const read = file.triggers!.map((raw, index) => {
       const from = typeof (raw as { projectRoot?: unknown } | null)?.projectRoot === 'string' ? (raw as { projectRoot: string }).projectRoot : null;
       const root = from === null ? null : locate(from);
       const at = Date.now();
       const parsed = Trigger.safeParse({ createdAt: at, updatedAt: at, ...(raw as object), projectRoot: root ?? from, paused: true, pausedReason: IMPORTED_TRIGGER, failures: 0, lastError: null, blockedUntil: null, lastCheckedAt: null, seededAt: null });
       const name = (raw as { name?: unknown })?.name;
       const label = parsed.success ? parsed.data.name : typeof name === 'string' ? name : `Trigger ${index + 1}`;
-      if (!parsed.success || root === null) {
-        note('triggers', label, 'skip', from !== null && root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
+      const skip =
+        !parsed.success || root === null
+          ? from !== null && root === null
+            ? `folder not found on ${THIS_COMPUTER}`
+            : 'not readable'
+          : parsed.data.start.kind === 'pipeline' && !pipelineHere(parsed.data.start.pipelineId)
+            ? `its pipeline isn’t on ${THIS_COMPUTER}`
+            : null;
+      return { raw, label, skip, trigger: parsed.success ? parsed.data : null };
+    });
+    // A copy keeps its link to its original only when the original is there after the import: one the file brings, or
+    // one of yours the import doesn't take out (ids travel as they are). Device sync brings one trigger at a time, so
+    // the original may come after its copy and the link stays.
+    const triggersAfter = new Set([...read.flatMap((r) => (r.skip === null && r.trigger ? [r.trigger.id] : [])), ...(removeUnlisted ? [] : current.keys())]);
+    /** The triggers that are here after the import (added, changed or as they were), by id, with their folder here. */
+    const landed = new Map<string, string>();
+    /** Where this section's writes start: the history goes in before them, so the import's own version is the newest. */
+    const firstWrite = writes.length;
+    /** Triggers here that the import changes: what they are now goes into their history first, before anything else. */
+    const changing: string[] = [];
+    for (const { raw, label, skip, trigger } of read) {
+      if (skip !== null || !trigger) {
+        note('triggers', label, 'skip', skip ?? 'not readable');
         continue;
       }
-      if (parsed.data.start.kind === 'pipeline' && !pipelineHere(parsed.data.start.pipelineId)) {
-        note('triggers', label, 'skip', `its pipeline isn’t on ${THIS_COMPUTER}`);
-        continue;
-      }
-      const incoming = parsed.data;
+      const existing = current.get(trigger.id);
+      // A file from before copies keeps the link this one has.
+      const copiedFrom = raw && typeof raw === 'object' && !('copiedFrom' in raw) && existing ? existing.copiedFrom : trigger.copiedFrom;
+      const incoming: Trigger = { ...trigger, copiedFrom: copiedFrom && !options.keepUnlisted && !triggersAfter.has(copiedFrom.triggerId) ? null : copiedFrom };
       if (seen.has(incoming.id)) continue;
       seen.add(incoming.id);
-      const existing = current.get(incoming.id);
+      if (!existing || replace || same(exportedTrigger(existing), exportedTrigger(incoming))) landed.set(incoming.id, incoming.projectRoot);
       if (!existing) {
         note('triggers', label, 'add', 'comes in paused');
-        writes.push(() => triggerStore.restore(incoming));
+        writes.push(() => {
+          triggerStore.restore(incoming);
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else if (same(exportedTrigger(existing), exportedTrigger(incoming))) unchanged++;
-      else if (replace) {
+      else if (replace && same(withoutLabels(existing), withoutLabels(incoming))) {
+        // Only its priority, name or original changed (on another computer): changed in place, so it keeps running here
+        // as it was, without a pause or a new first look.
+        note('triggers', label, 'change', null);
+        changing.push(existing.id);
+        writes.push(() => {
+          triggerStore.rename(existing.id, incoming.name);
+          triggerStore.setPriority(existing.id, incoming.priority);
+          triggerStore.setCopiedFrom(existing.id, incoming.copiedFrom);
+          triggerStore.recordVersion(existing.id, versionBy);
+        });
+      } else if (replace) {
         note('triggers', label, 'change', 'comes in paused');
-        writes.push(() => triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id)));
+        changing.push(existing.id);
+        writes.push(() => {
+          triggerStore.restore({ ...incoming, createdAt: existing.createdAt }, triggerStore.eventsOf(existing.id));
+          triggerStore.recordVersion(incoming.id, versionBy);
+        });
       } else note('triggers', label, 'keep', 'yours differs');
     }
     if (removeUnlisted) {
@@ -1084,6 +1152,99 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         note('triggers', trigger.name, 'remove');
         writes.push(() => triggerStore.remove(id));
       }
+    }
+    // The history a backup carries, for the triggers that are here after the import and have none here yet (as Undo of
+    // a delete brings one back): the folder is this computer's, and each keeps its newest ones. Device sync's carry none.
+    if (Array.isArray(file.triggerVersions)) {
+      const versions = file.triggerVersions.flatMap((raw) => {
+        // The folder is swapped before the version is read, as a trigger's is: a path from another platform isn't one here.
+        const entry = raw && typeof raw === 'object' ? (raw as { triggerId?: unknown; trigger?: unknown }) : null;
+        const root = typeof entry?.triggerId === 'string' && !withHistory.has(entry.triggerId) ? landed.get(entry.triggerId) : undefined;
+        if (!entry || root === undefined || !entry.trigger || typeof entry.trigger !== 'object') return [];
+        const parsed = TriggerVersion.safeParse({ ...entry, trigger: { ...entry.trigger, id: entry.triggerId, projectRoot: root } });
+        return parsed.success ? [parsed.data] : [];
+      });
+      if (versions.length > 0) writes.splice(firstWrite, 0, () => triggerStore.addVersions(versions));
+    }
+    if (changing.length > 0) writes.splice(firstWrite, 0, () => changing.forEach((id) => triggerStore.keepCurrent(id)));
+  }
+
+  // --- Triggers settings and the switches ---------------------------------------------------
+  // This computer's own: Merge takes the file's only where yours are as they came. A switch comes in as the file has
+  // it (on, off, or off until a time); when it went off is counted from the import.
+  if (stores.automation) {
+    const automation = stores.automation;
+    /**
+     * A switch the file has off until a time that already passed, or more than a week ahead (the most a time off may
+     * be), comes in off until you turn it on: an import never turns triggers or schedules on by surprise.
+     */
+    const now = Date.now();
+    const bounded = (value: AutomationSwitch): AutomationSwitch =>
+      value.on || value.offUntil === null || (Number.isFinite(value.offUntil) && value.offUntil > now && value.offUntil <= now + OFF_UNTIL_MAX_MS) ? value : { ...value, offUntil: null };
+    /** A switch as it is compared: on, and until when; not since when. */
+    const state = (value: AutomationSwitch) => ({ on: value.on, offUntil: value.on ? null : value.offUntil });
+    const DEFAULT_SWITCH = AutomationSwitch.parse({});
+    /** A trigger switch as the file has it, through the same path as turning it on or off by hand. */
+    const flipTriggers = (scope: { kind: 'all' } | { kind: 'project'; root: string }, value: { on: boolean; offUntil: number | null }) =>
+      stores.triggerSwitch ? stores.triggerSwitch(scope, value.on, value.on ? null : value.offUntil) : automation.restoreSwitch(scope, AutomationSwitch.parse(value));
+    if (want.has('triggers') && file.triggerSettings !== undefined) {
+      // The project order is by folder: each goes where the file's folder is here (pointed elsewhere, or the same), and
+      // one not on this computer drops out, so a file from another platform still reads.
+      const raw = file.triggerSettings as { projectOrder?: unknown } | null;
+      const order = Array.isArray(raw?.projectOrder) ? raw.projectOrder.flatMap((path) => (typeof path === 'string' && isFolder(target(path)) ? [target(path)] : [])) : undefined;
+      const parsed = TriggerSettings.safeParse(raw && typeof raw === 'object' && order ? { ...raw, projectOrder: [...new Set(order)] } : raw);
+      if (!parsed.success) note('triggers', 'Triggers settings', 'skip', 'not readable');
+      else {
+        parsed.data.switch = bounded(parsed.data.switch);
+        const mine = automation.triggerSettings();
+        const comparable = (settings: TriggerSettings) => ({ ...settings, switch: state(settings.switch) });
+        if (same(comparable(mine), comparable(parsed.data))) unchanged++;
+        else if (replace || same(comparable(mine), comparable(TriggerSettings.parse({})))) {
+          note('triggers', 'Triggers settings', same(comparable(mine), comparable(TriggerSettings.parse({}))) ? 'add' : 'change', parsed.data.switch.on ? null : 'all triggers come in off');
+          writes.push(() => {
+            automation.replaceTriggerSettings({ ...parsed.data, switch: mine.switch });
+            flipTriggers({ kind: 'all' }, parsed.data.switch);
+          });
+        } else note('triggers', 'Triggers settings', 'keep', 'yours differs');
+      }
+    }
+    if (want.has('triggers') && file.triggerSwitches !== undefined) {
+      const listed = new Set<string>();
+      for (const { path, switch: raw } of file.triggerSwitches) {
+        const parsed = AutomationSwitch.safeParse(raw);
+        const label = `Triggers of ${basename(path)}`;
+        const root = locate(path);
+        if (!parsed.success || root === null) {
+          note('triggers', label, 'skip', root === null ? `folder not found on ${THIS_COMPUTER}` : 'not readable');
+          continue;
+        }
+        parsed.data = bounded(parsed.data);
+        listed.add(root);
+        const mine = automation.projectSwitch(root);
+        if (same(state(mine), state(parsed.data))) unchanged++;
+        else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
+          note('triggers', label, mine.on ? 'add' : 'change', parsed.data.on ? null : 'off');
+          writes.push(() => flipTriggers({ kind: 'project', root }, parsed.data));
+        } else note('triggers', label, 'keep', 'yours differs');
+      }
+      if (removeUnlisted) {
+        for (const { root } of automation.projectSwitches()) {
+          if (listed.has(root)) continue;
+          note('triggers', `Triggers of ${basename(root)}`, 'change', 'on');
+          writes.push(() => flipTriggers({ kind: 'project', root }, { on: true, offUntil: null }));
+        }
+      }
+    }
+    if (want.has('schedules') && file.schedulesSwitch !== undefined) {
+      const parsed = AutomationSwitch.safeParse(file.schedulesSwitch);
+      const mine = automation.schedulesSwitch();
+      if (parsed.success) parsed.data = bounded(parsed.data);
+      if (!parsed.success) note('schedules', 'All schedules', 'skip', 'not readable');
+      else if (same(state(mine), state(parsed.data))) unchanged++;
+      else if (replace || same(state(mine), state(DEFAULT_SWITCH))) {
+        note('schedules', 'All schedules', 'change', parsed.data.on ? 'on' : 'off');
+        writes.push(() => automation.restoreSwitch({ kind: 'schedules' }, parsed.data));
+      } else note('schedules', 'All schedules', 'keep', 'yours differs');
     }
   }
 
@@ -1209,6 +1370,12 @@ const ImportedPrompt = SavedPrompt.extend({ name: SavedPromptInput.shape.name, t
 
 /** Why an imported trigger is paused. */
 export const IMPORTED_TRIGGER = 'Imported. Check it, then resume.';
+
+/** A trigger's choices without its name, priority and original, which an import changes in place. */
+function withoutLabels(trigger: Trigger) {
+  const { name: _n, priority: _p, copiedFrom: _c, ...rest } = exportedTrigger(trigger);
+  return rest;
+}
 
 /** A trigger as the settings file has it: its choices, without what its checks found or whether it runs here. */
 function exportedTrigger({ pausedReason: _r, failures: _f, lastError: _e, blockedUntil: _b, lastCheckedAt: _l, seededAt: _s, paused: _p, createdAt: _c, updatedAt: _u, ...trigger }: Trigger) {

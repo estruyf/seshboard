@@ -324,6 +324,7 @@ export type MainWindowRequest =
   | { kind: "search"; memory: boolean }
   | { kind: "navigate"; to: "next" | "previous" | "needs-you" }
   | { kind: "upcoming"; filter: "all" | "queue" | "schedules" | "triggers" | "reminders" | null; scheduleId: string | null }
+  | { kind: "triggers" }
   | { kind: "activity"; day: string | null }
   | { kind: "browser" };
 
@@ -388,7 +389,7 @@ export const RAIL_ORDER: readonly Exclude<RailTool, "mods">[] = RAIL_TOOLS.filte
 /** The nav rail's items at the window's left edge, in their default order. New session (first) and Settings (last) always show and don't move. */
 export * from "./canvasPrefs.ts";
 
-export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "activity", "canvases", "browser", "projects", "computers", "running"] as const;
+export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "triggers", "activity", "canvases", "browser", "projects", "computers", "running"] as const;
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
 /** A place on the nav rail: one of its items, or one of your canvases on it by its id (`~name`). */
 export type NavRailSlot = NavRailItem | `~${string}`;
@@ -1148,7 +1149,9 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     // A missing item goes at its own place; Canvases, which came later, right after Activity, wherever you moved it.
     out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailSlot[]>((order, item) => {
       if (order.includes(item)) return order;
-      const at = item === 'canvases' && order.includes('activity') ? order.indexOf('activity') + 1 : NAV_RAIL_ITEMS.indexOf(item);
+      // Triggers, which came later too, goes right after Upcoming.
+      const after = item === 'canvases' ? 'activity' : item === 'triggers' ? 'upcoming' : null;
+      const at = after && order.includes(after) ? order.indexOf(after) + 1 : NAV_RAIL_ITEMS.indexOf(item);
       return [...order.slice(0, at), item, ...order.slice(at)];
     }, known);
   }

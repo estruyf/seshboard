@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
@@ -14,6 +15,7 @@ import type { SdkRuntime } from './host/hostManager.ts';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { git } from './git/gitChanges.ts';
 import { userShell } from './system/shell.ts';
+import { scopeOf } from './usage/usageScanner.ts';
 import { shellName } from './terminals/outputMessage.ts';
 
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
@@ -58,9 +60,19 @@ function fakeSdk(created: Array<{ cwd?: string; model?: string; permissionMode?:
     },
     close: () => {},
   });
+  /** One question without a session (Fit with AI): a fit that renames the project in the prompt. */
+  const once = (system: unknown) => ({
+    async *[Symbol.asyncIterator]() {
+      const reply = typeof system === 'string' && system.includes('You adapt a trigger') ? JSON.stringify({ prompt: 'Fix {{event.title}} in api.' }) : '';
+      yield { type: 'assistant', parent_tool_use_id: null, message: { id: 'once-1', model: 'claude-haiku-5', usage: { input_tokens: 700, output_tokens: 30, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: reply }] } };
+      yield { type: 'result', subtype: 'success', is_error: false, result: reply };
+    },
+    close: () => {},
+  });
   return {
     query: ({ prompt, options }) => {
       created.push({ cwd: options.cwd, model: options.model, permissionMode: options.permissionMode, worktree: options.extraArgs?.worktree, ...(options.fallbackModel ? { fallbackModel: options.fallbackModel } : {}), ...(options.planModeInstructions ? { planModeInstructions: options.planModeInstructions } : {}) });
+      if (options.maxTurns === 1 && Array.isArray(options.tools) && !options.tools.length) return once(options.systemPrompt) as never;
       return (options.forkSession && options.persistSession === false ? answer(prompt) : quiet()) as never;
     },
     startup: async ({ options }) => ({ query: () => (created.push({ cwd: options.cwd, model: options.model, permissionMode: options.permissionMode }), quiet()), close: () => {} }) as never,
@@ -1036,6 +1048,221 @@ describe('engine over a MessagePort', () => {
     expect(messages.map((m) => m.uuid)).toEqual(['u1', 'a1']);
     expect(readFileSync(file, 'utf8')).toBe(before);
     await expect(client.call('session.ask', { sessionId: SESSION_ID, question: '   ' })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+  });
+
+  it('keeps a trigger\'s history: who saved each version, none for a switch, restore keeps its pause and copy link, and Undo of a delete brings it back', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'By an agent' }, by: 'agent' });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'By an agent' } });
+    await client.call('triggers.setPriority', { id: trigger.id, priority: 'high' });
+    await client.call('triggers.setPaused', { id: trigger.id, paused: true });
+    const { versions } = await client.call('triggers.history', { id: trigger.id });
+    // The same save again made nothing; the switch and the priority made nothing.
+    expect(versions.map((v) => [v.by, v.trigger.name])).toEqual([['agent', 'By an agent'], ['you', 'Issues']]);
+
+    // A restore puts its fields back, as a new version, and leaves the pause and the copy link as they are now.
+    const copied = { triggerId: 'original', at: 5 };
+    const { trigger: copy } = await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'A copy', paused: false, copiedFrom: copied } });
+    await client.call('triggers.setPaused', { id: copy.id, paused: true });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, name: 'Not a copy', paused: true, copiedFrom: null } });
+    const asCopy = (await client.call('triggers.history', { id: trigger.id })).versions.find((v) => v.trigger.name === 'A copy')!;
+    expect(asCopy.trigger).toMatchObject({ copiedFrom: copied });
+    await client.call('triggers.setPriority', { id: trigger.id, priority: 'low' });
+    const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: asCopy.id });
+    expect(restored).toMatchObject({ name: 'A copy', paused: true, priority: 'low', copiedFrom: null });
+    const after = (await client.call('triggers.history', { id: trigger.id })).versions;
+    expect(after[0]).toMatchObject({ by: 'restore', trigger: { name: 'A copy', copiedFrom: null } });
+    expect(after).toHaveLength(5);
+    // Restoring what is already there makes nothing; a version that is gone, or another trigger's, is refused.
+    await client.call('triggers.restoreVersion', { id: trigger.id, versionId: after[0]!.id });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toHaveLength(5);
+    await expect(client.call('triggers.restoreVersion', { id: trigger.id, versionId: 'gone' })).rejects.toThrow(/gone/);
+    const { trigger: other } = await client.call('triggers.save', { trigger: { ...draft, name: 'Other' } });
+    await expect(client.call('triggers.restoreVersion', { id: other.id, versionId: after[0]!.id })).rejects.toThrow(/another trigger/);
+    await expect(client.call('triggers.restoreVersion', { id: 'gone', versionId: after[0]!.id })).rejects.toThrow(/deleted/);
+
+    // Deleted, its history goes; Undo brings it back with it.
+    const deleted = await client.call('triggers.delete', { id: trigger.id });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual([]);
+    await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(after.map((v) => v.id));
+    expect((await client.call('triggers.history', { id: other.id })).versions).toHaveLength(1);
+
+    // Undo of deleting many at once keeps every one's history, also past the 20 a window may ask for.
+    const many = await Promise.all(Array.from({ length: 25 }, (_, i) => client.call('triggers.save', { trigger: { ...draft, name: `Many ${i}` } })));
+    const removed = [];
+    for (const { trigger: t } of many) removed.push(await client.call('triggers.delete', { id: t.id }));
+    for (const r of removed) await client.call('triggers.restore', { trigger: r.trigger!, events: r.events });
+    for (const { trigger: t } of many) expect((await client.call('triggers.history', { id: t.id })).versions).toHaveLength(1);
+  });
+
+  it('restores a version into the trigger\'s folder and priority as they are now, also one that carries others', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.setPriority', { id: trigger.id, priority: 'low' });
+    const [first] = (await client.call('triggers.history', { id: trigger.id })).versions;
+    // A version as a backup or an older build may have kept it: another folder, a priority.
+    const elsewhere = join(dataDir, 'elsewhere');
+    mkdirSync(elsewhere);
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    db.prepare('INSERT INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)').run('v-old', trigger.id, 1, 'import', JSON.stringify({ ...first!.trigger, name: 'From elsewhere', projectRoot: elsewhere, priority: 'high' }));
+    db.close();
+    const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: 'v-old' });
+    expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
+  });
+
+  it('keeps a deleted trigger\'s history for Undo when a restore fails, so the next try brings it back', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Fix it: {{event.title}}' } });
+    const history = (await client.call('triggers.history', { id: trigger.id })).versions;
+    const deleted = await client.call('triggers.delete', { id: trigger.id });
+    // Two events with one id: the second can't go in, so the restore throws.
+    const event = { id: 'e-1', triggerId: trigger.id, key: '#1', kind: 'issue' as const, title: 'One', url: '', fields: {}, status: 'waiting' as const, reason: null, sessionId: null, runId: null, itemId: null, label: null, reassignedTo: null, createdAt: 1, startedAt: null, doneAt: null };
+    await expect(client.call('triggers.restore', { trigger: deleted.trigger!, events: [event, { ...event, key: '#2' }] })).rejects.toThrow();
+    // Nothing of it is left: no trigger, no event, no history.
+    expect((await client.call('triggers.list', {})).triggers.map((t) => t.id)).not.toContain(trigger.id);
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    expect(db.prepare('SELECT COUNT(*) AS n FROM trigger_events WHERE trigger_id = ?').get(trigger.id)).toEqual({ n: 0 });
+    db.close();
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual([]);
+    await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events });
+    expect((await client.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id)).toMatchObject({ prompt: 'Fix it: {{event.title}}' });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(history.map((v) => v.id));
+  });
+
+  it('refuses a save whose expectedUpdatedAt is not the stored one, and changes nothing', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    // A save the engine handled in between (an agent's, another window's).
+    const { trigger: between } = await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Changed in between' }, by: 'agent' });
+    const history = (await client.call('triggers.history', { id: trigger.id })).versions;
+    await expect(client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Undo' }, expectedUpdatedAt: between.updatedAt - 1 })).rejects.toMatchObject({ code: 'CONFLICT' });
+    const listed = (await client.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id)!;
+    expect(listed).toMatchObject({ prompt: 'Changed in between', updatedAt: between.updatedAt });
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual(history);
+    // The one it last saw: saved.
+    const { trigger: undone } = await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Undo' }, expectedUpdatedAt: between.updatedAt });
+    expect(undone.prompt).toBe('Undo');
+  });
+
+  it('clears a trigger\'s history and tells the windows, leaving the trigger and other triggers\' history', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Fix it: {{event.title}}' } });
+    const { trigger: other } = await client.call('triggers.save', { trigger: { ...draft, name: 'Other' } });
+    // Replies and events come in order: what the saves sent is in by the time this one answers.
+    await client.call('triggers.list', {});
+    let changed = 0;
+    client.on('triggers.changed', () => changed++);
+    expect(await client.call('triggers.clearHistory', { id: trigger.id })).toEqual({});
+    expect((await client.call('triggers.history', { id: trigger.id })).versions).toEqual([]);
+    expect((await client.call('triggers.history', { id: other.id })).versions).toHaveLength(1);
+    expect((await client.call('triggers.list', {})).triggers.find((t) => t.id === trigger.id)).toMatchObject({ prompt: 'Fix it: {{event.title}}' });
+    expect(changed).toBe(1);
+    await expect(client.call('triggers.clearHistory', { id: 'gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('Undo of a delete brings back its history, its events\' item times and the prompts its queued events were queued with', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'Fix it: {{event.title}}' } });
+    const history = (await client.call('triggers.history', { id: trigger.id })).versions;
+    expect(history).toHaveLength(2);
+    // Its events, as its checks would have left them: one waiting, one held in the queue (no gh here to find them).
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const insert = db.prepare(`INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, reason, item_id, created_at, item_at, queued_prompt)
+      VALUES (?, ?, ?, 'issue', ?, '', '{}', ?, NULL, ?, ?, ?, ?)`);
+    insert.run('e-waiting', trigger.id, '#1', 'One', 'waiting', null, 1_000, 41_000, null);
+    insert.run('e-queued', trigger.id, '#2', 'Two', 'queued', 'item-2', 2_000, 42_000, 'Fix it: Two, as queued');
+    const read = () => db.prepare('SELECT id, item_at, queued_prompt FROM trigger_events WHERE trigger_id = ? ORDER BY id').all(trigger.id);
+    const before = read();
+
+    const deleted = await client.call('triggers.delete', { id: trigger.id });
+    expect(read()).toEqual([]);
+    // As the window's Undo sends it: the trigger, its events and the queued prompts the delete gave.
+    await client.call('triggers.restore', { trigger: deleted.trigger!, events: deleted.events, ...(deleted.queuedPrompts ? { queuedPrompts: deleted.queuedPrompts } : {}) });
+    expect(read()).toEqual(before);
+    expect(before).toEqual([
+      { id: 'e-queued', item_at: 42_000, queued_prompt: 'Fix it: Two, as queued' },
+      { id: 'e-waiting', item_at: 41_000, queued_prompt: null },
+    ]);
+    expect((await client.call('triggers.history', { id: trigger.id })).versions.map((v) => v.id)).toEqual(history.map((v) => v.id));
+    db.close();
+  });
+
+  it('leaves a trigger\'s history out of a file you export to share', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Old prompt', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'A prompt that changed', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, prompt: 'The prompt now' } });
+    const path = join(dataDir, 'seshboard-settings.json');
+    await client.call('settings.export', { path, sections: ['triggers'], preferences: {}, themes: [], appVersion: '1' });
+    const text = readFileSync(path, 'utf8');
+    expect(text).toContain('The prompt now');
+    expect(text).not.toContain('A prompt that changed');
+    expect(text).not.toContain('triggerVersions');
+  });
+
+  it('fits a trigger to another project with a helper on a Claude Code profile, and keeps its tokens', async () => {
+    const created: Array<{ cwd?: string; model?: string }> = [];
+    const { client, dataDir } = connect({ sdk: fakeSdk(created) });
+    const target = join(dataDir, 'api');
+    mkdirSync(target);
+    writeFileSync(join(target, 'README.md'), 'The api.');
+    const tokens: string[][] = [];
+    client.on('usage.tokens', (event) => tokens.push(event.profileIds));
+
+    const { profiles } = await client.call('triggers.fitProfiles', {});
+    expect(profiles).toEqual([{ profileId: 'default', name: 'Personal', provider: 'claude', defaultModel: 'haiku', models: expect.arrayContaining(['haiku']) }]);
+
+    const trigger = { projectRoot: join(dataDir, 'web'), name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}} in web.', paused: false };
+    const fit = await client.call('triggers.fit', { trigger, targetRoot: target });
+    expect(fit).toEqual({ proposal: { prompt: 'Fix {{event.title}} in api.' }, notes: [expect.stringMatching(/^Couldn’t check that the label “seshboard” is in api/)], inputTokens: 700, outputTokens: 30 });
+    // In the home folder, on the small model; no session started or kept.
+    expect(created).toEqual([{ cwd: homedir(), model: 'haiku', permissionMode: 'default' }]);
+    expect((await client.call('hosts.list', {})).hosts).toEqual([]);
+    expect(tokens).toContainEqual(['default']);
+    // Its tokens landed in the built-in profile's usage scope.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const fitRows = () => db.prepare("SELECT scope, input, output FROM side_question_usage WHERE id LIKE 'fit-%' ORDER BY rowid").all() as Array<{ scope: string; input: number; output: number }>;
+    expect(fitRows()).toEqual([{ scope: scopeOf(join(dataDir, 'claude')), input: expect.any(Number), output: 30 }]);
+    // Triggers settings pick the model; the dialog's pick wins.
+    await client.call('triggers.saveSettings', { settings: { fitWithAi: { profileId: null, model: 'sonnet' } } });
+    await client.call('triggers.fit', { trigger, targetRoot: target });
+    await client.call('triggers.fit', { trigger, targetRoot: target, model: 'opus' });
+    expect(created.map((c) => c.model)).toEqual(['haiku', 'sonnet', 'opus']);
+    // The settings' model goes with the settings' profile: another profile runs Haiku unless the dialog picks a model.
+    const workDir = join(dataDir, 'work-claude');
+    mkdirSync(workDir);
+    const { id: work } = await client.call('profiles.add', { name: 'Work', color: 'blue', configDir: workDir, provider: 'claude' });
+    await client.call('triggers.fit', { trigger, targetRoot: target, profileId: work });
+    expect(created.at(-1)!.model).toBe('haiku');
+    // Its tokens land in that profile's own scope.
+    expect(fitRows().at(-1)!.scope).toBe(scopeOf(workDir));
+    db.close();
+    const listed = (await client.call('triggers.fitProfiles', {})).profiles;
+    expect(listed.map((p) => [p.profileId, p.defaultModel])).toEqual([
+      ['default', 'sonnet'],
+      [work, 'haiku'],
+    ]);
+    expect(listed[0]!.models).toContain('sonnet');
+    expect(listed[0]!.models).not.toBe(listed[1]!.models);
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: 'nope' })).rejects.toMatchObject({ code: 'INVALID' });
+    // A profile of another provider isn't offered, and Fit refuses it: the helper runs on Claude Code only.
+    const copilotDir = join(dataDir, 'copilot-home');
+    mkdirSync(copilotDir);
+    const { id: copilot } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: copilotDir, provider: 'copilot' });
+    expect((await client.call('triggers.fitProfiles', {})).profiles.map((p) => p.profileId)).not.toContain(copilot);
+    await expect(client.call('triggers.fit', { trigger, targetRoot: target, profileId: copilot })).rejects.toMatchObject({ code: 'INVALID' });
+    await expect(client.call('triggers.fit', { trigger, targetRoot: join(dataDir, 'gone') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('renames a session through Claude Code and sends the new title at once', async () => {
