@@ -132,6 +132,17 @@ function demoAppServer(options: VibeAppServerOptions): VibeAppServer {
         return { hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' };
       case 'session/list':
         return { items: await sessions(), nextCursor: null };
+      // The model catalogue New session shows: two models, the large one with thinking levels.
+      case 'config/read':
+        return {
+          config: {
+            models: [
+              { name: 'Mistral Large', alias: 'mistral-large-latest', displayName: 'Mistral Large', thinkingLevels: ['off', 'low', 'medium', 'high'] },
+              { name: 'Mistral Small', alias: 'mistral-small-latest', displayName: 'Mistral Small', thinkingLevels: ['off'] },
+            ],
+            activeModel: null,
+          },
+        };
       case 'session/history/list': {
         const item = await find(String(params.sessionId));
         const demo = VIBE_DEMO_SESSIONS.find((d) => d.id === item.id)!;
