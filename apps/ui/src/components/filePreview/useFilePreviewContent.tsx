@@ -1,10 +1,12 @@
-import { REMOTE_FILE_TEXT_BYTES, sessionFileKind, type SessionFileKind } from '@seshboard/protocol/client';
-import { Check, Code, Copy, Folder, RotateCw, WrapText } from 'lucide-react';
+import { opensInBrowser, REMOTE_FILE_TEXT_BYTES, sessionFileKind, type SessionFileKind } from '@seshboard/protocol/client';
+import { Check, Code, Copy, Folder, Globe, RotateCw, WrapText } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, dirnameOf } from '../../lib/format.ts';
 import { fileManagerName } from '../../lib/platform.ts';
+import { openFileInBrowser } from '../../state/browserActions.ts';
 import { useFilePreview, type PreviewTarget, type PreviewView } from '../../state/filePreviewStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useOpenIn } from '../OpenInButton.tsx';
@@ -169,6 +171,9 @@ export function useFilePreviewContent(target: PreviewTarget, options: FilePrevie
     />
   );
 
+  // A page or picture on this computer also opens in Seshboard's browser, where a page's scripts run (here they don't).
+  const browserOn = usePreferences((s) => s.prefs.browserEnabled);
+  const inBrowser = !remote && browserOn && opensInBrowser(path);
   const tools = (
     <>
       {file && !tooLarge && showsSource && (
@@ -186,6 +191,18 @@ export function useFilePreviewContent(target: PreviewTarget, options: FilePrevie
         />
       )}
       <Button variant="quiet" size="sm" iconOnly icon={<RotateCw size={14} aria-hidden />} aria-label="Reload" data-file-preview-reload="" onClick={() => void load()} />
+      {inBrowser && (
+        <Button
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<Globe size={14} aria-hidden />}
+          aria-label="Open in Seshboard browser"
+          data-tooltip={kind === 'html' ? 'Open in Seshboard browser, where its scripts run' : 'Open in Seshboard browser'}
+          data-file-preview-open-browser=""
+          onClick={() => void openFileInBrowser(path)}
+        />
+      )}
       {!remote && <Button variant="quiet" size="sm" iconOnly icon={<Code size={14} aria-hidden />} aria-label="Open in editor" onClick={() => void openEditor()} />}
       {!remote && <Button variant="quiet" size="sm" iconOnly icon={<Folder size={14} aria-hidden />} aria-label={`Show in ${fileManagerName()}`} onClick={() => void showFile()} />}
       <Button variant="quiet" size="sm" iconOnly icon={copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} aria-label="Copy path" onClick={copyPath} />

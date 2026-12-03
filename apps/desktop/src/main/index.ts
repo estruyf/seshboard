@@ -11,7 +11,7 @@ import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, LOCAL_FILE_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -43,10 +43,11 @@ import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
 import { isVisualFrameUrl, McpAppDocuments, visualFrameResponse } from './visualFrame.ts';
+import { LocalFilePages, localFilePagesSecret } from './localFilePages.ts';
 import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
-import { runBrowserAgentStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
@@ -74,7 +75,12 @@ import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.t
 const here = import.meta.dirname;
 // Claude's visuals are drawn in a page of their own (`visualFrame.ts`). Standard and secure, like https: so URLs in it
 // resolve and it may load the CDNs' scripts. It must be named before the app is ready.
-protocol.registerSchemesAsPrivileged([{ scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true } }]);
+// Files on this computer in the browser (`localFilePages.ts`): standard and secure too, so relative links resolve, each
+// folder is an origin of its own and a page's `fetch` of its own files works.
+protocol.registerSchemesAsPrivileged([
+  { scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true } },
+  { scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
 // Variables named before the rename (SWITCHBOARD_…) still count, before anything reads them.
 adoptLegacyEnv(process.env);
 const smokeOutDir = process.env.SESHBOARD_SMOKE_OUT;
@@ -513,8 +519,11 @@ function sessionWindow(sessionId: string): BrowserWindow | null {
   const popout = popouts.get(sessionId);
   return popout && !popout.isDestroyed() ? popout : mainWindow;
 }
+/** Files on this computer in the browser: their addresses and what each page may read (`localFilePages.ts`). */
+const localFilePages = new LocalFilePages(localFilePagesSecret(join(app.getPath('userData'), 'local-file-pages.key')));
 /** The browser tools: a session's calls drive its page, in the window that shows its browser (its browser window, its pop-out, else the main window). */
 const browserAgent = installBrowserAgent({
+  localFiles: localFilePages,
   windowFor: (sessionId) => {
     const browser = browserPopouts.get(sessionId);
     return browser && !browser.isDestroyed() ? browser : sessionWindow(sessionId);
@@ -18827,6 +18836,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
+  await step('browser files: open an HTML file by its path, its script beside it runs, a file above its folder is refused', () =>
+    runBrowserFileStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }, app.getPath('userData')),
+  );
   await step('browser scripts: scripts off refused, read in parts and an XML source, evaluate and network on a local page', () =>
     runBrowserScriptsStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
@@ -18929,7 +18941,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
 
 app.whenReady().then(() => {
   protocol.handle(VISUAL_SCHEME, (request) => visualFrameResponse(request, mcpAppDocuments));
-  installWebPreviewGuards({ openExternal: (url) => (scripted ? webPreviewOutside.push(url) : void shell.openExternal(url)), browser: () => preferences.get().browserEnabled, preview: () => preferences.get().webPreview, askFirst: !scripted, downloadsDir: () => (scripted ? smokeDownloads() : app.getPath('downloads')), siteActions: () => preferences.get().siteActions, startFromPage });
+  installWebPreviewGuards({ openExternal: (url) => (scripted ? webPreviewOutside.push(url) : void shell.openExternal(url)), browser: () => preferences.get().browserEnabled, preview: () => preferences.get().webPreview, askFirst: !scripted, downloadsDir: () => (scripted ? smokeDownloads() : app.getPath('downloads')), siteActions: () => preferences.get().siteActions, startFromPage, localFiles: localFilePages });
   // Packaged builds take the icon from the bundle's icon.icns, unless another colourway was chosen; in development the
   // Dock gets Graphite's, which is build/icon.png.
   appIcon.apply(preferences.get().appIcon);

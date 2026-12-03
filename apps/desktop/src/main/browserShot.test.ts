@@ -36,7 +36,7 @@ describe('shotFailureText', () => {
   it('says the panel is not on screen for a parked page', () => {
     const text = shotFailureText(parked, ['UnknownVizError', 'timeout']);
     expect(text).toContain('The Browser panel is not on screen, so there is nothing to capture.');
-    expect(text).toContain('browser_snapshot');
+    expect(text).toContain('snapshot and read');
   });
 
   it('says to show a minimized or hidden window', () => {
@@ -44,7 +44,7 @@ describe('shotFailureText', () => {
   });
 
   it('says a page that went away should be opened again, wherever it was', () => {
-    expect(shotFailureText(parked, ['UnknownVizError', 'Frame Gone'])).toContain('Use browser_open to load it again.');
+    expect(shotFailureText(parked, ['UnknownVizError', 'Frame Gone'])).toContain('Use open to load it again.');
   });
 
   it('asks to try again for a page on screen that drew nothing', () => {

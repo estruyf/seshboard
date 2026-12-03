@@ -238,6 +238,8 @@ const bridge: SeshboardBridge = {
   pickElement: (contentsId) => ipcRenderer.invoke(IpcChannel.webPreviewPickElement, contentsId) as Promise<PickedElement | null>,
   cancelPick: (contentsId) => ipcRenderer.send(IpcChannel.webPreviewCancelPick, contentsId),
   showDownload: (path) => ipcRenderer.send(IpcChannel.webPreviewShowDownload, path),
+  browserFilePage: (path) => ipcRenderer.invoke(IpcChannel.browserFilePage, typeof path === 'string' ? path : null) as Promise<{ url: string } | { error: string }>,
+  openFileInSystemBrowser: (path) => ipcRenderer.invoke(IpcChannel.browserFileExternal, typeof path === 'string' ? path : null) as Promise<boolean>,
   clearBrowsingData: (origin, partition) => ipcRenderer.invoke(IpcChannel.webPreviewClearData, typeof origin === 'string' ? origin : null, typeof partition === 'string' ? partition : null) as Promise<void>,
   resetBrowserPartition: (partition, parts) =>
     ipcRenderer.invoke(IpcChannel.webPreviewResetPartition, partition, { cookies: parts?.cookies === true, siteData: parts?.siteData === true, cache: parts?.cache === true }) as Promise<void>,

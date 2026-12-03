@@ -1,7 +1,9 @@
-import { BookmarkPlus, Brain, Copy, Link, MessageSquarePlus, TextQuote } from 'lucide-react';
+import { BookmarkPlus, Brain, Copy, ExternalLink, Globe, Link, MessageSquarePlus, TextQuote } from 'lucide-react';
 import { createContext, useCallback, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { copySelection, currentClip, type Clip } from '../transcript/selectionClip.ts';
 import { contextMenuPoint, type ContextMenuPoint } from '../../lib/contextMenu.ts';
+import { webPageUrl } from '@seshboard/protocol/client';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { Menu, type MenuEntry } from '../Menu.tsx';
 import { fromOf, REMEMBER_SOURCE as SOURCE, SelectionToolbar, selectionIn, useSelectionChip, type ToolbarAction } from './SelectionToolbar.tsx';
 
@@ -20,9 +22,10 @@ export const MessageMenuContext = createContext<OpenMessageMenu | null>(null);
  * for a selection, then Quote and Remember this…, for the selection or the whole message), or select text in `container` and use
  * the toolbar that shows above it (Quote, Copy, Remember this…). Without `onRemember` (another computer's session, whose
  * memories are there) it is Quote and Copy only. `onStartSession` adds Start session: New session with the text, under
- * this session.
+ * this session. `onOpenInBrowser` opens a web link in the session's browser (Open in Seshboard browser, with the browser on);
+ * Open in browser opens it in the system's.
  */
-export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void }) {
+export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession, onOpenInBrowser }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void; onOpenInBrowser?(url: string): void }) {
   const [menu, setMenu] = useState<{ at: ContextMenuPoint; text: string; selection: boolean; clip: Clip | null; from: 'user' | 'claude'; link: string | null; entries: MenuEntry[] } | null>(null);
   const { chip, toolbarRef, hide } = useSelectionChip(container);
 
@@ -56,6 +59,9 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
   };
 
   const link = menu?.link;
+  // A web link Seshboard's browser can show, with the browser on.
+  const browserOn = usePreferences((s) => s.prefs.browserEnabled);
+  const web = link && browserOn ? webPageUrl(link) : null;
   const overlay = (
     <>
       {chip && (
@@ -82,6 +88,9 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
           label="Message"
           onClose={() => setMenu(null)}
           entries={[
+            ...(link && web && onOpenInBrowser ? [{ label: 'Open in Seshboard browser', icon: <Globe size={13} aria-hidden />, onSelect: () => onOpenInBrowser(web), data: { 'data-open-link-browser-menu': true } }] : []),
+            // The main process opens a web address from window.open in the system's browser.
+            ...(link && /^https?:/i.test(link) ? [{ label: 'Open in browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => void window.open(link, '_blank'), data: { 'data-open-link-external-menu': true } }] : []),
             ...(link ? [{ label: 'Copy link', icon: <Link size={13} aria-hidden />, onSelect: () => void navigator.clipboard.writeText(link), data: { 'data-copy-link-menu': true } }, 'separator' as const] : []),
             ...(menu.entries.length > 0 ? [...menu.entries, 'separator' as const] : []),
             ...(menu.selection ? [{ label: 'Copy', icon: <Copy size={13} aria-hidden />, onSelect: () => void copySelection(menu.text, menu.clip) }] : []),

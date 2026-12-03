@@ -1442,6 +1442,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     // A task the reply mentions: New session in this project with the text, linked to and under this session. A pop-out
     // window has no New session of its own.
     onStartSession: projectRoot && popoutSession !== sessionId ? (text) => startFromSelection({ root: projectRoot, sessionId, label: summary?.title ?? registryLive?.name ?? 'This session', text }) : undefined,
+    onOpenInBrowser: (url) => useWebPreview.getState().open(sessionId, url),
   });
 
   // The command palette's Fork…, Rewind…, Copy last reply: your prompts and Claude's last reply, from the active pane.
