@@ -64,7 +64,9 @@ import { ProjectFilter, useProjectIconEntries, type RemoteProjectSummary, type S
 import { Menu } from '../Menu.tsx';
 import { ProjectGroupRow, ProjectSummaryLine, StateDot } from './ProjectGroupRow.tsx';
 import { SidebarViewButton } from './SidebarViewButton.tsx';
-import { groupedByProject } from './sidebarView.ts';
+import { groupedByComputer, groupedByProject } from './sidebarView.ts';
+import { ComputerGroupRow } from './ComputerGroupRow.tsx';
+import { buildComputerRows } from '../../state/sidebarComputerRows.ts';
 import { thisComputerName } from '../../lib/platform.ts';
 import { agentNameOf, minimalRowTooltip, rowLeading, sessionRowLabel } from './rowLabel.ts';
 import { useSync } from '../../state/syncStore.ts';
@@ -125,7 +127,7 @@ const rowHeight = (row: SidebarListRow, style: SidebarStyle) =>
         ? HIDDEN_ROW_HEIGHT
         : row.kind === 'group' || row.kind === 'queue-header'
           ? GROUP_HEADER_HEIGHT - (row.first ? 6 : 0)
-          : row.kind === 'project'
+          : row.kind === 'project' || row.kind === 'computer'
             ? PROJECT_ROW_HEIGHT - (row.first ? 4 : 0)
             : row.kind === 'project-summary' || row.kind === 'queue-label'
               ? PROJECT_LINE_HEIGHT
@@ -831,10 +833,11 @@ export function Sidebar() {
   const archiveAfterDays = usePreferences((s) => s.prefs.archiveAfterDays);
   const updatePrefs = usePreferences((s) => s.update);
   const sort = usePreferences((s) => s.prefs.sidebarSort);
-  // The View button: grouped by state or by project (with All projects only), and whether Done shows.
+  // The View button: grouped by state, by project (with All projects only) or by computer, and whether Done shows.
   const grouping = usePreferences((s) => s.prefs.sidebarGroup);
   const showDone = usePreferences((s) => s.prefs.sidebarShowDone);
   const byProject = groupedByProject(grouping, projectFilter);
+  const byComputer = groupedByComputer(grouping);
   const folded = useSidebarFolds((s) => s.folded);
   const projectMap = useProjects((s) => s.projects);
   const catchUps = useCatchUp((s) => s.cards);
@@ -912,7 +915,23 @@ export function Sidebar() {
   const listSelected = shownId;
   const rows = useMemo(
     () =>
-      byProject
+      byComputer
+        ? buildComputerRows(active, archived, {
+            thisName: thisComputerName(),
+            thisHidden: hidden.has(THIS_COMPUTER),
+            computers: (computers ?? []).map((c) => ({ id: c.id, name: c.name, offline: c.state !== 'connected' })).filter((c) => !hidden.has(c.id)),
+            folded,
+            searching,
+            selectedId: listSelected,
+            sort,
+            quick,
+            children: forest.children,
+            openParents,
+            queue: queueEntries,
+            archivedOpen: archivedAt === 'list',
+            ...(searching ? { snoozed } : {}),
+          })
+        : byProject
         ? buildProjectRows(active, archived, {
             nameOf: (root) => projectMap.get(root)?.name ?? basename(root),
             folded,
@@ -939,17 +958,17 @@ export function Sidebar() {
         // Snoozed sessions are out of the list; a search still finds them, under Snoozed.
         ...(searching ? { snoozed } : {}),
       }),
-    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, projectMap, folded],
+    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded],
   );
-  // The projects on screen, for ⌥-click and Collapse all projects.
-  const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' ? [row.key] : [])), [rows]);
+  // The projects (or computers) on screen, for ⌥-click and Collapse all.
+  const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' || row.kind === 'computer' ? [row.key] : [])), [rows]);
   const toggleProject = useCallback((key: string, all: boolean) => (all ? useSidebarFolds.getState().toggleAll(key, projectKeys) : useSidebarFolds.getState().toggle(key)), [projectKeys]);
   // The project menu (⋯ on a project's header, or a right-click on it): the one the project filter offers.
   const projectIcons = useProjectIconEntries();
   const [projectMenu, setProjectMenu] = useState<{ root: string; x: number; y: number } | null>(null);
   // ⌥⌘[: Collapse all projects, or Expand all projects when they are all folded.
-  const foldKeys = useRef({ byProject, projectKeys, folded });
-  foldKeys.current = { byProject, projectKeys, folded };
+  const foldKeys = useRef({ byProject: byProject || byComputer, projectKeys, folded });
+  foldKeys.current = { byProject: byProject || byComputer, projectKeys, folded };
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || !matches(event, 'sidebar.fold-projects')) return;
@@ -1127,7 +1146,7 @@ export function Sidebar() {
   const focusRow = (id: string) =>
     requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
   const focusProject = (key: string) => {
-    virtualizer.scrollToIndex(rows.findIndex((r) => r.kind === 'project' && r.key === key), { align: 'auto' });
+    virtualizer.scrollToIndex(rows.findIndex((r) => (r.kind === 'project' || r.kind === 'computer') && r.key === key), { align: 'auto' });
     requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLElement>(`[data-sidebar-project="${CSS.escape(key)}"]`)?.focus({ preventScroll: true }));
   };
 
@@ -1302,7 +1321,7 @@ export function Sidebar() {
     }
     setPicks(NO_PICKS);
     // Grouped by project, ↑ ↓ go through the projects' headers too: a header takes focus, a session opens.
-    const ids = rows.flatMap((r, index) => (r.kind === 'session' ? [{ id: r.data.id, index, project: false }] : r.kind === 'project' ? [{ id: r.key, index, project: true }] : []));
+    const ids = rows.flatMap((r, index) => (r.kind === 'session' ? [{ id: r.data.id, index, project: false }] : r.kind === 'project' || r.kind === 'computer' ? [{ id: r.key, index, project: true }] : []));
     if (ids.length === 0) return;
     const onProject = target.closest<HTMLElement>('[data-sidebar-project]')?.dataset.sidebarProject;
     const current = onProject !== undefined ? ids.findIndex((r) => r.project && r.id === onProject) : ids.findIndex((r) => !r.project && r.id === listSelected);
@@ -1530,7 +1549,9 @@ export function Sidebar() {
                       style={{ bottom: block.bottom ? SESSION_ROW_GAP[sidebarStyle] : 0 }}
                     />
                   )}
-                  {row.kind === 'project' ? (
+                  {row.kind === 'computer' ? (
+                    <ComputerGroupRow row={row} tabbable={row.key === projectTabStop} onToggle={toggleProject} />
+                  ) : row.kind === 'project' ? (
                     <ProjectGroupRow row={row} tabbable={row.key === projectTabStop} onToggle={toggleProject} onMenu={row.remote ? null : (root, at) => setProjectMenu({ root, ...at })} />
                   ) : row.kind === 'project-summary' ? (
                     <ProjectSummaryLine row={row} />

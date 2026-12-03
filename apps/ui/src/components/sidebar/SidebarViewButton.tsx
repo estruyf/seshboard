@@ -9,10 +9,10 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { viewButtonLabel } from './sidebarView.ts';
 
 /**
- * The View button beside the project filter: Group by (State or Project), Sort (Recent or Quickest to unblock), Show
- * (Done and Compact rows), and Collapse all projects while grouped by project. It says the grouping's name.
+ * The View button beside the project filter: Group by (State, Project or Computer), Sort (Recent or Quickest to unblock), Show
+ * (Done and Compact rows), and Collapse all projects (or computers) while grouped by one. It says the grouping's name.
  */
-export function SidebarViewButton({ projects, withProjects = false }: { projects: readonly string[]; /** Minimal mode: the project filter is in this menu, as it has no row of its own. */ withProjects?: boolean }) {
+export function SidebarViewButton({ projects, withProjects = false }: { /** The group headers on screen (projects or computers), for Collapse all. */ projects: readonly string[]; /** Minimal mode: the project filter is in this menu, as it has no row of its own. */ withProjects?: boolean }) {
   const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
   const filtered = useProjects((s) => s.filter !== null);
@@ -38,6 +38,7 @@ export function SidebarViewButton({ projects, withProjects = false }: { projects
     { heading: 'Group by' },
     { label: 'State', hint: 'Needs you, Working…', checked: prefs.sidebarGroup === 'state', data: option('group-state'), onSelect: () => update({ sidebarGroup: 'state' }) },
     { label: 'Project', checked: prefs.sidebarGroup === 'project', data: option('group-project'), onSelect: () => update({ sidebarGroup: 'project' }) },
+    { label: 'Computer', checked: prefs.sidebarGroup === 'computer', data: option('group-computer'), onSelect: () => update({ sidebarGroup: 'computer' }) },
     'separator',
     { heading: 'Sort' },
     { label: 'Recent', checked: prefs.sidebarSort === 'recent', data: option('sort-recent'), onSelect: () => update({ sidebarSort: 'recent' }) },
@@ -47,8 +48,8 @@ export function SidebarViewButton({ projects, withProjects = false }: { projects
     { label: 'Done', checkbox: true, checked: prefs.sidebarShowDone, data: option('show-done'), onSelect: () => update({ sidebarShowDone: !prefs.sidebarShowDone }) },
     // Compact rows is the Compact sidebar style (Settings › Sidebar): one line per session.
     { label: 'Compact rows', checkbox: true, checked: prefs.sidebarStyle === 'compact', data: option('compact'), onSelect: () => update({ sidebarStyle: prefs.sidebarStyle === 'compact' ? 'standard' : 'compact' }) },
-    ...(prefs.sidebarGroup === 'project' && !filtered && projects.length > 0
-      ? (['separator', { label: allFolded ? 'Expand all projects' : 'Collapse all projects', hint: formatKeys(keysFor('sidebar.fold-projects')), data: option('fold-all'), onSelect: () => useSidebarFolds.getState().foldAll(projects, !allFolded) }] as MenuEntry[])
+    ...(((prefs.sidebarGroup === 'project' && !filtered) || prefs.sidebarGroup === 'computer') && projects.length > 0
+      ? (['separator', { label: `${allFolded ? 'Expand' : 'Collapse'} all ${prefs.sidebarGroup === 'computer' ? 'computers' : 'projects'}`, hint: formatKeys(keysFor('sidebar.fold-projects')), data: option('fold-all'), onSelect: () => useSidebarFolds.getState().foldAll(projects, !allFolded) }] as MenuEntry[])
       : []),
   ];
 

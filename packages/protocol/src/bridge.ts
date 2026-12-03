@@ -382,7 +382,7 @@ export type DockActivityMode = (typeof DOCK_ACTIVITY_MODES)[number];
 /** The sidebar's order: by time and state (`recent`), or what takes least to unblock first (`quickest`). */
 export type SidebarSort = "recent" | "quickest";
 /** How the sidebar groups its sessions: by state (Needs you, Working, To review, Open) or by project. */
-export type SidebarGroup = "state" | "project";
+export type SidebarGroup = "state" | "project" | "computer";
 /** The session tools the rail at a session's right edge can show (a mod's panes go under `mods`). */
 export const RAIL_TOOLS = ["files", "changes", "terminal", "web", "ask", "agents", "commands", "note", "mods"] as const;
 export type RailTool = (typeof RAIL_TOOLS)[number];
@@ -753,7 +753,7 @@ export interface Preferences {
   providerOffersDismissed: string[];
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
-  /** The sidebar's View button: group the sessions by state or by project. */
+  /** The sidebar's View button: group the sessions by state, by project or by computer. */
   sidebarGroup: SidebarGroup;
   /** The View button's Show › Done: Done docked under the list. Off, Done shows only while searching. */
   sidebarShowDone: boolean;
@@ -1135,7 +1135,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.githubHintSeen = [...new Set(raw.githubHintSeen.filter((r): r is string => typeof r === "string" && r.length > 0 && r.length <= 4096))].slice(-500);
   if (oneOf(["recent", "quickest"] as const, raw.sidebarSort))
     out.sidebarSort = raw.sidebarSort;
-  if (oneOf(["state", "project"] as const, raw.sidebarGroup))
+  if (oneOf(["state", "project", "computer"] as const, raw.sidebarGroup))
     out.sidebarGroup = raw.sidebarGroup;
   if (typeof raw.sidebarShowDone === "boolean") out.sidebarShowDone = raw.sidebarShowDone;
   if (Array.isArray(raw.railHidden))

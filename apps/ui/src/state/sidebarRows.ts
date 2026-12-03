@@ -310,7 +310,9 @@ export type SidebarListRow =
   | { kind: 'archived'; count: number; open: boolean }
   /** Grouped by project (`sidebarProjectRows.ts`): a project's header, with how many sessions it holds. */
   | { kind: 'project'; key: string; name: string; remote: { computerId: string; computerName: string; projectId: string; offline: boolean } | null; count: number; open: boolean; first: boolean }
-  /** Under a folded project: what is in it ("1 needs you · 2 working"). */
+  /** Grouped by computer (`sidebarComputerRows.ts`): a computer's header. `computerId` is null for this computer. */
+  | { kind: 'computer'; key: string; computerId: string | null; name: string; offline: boolean; count: number; open: boolean; first: boolean }
+  /** Under a folded project or computer: what is in it ("1 needs you · 2 working"). */
   | { kind: 'project-summary'; key: string; parts: ProjectSummaryPart[] }
   /** Over a project's queued prompts. */
   | { kind: 'queue-label'; key: string; count: number };
@@ -468,7 +470,7 @@ export function waitingLabel(toolName: string | null): string {
 }
 
 /** The key of a header row in the list: its group, or 'archived'. */
-export type HeaderKey = SessionGroup | 'archived' | `project:${string}`;
+export type HeaderKey = SessionGroup | 'archived' | `project:${string}` | `computer:${string}`;
 
 /** The sessions under each header, in list order: what ⌘A and a header's "Select all" pick. */
 export function sessionsByHeader(rows: readonly SidebarListRow[]): Map<HeaderKey, string[]> {
@@ -478,6 +480,7 @@ export function sessionsByHeader(rows: readonly SidebarListRow[]): Map<HeaderKey
     if (row.kind === 'session') ids?.push(row.data.id);
     else if (row.kind === 'group' || row.kind === 'archived') map.set(row.kind === 'group' ? row.group : 'archived', (ids = []));
     else if (row.kind === 'project') map.set(`project:${row.key}`, (ids = []));
+    else if (row.kind === 'computer') map.set(row.key as `computer:${string}`, (ids = []));
     // Queued prompts aren't sessions: nothing under the Queue header can be picked.
     else if (row.kind === 'queue-header') ids = null;
   }

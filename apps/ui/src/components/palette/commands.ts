@@ -521,6 +521,7 @@ export const COMMANDS: PaletteCommand[] = [
   ),
   // The sidebar's View button: grouping, and one line per row (the Compact sidebar style).
   { id: 'sidebar-group-project', title: 'Group sessions by project', group: 'general', icon: FolderTree, keywords: 'sidebar view folders projects', when: (ctx) => ctx.sidebarGroup !== 'project', run: (api) => api.setPreferences({ sidebarGroup: 'project' }) },
+  { id: 'sidebar-group-computer', title: 'Group sessions by computer', group: 'general', icon: Monitor, keywords: 'sidebar view computers machines devices remote paired', when: (ctx) => ctx.sidebarGroup !== 'computer', run: (api) => api.setPreferences({ sidebarGroup: 'computer' }) },
   { id: 'sidebar-group-state', title: 'Group sessions by state', group: 'general', icon: ListFilter, keywords: 'sidebar view needs you working review open', when: (ctx) => ctx.sidebarGroup !== 'state', run: (api) => api.setPreferences({ sidebarGroup: 'state' }) },
   {
     id: 'sidebar-compact-rows',
