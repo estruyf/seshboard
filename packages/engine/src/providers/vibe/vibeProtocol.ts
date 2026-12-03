@@ -56,6 +56,8 @@ export interface TokenUsage {
 export interface HistoryPage {
   cursor: string | null;
   limit: number;
+  /** Vibe pages newest first unless told `forward`; Seshboard reads oldest first. */
+  direction?: 'forward' | 'backward';
 }
 
 /** One turn's text block. */
@@ -101,7 +103,7 @@ export interface Methods {
   /** What fills the session's context window: what the meter shows, before the first `session/statsUpdated` arrives. */
   'session/context/read': { params: { sessionId: string }; result: { breakdown: { contextWindow: number; usedTokens: number; measured: boolean } } };
   /** Names a session (`Vibe's own rename). Its answer names it and when. */
-  'session/title/update': { params: { sessionId: string; title: string }; result: { title: string; updatedAt?: string | null; lastEventId?: number | null } };
+  'session/rename': { params: { sessionId: string; title: string }; result: { title: string; updatedAt?: string | null; lastEventId?: number | null } };
   /**
    * Copies a session into a new one, cut at a user message (`entryId`): its whole turn is kept, everything from the
    * next one on is dropped. `attach: false` leaves the copy unattached: Seshboard only reads it back through

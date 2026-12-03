@@ -50,8 +50,13 @@ interface Running {
 }
 
 export interface VibeDriverOptions {
-  /** The profile's app-server for running sessions, separate from the reading one: a read never blocks a turn. */
+  /** An app-server for what needs no session (the model catalogue, a session's history for Ask's anchor). */
   server: VibeAppServer;
+  /**
+   * A new app-server connection, one per running session and one per Ask: Vibe attaches a single session to a
+   * connection, and `session/start`, `session/resume` or an attached fork shuts the one before it down.
+   */
+  connect: () => VibeAppServer;
   /** Whether `vibe` is there and signed in (the adapter's check, `setup/status`). */
   status(): Promise<DriverStatus>;
   /** Each running session's notifications as a session's events. `VibeLive` unless a test brings its own. */
@@ -92,7 +97,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     let cursor: string | null = null;
     let last: string | null = null;
     for (let page = 0; page < 200; page++) {
-      const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: 500 } });
+      const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: 500, direction: 'forward' } });
       for (const item of items) if (item.type === 'message' && item.role === 'user' && item.id) last = item.id;
       if (!nextCursor || nextCursor === cursor) break;
       cursor = nextCursor;
@@ -100,43 +105,43 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     return last;
   };
 
-  // Wired once, on the first session: the server is the profile's running server, separate from the reading one.
-  let wired: Array<() => void> | null = null;
-  const wire = () => {
-    if (wired) return;
-    wired = [
-      server.onNotification((notification) => {
-        const sessionId = str(obj(notification.params).sessionId);
-        const session = sessionId ? running.get(sessionId) : undefined;
-        session?.notify(notification);
+  /** Every connection the driver opened and has not closed, so dispose ends them all. */
+  const connections = new Set<VibeAppServer>();
+
+  /**
+   * A connection of its own for one session: its notifications, requests and exit go to that session alone, once it
+   * is in `running` under the id `sessionIdOf` gives. A request about any other session is refused, never answered
+   * for you. Returns the function that lets go of it and ends its process.
+   */
+  const connectOne = (sessionIdOf: () => string | null): { conn: VibeAppServer; end: () => Promise<void> } => {
+    const conn = options.connect();
+    connections.add(conn);
+    const mine = () => {
+      const id = sessionIdOf();
+      return id ? running.get(id) : undefined;
+    };
+    const offs = [
+      conn.onNotification((notification) => {
+        if (str(obj(notification.params).sessionId) === sessionIdOf()) mine()?.notify(notification);
       }),
-      server.onExit(() => {
-        for (const session of running.values()) session.crashed();
-      }),
+      conn.onExit(() => mine()?.crashed()),
     ];
-    server.handleRequests(async (request, signal) => {
+    conn.handleRequests(async (request, signal) => {
       const sessionId = str(obj(request.params).sessionId) ?? str(obj(obj(request.params).callback).sessionId);
-      const session = sessionId ? running.get(sessionId) : undefined;
-      // Nothing here asked for it (a callback about a session Seshboard doesn't run): refused, never answered for you.
+      const session = sessionId === sessionIdOf() ? mine() : undefined;
       if (!session) throw new Error(`No session in Seshboard for ${request.method}`);
       return session.request(request, signal);
     });
-  };
-  const unwire = () => {
-    for (const off of wired ?? []) off();
-    if (wired) server.handleRequests(null);
-    wired = null;
-  };
-  let users = 0;
-  const use = () => {
-    users++;
-    wire();
-    let done = false;
-    return () => {
-      if (done) return;
-      done = true;
-      if (--users === 0) unwire();
+    let ended = false;
+    const end = async () => {
+      if (ended) return;
+      ended = true;
+      for (const off of offs) off();
+      conn.handleRequests(null);
+      connections.delete(conn);
+      await conn.dispose().catch(() => {});
     };
+    return { conn, end };
   };
 
   return {
@@ -146,9 +151,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     sessions: () => new Set(running.keys()),
 
     async ask({ sessionId, cwd, prompt, onText, onFork }) {
-      const done = use();
-      const release = server.hold();
       let forkId: string | null = null;
+      // The fork gets a connection of its own and is attached there: Vibe shuts an unattached fork down at once.
+      const { conn, end } = connectOne(() => forkId);
+      const release = conn.hold();
       let answer: string | null = null;
       let error: string | undefined;
       let turnId: string | null = null;
@@ -159,10 +165,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         // fork's journal apart from the original's, and `discard` moves that folder to the Trash after. The fork keeps
         // the session's own model (its state comes with it): no model change is sent.
         const anchor = await lastUserEntry(sessionId);
-        const { state } = await server.request('session/fork', {
+        const { state } = await conn.request('session/fork', {
           sourceSessionId: sessionId,
           ...(anchor ? { entryId: anchor } : {}),
-          attach: false,
+          attach: true,
           agentConfig: { cwd },
         });
         forkId = str(obj(state.session).id);
@@ -172,7 +178,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         // A fork runs its source's approval policy, whatever `session/fork` names (Vibe's own rule): a source on
         // Bypass permissions would let the fork write without asking. It is set to ask before anything else, and if
         // Vibe refuses that, the question is never sent.
-        await server.request('session/approvalPolicy/update', { sessionId: id, approvalPolicy: vibePolicy('default', true) }).catch((failed: Error) => {
+        await conn.request('session/approvalPolicy/update', { sessionId: id, approvalPolicy: vibePolicy('default', true) }).catch((failed: Error) => {
           throw new Error(`Couldn't make Vibe's fork read-only, so the question wasn't sent: ${failed.message}`);
         });
         const live = new VibeLive({
@@ -220,7 +226,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             } else if (detail.kind === 'user_input') {
               output = { type: 'user_input', result: { answers: [], cancelled: true } };
             }
-            if (output) void server.request('callback/result', { sessionId: id, result: { callbackId, output } }).catch(() => {});
+            if (output) void conn.request('callback/result', { sessionId: id, result: { callbackId, output } }).catch(() => {});
             return { callbackId, accepted: true };
           },
           crashed() {
@@ -231,13 +237,13 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             finish();
           },
         });
-        const { turn } = await server.request('turn/start', { sessionId: id, message: vibeInput(prompt, []) });
+        const { turn } = await conn.request('turn/start', { sessionId: id, message: vibeInput(prompt, []) });
         turnId ??= turn.id;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ASK_TIMEOUT_MS)));
         if ((await Promise.race([finished, late])) === 'late') {
           error = 'Vibe took too long to answer';
-          if (turnId) await server.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
+          if (turnId) await conn.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
         }
         clearTimeout(timer);
       } catch (failed) {
@@ -245,14 +251,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       } finally {
         if (forkId) {
           running.delete(forkId);
-          // Only the last session running here asks for the stop: `session/stop` takes the process's connection down
-          // with it. The fork's folder goes to the Trash either way, and its tokens were never the person's to count.
-          if (turnId) await server.request('turn/interrupt', { sessionId: forkId, expectedTurnId: turnId }).catch(() => {});
-          if (running.size === 0) await server.request('session/stop', { sessionId: forkId }).catch((failed: Error) => log('warn', `Closing Ask's fork: ${failed.message}`));
-          await options.discard?.(forkId).catch((failed: Error) => log('warn', `Vibe: moving Ask's fork ${forkId} to the Trash failed: ${failed.message}`));
+          // The fork's connection is its own, so its stop takes nothing else down. Its folder goes to the Trash after,
+          // and its tokens were never the person's to count.
+          if (turnId) await conn.request('turn/interrupt', { sessionId: forkId, expectedTurnId: turnId }).catch(() => {});
+          await conn.request('session/stop', { sessionId: forkId }).catch((failed: Error) => log('warn', `Closing Ask's fork: ${failed.message}`));
         }
         release();
-        done();
+        await end();
+        if (forkId) await options.discard?.(forkId).catch((failed: Error) => log('warn', `Vibe: moving Ask's fork ${forkId} to the Trash failed: ${failed.message}`));
       }
       return { answer, ...(error ? { error } : {}), spent: 0 };
     },
@@ -269,7 +275,6 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     commands: async () => [],
 
     async start(config: DriverSessionConfig, events: DriverEvents): Promise<DriverSession> {
-      const done = use();
       let mode: PermissionMode = config.permissionMode;
       let model = config.model;
       let effort: Effort | null = config.effort ?? null;
@@ -286,6 +291,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** The model the session itself runs on (`session/start`'s answer), which an effort change goes with. */
       let sessionModel: string | null = null;
       let sessionId = '';
+      // A connection of its own: Vibe attaches one session to a connection, and a second one would shut this one down.
+      const { conn, end } = connectOne(() => sessionId || null);
       let live = makeLive('', events);
       /** Vibe's callbacks waiting on a card, by the card's id. */
       const pending = new Map<string, { callback: Loose; cardId: string }>();
@@ -297,8 +304,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** Starts or resumes the session. Its answer names it, its model and (on a resume) the history so far. */
       const open = async (resume: string | null): Promise<SessionState> => {
         const { state } = resume
-          ? await server.request('session/resume', { sessionId: resume, agentConfig: { cwd: config.cwd, approvalPolicy: policy() } })
-          : await server.request('session/start', {
+          ? await conn.request('session/resume', { sessionId: resume, agentConfig: { cwd: config.cwd, approvalPolicy: policy() } })
+          : await conn.request('session/start', {
               agentConfig: { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}) },
               ...(model ? { model } : {}),
               ...(effort ? { reasoningEffort: effort } : {}),
@@ -310,10 +317,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         loaded = true;
         // The session lives in this process: it must not stop for being idle while it runs here.
         release?.();
-        release = server.hold();
+        release = conn.hold();
         // The meter starts at what the session's context holds now (`session/context/read`); a running session's
         // `session/statsUpdated` keeps it up to date from then on.
-        await server
+        await conn
           .request('session/context/read', { sessionId })
           .then(({ breakdown }) => {
             if (breakdown.contextWindow > 0) events.usage({ contextTokens: breakdown.usedTokens, contextMax: breakdown.contextWindow });
@@ -322,8 +329,10 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         return state;
       };
 
-      const state = await open(config.resume ?? null).catch((failed: unknown) => {
-        done();
+      const state = await open(config.resume ?? null).catch(async (failed: unknown) => {
+        release?.();
+        release = null;
+        await end();
         throw failed;
       });
       live = makeLive(sessionId, events);
@@ -334,13 +343,13 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         turnId = id;
         if (!stopAsked) return;
         stopAsked = false;
-        void server.request('turn/interrupt', { sessionId, expectedTurnId: id }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
+        void conn.request('turn/interrupt', { sessionId, expectedTurnId: id }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
       };
 
       /** Answers every open callback as denied (a stopped turn, a closed session, a crash) and takes its card away. */
       const dropAll = () => {
         for (const { callback, cardId } of pending.values()) {
-          void server
+          void conn
             .request('callback/result', { sessionId, result: { callbackId: str(callback.callbackId) ?? '', output: { type: 'approval', decision: { type: 'deny' } } } })
             .catch((error: Error) => log('warn', `Denying ${cardId}: ${error.message}`));
           events.permissionDone(cardId);
@@ -416,7 +425,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const startTurn = async (input: ContentBlock[], clientId: string): Promise<VibeTurn> => {
         starting = true;
         try {
-          const { turn } = await server.request('turn/start', { sessionId, message: input, clientUserMessageId: clientId });
+          const { turn } = await conn.request('turn/start', { sessionId, message: input, clientUserMessageId: clientId });
           turnKnown(turn.id);
           return turn;
         } finally {
@@ -446,7 +455,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const clientId = randomUUID();
           if (steer && turnId) {
             // The turn ended meanwhile: the message starts the next one.
-            await server.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).catch(() => startTurn(input, clientId));
+            await conn.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).catch(() => startTurn(input, clientId));
             // The steered message's entry is named by a notification later; a session with no fork has no use for it.
             return `${turnId}~steer`;
           }
@@ -457,21 +466,23 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         async setMode(next: PermissionMode) {
           mode = next;
           // Vibe takes a policy change mid-session; on a process that went, the next message opens with it instead.
-          if (loaded) await server.request('session/approvalPolicy/update', { sessionId, approvalPolicy: vibePolicy(next, config.readOnly === true) }).catch((error: Error) => log('warn', `Setting the mode: ${error.message}`));
+          if (loaded) await conn.request('session/approvalPolicy/update', { sessionId, approvalPolicy: vibePolicy(next, config.readOnly === true) }).catch((error: Error) => log('warn', `Setting the mode: ${error.message}`));
         },
         async interrupt() {
           dropAll();
-          if (turnId && loaded) await server.request('turn/interrupt', { sessionId, expectedTurnId: turnId });
+          if (turnId && loaded) await conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId });
           // Sent a moment ago: Vibe hasn't named the turn yet. It stops as soon as it does.
           else if (starting) stopAsked = true;
         },
         async setModel(next: string | null) {
           model = next;
-          if (loaded) await server.request('config/model/write', { sessionId, modelAlias: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the model: ${error.message}`));
+          // An effort change goes with the model the session runs on now, so it must not undo this pick.
+          sessionModel = next ?? sessionModel;
+          if (loaded) await conn.request('config/model/write', { sessionId, modelAlias: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the model: ${error.message}`));
         },
         async setEffort(next: Effort | null) {
           effort = next;
-          if (loaded) await server.request('config/model/write', { sessionId, modelAlias: sessionModel, reasoningEffort: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the effort: ${error.message}`));
+          if (loaded) await conn.request('config/model/write', { sessionId, modelAlias: sessionModel, reasoningEffort: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the effort: ${error.message}`));
         },
         respond(requestId: string, decision: PermissionDecision) {
           const open = pending.get(requestId);
@@ -484,23 +495,26 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             log('warn', `Seshboard can't answer ${requestId} that way, so it was refused`);
             output = obj(open.callback.detail).kind === 'user_input' ? { type: 'user_input', result: { answers: [], cancelled: true } } : { type: 'approval', decision: { type: 'deny' } };
           }
-          void server.request('callback/result', { sessionId, result: { callbackId: str(open.callback.callbackId) ?? '', output } }).catch((error: Error) => log('warn', `Answering ${requestId}: ${error.message}`));
+          void conn.request('callback/result', { sessionId, result: { callbackId: str(open.callback.callbackId) ?? '', output } }).catch((error: Error) => log('warn', `Answering ${requestId}: ${error.message}`));
           events.permissionDone(requestId);
-          if (decision.behavior === 'deny' && decision.interrupt && turnId && loaded) void server.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
+          if (decision.behavior === 'deny' && decision.interrupt && turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
         },
         async rename(title: string) {
           // Vibe takes a name for a running session; the list and a later read give it back.
-          await server.request('session/title/update', { sessionId, title });
+          await conn.request('session/rename', { sessionId, title });
         },
         async rewind(messageId: string, dryRun: boolean): Promise<RewindResult> {
           if (turnId) return { canRewind: false, error: 'Wait until it finishes, then rewind.', files: [], insertions: 0, deletions: 0 };
           // Vibe rewinds at a user message: it and everything after is dropped, and the files those turns changed are
           // restored. In place: it is the only kind of rewind Vibe serves (a fork is its non-in-place kind).
           const entryId = vibeEntryIdOf(messageId);
-          if (dryRun) {            const what = await server.request('session/rewind/read', { sessionId, entryId });
+          // A session whose process went (a crash) is resumed first: a rewind needs it attached.
+          await ensureLoaded();
+          if (dryRun) {
+            const what = await conn.request('session/rewind/read', { sessionId, entryId });
             return { canRewind: true, error: null, files: what.paths, insertions: 0, deletions: 0 };
           }
-          const done = await server.request('session/rewind', { sessionId, entryId, restoreFiles: true, inplace: true });
+          const done = await conn.request('session/rewind', { sessionId, entryId, restoreFiles: true, inplace: true });
           return { canRewind: true, error: done.restoreErrors.length ? done.restoreErrors.join('\n') : null, files: done.restoredPaths, insertions: 0, deletions: 0 };
         },
         async mcp() {
@@ -512,16 +526,15 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           dropAll();
           running.delete(sessionId);
           try {
-            if (loaded && turnId) await server.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
+            if (loaded && turnId) await conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
             else if (starting) stopAsked = true;
-            // `session/stop` closes the app-server's connection (the process goes with it), so only the last session
-            // running here asks for it: the others would lose theirs. The next session starts a fresh process.
-            if (loaded && running.size === 0) await server.request('session/stop', { sessionId }).catch((error: Error) => log('warn', `Closing ${sessionId}: ${error.message}`));
+            // The connection is this session's own, so its stop takes nothing else down; its process ends after.
+            if (loaded) await conn.request('session/stop', { sessionId }).catch((error: Error) => log('warn', `Closing ${sessionId}: ${error.message}`));
           } finally {
             release?.();
             release = null;
             loaded = false;
-            done();
+            await end();
           }
         },
       };
@@ -530,8 +543,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     async dispose() {
       for (const session of running.values()) session.letGo();
       running.clear();
-      users = 0;
-      unwire();
+      await Promise.all([...connections].map((conn) => conn.dispose().catch(() => {})));
+      connections.clear();
     },
   };
 }

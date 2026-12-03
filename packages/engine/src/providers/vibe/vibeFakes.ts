@@ -15,18 +15,24 @@ export type FakeVibeServer = VibeAppServer & {
   /** Ends the process: the exit listeners run, what still waits on a request fails. */
   exit(): void;
   holds(): number;
+  /** The session attached to this connection (`oneSession`). */
+  root(): string | null;
 };
+
+/** What Vibe sends to the connection's attached session only. */
+const SESSION_SCOPED = new Set<string>(['turn/start', 'turn/steer', 'turn/interrupt', 'callback/result', 'config/model/write', 'session/approvalPolicy/update', 'session/rewind', 'session/rewind/read', 'session/stop', 'session/context/read']);
 
 /**
  * An in-memory `vibe-app-server` for tests (the client itself is tested on its own): answers with `handlers`, records
  * each request, and fails what it has no handler for.
  */
-export function fakeVibeServer(handlers: Handlers): FakeVibeServer {
+export function fakeVibeServer(handlers: Handlers, { oneSession = false }: { oneSession?: boolean } = {}): FakeVibeServer {
   const calls: Array<{ method: string; params: unknown }> = [];
   const notifications = new Set<(notification: VibeNotification) => void>();
   const exits = new Set<() => void>();
   let handler: ((request: VibeServerRequest, signal: AbortSignal) => Promise<unknown>) | null = null;
   let holdCount = 0;
+  let root: string | null = null;
   const server = {
     calls,
     disposed: 0,
@@ -34,8 +40,18 @@ export function fakeVibeServer(handlers: Handlers): FakeVibeServer {
       calls.push({ method, params });
       const handle = handlers[method] as ((params: unknown) => unknown) | undefined;
       if (!handle) throw new Error(`No handler for ${method}`);
-      return handle(params);
+      const p = (params ?? {}) as { sessionId?: string; attach?: boolean };
+      // As Vibe's own: one session attached per connection. A session-scoped request about any other fails, and a
+      // start, resume or attached fork takes the connection over.
+      if (oneSession && SESSION_SCOPED.has(method) && p.sessionId !== root) throw new Error(`Session not found: ${p.sessionId}`);
+      const result = await handle(params);
+      if (oneSession && (method === 'session/start' || method === 'session/resume' || (method === 'session/fork' && p.attach))) {
+        root = (result as { state?: { session?: { id?: string } } }).state?.session?.id ?? p.sessionId ?? null;
+      }
+      if (oneSession && method === 'session/stop') root = null;
+      return result;
     },
+    root: () => root,
     onNotification(listener: (notification: VibeNotification) => void) {
       notifications.add(listener);
       return () => notifications.delete(listener);

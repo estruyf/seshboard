@@ -131,7 +131,7 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
     let cursor: string | null = null;
     try {
       for (let page = 0; page < MAX_PAGES; page++) {
-        const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: PAGE_SIZE } });
+        const { items, nextCursor }: { items: HistoryItem[]; nextCursor: string | null } = await server.request('session/history/list', { sessionId, page: { cursor, limit: PAGE_SIZE, direction: 'forward' } });
         all.push(...items);
         if (!nextCursor || nextCursor === cursor) break;
         cursor = nextCursor;
@@ -157,7 +157,7 @@ export function vibeSessionSource(server: VibeAppServer, { log = () => {}, chang
       return vibeMessages(await history(sessionId), model ?? null);
     },
     async rename(sessionId, title) {
-      await server.request('session/title/update', { sessionId, title });
+      await server.request('session/rename', { sessionId, title });
       // The name is Vibe's own now, but nothing in its journal changed: the next list is asked again, and the one in
       // hand already says the new name, so a rename shows at once.
       const item = lastItems.get(sessionId);

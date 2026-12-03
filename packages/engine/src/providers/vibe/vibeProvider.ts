@@ -68,8 +68,8 @@ function journalChanges(files: ProviderFiles): string {
 /**
  * One Mistral Vibe profile: its sessions listed and read through one `vibe-app-server` (`vibeSource.ts`), started
  * with the profile's own `VIBE_HOME` (unset for the default folder) on the first request and stopped when idle, and
- * its journal files (`logs/session/unified/<id>/journal/`) watched for changes. Read-only: Vibe's sessions are listed
- * and read, and continued in its own CLI with `vibe --resume <id>`.
+ * its journal files (`logs/session/unified/<id>/journal/`) watched for changes. Its driver runs sessions, each on an
+ * app-server connection of its own (`vibeDriver.ts`).
  */
 export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = async () => process.env, env = process.env, binary, createAppServer: create = createVibeAppServer, discard, log = () => {} }: VibeProviderOptions): ProviderAdapter {
   const lookup = binary ?? (async () => findVibe(await shellEnv(), userHome));
@@ -124,24 +124,28 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
   };
   const files = vibeSessionFiles(folder);
   const source = vibeSessionSource(server, { log, changes: () => journalChanges(files) });
-  // The running sessions' own app-server, separate from the reading one so a read never blocks a turn. It declares
-  // both callback kinds: without them Vibe refuses to deliver its approval and question cards. Made here (no process
-  // until its first request); its requests reset `found` too, so an uninstalled Vibe is looked up again.
-  const driverApp = create({ ...serverOptions, capabilities: { callbackKinds: ['approval', 'user_input'] } });
-  const driverServer: VibeAppServer = {
-    request: (method, params) =>
-      driverApp.request(method, params).catch((error: unknown) => {
-        if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
-        throw error;
-      }),
-    pid: () => driverApp.pid(),
-    onNotification: (listener) => driverApp.onNotification(listener),
-    handleRequests: (handler) => driverApp.handleRequests(handler),
-    onExit: (listener) => driverApp.onExit(listener),
-    hold: () => driverApp.hold(),
-    dispose: () => driverApp.dispose(),
+  // The running sessions' app-servers, separate from the reading one so a read never blocks a turn: one connection
+  // (one process) per running session and per Ask, because Vibe attaches a single session to a connection and starting
+  // another shuts the first down. Each declares both callback kinds: without them Vibe refuses to deliver its approval
+  // and question cards. No process starts until a session's first request; a request resets `found` too, so an
+  // uninstalled Vibe is looked up again.
+  const connect = (): VibeAppServer => {
+    const app = create({ ...serverOptions, capabilities: { callbackKinds: ['approval', 'user_input'] } });
+    return {
+      request: (method, params) =>
+        app.request(method, params).catch((error: unknown) => {
+          if (error instanceof VibeServerError && error.code === 'notInstalled') found = null;
+          throw error;
+        }),
+      pid: () => app.pid(),
+      onNotification: (listener) => app.onNotification(listener),
+      handleRequests: (handler) => app.handleRequests(handler),
+      onExit: (listener) => app.onExit(listener),
+      hold: () => app.hold(),
+      dispose: () => app.dispose(),
+    };
   };
-  const driver = vibeDriver({ server: driverServer, status, ...(discard ? { discard } : {}), log });
+  const driver = vibeDriver({ server, connect, status, ...(discard ? { discard } : {}), log });
   return {
     id: 'vibe',
     profileId,
@@ -161,7 +165,7 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
     // which deletes for good.
     trashPaths: (sessionId) => vibeTrashPaths(home, sessionId),
     dispose: async () => {
-      await Promise.all([server.dispose(), driverApp.dispose()]);
+      await Promise.all([server.dispose(), driver.dispose()]);
     },
   };
 }

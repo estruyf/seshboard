@@ -107,8 +107,8 @@ describe('vibeSessionSource', () => {
     expect(out[1]!.message).toMatchObject({ model: 'mistral-large-latest' });
     expect(server.calls.map((c) => c.params)).toEqual([
       { cursor: null, includeArchived: false, limit: 500 },
-      { sessionId: A, page: { cursor: null, limit: 500 } },
-      { sessionId: A, page: { cursor: 'n', limit: 500 } },
+      { sessionId: A, page: { cursor: null, limit: 500, direction: 'forward' } },
+      { sessionId: A, page: { cursor: 'n', limit: 500, direction: 'forward' } },
     ]);
   });
 
@@ -126,7 +126,7 @@ describe('vibeSessionSource', () => {
     let title = 'Parser fix';
     const server = fakeVibeServer({
       'session/list': () => page([session(A, { title })], null),
-      'session/title/update': ({ title: next }) => {
+      'session/rename': ({ title: next }) => {
         title = next;
         return { title: next, updatedAt: '2025-12-01T10:00:00Z', lastEventId: 9 };
       },
@@ -138,7 +138,7 @@ describe('vibeSessionSource', () => {
     expect(listed[0]).toMatchObject({ summary: 'A better name', customTitle: 'A better name' });
     // A journal that never changed would otherwise answer from the last list: the rename asked again.
     expect(server.calls.filter((c) => c.method === 'session/list')).toHaveLength(2);
-    expect(server.calls.find((c) => c.method === 'session/title/update')?.params).toEqual({ sessionId: A, title: 'A better name' });
+    expect(server.calls.find((c) => c.method === 'session/rename')?.params).toEqual({ sessionId: A, title: 'A better name' });
     await expect(source.info(A)).resolves.toMatchObject({ customTitle: 'A better name' });
   });
 

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
 import type { DriverEvents, DriverStatus } from '../provider.ts';
 import { ASK_TIMEOUT_MS } from '../../host/sideQuestions.ts';
-import { fakeVibeServer } from './vibeFakes.ts';
+import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
 import { vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
 import type { HistoryItem, SessionState } from './vibeProtocol.ts';
 
@@ -48,7 +48,7 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
     'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high', 'max'] }, { name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] }], activeModel: null } }),
     'session/context/read': () => ({ breakdown: { contextWindow: 128_000, usedTokens: 1_200, measured: true } }),
     'callback/result': () => ({}),
-    'session/title/update': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
+    'session/rename': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
     'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
     'session/rewind': () => ({ message: 'prompt two', restoreErrors: [], restoredPaths: ['/work/app/a.ts'], state: state(S).state, sessionLog: {} }),
   });
@@ -56,6 +56,7 @@ function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {
   const answers: Array<{ request: unknown; decision: PermissionDecision }> = [];
   const driver = vibeDriver({
     server,
+    connect: () => server,
     status: async () => status,
     permissions: {
       request: (requestId, request) => (request.method === 'callback/call' ? { requestId, toolName: 'Bash', toolUseId: null, input: { command: 'ls' }, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 } : null),
@@ -159,6 +160,7 @@ describe('vibeDriver', () => {
     const server = fakeVibeServer({ 'session/start': () => state(S), 'session/context/read': () => ({ breakdown: { contextWindow: 0, usedTokens: 0, measured: true } }), 'callback/result': () => ({}), 'session/stop': () => ({ closed: true }) });
     const driver = vibeDriver({
       server,
+      connect: () => server,
       status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: null, login: null, problem: null }),
       permissions: { request: (requestId) => ({ requestId, toolName: 'Bash', toolUseId: null, input: {}, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 }), answer: () => null },
     });
@@ -243,8 +245,9 @@ describe('vibeDriver', () => {
         'callback/result': () => ({}),
         'session/list': () => ({ items: [], nextCursor: null }),
         'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
-      });
-      const driver = vibeDriver({ server, status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null }), discard: async (id) => void discarded.push(id), permissions: { request: () => null, answer: () => null } });
+        // As Vibe's own: what Ask sends after the fork reaches it only if the fork is attached to this connection.
+      }, { oneSession: true });
+      const driver = vibeDriver({ server, connect: () => server, status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null }), discard: async (id) => void discarded.push(id), permissions: { request: () => null, answer: () => null } });
       return { server, driver };
     }
 
@@ -263,15 +266,15 @@ describe('vibeDriver', () => {
       expect(forks).toEqual(['fork-1']);
       expect(result).toEqual({ answer: 'It rewrote `parse()`.', spent: 0 });
       expect(deltas.join('')).toContain('rewrote');
-      // The fork anchors at the last user message (on the second page), so it keeps every turn, unattached, in the
-      // session's folder. Vibe ignores a policy named on a fork, so none is sent there.
-      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: false, agentConfig: { cwd: CWD } });
+      // The fork anchors at the last user message (on the second page), so it keeps every turn, attached on a
+      // connection of its own (Vibe shuts an unattached fork down at once), in the session's folder. Vibe ignores a policy named on a fork, so none is sent there.
+      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: true, agentConfig: { cwd: CWD } });
       // The fork is set to ask before the question goes out: it would otherwise run on its source's policy.
       const methods = server.calls.map((c) => c.method);
       expect(server.calls.find((c) => c.method === 'session/approvalPolicy/update')!.params).toEqual({ sessionId: 'fork-1', approvalPolicy: 'ask' });
       expect(methods.indexOf('session/approvalPolicy/update')).toBeLessThan(methods.indexOf('turn/start'));
       expect(server.calls.find((c) => c.method === 'turn/start')!.params).toMatchObject({ sessionId: 'fork-1' });
-      // The fork was the last session running here, so its stop is asked, and its folder goes to the Trash.
+      // The fork's own connection stops it, and its folder goes to the Trash.
       expect(server.calls.some((c) => c.method === 'session/stop' && (c.params as { sessionId?: string }).sessionId === 'fork-1')).toBe(true);
       expect(discarded).toEqual(['fork-1']);
     });
@@ -322,17 +325,42 @@ describe('vibeDriver', () => {
     });
   });
 
-  it('stops the turn and the session on close, and session/stop only when it is the last one running here', async () => {
-    const { server, driver } = setup();
+  it('runs each session on a connection of its own, so a second session leaves the first one running', async () => {
+    // As Vibe's own app-server: one session attached per connection, and a start there would shut the first down.
+    const handlers = {
+      'session/start': () => state(S),
+      'session/resume': ({ sessionId }: { sessionId: string }) => state(sessionId),
+      'session/context/read': () => ({ breakdown: { contextWindow: 0, usedTokens: 0, measured: true } }),
+      'turn/start': ({ sessionId }: { sessionId: string }) => ({ turn: { id: `t-${sessionId}`, sessionId, status: 'in_progress', inputEntryId: 'e-in', startedAt: 3, completedAt: null, error: null } }),
+      'turn/interrupt': () => ({ accepted: true }),
+      'session/stop': () => ({ closed: true }),
+    };
+    const conns: FakeVibeServer[] = [];
+    const driver = vibeDriver({
+      server: fakeVibeServer({}),
+      connect: () => {
+        const conn = fakeVibeServer(handlers as never, { oneSession: true });
+        conns.push(conn);
+        return conn;
+      },
+      status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: null, login: null, problem: null }),
+    });
     const first = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await first.send('go', []);
-    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    conns[0]!.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
     const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
+    expect(conns).toHaveLength(2);
+    // The first session still answers on its own connection.
+    await expect(first.send('and more', [])).resolves.toBeTruthy();
+    expect(driver.sessions()).toEqual(new Set([S, OTHER]));
     await first.close();
-    expect(server.calls.filter((c) => c.method === 'session/stop')).toHaveLength(0);
-    expect(server.calls.filter((c) => c.method === 'turn/interrupt')).toHaveLength(1);
+    // Close stops the turn and the session on its own connection, and ends that connection's process.
+    expect(conns[0]!.calls.map((c) => c.method)).toEqual(expect.arrayContaining(['turn/interrupt', 'session/stop']));
+    expect(conns[0]!.disposed).toBe(1);
+    expect(conns[1]!.calls.some((c) => c.method === 'session/stop')).toBe(false);
     await second.close();
-    expect(server.calls.at(-1)).toEqual({ method: 'session/stop', params: { sessionId: OTHER } });
+    expect(conns[1]!.calls.at(-1)).toEqual({ method: 'session/stop', params: { sessionId: OTHER } });
+    expect(conns[1]!.disposed).toBe(1);
   });
 
   it('keeps the last list and says so when the process goes, and resumes it on the next message', async () => {
@@ -357,7 +385,7 @@ describe('vibeDriver', () => {
     const { server, driver } = setup();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await session.rename!('A better name');
-    expect(server.calls.at(-1)).toEqual({ method: 'session/title/update', params: { sessionId: S, title: 'A better name' } });
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rename', params: { sessionId: S, title: 'A better name' } });
     await session.close();
   });
 

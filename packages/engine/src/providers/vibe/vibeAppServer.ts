@@ -207,7 +207,8 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
         // waiting, or after timeouts in a row with no word from it between, it is stopped and the next request starts
         // a fresh one.
         running.timeouts++;
-        if (running.pending.size === 0 || running.timeouts >= STUCK_AFTER_TIMEOUTS) {
+        // A held process runs a session whose turn streams by notifications only: one slow request doesn't stop it.
+        if ((running.pending.size === 0 && holds === 0) || running.timeouts >= STUCK_AFTER_TIMEOUTS) {
           stop(running, () => new VibeServerError('Vibe app-server stopped answering and was stopped.', 'exited'));
         }
       }, timeoutMs);
