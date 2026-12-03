@@ -18,13 +18,14 @@ export const WORKTREE_ADD_MS = 120_000;
 export const LOCK_RETRY_MS = 1_000;
 
 /**
- * What git said, in one line for the session and the trigger's event: its first useful line (an error, not a hint),
- * and that it ran out of time when it did, which git itself never prints.
+ * What git said, in one line for the session and the trigger's event: that it ran out of time when it did (git itself
+ * never prints that, and it goes first so a long reason can't cut it off), then its first useful line (an error, not a
+ * hint).
  */
 export function gitSaid(message: string): string {
-  const first = firstUsefulLine(message);
   const stopped = message.split('\n').map((l) => l.trim()).find((l) => / took longer than | was stopped/.test(l));
-  return [first, stopped && stopped !== first ? stopped : null].filter(Boolean).join(' ') || message.trim();
+  const first = firstUsefulLine(message);
+  return [stopped ?? null, first && first !== stopped ? first : null].filter(Boolean).join(' ') || message.trim();
 }
 
 /**

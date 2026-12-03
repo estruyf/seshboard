@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /** The last git change queued for each repository, by its main checkout's folder. */
@@ -10,7 +11,7 @@ const tails = new Map<string, Promise<unknown>>();
  * slows each other down past their time limits. Reads never wait here. `root` is the main checkout's folder.
  */
 export function withRepoLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
-  const key = resolve(root);
+  const key = repoKey(root);
   const before = tails.get(key) ?? Promise.resolve();
   const result = before.then(fn, fn);
   const tail = result.then(
@@ -23,6 +24,18 @@ export function withRepoLock<T>(root: string, fn: () => Promise<T>): Promise<T> 
     if (tails.get(key) === tail) tails.delete(key);
   });
   return result;
+}
+
+/**
+ * One repository's key, however its folder is spelled: git's own paths are real paths (`/private/var`, no links), while
+ * a project's folder may come through a link.
+ */
+function repoKey(root: string): string {
+  try {
+    return realpathSync.native(root);
+  } catch {
+    return resolve(root);
+  }
 }
 
 /** git's answer when another git process holds one of the repository's lock files. */
