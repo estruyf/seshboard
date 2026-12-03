@@ -109,7 +109,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number } } = {}) {
+async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean } } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -312,6 +312,7 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
     findTool: () => (options.tools === false ? null : '/fake/cloudflared'),
     tunnelCommand: (_tool, port) => (options.tunnel ?? QUIET_TUNNEL)(port),
     retryMs: [20],
+    holding: () => options.dnd?.on ?? false,
     pushFetch,
     catchUpWaitMs: 20,
   });
@@ -1260,6 +1261,26 @@ describe('Remote hub', () => {
 
     await remote.call('push.unsubscribe', {});
     expect(appState.get('remote.push')).toEqual([]);
+  });
+
+  it('sends no push while Do not disturb is on, and none of what it held after', async () => {
+    const dnd = { on: true };
+    const { hub, port, on, pushes, permissions } = await setup({ dnd });
+    await on();
+    const { remote } = await pair(hub, port);
+    await remote.call('push.subscribe', { subscription: PUSH, needsYou: true, finished: true });
+    hub.permissionAsked(permissions[0]!);
+    hub.hostChanged({ sessionId: SESSION, state: 'running' } as SessionHostInfo);
+    hub.hostChanged({ sessionId: SESSION, state: 'idle' } as SessionHostInfo);
+    expect(hub.pushNote(SESSION, 'Tests pass', false)).toBe(true);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(pushes).toHaveLength(0);
+
+    dnd.on = false;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(pushes).toHaveLength(0);
+    hub.permissionAsked(permissions[0]!);
+    await until(() => pushes.length === 1);
   });
 
   it('holds back what a phone wants only while you are away, while someone uses this computer', async () => {

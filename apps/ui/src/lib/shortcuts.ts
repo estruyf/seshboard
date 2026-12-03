@@ -417,6 +417,13 @@ export const SHORTCUTS = [
     section: "general",
     note: "Shows less at once: one-line sessions, no chips, no counts",
   },
+  {
+    id: "dnd.toggle",
+    keys: ["mod+alt+d"],
+    action: "Do not disturb for 1 hour, or turn it off",
+    section: "general",
+    note: "Holds notifications, sounds, the Dock and phone pushes. Sessions keep running",
+  },
   // The menu bar's panel (its own window): never in the main window, so they don't count there.
   {
     id: "menubar.start",

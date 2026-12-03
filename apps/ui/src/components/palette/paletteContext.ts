@@ -116,6 +116,8 @@ export interface PaletteContext {
   focusLimit: number | null;
   /** Settings › Notifications: notifications and sounds on or off. */
   notifications: boolean;
+  /** Do not disturb: off (null), on until a time, or on until you turn it off. */
+  dnd?: 'timed' | 'until-off' | null;
   sounds: boolean;
   /** Settings › General › Enable browser: any web page, tabs and the Browser view. */
   browser?: boolean;

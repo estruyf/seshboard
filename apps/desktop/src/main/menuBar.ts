@@ -5,7 +5,7 @@
  * rules are pure, for testing; `MenuBar` gets Electron's `Tray` through a host, as `DockActivity` does.
  */
 
-import { NOTIFICATION_PAUSES, type NotificationPause } from '@seshboard/protocol/bridge';
+import { isPaused, NOTIFICATION_PAUSES, pauseLabel, type NotificationPause } from '@seshboard/protocol/bridge';
 import { OFF_CHOICES, untilClock, type OffChoice } from '@seshboard/protocol/client';
 import { FREE_JACK_CELLS, jackCell, PANEL_SIZE, WORKING_ROUND_MS, WORKING_STILL_LEVEL, WORKING_TAIL } from '@seshboard/protocol/working-panel';
 
@@ -161,7 +161,7 @@ export type TrayMenuItem =
   | { kind: 'line'; label: string }
   | { kind: 'separator' }
   | { kind: 'action'; id: 'open' | 'new-session' | 'quit'; label: string }
-  | { kind: 'pause'; label: string; choices: { id: NotificationPause | 'resume'; label: string }[] }
+  | { kind: 'pause'; label: string; choices: DndChoice[] }
   /** The switch over all triggers, or over all schedules: its state in the label, and what it can be turned to. */
   | { kind: 'triggers'; label: string; choices: { id: OffChoice | 'on'; label: string }[] }
   | { kind: 'schedules'; label: string; choices: { id: OffChoice | 'on'; label: string }[] };
@@ -203,7 +203,23 @@ export function nextTrayRefresh(switches: TraySwitch | readonly TraySwitch[], no
   return ([] as TraySwitch[]).concat(switches).some((sw) => !sw.on && sw.offUntil !== null && sw.offUntil > at) ? at : null;
 }
 
-export function trayMenu(counts: MenuBarCounts, paused: boolean, triggers: TraySwitch = ON, now = Date.now(), schedules: TraySwitch = ON): TrayMenuItem[] {
+/** A choice of the Do not disturb submenu: one of the times, or Turn off. */
+export interface DndChoice {
+  id: NotificationPause | 'resume';
+  label: string;
+}
+
+/**
+ * The Do not disturb submenu (the menu bar's menu, the Dock's menu): its state in the label, and while it is on, Turn
+ * off first, then the same times to change when it ends.
+ */
+export function dndMenu(until: number | null, now: number): { label: string; choices: DndChoice[] } {
+  const on = isPaused(until, now);
+  const label = on ? `Do not disturb: ${pauseLabel(until, now)!.replace(/^Until/, 'until')}` : 'Do not disturb';
+  return { label, choices: [...(on ? [{ id: 'resume' as const, label: 'Turn off' }] : []), ...NOTIFICATION_PAUSES.map(({ id, label }) => ({ id, label }))] };
+}
+
+export function trayMenu(counts: MenuBarCounts, pausedUntil: number | null, triggers: TraySwitch = ON, now = Date.now(), schedules: TraySwitch = ON): TrayMenuItem[] {
   return [
     { kind: 'line', label: countsLine(counts) },
     { kind: 'separator' },
@@ -211,7 +227,7 @@ export function trayMenu(counts: MenuBarCounts, paused: boolean, triggers: TrayS
     { kind: 'action', id: 'new-session', label: 'New session…' },
     { kind: 'triggers', label: switchLabel('Triggers', triggers, now), choices: switchChoices(triggers) },
     { kind: 'schedules', label: switchLabel('Schedules', schedules, now), choices: switchChoices(schedules) },
-    { kind: 'pause', label: 'Pause notifications', choices: [...NOTIFICATION_PAUSES.map(({ id, label }) => ({ id, label })), ...(paused ? [{ id: 'resume' as const, label: 'Resume notifications' }] : [])] },
+    { kind: 'pause', ...dndMenu(pausedUntil, now) },
     { kind: 'separator' },
     { kind: 'action', id: 'quit', label: 'Quit Seshboard' },
   ];

@@ -126,6 +126,15 @@ describe('when(): always', () => {
     expect(ids(context({ catchUpFolded: null }))).not.toContain('catch-up-folded-off');
   });
 
+  it('offers Do not disturb for an hour while off, and more time or Turn off while on', () => {
+    expect(ids(context())).toEqual(expect.arrayContaining(['dnd-hour', 'dnd-for']));
+    expect(ids(context())).not.toContain('dnd-off');
+    expect(ids(context({ dnd: 'timed' }))).toEqual(expect.arrayContaining(['dnd-off', 'dnd-add', 'dnd-for']));
+    expect(ids(context({ dnd: 'timed' }))).not.toContain('dnd-hour');
+    // Until you turn it off: nothing to add to.
+    expect(ids(context({ dnd: 'until-off' }))).not.toContain('dnd-add');
+  });
+
   it('turns notifications and sounds on or off', () => {
     expect(ids(context())).toEqual(expect.arrayContaining(['notifications-off', 'sounds-on']));
     expect(ids(context())).not.toContain('notifications-on');

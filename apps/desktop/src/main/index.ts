@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
+import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -18,7 +18,7 @@ import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
+import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, dndMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -348,6 +348,9 @@ function updatePreferences(patch: unknown): void {
   updateWindowBackgrounds();
   sendEngineSettings(next);
   notifier?.prefsChanged();
+  updateDockMenu();
+  // Linux's tray menu is built ahead: say Do not disturb's new state there.
+  if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.preferencesChanged, next);
 }
 
@@ -372,6 +375,8 @@ const orchestratorMcpServer = () => ({ command: process.execPath, args: [join(he
 const canvasRunner = () => ({ command: process.execPath, args: [join(here, 'canvas-runner.js'), join(here, 'canvas-sdk.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 
 function sendEngineSettings(prefs: Preferences): void {
+  // Do not disturb: the engine holds phone pushes (and notify_me) until then.
+  engine?.sendStanding({ type: 'doNotDisturb', until: prefs.notificationsPausedUntil });
   engine?.sendStanding({ type: 'retention', archiveAfterDays: prefs.archiveAfterDays, deleteArchived: prefs.deleteArchived, doneOnMerge: prefs.doneOnMerge });
   // Settings › Conversation › Auto model: the queue routes its prompts in the engine, with these.
   engine?.sendStanding({ type: 'autoModel', prefs: prefs.autoModel });
@@ -546,6 +551,8 @@ function sessionOnScreen(): string | null {
   return win ? (focusedSessions.get(win.webContents.id) ?? null) : null;
 }
 const recordedNotifications: RecordedAlert[] = [];
+/** The summaries Do not disturb gave when it ended, in smoke runs. */
+const recordedSummaries: string[] = [];
 /** Scheduled runs the engine reported (the smoke run's schedules step reads their titles). */
 const recordedScheduleRuns: ScheduleRunEvent[] = [];
 /** Sounds the smoke run would have played (it never makes a sound). */
@@ -982,11 +989,10 @@ nativeTheme.on('updated', () => menuBar.refresh());
 // Reduce motion and the Dock's file are read when the animation starts, so a change of appearance asks it to look again.
 nativeTheme.on('updated', () => dockActivity.refresh());
 
-/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Pause notifications, Quit. */
+/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Do not disturb, Quit. */
 function trayContextMenu(): Menu {
-  const paused = (preferences.get().notificationsPausedUntil ?? 0) > Date.now();
   return Menu.buildFromTemplate(
-    trayMenu(trayCounts, paused, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
+    trayMenu(trayCounts, preferences.get().notificationsPausedUntil, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
       if (item.kind === 'line') return { label: item.label, enabled: false };
       if (item.kind === 'separator') return { type: 'separator' };
       if (item.kind === 'triggers' || item.kind === 'schedules') {
@@ -1013,9 +1019,30 @@ function trayContextMenu(): Menu {
   );
 }
 
-/** Pause notifications: no notifications or sounds until then (null resumes them). */
+/** Do not disturb: no notifications, sounds, Dock bounce or phone pushes until then (null turns it off). */
 function pauseNotifications(choice: NotificationPause | null): void {
   updatePreferences({ notificationsPausedUntil: choice ? pauseUntil(choice, new Date()) : null });
+}
+
+/**
+ * The Dock's menu (macOS): Do not disturb, with its state and choices. Built again whenever preferences change, and when
+ * a timed one ends (nothing in preferences changes then, so main looks again at its end).
+ */
+let dockMenuTimer: ReturnType<typeof setTimeout> | undefined;
+function updateDockMenu(): void {
+  const until = preferences.get().notificationsPausedUntil;
+  const now = Date.now();
+  clearTimeout(dockMenuTimer);
+  // Linux's tray menu is built ahead too: it says the new state when a timed one ends.
+  if (isPaused(until, now) && !untilTurnedOff(until) && (process.platform === 'darwin' || process.platform === 'linux')) {
+    dockMenuTimer = setTimeout(() => {
+      updateDockMenu();
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    }, Math.min(until! - now + 50, 2_147_483_647));
+  }
+  if (process.platform !== 'darwin' || !app.dock) return;
+  const dnd = dndMenu(until, now);
+  app.dock.setMenu(Menu.buildFromTemplate([{ label: dnd.label, submenu: dnd.choices.map((choice) => ({ label: choice.label, click: () => pauseNotifications(choice.id === 'resume' ? null : choice.id) })) }]));
 }
 
 /** Quit Seshboard from the menu bar: through the quit guard, as ⌘Q does. */
@@ -1434,6 +1461,7 @@ function showDock(): void {
     appIcon.apply(preferences.get().appIcon);
     dockActivity.setMode(preferences.get().dockActivity);
     notifier?.refreshBadge();
+    updateDockMenu();
   });
 }
 
@@ -3709,6 +3737,62 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
  * that one; hovering a sound in the list, ▶ and the volume each "play" one (recorded, never heard). Sounds off
  * keeps the choices. Everything is put back.
  */
+/**
+ * Do not disturb (#416): ⌘⌥D turns it on for an hour and the title bar's sign shows the time left; an event in the
+ * meantime shows nothing (recorded as held); Add 30 minutes moves its end; Turn off ends it with one summary; the palette
+ * takes a typed time (45m). Only this throwaway profile's preferences change, and they go back.
+ */
+async function runDoNotDisturbStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const dndEnd = () => preferences.get().notificationsPausedUntil;
+  const restore = () => updatePreferences({ notificationsPausedUntil: null });
+  const fail = (why: string) => (restore(), why);
+  restore();
+  if (!(await waitInPage(win, "!document.querySelector('[data-dnd-sign]')", 2_000))) return fail('the sign showed while Do not disturb was off');
+
+  const before = Date.now();
+  pressKey(win, 'D', ['meta', 'alt']);
+  if (!(await until(() => (dndEnd() ?? 0) > before + 50 * 60_000 && (dndEnd() ?? 0) <= Date.now() + 60 * 60_000))) return fail(`⌘⌥D did not turn it on for an hour (${dndEnd()})`);
+  if (!(await waitInPage(win, "/^(59|60)m$|^1h$/.test(document.querySelector('[data-dnd-sign]')?.dataset.dndSign ?? '')", 3_000))) return fail(`the sign did not show about an hour left (${await js("document.querySelector('[data-dnd-sign]')?.dataset.dndSign")})`);
+
+  // An event now: held, so no notification and no sound, and the summary counts it.
+  const recorded = recordedNotifications.length;
+  notifier.smokeHandle([{ kind: 'needs-you', sessionId: 'smoke-dnd', title: 'Claude needs you', body: 'Smoke: Do not disturb' }]);
+  const held = recordedNotifications.slice(recorded).find((n) => n.sessionId === 'smoke-dnd');
+  if (!held || held.notify || held.sound) return fail(`an event in Do not disturb was not held: ${JSON.stringify(held)}`);
+
+  // The sign's menu: Add 30 minutes, then Turn off.
+  const end = dndEnd()!;
+  await js("document.querySelector('[data-dnd-sign]').click()");
+  if (!(await waitInPage(win, "!!document.querySelector('[data-dnd-add=\"30\"]')", 2_000))) return fail("the sign's menu has no Add 30 minutes");
+  await shot(win, 'do-not-disturb.png');
+  await js("document.querySelector('[data-dnd-add=\"30\"]').click()");
+  if (!(await until(() => dndEnd() === end + 30 * 60_000))) return fail(`Add 30 minutes did not move its end (${end} to ${dndEnd()})`);
+  const summaries = recordedSummaries.length;
+  await js("document.querySelector('[data-dnd-sign]').click()");
+  if (!(await waitInPage(win, "!!document.querySelector('[data-dnd-off]')", 2_000))) return fail("the sign's menu has no Turn off");
+  await js("document.querySelector('[data-dnd-off]').click()");
+  if (!(await until(() => dndEnd() === null)) || !(await waitInPage(win, "!document.querySelector('[data-dnd-sign]')", 2_000))) return fail('Turn off left it on, or the sign showing');
+  if (!(await until(() => recordedSummaries.length > summaries))) return fail('turning it off gave no summary');
+  const summary = recordedSummaries.at(-1)!;
+  if (!summary.includes('1 needs you')) return fail(`the summary does not count the held event: "${summary}"`);
+
+  // The palette: Do not disturb… with a typed time.
+  if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return fail('the palette did not open');
+  await win.webContents.insertText('Do not disturb…');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-palette-command=\"dnd-for\"]')", 2_000))) return (await closePalette(win), fail('the palette has no Do not disturb…'));
+  pressKey(win, 'Return');
+  if (!(await waitInPage(win, `${PALETTE_STEP} === 'pick'`, 2_000))) return (await closePalette(win), fail('Do not disturb… did not ask for how long'));
+  await win.webContents.insertText('45m');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-palette-option^=\"at:\"]')", 2_000))) return (await closePalette(win), fail('a typed 45m gave no choice'));
+  const typed = Date.now();
+  pressKey(win, 'Return');
+  if (!(await until(() => Math.abs((dndEnd() ?? 0) - (typed + 45 * 60_000)) < 10_000))) return (await closePalette(win), fail(`45m did not set it for 45 minutes (${dndEnd()})`));
+  if (!(await waitInPage(win, "!!document.querySelector('[data-dnd-sign]')", 2_000))) return fail('the sign did not show after the palette');
+  restore();
+  return `ok: ⌘⌥D on for an hour with its sign, a needs-you event held, Add 30 minutes, Turn off with "${summary}", the palette's 45m`;
+}
+
 async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -18859,6 +18943,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser link: seshboard://open opens its page in the Browser view, once, and refuses file: and a browser that is off', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));
   await step('settings › notifications: both switches, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
+  await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));
   await step('projects', () => runProjectsStep(win), { timeoutMs: 60_000 });
   await step('profiles', () => runProfilesStep(win));
   // After the steps that need New session on no folder: picking the project it adds is remembered.
@@ -18947,6 +19032,7 @@ app.whenReady().then(() => {
   appIcon.apply(preferences.get().appIcon);
   dockActivity.setMode(preferences.get().dockActivity);
   menuBar.setEnabled(preferences.get().menuBar);
+  updateDockMenu();
   keepAwake.apply(preferences.get().keepAwake);
   // The commit shows in brackets after the version, handy when someone reports a bug from a build.
   app.setAboutPanelOptions({
@@ -19026,7 +19112,7 @@ app.whenReady().then(() => {
     ...(process.platform === 'darwin' ? { working: (working: boolean) => dockActivity.setWorking(working) } : {}),
     // The menu bar's icon follows the same counts as the Dock and the badge.
     counts: (counts) => menuBar.setCounts(counts),
-    ...(smokeOutDir ? { record: (event: RecordedAlert) => void recordedNotifications.push(event), recordRuns: (runs: ScheduleRunEvent[]) => void recordedScheduleRuns.push(...runs) } : {}),
+    ...(smokeOutDir ? { record: (event: RecordedAlert) => void recordedNotifications.push(event), recordSummary: (body: string) => void recordedSummaries.push(body), recordRuns: (runs: ScheduleRunEvent[]) => void recordedScheduleRuns.push(...runs) } : {}),
   });
   notifier.connect();
   // Running pull request checks are read every 30 seconds while a window has focus, else every 5 minutes. A blur

@@ -224,6 +224,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘, | Settings |
 | ⌘/ | Keyboard shortcuts |
 | ⌘⇧. | Turn Minimal mode on or off (Shows less at once: one-line sessions, no chips, no counts) |
+| ⌘⌥D | Do not disturb for 1 hour, or turn it off (Holds notifications, sounds, the Dock and phone pushes. Sessions keep running) |
 | ⌘↩ | Start new work in the background (in the menu bar's panel) |
 | ⌘0 | Open Seshboard (in the menu bar's panel) |
 | ⌃⌥Space | Quick start: start a session from any app (in any app; Change it in Settings › General › Quick start) |

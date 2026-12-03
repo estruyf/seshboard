@@ -7,6 +7,7 @@ import { TooltipLayer } from './components/ui/Tooltip.tsx';
 import { ToastLayer } from './components/ui/Toast.tsx';
 import { RepoTrustDialog } from './components/clone/CloneTrustDialog.tsx';
 import { FocusGateDialog } from './components/focus/FocusGateDialog.tsx';
+import { toggleDoNotDisturb } from './components/notifications/doNotDisturb.ts';
 import { useSessionShortcuts } from './components/session/useSessionShortcuts.ts';
 import { useOverlayShortcuts } from './components/palette/useOverlayShortcuts.ts';
 import { otherModalOpen, overlayOpen } from './lib/modalGuards.ts';
@@ -156,6 +157,9 @@ function useShortcuts() {
         event.preventDefault();
         const { prefs, update } = usePreferences.getState();
         update({ minimalMode: !prefs.minimalMode });
+      } else if (matches(event, 'dnd.toggle')) {
+        event.preventDefault();
+        toggleDoNotDisturb();
       } else if (matches(event, 'upcoming')) {
         event.preventDefault();
         openUpcoming();

@@ -352,6 +352,26 @@
       "page": "focus-limit"
     },
     {
+      "id": "palette:dnd-hour",
+      "name": "Do not disturb for 1 hour",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:dnd-for",
+      "name": "Do not disturb…: for 30 minutes, 1 or 2 hours, until tomorrow morning, until you turn it off, or a time you type (14:30, 45m)",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:dnd-add",
+      "name": "Do not disturb: add 30 minutes",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:dnd-off",
+      "name": "Turn off Do not disturb",
+      "page": "settings/notifications"
+    },
+    {
       "id": "palette:notifications-off",
       "name": "Notifications: turn off",
       "page": "settings/notifications"
@@ -855,6 +875,11 @@
       "id": "palette:code-highlighting",
       "name": "Turn code highlighting on or off",
       "page": "themes/built-in"
+    },
+    {
+      "id": "shortcut:dnd.toggle",
+      "name": "Do not disturb for 1 hour, or turn it off",
+      "page": "settings/notifications"
     },
     {
       "id": "shortcut:view.minimal",
@@ -2122,8 +2147,8 @@
       "page": "settings"
     },
     {
-      "id": "feature:pause-notifications",
-      "name": "Pause notifications from the menu bar: for 1 hour, 3 hours or until tomorrow",
+      "id": "feature:do-not-disturb",
+      "name": "Do not disturb (once Pause notifications): holds notifications, sounds, the Dock bounce or taskbar flash and phone pushes (notify_me too) for 30 minutes, 1 or 2 hours, until tomorrow morning, until you turn it off or a time you type; from the palette, ⌘⌥D, Settings › Notifications, the Dock menu and the menu bar; a moon in the title bar with the time left (Add 30 minutes, Add 1 hour, Until tomorrow morning, Turn off); one summary notification when it ends; the badge still counts",
       "page": "settings/notifications"
     },
     {

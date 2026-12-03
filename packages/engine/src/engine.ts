@@ -134,7 +134,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { originRemote } from './canvas/originRemote.ts';
-import { canvasIdleMs, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { canvasIdleMs, isPaused, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
@@ -555,6 +555,8 @@ export interface Engine {
   setForeground(foreground: boolean): void;
   /** Whether someone uses this computer now, from main: paired phones get the moments they want only while you're away when not. */
   setPresent(present: boolean): void;
+  /** Do not disturb, from main: no phone pushes (nor notify_me) until this time (ms since epoch); null when off. */
+  setDoNotDisturb(until: number | null): void;
   /**
    * The smoke run's mods step (`SESHBOARD_SMOKE_MODS`): adds a throwaway profile whose sessions load the test mod,
    * starts a session there with the mod's own `/smoke-ping` (answered without the model), and writes its id and
@@ -604,6 +606,9 @@ export function createEngine(options: EngineOptions): Engine {
   let remote: RemoteHub | null = null;
   /** Whether someone uses this computer, as main last said (`setPresent`); false until it does. */
   let presentNow = false;
+  /** Do not disturb's end, as main last said (`setDoNotDisturb`); null while it is off. */
+  let dndUntil: number | null = null;
+  const holding = () => isPaused(dndUntil, Date.now());
   /** Other computers this app paired with, when this engine can keep a key for them. */
   let computers: ComputerHub | null = null;
   /** The tools wait for another computer's events (a clone's progress) here. */
@@ -1678,7 +1683,7 @@ export function createEngine(options: EngineOptions): Engine {
       await links.warm(id);
       return links.expand(from, writeStub(label, id));
     },
-    notify: (sessionId, text, needsYou) => remote?.pushNote(sessionId, text, needsYou) ?? false,
+    notify: (sessionId, text, needsYou) => (holding() ? 'held' : (remote?.pushNote(sessionId, text, needsYou) ?? false)),
     runAction: async (sessionId, projectRoot, cwd, id) => {
       const result = await callRpc!('actions.run', { sessionId, projectRoot, cwd, id });
       if (result.kind !== 'terminal') return { exitCode: 0, stopped: false, output: 'Sent to the session as a prompt.' };
@@ -3611,6 +3616,7 @@ export function createEngine(options: EngineOptions): Engine {
     };
     remote = new RemoteHub({
       db: cache.db,
+      holding,
       appState,
       appVersion: options.remote.appVersion,
       ...(options.remote.appUrl ? { appUrl: options.remote.appUrl } : {}),
@@ -6201,6 +6207,9 @@ export function createEngine(options: EngineOptions): Engine {
     setPresent: (present) => {
       presentNow = present;
       remote?.setPresent(present);
+    },
+    setDoNotDisturb: (until) => {
+      dndUntil = until;
     },
     setForeground: (foreground) => {
       gitStatus.setForeground(foreground);
