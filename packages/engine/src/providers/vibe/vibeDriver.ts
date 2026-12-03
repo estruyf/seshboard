@@ -500,8 +500,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           if (decision.behavior === 'deny' && decision.interrupt && turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
         },
         async rename(title: string) {
-          // Vibe takes a name for a running session; the list and a later read give it back.
-          await conn.request('session/rename', { sessionId, title });
+          // Vibe renames a session with or without it attached, so this goes through the session-less server: it works
+          // after close too, when this session's own connection is gone.
+          await server.request('session/rename', { sessionId, title });
         },
         async rewind(messageId: string, dryRun: boolean): Promise<RewindResult> {
           if (turnId) return { canRewind: false, error: 'Wait until it finishes, then rewind.', files: [], insertions: 0, deletions: 0 };

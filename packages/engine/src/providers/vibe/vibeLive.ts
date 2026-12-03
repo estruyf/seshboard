@@ -42,7 +42,11 @@ export function applyPatch(value: Loose, patch: unknown): Loose {
       .map((token) => token.replace(/~1/g, '/').replace(/~0/g, '~'));
     // The empty path replaces the whole entry: kept, as whatever the next patch says stands until Vibe says more.
     if (path === '') {
-      if ((kind === 'replace' || kind === 'add') && op.value && typeof op.value === 'object' && !Array.isArray(op.value)) Object.assign(value, op.value as Loose);
+      if ((kind === 'replace' || kind === 'add') && op.value && typeof op.value === 'object' && !Array.isArray(op.value)) {
+        // A replacement, not a merge: a key the new value doesn't have is gone.
+        for (const key of Object.keys(value)) delete value[key];
+        Object.assign(value, op.value as Loose);
+      }
       continue;
     }
     let current: unknown = value;
@@ -76,6 +80,12 @@ export function applyPatch(value: Loose, patch: unknown): Loose {
       if (typeof existing === 'string' && typeof op.value === 'string') (parent as Loose)[key as never] = existing + op.value;
       else if (Array.isArray(existing)) existing.push(op.value);
       else (parent as Loose)[key as never] = op.value;
+      continue;
+    }
+    // RFC 6902: `add` at an array index inserts there (Vibe's patches come from `jsonpatch.make_patch`, which adds a
+    // block in the middle this way, and spells a move as a remove and an add); `replace` overwrites.
+    if (kind === 'add' && Array.isArray(parent) && typeof key === 'number') {
+      parent.splice(key, 0, op.value);
       continue;
     }
     (parent as Loose)[key as never] = op.value;

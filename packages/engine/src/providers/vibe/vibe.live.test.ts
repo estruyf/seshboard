@@ -65,17 +65,25 @@ describe.skipIf(!cwd)('Mistral Vibe, live', () => {
       expect(forked.some((m) => m.type === 'user')).toBe(true);
       expect(forked.length).toBeLessThanOrEqual(read.length);
 
-      // A rewind says what it would restore, then drops the message and everything after and restores the files.
+      // A rewind of the fork: resumed here (a rewind needs the session attached), it says what it would restore, then
+      // drops the message and everything after and restores the files. The fork's ids are its own, so the message is
+      // one of the fork's read, never the original's.
       const last = forked.findLast((m) => m.type === 'user');
       expect(last).toBeDefined();
-      const what = await session.rewind!(last!.uuid, true);
-      expect(what.canRewind).toBe(true);
-      const done = await session.rewind!(last!.uuid, false);
-      expect(done.canRewind).toBe(true);
-      expect(done.error).toBeNull();
-      // The fork's last turn is gone: its read is shorter than the original's.
-      const after = await adapter.source.messages(forkId);
-      expect(after.length).toBeLessThan(read.length);
+      const fork = await adapter.driver!.start({ cwd: cwd!, model, permissionMode: 'default', resume: forkId }, events);
+      try {
+        const what = await fork.rewind!(last!.uuid, true);
+        expect(what.canRewind).toBe(true);
+        const done = await fork.rewind!(last!.uuid, false);
+        expect(done.canRewind).toBe(true);
+        expect(done.error).toBeNull();
+      } finally {
+        await fork.close();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      // The fork's rewound turn is gone: its read is shorter than before, and the original is as it was.
+      expect((await adapter.source.messages(forkId)).length).toBeLessThan(forked.length);
+      expect((await adapter.source.messages(session.sessionId)).length).toBe(read.length);
     } finally {
       await disposeProvider(adapter);
     }

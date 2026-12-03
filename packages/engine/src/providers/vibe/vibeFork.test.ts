@@ -1,3 +1,4 @@
+import { vibeMessages } from './vibeEvents.ts';
 import { describe, expect, it } from 'vitest';
 import { vibeEditAnchor, vibeForkAnchor } from './vibeFork.ts';
 import type { HistoryItem } from './vibeProtocol.ts';
@@ -47,5 +48,23 @@ describe('vibeEditAnchor', () => {
 
   it('refuses what is not a prompt of this session', () => {
     expect(() => vibeEditAnchor(items(), 'other~none')).toThrow('Vibe can only fork at one of its own messages');
+  });
+});
+
+describe('a session that is itself a fork (copied entries without turn ids)', () => {
+  const copied = (n: number): HistoryItem[] => [
+    { id: `p${n}`, turnId: null, createdAt: 1, type: 'message', role: 'user', content: [{ type: 'text', text: `prompt ${n}` }] } as never,
+    { id: `r${n}`, turnId: null, createdAt: 2, type: 'message', role: 'assistant', content: [{ type: 'text', text: `reply ${n}` }] } as never,
+  ];
+  const forked = [...copied(1), ...copied(2), ...copied(3)];
+  // The id the transcript gives each entry, which is what Fork and Edit send back.
+  const id = (item: HistoryItem) => vibeMessages([item])[0]!.uuid;
+
+  it('anchors a fork at the prompt before the picked reply', () => {
+    expect(vibeForkAnchor(forked, id(forked[3]!)).id).toBe('p2');
+  });
+
+  it('edits a copied prompt: the fork ends just before it', () => {
+    expect(vibeEditAnchor(forked, id(forked[4]!)).id).toBe('p2');
   });
 });

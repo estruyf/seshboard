@@ -53,10 +53,25 @@ describe('applyPatch', () => {
 
   it('replaces the whole entry for the empty path, and leaves a path into a scalar alone', () => {
     const value: Record<string, unknown> = { id: 'e1', text: 'a' };
-    applyPatch(value, [{ op: 'replace', path: '', value: { text: 'b' } }]);
-    expect(value.text).toBe('b');
+    applyPatch(value, [{ op: 'replace', path: '', value: { id: 'e1', text: 'b' } }]);
+    expect(value).toEqual({ id: 'e1', text: 'b' });
+    // A replacement drops the keys the new value doesn't have.
+    applyPatch(value, [{ op: 'replace', path: '', value: { id: 'e1' } }]);
+    expect(value).toEqual({ id: 'e1' });
+    value.text = 'b';
     applyPatch(value, [{ op: 'replace', path: '/text/deep', value: 1 }]);
     expect(value).toEqual({ id: 'e1', text: 'b' });
+  });
+
+  it('inserts with add at an array index, as RFC 6902 says, and overwrites with replace', () => {
+    const value: Record<string, unknown> = { content: ['first', 'third'] };
+    applyPatch(value, [{ op: 'add', path: '/content/1', value: 'second' }]);
+    expect(value.content).toEqual(['first', 'second', 'third']);
+    // A move, as jsonpatch spells it: a remove, then an add.
+    applyPatch(value, [{ op: 'remove', path: '/content/0' }, { op: 'add', path: '/content/2', value: 'first' }]);
+    expect(value.content).toEqual(['second', 'third', 'first']);
+    applyPatch(value, [{ op: 'replace', path: '/content/0', value: 'two' }]);
+    expect(value.content).toEqual(['two', 'third', 'first']);
   });
 });
 
