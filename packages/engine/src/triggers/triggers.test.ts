@@ -1085,6 +1085,47 @@ describe('reviews for you', () => {
     expect(event()).toMatchObject({ status: 'started', sessionId: 'session-4' });
   });
 
+  it('tries a start that failed again at a later check, not when a look-up checks its trigger in the same pass', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2 });
+    w.save({ source: { kind: 'issues', label: 'seshboard' }, name: 'Normal', maxAtOnce: 5 });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15, maxAtOnce: 1 });
+    await w.watcher.check();
+    // High's check at :15 starts #10, and #11 waits for its one slot.
+    w.fake.write((s) => s.issues!.push(issue(10, { labels: ['urgent'] }), issue(11, { labels: ['urgent'] })));
+    await w.tick();
+    await w.tick();
+    await w.tick();
+    const event11 = () => w.store.events().find((e) => e.fields.number === '11')!;
+    expect(event11().status).toBe('waiting');
+    // #10 is done: #11 takes the slot at the next pass and fails. Normal's last slot under the cap then checks High
+    // (not due), which must not put #11 back in the line.
+    w.sessions.set('session-1', null);
+    let failures = 1;
+    w.hooks.start = () => {
+      if (failures-- > 0) throw new Error('Could not make the worktree: busy');
+    };
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#10 Issue 10', '#11 Issue 11', '#1 Issue 1', '#2 Issue 2']);
+    expect(event11()).toMatchObject({ status: 'failed', startTries: 1 });
+  });
+
+  it('never counts an error after a pipeline run started as a failed start', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' }, start: { kind: 'pipeline', pipelineId: 'builtin-plan-execute-validate-push' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    // The run is there, and telling about it goes wrong.
+    w.notices.push = () => {
+      throw new Error('the window went away');
+    };
+    await w.tick();
+    await w.tick();
+    expect(w.runStarts).toHaveLength(1);
+    expect(w.store.events().find((e) => e.fields.number === '88')).toMatchObject({ status: 'started', runId: 'run-1', startTries: 0 });
+  });
+
   it('keeps a long reason short enough to read back', async () => {
     const w = world({ prs: [] });
     w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });

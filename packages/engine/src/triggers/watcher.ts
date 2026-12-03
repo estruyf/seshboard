@@ -259,6 +259,8 @@ export class TriggerWatcher {
   private readonly lineStarting = new Set<string>();
   /** Waiting events whose last looks again gh left unanswered for a reason about the item: how many in a row. */
   private readonly unanswered = new Map<string, number>();
+  /** Events whose start failed in this pass: they try again at a later check, not seconds later in the same pass. */
+  private readonly failedThisPass = new Set<string>();
   /** What the limits over all triggers leave for this pass; null outside a pass (no caps). */
   private budget: Budget | null = null;
   /** The last usage guard answer per account (`usageKey`): above it (with why) or null, and when it came. */
@@ -621,6 +623,7 @@ export class TriggerWatcher {
     const now = this.now();
     this.passAt = now;
     this.rateLimited = false;
+    this.failedThisPass.clear();
     const before = this.snapshot();
     this.endTimedOff(now);
     // First, so a check in this pass already knows which state labels Seshboard took off.
@@ -774,7 +777,7 @@ export class TriggerWatcher {
     // A failed start whose item this check found as new (it stopped matching and matches again) starts as the new
     // one, its tries counted from 0: both in the line would start it twice.
     const refound = new Set(fresh.map((f) => f.found.key));
-    const retrying = (e: TriggerEvent) => retry && mayRetry(e) && !refound.has(e.key);
+    const retrying = (e: TriggerEvent) => retry && mayRetry(e) && !refound.has(e.key) && !this.failedThisPass.has(e.id);
     const stored = joined ? all.filter(({ event: e }) => retrying(e)) : all;
     const events = all.map((s) => s.event);
     const places: Place[] = [
@@ -1316,7 +1319,7 @@ export class TriggerWatcher {
         this.answered(event.id);
       }
       if (trigger.start.kind === 'pipeline') {
-        const run = await this.startRun(trigger, trigger.start, event, !!options.byHand);
+        const run = await this.startRun(trigger, trigger.start, event, !!options.byHand, () => (launched = true));
         return run === null ? undefined : run ? 'started' : 'later';
       }
       if ((trigger.draft.permissionMode as string) === 'bypassPermissions') throw new Error('A trigger never bypasses permissions');
@@ -1460,6 +1463,7 @@ export class TriggerWatcher {
     const { store } = this.deps;
     const tries = (store.event(event.id)?.event.startTries ?? event.startTries) + 1;
     store.setStartTries(event.id, tries);
+    this.failedThisPass.add(event.id);
     const again = tries < TRIGGER_START_TRIES;
     this.deps.log('warn', `Triggers: couldn't start ${eventRef(event)} of “${trigger.name}” (try ${tries} of ${TRIGGER_START_TRIES}${again ? ', tries again at the next check' : ', giving up'}): ${reason}`);
     const failed = store.setStatus(event.id, 'failed', { reason: again ? `couldn't start, tries again at the next check (${tries} of ${TRIGGER_START_TRIES}): ${reason}` : `couldn't start after ${tries} tries: ${reason}` });
@@ -1471,7 +1475,7 @@ export class TriggerWatcher {
    * goes to the first step as context. A pipeline that no longer fits pauses the trigger; the event keeps waiting.
    * Null when the trigger was switched off or deleted while the context was read: nothing started.
    */
-  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent, byHand: boolean): Promise<boolean | null> {
+  private async startRun(trigger: Trigger, start: Extract<Trigger['start'], { kind: 'pipeline' }>, event: TriggerEvent, byHand: boolean, launched: () => void = () => {}): Promise<boolean | null> {
     if (this.pipelineGone(trigger)) {
       this.deps.changed();
       return false;
@@ -1481,6 +1485,7 @@ export class TriggerWatcher {
     if (!this.mayStart(trigger, byHand)) return null;
     const title = triggerSessionTitle(event);
     const runId = await this.deps.startRun({ pipelineId: start.pipelineId, projectRoot: trigger.projectRoot, profileId: trigger.draft.profileId, task, title, context, unattended: start.unattended, autoPush: start.autoPush });
+    launched();
     const started = this.deps.store.setStatus(event.id, 'started', { runId, startedAt: this.now() });
     // The run row is the parent: it gets the bolt, and the header's line with the link to the run or issue.
     if (started) this.linkSession(trigger, started, runId);
