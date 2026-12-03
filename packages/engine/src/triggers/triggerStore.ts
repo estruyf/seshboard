@@ -167,7 +167,8 @@ export class TriggerStore {
       skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
       setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
-      startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
+      // Per event: a start that failed and was tried again is one start of the day, not three.
+      startsSince: db.prepare('SELECT COUNT(DISTINCT event_id) AS n FROM trigger_sessions WHERE at >= ?'),
       checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_since = NULL, skip_before = NULL WHERE id = ?'),
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
@@ -485,7 +486,7 @@ export class TriggerStore {
     return row && row.skip_before !== null ? { since: row.skip_since ?? null, until: row.skip_before } : null;
   }
 
-  /** How many sessions (or runs) triggers started since `at`, also those of deleted triggers. */
+  /** How many events triggers started sessions (or runs) for since `at`, also those of deleted triggers. */
   startsSince(at: number): number {
     return (this.statements.startsSince.get(at) as { n: number } | undefined)?.n ?? 0;
   }
@@ -585,7 +586,10 @@ export class TriggerStore {
     return this.event(id)?.event ?? null;
   }
 
-  /** How many starts of the event failed: counted up by the watcher, back to 0 once one works. */
+  /**
+   * How many starts of the event failed, counted up by the watcher. A start that works keeps the count: its worktree can
+   * still fail after the session opened. The item matching again counts from 0 (`addEvent`).
+   */
   setStartTries(id: string, tries: number): void {
     this.statements.setStartTries.run(tries, id);
   }

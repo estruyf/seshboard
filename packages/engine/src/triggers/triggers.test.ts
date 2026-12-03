@@ -1002,6 +1002,58 @@ describe('reviews for you', () => {
     expect(w.started).toHaveLength(2);
     expect(w.store.event(event.id)!.event).toMatchObject({ status: 'started', sessionId: 'session-2', startTries: 1 });
     expect(labels()).toEqual(['seshboard', 'seshboard: working']);
+    // One item, one start of the day, however often it was tried.
+    expect(w.store.startsSince(0)).toBe(1);
+  });
+
+  it('starts a failed review once when it stops asking and asks again', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' }, maxAtOnce: 1 });
+    await w.watcher.check();
+    let failing = true;
+    w.hooks.start = () => {
+      if (failing) throw new Error('Could not make the worktree: busy');
+    };
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    await w.tick();
+    const event88 = () => w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event88()).toMatchObject({ status: 'failed', startTries: 1 });
+    // An older pull request takes the one slot, so the retry gets none and stays failed.
+    failing = false;
+    w.fake.write((s) => s.prs!.push(pr(87)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['Review #88 PR 88', 'Review #87 PR 87']);
+    expect(event88().status).toBe('failed');
+    // #88 stops asking for the review, then asks again once #87's session is done.
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 88)!.reviewers = [];
+    });
+    await w.tick();
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 88)!.reviewers = ['estruyf'];
+    });
+    w.sessions.set('session-2', null);
+    w.watcher.turnEnded('session-2', { ok: true });
+    await w.tick();
+    await w.tick();
+    // Found as new and failed before: one start, as the new one, its tries from 0.
+    expect(w.started.map((s) => s.title)).toEqual(['Review #88 PR 88', 'Review #87 PR 87', 'Review #88 PR 88']);
+    expect(event88()).toMatchObject({ status: 'started', sessionId: 'session-3', startTries: 0 });
+  });
+
+  it('never counts an error after the session started as a failed start', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    // The session is there, and telling about it goes wrong.
+    w.notices.push = () => {
+      throw new Error('the window went away');
+    };
+    await w.tick();
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+    expect(w.store.events().find((e) => e.fields.number === '88')).toMatchObject({ status: 'started', sessionId: 'session-1', startTries: 0 });
   });
 
   it('tries a start that fails three times in all, then leaves it failed until Start anyway', async () => {

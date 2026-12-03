@@ -229,7 +229,7 @@ export const TriggerEvent = z.object({
   status: TriggerEventStatus,
   /** Why it was skipped, held or failed, in a few words. */
   reason: z.string().max(TRIGGER_REASON_MAX).nullable().default(null),
-  /** How many of its starts failed (`failed`); the item matching again counts from 0. */
+  /** How many of its starts failed (`failed`), also when one worked since; the item matching again counts from 0. */
   startTries: z.number().int().min(0).default(0),
   sessionId: z.string().max(200).nullable().default(null),
   /** The pipeline run that works on it, for a trigger that starts a pipeline. */

@@ -762,18 +762,24 @@ export class TriggerWatcher {
   /**
    * A trigger's places in the line: what waits for a slot (the first time it joins), what failed to start and may try
    * again (`retry`: the trigger was checked in this pass), and what its check just found, without the CI failures a
-   * newer one replaces (those are recorded as replaced).
+   * newer one replaces (those are recorded as replaced). A trigger that joined before and was checked since (`lookUp`)
+   * adds only its failed starts.
    */
   private join(trigger: Trigger, found: Map<string, Found[]>, lanes: Map<string, Lane>, retry: boolean): Place[] {
     const { store } = this.deps;
     const joined = lanes.has(trigger.id);
-    const stored = joined ? [] : store.eventsOf(trigger.id);
-    const events = stored.map((s) => s.event);
+    const all = store.eventsOf(trigger.id);
     const fresh = found.get(trigger.id) ?? [];
     found.delete(trigger.id);
+    // A failed start whose item this check found as new (it stopped matching and matches again) starts as the new
+    // one, its tries counted from 0: both in the line would start it twice.
+    const refound = new Set(fresh.map((f) => f.found.key));
+    const retrying = (e: TriggerEvent) => retry && mayRetry(e) && !refound.has(e.key);
+    const stored = joined ? all.filter(({ event: e }) => retrying(e)) : all;
+    const events = all.map((s) => s.event);
     const places: Place[] = [
       ...stored
-        .filter(({ event: e }) => (e.status === 'waiting' || (retry && mayRetry(e))) && !this.starting.has(e.id))
+        .filter(({ event: e }) => (e.status === 'waiting' || retrying(e)) && !this.starting.has(e.id))
         .map(({ event: e, itemAt }) => ({ trigger, id: e.id, kind: e.kind, fields: e.fields, createdAt: itemAt ?? e.createdAt, waiting: e, found: null })),
       ...fresh.map((f) => ({ trigger, id: `found\u0000${f.found.key}`, kind: f.found.kind, fields: f.found.fields, createdAt: f.found.at > 0 ? f.found.at : f.createdAt, waiting: null, found: f })),
     ];
@@ -1283,6 +1289,8 @@ export class TriggerWatcher {
     this.starting.add(waiting.id);
     if (options.line) this.lineStarting.add(waiting.id);
     let event = waiting;
+    /** The session was started: an error after it never counts as a failed start. */
+    let launched = false;
     try {
       if (options.lookAgain) {
         const looked = await this.lookAgain(trigger, event);
@@ -1342,13 +1350,20 @@ export class TriggerWatcher {
       }
       const title = triggerSessionTitle(event);
       const sessionId = await this.deps.start(draft, title);
+      launched = true;
       const started = store.setStatus(event.id, 'started', { sessionId, startedAt: this.now() });
       if (started) this.linkSession(trigger, started, sessionId);
       this.deps.log('info', `Triggers: “${trigger.name}” started ${eventRef(event)} as ${sessionId}`);
       this.announce(trigger, event, title, sessionId);
       return 'started';
     } catch (error) {
-      await this.failStart(trigger, event, error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      // Its session started: what went wrong after is no reason to start another (`failedStarts` sees it if it fails).
+      if (launched) {
+        this.deps.log('warn', `Triggers: after starting ${eventRef(event)} of “${trigger.name}”: ${reason}`);
+        return 'started';
+      }
+      await this.failStart(trigger, event, reason);
       return 'failed';
     } finally {
       this.starting.delete(event.id);

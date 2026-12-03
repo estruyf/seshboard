@@ -303,11 +303,15 @@ describe('the Triggers tab', () => {
     expect(eventDetail(held, 1)).toBe('issue · waits: usage above 80%');
     expect(speakEvent(held, null, { position: 2, of: 10 })).toBe('Issue 214, Archive keeps the scroll position, waiting, usage above 80%, 2 of 10');
     expect(eventDetail(event({ status: 'skipped', reason: "opened by someone outside the repository's collaborators" }), 1)).toBe("skipped: opened by someone outside the repository's collaborators");
+    const failed = event({ status: 'failed', startTries: 3, reason: "couldn't start after 3 tries: Could not make the worktree: git worktree add took longer than 120s and was stopped." });
+    expect(eventDetail(failed, 1)).toBe("couldn't start after 3 tries: Could not make the worktree: git worktree add took longer than 120s and was stopped.");
+    expect(speakEvent(failed, null)).toBe("Issue 214, Archive keeps the scroll position, failed, couldn't start after 3 tries: Could not make the worktree: git worktree add took longer than 120s and was stopped.");
+    expect(eventDetail(event({ status: 'failed' }), 1)).toBe("couldn't start");
   });
 
   it('shows sessions first, then what waits, then the rest', () => {
-    const list = cardEvents([event({ id: 's', status: 'skipped', createdAt: 9 }), event({ id: 'w2', createdAt: 5 }), event({ id: 'w1', createdAt: 2 }), event({ id: 'a', status: 'started', createdAt: 1 })]);
-    expect(list.map((e) => e.id)).toEqual(['a', 'w1', 'w2', 's']);
+    const list = cardEvents([event({ id: 's', status: 'skipped', createdAt: 9 }), event({ id: 'f', status: 'failed', createdAt: 8 }), event({ id: 'w2', createdAt: 5 }), event({ id: 'w1', createdAt: 2 }), event({ id: 'a', status: 'started', createdAt: 1 })]);
+    expect(list.map((e) => e.id)).toEqual(['a', 'w1', 'w2', 's', 'f']);
   });
 });
 
