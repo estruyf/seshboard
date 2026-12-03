@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
-import { dirname } from 'node:path';
 import { posix, win32 } from 'node:path';
 
 /** Where `vibe` is and how to reach its app-server, the JSON-RPC process sessions are read through. */

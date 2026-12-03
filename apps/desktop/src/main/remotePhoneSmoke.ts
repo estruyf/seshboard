@@ -489,8 +489,8 @@ export function runPhoneStartStep(): Promise<string> {
 /**
  * New session with a provider profile (#199): picking the demo computer's Copilot profile in Options leaves Copilot's
  * models and modes (Auto mode), the box asks Copilot, Start gets ready with a task; its Codex profile (#276) leaves
- * Codex's (Plan mode), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Bypass permissions), and the box
- * asks Vibe. Reset goes back to the project's Claude Code profile. Nothing is started.
+ * Codex's (Plan mode), and the box asks Codex; its Vibe profile leaves Mistral Vibe's (Accept edits: the phone offers no
+ * Bypass permissions), and the box asks Vibe. Reset goes back to the project's Claude Code profile. Nothing is started.
  */
 export function runPhoneProviderStep(): Promise<string> {
   return onPhone(async (js, win) => {

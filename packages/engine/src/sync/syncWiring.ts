@@ -277,7 +277,8 @@ export function createSync(deps: SyncDeps) {
       profileId: e.id,
       provider: e.provider,
       name: e.name,
-      syncAs: e.provider === 'antigravity' ? null : syncAsOf(e.id, e.name),
+      // Antigravity's and Vibe's profiles never sync (their files are their own formats): no name to sync as.
+      syncAs: e.provider === 'antigravity' || e.provider === 'vibe' ? null : syncAsOf(e.id, e.name),
       folder: e.provider === 'claude' ? deps.profiles.runtime(e.id).configDir : e.dir,
       builtIn: e.dir === null,
     }));

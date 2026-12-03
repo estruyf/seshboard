@@ -108,6 +108,20 @@ describe('isTrashableVibeSession', () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(!canSymlink())('refuses a session folder when a folder above it links out of the profile', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'trash-vibe-')));
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'trash-vibe-outside-')));
+    try {
+      mkdirSync(join(outside, 'session', 'unified', id), { recursive: true });
+      // `logs` is a link to a folder outside the profile: the session's folder is really out there.
+      symlinkSync(outside, join(home, 'logs'), 'dir');
+      expect(isTrashableVibeSession(join(home, 'logs', 'session', 'unified', id), home)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('isTrashableCodexSession', () => {

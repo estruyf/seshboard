@@ -31,7 +31,7 @@ const effect = (id: string, turnId: string, at: number, toolName: string, input:
 /** The demo's Vibe sessions, on acme-store. */
 export const VIBE_DEMO_SESSIONS: readonly DemoVibeSession[] = [
   {
-    id: 'vibe-demo-session-0001',
+    id: '5f1d2c3a-7b8e-4a90-9c1d-2e3f4a5b6c01',
     title: 'Split the checkout total into lines',
     preview: 'Break the checkout total down into a line per item',
     model: 'mistral-large-latest',
@@ -45,7 +45,7 @@ export const VIBE_DEMO_SESSIONS: readonly DemoVibeSession[] = [
     ],
   },
   {
-    id: 'vibe-demo-session-0002',
+    id: '5f1d2c3a-7b8e-4a90-9c1d-2e3f4a5b6c02',
     title: null,
     preview: 'Why does the cart test time out?',
     model: 'mistral-small-latest',
