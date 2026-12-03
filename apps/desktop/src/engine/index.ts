@@ -242,6 +242,12 @@ process.parentPort.on('message', (event) => {
     engine.setPresent((data as { present?: unknown }).present === true);
     return;
   }
+  // Do not disturb: phone pushes wait until then (null: off).
+  if (data?.type === 'doNotDisturb') {
+    const until = (data as { until?: unknown }).until;
+    engine.setDoNotDisturb(typeof until === 'number' && Number.isFinite(until) ? until : null);
+    return;
+  }
   // Settings › Mods › Show mods.
   if (data?.type === 'mods') {
     engine.setShowMods((data as { show?: unknown }).show !== false);

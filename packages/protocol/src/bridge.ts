@@ -671,7 +671,10 @@ export interface Preferences {
   quickStartBackground: boolean;
   /** Settings › General › Quick start: "Show what needs you", the waiting sessions at the top of the panel. */
   quickStartNeedsYou: boolean;
-  /** Pause notifications (the menu bar): no notifications or sounds until this time (ms since epoch); null when not paused. */
+  /**
+   * Do not disturb (#416, once Pause notifications): no notifications, sounds, Dock bounce or phone pushes until this
+   * time (ms since epoch; `DND_UNTIL_OFF` until you turn it off); null when it is off. This computer's only.
+   */
   notificationsPausedUntil: number | null;
   /** Finished sessions leave the sidebar's main list after this many days without activity (1–365). */
   archiveAfterDays: number;

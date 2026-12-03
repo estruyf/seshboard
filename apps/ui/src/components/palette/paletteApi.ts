@@ -59,6 +59,7 @@ import { useDrafts } from '../../state/draftsStore.ts';
 import { startLinkedSession } from '../newSession/linkedSession.ts';
 import { toast, useToasts } from '../../state/toastStore.ts';
 import { lastLimit } from '../focus/focusLimit.ts';
+import { addDoNotDisturb, setDoNotDisturb } from '../notifications/doNotDisturb.ts';
 import { syncStep } from '../git/gitPlan.ts';
 import { manage } from '../sidebar/ProjectMenu.tsx';
 import { goInHistory } from '../../state/navHistoryStore.ts';
@@ -193,6 +194,8 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       void exportTheme(active.entry.id).then((path) => path && toast(`Exported ${active.entry.file.name} to ${basename(path)}`), failed('export the theme'));
     },
     setFocusLimit: (on) => usePreferences.getState().update({ focusLimit: on ? lastLimit() : null }),
+    setDoNotDisturb: (choice) => setDoNotDisturb(choice),
+    addDoNotDisturb: (minutes) => addDoNotDisturb(minutes),
 
     renameSession: () => session && usePaletteBus.getState().showDialog({ kind: 'rename-session', sessionId, title: session.title }),
     githubStart: (type, root) => usePaletteBus.getState().showDialog({ kind: 'github-start', type, root }),

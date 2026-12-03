@@ -1,7 +1,7 @@
 import { FolderDown, GitBranchPlus, PencilLine, Search, SquarePen } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { FOCUS_LIMIT_MAX, FOCUS_LIMIT_MIN } from '@seshboard/protocol/bridge';
-import { parseGithubRepo, repoLabel, shortUrl } from '@seshboard/protocol/client';
+import { NOTIFICATION_PAUSES, parseGithubRepo, parsePauseTime, pauseLabel, pauseUntil, repoLabel, shortUrl, type NotificationPause } from '@seshboard/protocol/client';
 import { useClone } from '../../state/cloneStore.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, shortAge, tildify } from '../../lib/format.ts';
@@ -45,6 +45,7 @@ import { openRow, useRemoteRowSplit } from '../../state/useRemoteRows.ts';
 import { GROUP_LABEL, inScope } from '../../state/sidebarRows.ts';
 import { toast } from '../../state/toastStore.ts';
 import { rememberLimit } from '../focus/focusLimit.ts';
+import { setDoNotDisturb, setDoNotDisturbUntil } from '../notifications/doNotDisturb.ts';
 import { activityByProject, latestBranches, orderProjects, tileStatus } from '../newSession/projectTiles.ts';
 import { EFFORT_LABEL, EFFORTS, MODE_DESCRIPTION } from '../newSession/route.ts';
 import { useMemoryList } from '../memory/useMemoryList.ts';
@@ -115,6 +116,7 @@ const PICK_PLACEHOLDER: Record<PickList, string> = {
   fork: 'Fork from where',
   rewind: 'Undo file changes since which message',
   'focus-limit': 'How many sessions at once',
+  dnd: 'For how long? Or type a time, like 14:30 or 45m',
   queue: 'Pick a queued prompt to start',
   memory: 'Pick a memory to share',
   prompt: 'Pick a saved prompt',
@@ -312,6 +314,9 @@ export function CommandPalette() {
         .sort((a, b) => (query.trim() ? b.score - a.score : 0))
         .slice(0, MATCH_LIMIT)
         .map(({ option, indices }, i): Row => ({ kind: 'option', key: `option:${option.value}`, ...option, current: option.current ?? false, indices, number: i < 9 ? i + 1 : null }));
+      // Do not disturb: a time or a length typed in ("14:30", "45m") is a choice of its own, first.
+      const custom = list === 'dnd' ? parsePauseTime(query, new Date()) : null;
+      if (custom !== null) rows.unshift({ kind: 'option', key: `option:at:${custom}`, value: `at:${custom}`, title: pauseLabel(custom, Date.now()) ?? query, detail: 'The time you typed', current: false, indices: [], number: null });
       return rows.length ? [{ id: list, label: PICK_PLACEHOLDER[list].replace(/^Pick (a |an )?/, ''), rows }] : [];
     }
     // The pick lists and project rows read these; the functions above are only called from here.
@@ -349,6 +354,12 @@ export function CommandPalette() {
           title: n === 1 ? '1 session' : `${n} sessions`,
           current: focusLimit === n,
         }));
+      case 'dnd': {
+        // Each choice says when it would end; while on, Turn off comes first.
+        const now = new Date();
+        const choices: Option[] = NOTIFICATION_PAUSES.map((p) => ({ value: p.id, title: p.label, detail: p.id === 'off' ? undefined : (pauseLabel(pauseUntil(p.id, now), now.getTime()) ?? undefined) }));
+        return ctx.dnd ? [{ value: 'resume', title: 'Turn off', detail: pauseLabel(usePreferences.getState().prefs.notificationsPausedUntil, now.getTime()) ?? undefined, current: true }, ...choices] : choices;
+      }
       case 'queue':
         // In queue order, each with its state: ready ones in green, waiting ones with what they wait for.
         return queue.entries.map(({ item, state, label }) => ({
@@ -485,6 +496,11 @@ export function CommandPalette() {
       case 'focus-limit':
         rememberLimit(Number(value));
         usePreferences.getState().update({ focusLimit: Number(value) });
+        return;
+      case 'dnd':
+        if (value === 'resume') setDoNotDisturb(null);
+        else if (value.startsWith('at:')) setDoNotDisturbUntil(Number(value.slice(3)));
+        else setDoNotDisturb(value as NotificationPause);
         return;
       case 'queue': {
         const entry = queue.entries.find((e) => e.item.id === value);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, type SoundPrefs } from '@seshboard/protocol/bridge';
-import { alertFor, louder, soundEventOf, type AlertPrefs } from './alerts.ts';
+import { alertFor, heldKindOf, louder, soundEventOf, type AlertPrefs } from './alerts.ts';
+import type { AttentionEvent } from './attention.ts';
 
 const KINDS = ['needs-you', 'finished', 'failed', 'action-done', 'resumed', 'checks-failed', 'checks-passed'] as const;
 const prefs = ({ notifications = true, ...sounds }: Partial<SoundPrefs> & { notifications?: boolean } = {}): AlertPrefs => ({
@@ -73,8 +74,11 @@ describe('sounds for events that arrive together', () => {
   });
 });
 
-describe('Pause notifications', () => {
-  it('plays no notification and no sound until the pause ends', () => {
+describe('Do not disturb', () => {
+  it('counts what it held as finished, needs you, failed or other', () => {
+    expect(['needs-you', 'finished', 'resumed', 'failed', 'pipeline-stopped', 'reminder', 'canvas'].map((k) => heldKindOf(k as AttentionEvent['kind']))).toEqual(['needsYou', 'finished', 'finished', 'failed', 'failed', 'other', 'other']);
+  });
+  it('plays no notification and no sound until it ends', () => {
     const prefs = { ...DEFAULT_PREFERENCES, notificationsPausedUntil: 2_000 };
     expect(alertFor('needs-you', false, prefs, 1_000)).toEqual({ notify: false, sound: null });
     expect(alertFor('needs-you', false, prefs, 2_000).notify).toBe(true);
