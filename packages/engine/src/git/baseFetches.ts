@@ -1,4 +1,5 @@
 import { git } from './gitChanges.ts';
+import { withRepoLock } from './repoLock.ts';
 
 /** How long a fetched branch counts as fresh: a new worktree started within it doesn't fetch again. */
 export const BASE_FRESH_MS = 2 * 60_000;
@@ -7,7 +8,8 @@ type Fetcher = (root: string, remote: string, branch: string, env: Record<string
 
 /** `git fetch` of one branch into its remote-tracking ref, as a new worktree from `origin/<branch>` needs it. */
 export const fetchBranch: Fetcher = async (root, remote, branch, env) => {
-  await git(root, ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { env: { ...env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 });
+  // One git change at a time in a repository: worktrees being made for other sessions wait, and this waits for them.
+  await withRepoLock(root, () => git(root, ['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { env: { ...env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 }));
 };
 
 /**

@@ -180,6 +180,39 @@ describe('worktrees from a branch and from a pull request', () => {
     expect(readdirSync(outside)).toEqual([]);
   });
 
+  it('makes several pull requests\u2019 worktrees in one repository at once, each tracking its branch', async () => {
+    // One trigger check that starts five reviews: every fetch, worktree add and upstream setting goes one at a time.
+    const numbers = [161, 162, 163, 164, 165];
+    for (const n of numbers) {
+      await git(origin, ['switch', '-q', '-c', `feat/pr-${n}`, 'main']);
+      await commit(origin, `work for ${n}`);
+      await git(origin, ['update-ref', `refs/pull/${n}/head`, 'HEAD']);
+    }
+    await git(origin, ['switch', '-q', 'main']);
+    const made = await Promise.all(numbers.map((n) => makeWorktreeFrom(repo, `pr-${n}`, { branch: `feat/pr-${n}`, pullRequest: n })));
+    for (const [i, n] of numbers.entries()) {
+      expect(made[i]).toEqual({ path: worktreePath(repo, `pr-${n}`), branch: `feat/pr-${n}` });
+      expect((await git(made[i]!.path, ['rev-parse', '--abbrev-ref', '@{upstream}'])).trim()).toBe(`origin/feat/pr-${n}`);
+    }
+    // Five fetches and worktrees one after another take a while on a busy machine.
+  }, 30_000);
+
+  it('tries a change again once when another git holds a lock file', async () => {
+    // Another git is updating the branch the pull request is fetched into, and lets go a moment later.
+    const lock = join(repo, '.git', 'refs', 'heads', 'feat', 'issue-start.lock');
+    mkdirSync(join(repo, '.git', 'refs', 'heads', 'feat'), { recursive: true });
+    writeFileSync(lock, '');
+    setTimeout(() => rmSync(lock, { force: true }), 300);
+    const made = await makeWorktreeFrom(repo, 'pr-151', { branch: 'feat/issue-start', pullRequest: 151 });
+    expect((await git(made.path, ['rev-parse', 'HEAD'])).trim()).toBe(prHead);
+  });
+
+  it('says what git said when the lock stays', async () => {
+    mkdirSync(join(repo, '.git', 'refs', 'heads', 'feat'), { recursive: true });
+    writeFileSync(join(repo, '.git', 'refs', 'heads', 'feat', 'issue-start.lock'), '');
+    await expect(makeWorktreeFrom(repo, 'pr-151', { branch: 'feat/issue-start', pullRequest: 151 })).rejects.toThrow(/lock/);
+  });
+
   it('refuses a taken name and a missing branch, with one line', async () => {
     await makeWorktreeFrom(repo, 'taken', { branch: 'local-branch' });
     await expect(makeWorktreeFrom(repo, 'taken', { branch: 'local-branch' })).rejects.toThrow('There is a worktree named taken already. Give this one another name.');

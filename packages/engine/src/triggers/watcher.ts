@@ -27,6 +27,7 @@ import {
   stateLabelNames,
   TRIGGER_FAILURES_TO_PAUSE,
   TRIGGER_RATE_LIMIT_MS,
+  TRIGGER_START_TRIES,
   triggerContextBlock,
   triggerDue,
   triggerNextDue,
@@ -203,6 +204,9 @@ export const DONE_QUIET_MS = 10_000;
  * with the last reason. Until then it keeps its place, but never holds the line: the next in line starts meanwhile.
  */
 export const TRIGGER_LATER_TO_SKIP = 5;
+
+/** A failed start that the trigger's next check tries again: fewer than `TRIGGER_START_TRIES` starts failed. */
+const mayRetry = (event: Pick<TriggerEvent, 'status' | 'startTries'>): boolean => event.status === 'failed' && event.startTries < TRIGGER_START_TRIES;
 
 /** Triggers settings when the watcher has none (tests, and before the engine gives them). */
 const TRIGGER_SETTINGS_DEFAULT = TriggerSettings.parse({});
@@ -592,8 +596,8 @@ export class TriggerWatcher {
     const stored = this.deps.store.event(eventId);
     const trigger = stored ? this.deps.store.get(stored.event.triggerId) : null;
     if (!stored || !trigger) return null;
-    // Start anyway goes past why it was skipped; Start now on a waiting one looks at it again first.
-    const anyway = stored.event.status === 'skipped' || stored.event.status === 'replaced';
+    // Start anyway goes past why it was skipped or failed; Start now on a waiting one looks at it again first.
+    const anyway = stored.event.status === 'skipped' || stored.event.status === 'replaced' || stored.event.status === 'failed';
     if (anyway) {
       this.deps.store.setStatus(eventId, 'waiting');
       await this.pickUp(trigger, { ...stored.event, status: 'waiting' });
@@ -671,7 +675,7 @@ export class TriggerWatcher {
     const order = this.order();
     const lanes = new Map<string, Lane>();
     const line: Place[] = [];
-    for (const trigger of this.deps.store.list()) if (this.runs(trigger)) line.push(...this.join(trigger, found, lanes));
+    for (const trigger of this.deps.store.list()) if (this.runs(trigger)) line.push(...this.join(trigger, found, lanes, checked.has(trigger.id)));
     while (line.length) {
       line.sort(order.events);
       const place = line.shift()!;
@@ -699,7 +703,7 @@ export class TriggerWatcher {
           if (this.rateLimited) break;
           checked.add(trigger.id);
           await this.checkOne(trigger, found);
-          line.push(...this.join(trigger, found, lanes));
+          line.push(...this.join(trigger, found, lanes, true));
         }
         if (above.length) {
           // What they found goes ahead of it in the line, if anything.
@@ -756,10 +760,11 @@ export class TriggerWatcher {
   }
 
   /**
-   * A trigger's places in the line: what waits for a slot (the first time it joins) and what its check just found,
-   * without the CI failures a newer one replaces (those are recorded as replaced).
+   * A trigger's places in the line: what waits for a slot (the first time it joins), what failed to start and may try
+   * again (`retry`: the trigger was checked in this pass), and what its check just found, without the CI failures a
+   * newer one replaces (those are recorded as replaced).
    */
-  private join(trigger: Trigger, found: Map<string, Found[]>, lanes: Map<string, Lane>): Place[] {
+  private join(trigger: Trigger, found: Map<string, Found[]>, lanes: Map<string, Lane>, retry: boolean): Place[] {
     const { store } = this.deps;
     const joined = lanes.has(trigger.id);
     const stored = joined ? [] : store.eventsOf(trigger.id);
@@ -768,7 +773,7 @@ export class TriggerWatcher {
     found.delete(trigger.id);
     const places: Place[] = [
       ...stored
-        .filter(({ event: e }) => e.status === 'waiting' && !this.starting.has(e.id))
+        .filter(({ event: e }) => (e.status === 'waiting' || (retry && mayRetry(e))) && !this.starting.has(e.id))
         .map(({ event: e, itemAt }) => ({ trigger, id: e.id, kind: e.kind, fields: e.fields, createdAt: itemAt ?? e.createdAt, waiting: e, found: null })),
       ...fresh.map((f) => ({ trigger, id: `found\u0000${f.found.key}`, kind: f.found.kind, fields: f.found.fields, createdAt: f.found.at > 0 ? f.found.at : f.createdAt, waiting: null, found: f })),
     ];
@@ -798,7 +803,14 @@ export class TriggerWatcher {
     const { trigger } = place;
     if (place.waiting) {
       // Gone meanwhile (its trigger deleted): nothing starts, not even from what it said before.
-      const current = this.deps.store.event(place.id)?.event;
+      let current = this.deps.store.event(place.id)?.event;
+      if (current && mayRetry(current)) {
+        // Its last start failed: it waits again, picked up again (its state label came off), and is looked at first.
+        this.deps.log('info', `Triggers: trying ${eventRef(current)} of “${trigger.name}” again (${current.startTries} failed so far)`);
+        current = this.deps.store.setStatus(current.id, 'waiting') ?? current;
+        await this.pickUp(trigger, current);
+        current = this.deps.store.event(place.id)?.event;
+      }
       return current ? this.startOne(trigger, current, { lookAgain: true, line: true }) : undefined;
     }
     // The allowance and look-ups before it awaited: switched off or deleted meanwhile, nothing is recorded or picked up.
@@ -1336,10 +1348,7 @@ export class TriggerWatcher {
       this.announce(trigger, event, title, sessionId);
       return 'started';
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      this.deps.log('warn', `Triggers: couldn't start ${eventRef(event)} of “${trigger.name}”: ${reason}`);
-      const skipped = store.setStatus(event.id, 'skipped', { reason: `couldn't start: ${reason}` });
-      if (skipped) await this.moveLabel(trigger, skipped, 'gone');
+      await this.failStart(trigger, event, error instanceof Error ? error.message : String(error));
       return 'failed';
     } finally {
       this.starting.delete(event.id);
@@ -1410,8 +1419,8 @@ export class TriggerWatcher {
   }
 
   /**
-   * Skips the started events whose session failed before Claude Code started, as a start that throws is skipped: the
-   * reason shows on the event, its state label comes off, and Start anyway tries again.
+   * Fails the started events whose session failed before Claude Code started (its worktree couldn't be made), as a
+   * start that throws fails: the reason shows on the event, its state label comes off, and the next check tries again.
    */
   private async failedStarts(): Promise<void> {
     const { store, startFailure } = this.deps;
@@ -1421,11 +1430,25 @@ export class TriggerWatcher {
         if (event.status !== 'started' || !event.sessionId || event.runId) continue;
         const reason = startFailure(event.sessionId);
         if (!reason) continue;
-        this.deps.log('warn', `Triggers: the session for ${eventRef(event)} of “${trigger.name}” didn't start: ${reason}`);
-        const skipped = store.setStatus(event.id, 'skipped', { reason: `couldn't start: ${reason}` });
-        if (skipped) await this.moveLabel(trigger, skipped, 'gone');
+        await this.failStart(trigger, event, reason);
       }
     }
+  }
+
+  /**
+   * A start that failed: its worktree couldn't be made, Claude Code didn't start, or the start threw. Nothing is wrong
+   * with the item, and the cause is often gone a minute later (another git held a lock file, git ran out of time), so it
+   * isn't skipped: it fails with the reason and the trigger's next check tries again, `TRIGGER_START_TRIES` starts in
+   * all. After that it stays failed until Start anyway. Its state label comes off meanwhile.
+   */
+  private async failStart(trigger: Trigger, event: TriggerEvent, reason: string): Promise<void> {
+    const { store } = this.deps;
+    const tries = (store.event(event.id)?.event.startTries ?? event.startTries) + 1;
+    store.setStartTries(event.id, tries);
+    const again = tries < TRIGGER_START_TRIES;
+    this.deps.log('warn', `Triggers: couldn't start ${eventRef(event)} of “${trigger.name}” (try ${tries} of ${TRIGGER_START_TRIES}${again ? ', tries again at the next check' : ', giving up'}): ${reason}`);
+    const failed = store.setStatus(event.id, 'failed', { reason: again ? `couldn't start, tries again at the next check (${tries} of ${TRIGGER_START_TRIES}): ${reason}` : `couldn't start after ${tries} tries: ${reason}` });
+    if (failed) await this.moveLabel(trigger, failed, 'gone');
   }
 
   /**

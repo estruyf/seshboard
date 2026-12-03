@@ -1189,4 +1189,9 @@ export const migrations: readonly string[] = [
     cleared_at INTEGER NOT NULL
   );
   `,
+  // v80: how many starts of a trigger's event failed (its worktree couldn't be made, say), so its next checks try again
+  // up to a limit instead of skipping it for good.
+  `
+  ALTER TABLE trigger_events ADD COLUMN start_tries INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

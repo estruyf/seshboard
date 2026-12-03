@@ -563,6 +563,9 @@ export function eventDetail(event: TriggerEvent, now: number, extra: { position?
       return `skipped: ${event.reason ?? 'no reason'}`;
     case 'replaced':
       return `replaced: ${event.reason ?? 'a newer failure took its place'}`;
+    case 'failed':
+      // "couldn't start, tries again at the next check (1 of 3): …" or "couldn't start after 3 tries: …".
+      return event.reason ?? "couldn't start";
     case 'started':
       return event.kind === 'ci' ? what.filter(Boolean).join(' · ') : event.kind === 'pr' ? `review · started ${at}` : `issue · picked up ${at}`;
   }

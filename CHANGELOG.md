@@ -53,6 +53,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A trigger tries a failed start again.** When a trigger's session couldn't start, for example because its worktree couldn't be made, the event now shows as failed with git's own message, and the trigger's next check tries it again, up to three times. Before, it showed as skipped and never started. Worktrees for several pull requests in one project are now made one at a time, and a slow checkout gets two minutes instead of 20 seconds.
 - **The message box in a short pane.** Notes above the message box (a large context, a suggested effort) scroll when a pane in split view is short, so the box and the model and effort under it stay in view.
 - **Add to message in the file editor right after a save.** With lines picked in the editor, Add to message sometimes did nothing while the file was read again. It now always adds them.
 - **CI triggers and forks.** A trigger that watches CI on a branch no longer starts a session for a failed run of a pull request from a fork whose branch has the same name, such as a fork's `main`. That code isn't on your branch, and its log is text someone outside the repository wrote.

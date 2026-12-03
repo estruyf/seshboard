@@ -4,6 +4,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { remoteOnlyBranches, type ChangedFile, type ChangesBase, type GitChanges, type GitSyncAction, type WorktreeStatus } from '@seshboard/protocol';
 import { programPath } from '../system/program.ts';
+import { withRepoLock } from './repoLock.ts';
 
 const MAX_DIFF_BYTES = 512 * 1024;
 /** How much of the untracked files' contents `listChanges` reads in total to count their lines. */
@@ -48,6 +49,25 @@ interface GitOptions {
   timeout?: number;
 }
 
+/**
+ * What a failed git run says: git's own stderr, and why git ended when that isn't in it. Node's own message ("Command
+ * failed: git …") says neither: a run stopped at its time limit prints nothing, so that is said instead.
+ */
+export function gitFailure(args: readonly string[], stderr: string, error: { killed?: boolean; signal?: NodeJS.Signals | null; code?: unknown; message: string }, timeout: number): string {
+  const said = stderr.trim();
+  const command = ['git', ...args.filter((a) => !a.startsWith('-')).slice(0, 2)].join(' ');
+  const why = error.killed && error.signal
+    ? `${command} took longer than ${Math.round(timeout / 1000)}s and was stopped.`
+    : error.signal
+      ? `${command} was stopped (${error.signal}).`
+      : said
+        ? null
+        : typeof error.code === 'number'
+          ? `${command} failed with exit code ${error.code} and printed nothing.`
+          : error.message.trim();
+  return [said, why].filter(Boolean).join('\n');
+}
+
 function run(cwd: string, args: string[], options: GitOptions, encoding: 'utf8'): Promise<string>;
 function run(cwd: string, args: string[], options: GitOptions, encoding: 'buffer'): Promise<Buffer>;
 function run(cwd: string, args: string[], options: GitOptions, encoding: 'utf8' | 'buffer'): Promise<string | Buffer> {
@@ -67,7 +87,7 @@ function run(cwd: string, args: string[], options: GitOptions, encoding: 'utf8' 
           const problem = error ? spawnFailed(error as NodeJS.ErrnoException) : null;
           if (problem) return reject(new GitError(problem));
           const code = typeof error?.code === 'number' ? error.code : error ? 1 : 0;
-          if (error && !options.allowExitCodes?.includes(code)) reject(new GitError(String(stderr).trim() || error.message));
+          if (error && !options.allowExitCodes?.includes(code)) reject(new GitError(gitFailure(args, String(stderr), error, options.timeout ?? 20_000)));
           else resolvePromise(stdout);
         },
       );
@@ -543,6 +563,6 @@ export async function commitAll(cwd: string, message: string, env: Record<string
 /** Removes a worktree (refuses with uncommitted changes) and optionally its branch. */
 export async function removeWorktree(status: WorktreeStatus, deleteBranch: boolean): Promise<void> {
   if (!status.isWorktree) throw new GitError('This folder is not a worktree');
-  await git(status.root, ['worktree', 'remove', status.path]);
+  await withRepoLock(status.root, () => git(status.root, ['worktree', 'remove', status.path]));
   if (deleteBranch && status.branch) await git(status.root, ['branch', '-D', status.branch]);
 }
