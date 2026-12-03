@@ -5993,8 +5993,13 @@
     },
     {
       "id": "feature:title-bar",
-      "name": "The title bar: Back and Forward, a search field that opens Go to, and the Panel, Tools panel and More buttons",
+      "name": "The title bar: Back and Forward, a search field that opens Go to, the notifications bell, and the Panel, Tools panel and More buttons",
       "page": "sessions/rail"
+    },
+    {
+      "id": "feature:title-bar-notifications",
+      "name": "The bell in the title bar: shows whether notifications are on, and its menu turns notifications and sounds on or off, and turns on Do not disturb",
+      "page": "settings/notifications"
     },
     {
       "id": "feature:nav-rail-customize",

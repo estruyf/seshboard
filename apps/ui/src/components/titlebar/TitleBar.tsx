@@ -1,14 +1,17 @@
-import { ArrowLeft, ArrowRight, MoreHorizontal, PanelLeft, PanelRight, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, BellOff, MoreHorizontal, PanelLeft, PanelRight, Search } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { isPaused } from '@seshboard/protocol/client';
 import { currentPlatform } from '../../lib/platform.ts';
 import { ariaKeysFor, formatKeys, keysFor, keysIfAny } from '../../lib/shortcuts.ts';
 import { useLayout } from '../../state/layoutStore.ts';
 import { goInHistory, useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { useNavRailMenu } from '../../state/navRailStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { Menu } from '../Menu.tsx';
 import { DoNotDisturbSign } from '../notifications/DoNotDisturbSign.tsx';
+import { setDoNotDisturb } from '../notifications/doNotDisturb.ts';
 import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { panelButton } from '../transcript/panelLauncher.ts';
@@ -19,8 +22,8 @@ const ICON = 'no-drag size-7!';
 
 /**
  * The main window's title bar, 40px across the whole window: the traffic lights (macOS, out of full screen), Back and
- * Forward, a search field that opens Go to (⌘P), Do not disturb's sign while it is on, and the layout's buttons (the
- * panel, the session's tools panel and More). The bar drags the window; its controls don't. Pop-outs and the Quick start have none.
+ * Forward, a search field that opens Go to (⌘P), Do not disturb's sign while it is on, the notifications bell, and the
+ * layout's buttons (the panel, the session's tools panel and More). The bar drags the window; its controls don't. Pop-outs and the Quick start have none.
  */
 export function TitleBar({ inert = false }: { inert?: boolean }) {
   const mac = currentPlatform() === 'darwin';
@@ -28,8 +31,13 @@ export function TitleBar({ inert = false }: { inert?: boolean }) {
   const canForward = useCanGoInHistory(1);
   const panel = useShownSidebar().state;
   const toolsPanel = useLayout((s) => s.toolsPanel);
+  const notifications = usePreferences((s) => s.prefs.notifications.enabled);
+  const sounds = usePreferences((s) => s.prefs.sounds.enabled);
+  const dnd = usePreferences((s) => isPaused(s.prefs.notificationsPausedUntil, Date.now()));
   const [more, setMore] = useState<{ x: number; y: number } | null>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const [bell, setBell] = useState<{ x: number; y: number } | null>(null);
+  const bellRef = useRef<HTMLButtonElement>(null);
   const backKeys = keysIfAny('nav.back');
   const forwardKeys = keysIfAny('nav.forward');
   const gotoKeys = formatKeys(keysFor('palette.goto'));
@@ -61,6 +69,25 @@ export function TitleBar({ inert = false }: { inert?: boolean }) {
       </button>
       <div className="flex w-60 shrink-0 items-center justify-end gap-0.5">
         <DoNotDisturbSign />
+        {/* The bell shows whether notifications are on, so a quiet window is plain to see; its menu turns them and sounds on or off, and Do not disturb. */}
+        <Button
+          ref={bellRef}
+          variant="quiet"
+          iconOnly
+          icon={notifications ? <Bell size={15} aria-hidden /> : <BellOff size={15} aria-hidden />}
+          aria-label="Notifications"
+          aria-haspopup="menu"
+          aria-expanded={bell !== null}
+          selected={!notifications}
+          data-tooltip={notifications ? 'Notifications on' : 'Notifications off'}
+          onClick={(event) => {
+            if (bell) return setBell(null);
+            const rect = event.currentTarget.getBoundingClientRect();
+            setBell({ x: rect.right - 220, y: rect.bottom + 4 });
+          }}
+          className={ICON}
+          data-title-notifications={notifications ? 'on' : 'off'}
+        />
         <Button
           variant="quiet"
           iconOnly
@@ -104,6 +131,26 @@ export function TitleBar({ inert = false }: { inert?: boolean }) {
           data-title-more
         />
       </div>
+      {bell && (
+        <Menu
+          x={bell.x}
+          y={bell.y}
+          label="Notifications"
+          anchor={bellRef}
+          onClose={() => setBell(null)}
+          entries={[
+            { label: 'Notifications', checkbox: true, checked: notifications, keepOpen: true, data: { 'data-title-notifications-toggle': true }, onSelect: () => usePreferences.getState().update({ notifications: { enabled: !notifications } }) },
+            { label: 'Sounds', checkbox: true, checked: sounds, keepOpen: true, data: { 'data-title-sounds-toggle': true }, onSelect: () => usePreferences.getState().update({ sounds: { enabled: !sounds } }) },
+            'separator',
+            dnd
+              ? { label: 'Turn off Do not disturb', hint: formatKeys(keysFor('dnd.toggle')), data: { 'data-title-dnd': 'off' }, onSelect: () => setDoNotDisturb(null) }
+              : { label: 'Do not disturb for 1 hour', hint: formatKeys(keysFor('dnd.toggle')), data: { 'data-title-dnd': '1h' }, onSelect: () => setDoNotDisturb('1h') },
+            ...(dnd ? [] : [{ label: 'Do not disturb until tomorrow', data: { 'data-title-dnd': 'tomorrow' }, onSelect: () => setDoNotDisturb('tomorrow') }]),
+            'separator',
+            { label: 'Notification settings…', data: { 'data-title-notification-settings': true }, onSelect: () => useSessions.getState().openSettings('notifications') },
+          ]}
+        />
+      )}
       {more && (
         <Menu
           x={more.x}
