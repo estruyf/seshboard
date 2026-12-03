@@ -218,7 +218,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
 
 /**
  * One event: a session that works on it (Working, Needs you or Finished, with Open), one waiting for a slot (Start
- * now), or one skipped with why (Start anyway). Screen readers hear it as one line: "Issue 214, Archive keeps the
+ * now), or one skipped or failed with why (Start anyway). Screen readers hear it as one line: "Issue 214, Archive keeps the
  * scroll position, waiting for a slot, 1 of 10".
  */
 export function TriggerEventRow({ event, state, now, position, of }: { event: TriggerEvent; state: EventSessionState | null; now: number; position?: number; of?: number }) {
@@ -229,6 +229,8 @@ export function TriggerEventRow({ event, state, now, position, of }: { event: Tr
       <Clock size={14} className="text-muted" aria-hidden />
     ) : event.status === 'skipped' ? (
       <AlertTriangle size={14} className="text-caution" aria-hidden />
+    ) : event.status === 'failed' ? (
+      <AlertTriangle size={14} className="text-error" aria-hidden />
     ) : (
       <Zap size={14} className="text-faint" aria-hidden />
     );
@@ -268,7 +270,7 @@ export function TriggerEventRow({ event, state, now, position, of }: { event: Tr
             Start now
           </Button>
         )}
-        {(event.status === 'skipped' || event.status === 'replaced') && (
+        {(event.status === 'skipped' || event.status === 'replaced' || event.status === 'failed') && (
           <Button size="md" onClick={() => void startTriggerEvent(event)} data-trigger-event-start>
             Start anyway
           </Button>

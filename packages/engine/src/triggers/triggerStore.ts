@@ -5,6 +5,7 @@ import {
   StateLabels,
   Trigger,
   TRIGGER_EVENTS_KEPT,
+  TRIGGER_REASON_MAX,
   TRIGGER_VERSIONS_KEPT,
   TriggerDraft,
   TriggerEvent,
@@ -73,6 +74,7 @@ interface EventRow {
   started_at: number | null;
   item_at: number | null;
   queued_prompt: string | null;
+  start_tries: number | null;
 }
 
 interface VersionRow {
@@ -165,7 +167,8 @@ export class TriggerStore {
       skip: db.prepare('UPDATE triggers SET skip_since = ?, skip_before = ? WHERE id = ?'),
       setPausedAt: db.prepare('UPDATE triggers SET paused_at = ? WHERE id = ?'),
       refreshEvent: db.prepare('UPDATE trigger_events SET title = ?, url = ?, fields_json = ?, context = COALESCE(?, context) WHERE id = ?'),
-      startsSince: db.prepare('SELECT COUNT(*) AS n FROM trigger_sessions WHERE at >= ?'),
+      // Per event: a start that failed and was tried again is one start of the day, not three.
+      startsSince: db.prepare('SELECT COUNT(DISTINCT event_id) AS n FROM trigger_sessions WHERE at >= ?'),
       checked: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = 0, last_error = NULL, blocked_until = NULL, seen_json = ?, seeded_at = COALESCE(seeded_at, ?), skip_since = NULL, skip_before = NULL WHERE id = ?'),
       failed: db.prepare('UPDATE triggers SET last_checked_at = ?, failures = failures + 1, last_error = ?, blocked_until = ? WHERE id = ?'),
       setSeen: db.prepare('UPDATE triggers SET seen_json = ? WHERE id = ?'),
@@ -198,10 +201,11 @@ export class TriggerStore {
         ON CONFLICT (trigger_id, key) DO UPDATE SET id = excluded.id, kind = excluded.kind, title = excluded.title, url = excluded.url,
           fields_json = excluded.fields_json, context = excluded.context, status = excluded.status, reason = excluded.reason, session_id = NULL,
           run_id = NULL, item_id = NULL, label = NULL, reassigned_to = NULL, done_at = NULL, created_at = excluded.created_at, started_at = NULL, item_at = excluded.item_at,
-          queued_prompt = NULL
+          queued_prompt = NULL, start_tries = 0
         WHERE trigger_events.status NOT IN ('waiting', 'queued')`),
       setStatus: db.prepare('UPDATE trigger_events SET status = ?, reason = ?, session_id = COALESCE(?, session_id), run_id = COALESCE(?, run_id), item_id = ?, started_at = COALESCE(?, started_at) WHERE id = ?'),
       setLabel: db.prepare('UPDATE trigger_events SET label = ? WHERE id = ?'),
+      setStartTries: db.prepare('UPDATE trigger_events SET start_tries = ? WHERE id = ?'),
       setQueuedPrompt: db.prepare('UPDATE trigger_events SET queued_prompt = ? WHERE id = ?'),
       setDone: db.prepare('UPDATE trigger_events SET done_at = ? WHERE id = ?'),
       setReassigned: db.prepare('UPDATE trigger_events SET reassigned_to = ? WHERE id = ?'),
@@ -374,6 +378,7 @@ export class TriggerStore {
         this.statements.insertEvent.run(event.id, event.triggerId, event.key, event.kind, event.title, event.url, JSON.stringify(event.fields), context, event.status, event.reason, event.createdAt, itemAt ?? null);
         this.statements.setStatus.run(event.status, event.reason, event.sessionId, event.runId, event.itemId, event.startedAt, event.id);
         if (event.label) this.statements.setLabel.run(event.label, event.id);
+        if (event.startTries) this.statements.setStartTries.run(event.startTries, event.id);
         if (event.doneAt !== null) this.statements.setDone.run(event.doneAt, event.id);
         // A queued one keeps the prompt it was queued with, so an edit of its item is still told apart.
         if (queuedPrompt) this.statements.setQueuedPrompt.run(queuedPrompt, event.id);
@@ -481,7 +486,7 @@ export class TriggerStore {
     return row && row.skip_before !== null ? { since: row.skip_since ?? null, until: row.skip_before } : null;
   }
 
-  /** How many sessions (or runs) triggers started since `at`, also those of deleted triggers. */
+  /** How many events triggers started sessions (or runs) for since `at`, also those of deleted triggers. */
   startsSince(at: number): number {
     return (this.statements.startsSince.get(at) as { n: number } | undefined)?.n ?? 0;
   }
@@ -577,8 +582,16 @@ export class TriggerStore {
 
   /** Moves an event on: started (with its session or run), queued (with its item), skipped or replaced (with why). */
   setStatus(id: string, status: TriggerEventStatus, extra: { reason?: string | null; sessionId?: string | null; runId?: string | null; itemId?: string | null; startedAt?: number | null } = {}): TriggerEvent | null {
-    this.statements.setStatus.run(status, extra.reason ?? null, extra.sessionId ?? null, extra.runId ?? null, extra.itemId ?? null, extra.startedAt ?? null, id);
+    this.statements.setStatus.run(status, clipReason(extra.reason ?? null), extra.sessionId ?? null, extra.runId ?? null, extra.itemId ?? null, extra.startedAt ?? null, id);
     return this.event(id)?.event ?? null;
+  }
+
+  /**
+   * How many starts of the event failed, counted up by the watcher. A start that works keeps the count: its worktree can
+   * still fail after the session opened. The item matching again counts from 0 (`addEvent`).
+   */
+  setStartTries(id: string, tries: number): void {
+    this.statements.setStartTries.run(tries, id);
   }
 
   /** The filled prompt the event went on the queue with, to tell later whether the item's prompt was edited. */
@@ -735,7 +748,8 @@ function toEvent(row: EventRow): StoredEvent | null {
     url: row.url,
     fields: fields && typeof fields === 'object' && !Array.isArray(fields) ? fields : {},
     status: row.status,
-    reason: row.reason,
+    reason: clipReason(row.reason),
+    startTries: row.start_tries ?? 0,
     sessionId: row.session_id,
     runId: row.run_id,
     itemId: row.item_id,
@@ -746,6 +760,12 @@ function toEvent(row: EventRow): StoredEvent | null {
     startedAt: row.started_at,
   });
   return event.success ? { event: event.data, context: row.context, itemAt: row.item_at ?? null, queuedPrompt: row.queued_prompt ?? null } : null;
+}
+
+/** A reason that fits an event (git's output can be long): an event with a longer one wouldn't read back at all. */
+export function clipReason(reason: string | null): string | null {
+  if (reason === null || reason.length <= TRIGGER_REASON_MAX) return reason;
+  return `${reason.slice(0, TRIGGER_REASON_MAX - 1).trimEnd()}…`;
 }
 
 function safeJson(text: string): unknown {

@@ -212,6 +212,8 @@ export interface RowStats {
   queued: number;
   /** Why the oldest waiting event waits when a limit over all triggers holds it ("waits: day limit reached"). */
   waitReason: string | null;
+  /** Events whose session couldn't start (`failed`), retried or given up. */
+  failed: number;
 }
 
 const WEEK = 7 * 86_400_000;
@@ -221,6 +223,7 @@ export function rowStats(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, events: 
   let events7d = 0;
   let waiting = 0;
   let queued = 0;
+  let failed = 0;
   let held: { at: number; text: string } | null = null;
   for (const event of events) {
     if (event.status === 'started') {
@@ -234,8 +237,9 @@ export function rowStats(trigger: Pick<Trigger, 'maxAtOnce' | 'draft'>, events: 
       if (reason && (held === null || event.createdAt < held.at)) held = { at: event.createdAt, text: reason };
     }
     if (event.status === 'queued') queued++;
+    if (event.status === 'failed') failed++;
   }
-  return { lastStartedAt, events7d, busy: events.filter(busy).length, max: effectiveMaxAtOnce(trigger), waiting, queued, waitReason: held?.text ?? null };
+  return { lastStartedAt, events7d, busy: events.filter(busy).length, max: effectiveMaxAtOnce(trigger), waiting, queued, waitReason: held?.text ?? null, failed };
 }
 
 /** A part of a row's status: text, in the needs-you colour, or a link to where the events wait. */
@@ -250,7 +254,7 @@ export interface StatusPart {
  * needs you says what is wrong.
  */
 export function statusParts(trigger: Trigger, stats: RowStats, state: SwitchState, now: number): StatusPart[] {
-  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason.replace(/^waits: /, '') }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : [])];
+  const waiting: StatusPart[] = [...(stats.waiting ? [{ text: `${stats.waiting} waiting`, link: 'waiting' as const }] : []), ...(stats.waiting && stats.waitReason ? [{ text: stats.waitReason.replace(/^waits: /, '') }] : []), ...(stats.queued ? [{ text: `${stats.queued} in the queue`, link: 'queue' as const }] : []), ...(stats.failed ? [{ text: `${stats.failed} failed to start`, tone: 'warn' as const }] : [])];
   const why = whyNotRunning(trigger, state);
   const needs = needsYouReason(trigger, now);
   if (why) return [{ text: why, tone: needs && trigger.paused ? ('warn' as const) : undefined }, ...waiting];

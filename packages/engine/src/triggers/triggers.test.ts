@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LaterDraft, Pipeline, PipelineRunState, PipelineRunStatus, TriggerNotice, TriggerSave } from '@seshboard/protocol';
-import { contract } from '@seshboard/protocol';
+import { contract, RpcError } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { runGh, type RunResult } from '../git/pullRequest.ts';
 import { builtInPipelines } from '../pipelines/pipelineStore.ts';
@@ -975,7 +975,7 @@ describe('reviews for you', () => {
     expect(labels()).toEqual(['seshboard', 'seshboard: working']);
   });
 
-  it('skips a review whose session failed before Claude Code started, takes its label off, and starts it with Start anyway', async () => {
+  it('fails a review whose session failed before Claude Code started, takes its label off, and tries again at the next check', async () => {
     const w = world({ prs: [] });
     w.save({ name: 'Reviews for you', source: { kind: 'reviews', label: 'seshboard' }, stateLabels: { on: true } });
     await w.watcher.check();
@@ -987,18 +987,174 @@ describe('reviews for you', () => {
 
     // Its worktree couldn't be made: the session never reached Claude Code, and leaves no transcript.
     w.sessions.set('session-1', null);
-    w.failures.set('session-1', 'Could not make the worktree: ! [rejected] (non-fast-forward)');
+    w.failures.set('session-1', 'Could not make the worktree: fatal: Unable to create \'/r/.git/index.lock\': File exists.');
     w.watcher.turnEnded('session-1', { ok: false });
     await w.tick(MINUTE);
     const event = w.store.events().find((e) => e.fields.number === '88')!;
-    expect(event).toMatchObject({ status: 'skipped', reason: "couldn't start: Could not make the worktree: ! [rejected] (non-fast-forward)" });
+    // git's own words are in the reason, not only that a command failed.
+    expect(event).toMatchObject({ status: 'failed', startTries: 1, reason: "couldn't start, tries again at the next check (1 of 3): Could not make the worktree: fatal: Unable to create '/r/.git/index.lock': File exists." });
     expect(labels()).toEqual(['seshboard', 'seshboard: failed']);
-    // Nothing starts by itself; Start anyway does.
+    // Not before the trigger's next check.
+    await w.tick(MINUTE);
+    expect(w.started).toHaveLength(1);
+    // The next check starts it again, picked up again.
+    await w.tick();
+    expect(w.started).toHaveLength(2);
+    expect(w.store.event(event.id)!.event).toMatchObject({ status: 'started', sessionId: 'session-2', startTries: 1 });
+    expect(labels()).toEqual(['seshboard', 'seshboard: working']);
+    // One item, one start of the day, however often it was tried.
+    expect(w.store.startsSince(0)).toBe(1);
+  });
+
+  it('starts a failed review once when it stops asking and asks again', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' }, maxAtOnce: 1 });
+    await w.watcher.check();
+    let failing = true;
+    w.hooks.start = () => {
+      if (failing) throw new Error('Could not make the worktree: busy');
+    };
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    await w.tick();
+    const event88 = () => w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event88()).toMatchObject({ status: 'failed', startTries: 1 });
+    // An older pull request takes the one slot, so the retry gets none and stays failed.
+    failing = false;
+    w.fake.write((s) => s.prs!.push(pr(87)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['Review #88 PR 88', 'Review #87 PR 87']);
+    expect(event88().status).toBe('failed');
+    // #88 stops asking for the review, then asks again once #87's session is done.
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 88)!.reviewers = [];
+    });
+    await w.tick();
+    w.fake.write((s) => {
+      s.prs!.find((p) => p.number === 88)!.reviewers = ['estruyf'];
+    });
+    w.sessions.set('session-2', null);
+    w.watcher.turnEnded('session-2', { ok: true });
+    await w.tick();
+    await w.tick();
+    // Found as new and failed before: one start, as the new one, its tries from 0.
+    expect(w.started.map((s) => s.title)).toEqual(['Review #88 PR 88', 'Review #87 PR 87', 'Review #88 PR 88']);
+    expect(event88()).toMatchObject({ status: 'started', sessionId: 'session-3', startTries: 0 });
+  });
+
+  it('never counts an error after the session started as a failed start', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    // The session is there, and telling about it goes wrong.
+    w.notices.push = () => {
+      throw new Error('the window went away');
+    };
+    await w.tick();
     await w.tick();
     expect(w.started).toHaveLength(1);
-    await w.watcher.startEvent(event.id);
-    expect(w.started).toHaveLength(2);
-    expect(w.store.event(event.id)!.event).toMatchObject({ status: 'started', sessionId: 'session-2' });
+    expect(w.store.events().find((e) => e.fields.number === '88')).toMatchObject({ status: 'started', sessionId: 'session-1', startTries: 0 });
+  });
+
+  it('tries a start that fails three times in all, then leaves it failed until Start anyway', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    let failing = true;
+    w.hooks.start = () => {
+      if (failing) throw new Error('Could not make the worktree: git worktree add took longer than 120s and was stopped.');
+    };
+    await w.tick();
+    const event = () => w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event()).toMatchObject({ status: 'failed', startTries: 1 });
+    await w.tick();
+    expect(event()).toMatchObject({ status: 'failed', startTries: 2, reason: "couldn't start, tries again at the next check (2 of 3): Could not make the worktree: git worktree add took longer than 120s and was stopped." });
+    await w.tick();
+    expect(event()).toMatchObject({ status: 'failed', startTries: 3, reason: "couldn't start after 3 tries: Could not make the worktree: git worktree add took longer than 120s and was stopped." });
+    expect(w.started).toHaveLength(3);
+    // Given up: later checks leave it failed, and it never shows as skipped.
+    await w.tick();
+    await w.tick();
+    expect(w.started).toHaveLength(3);
+    expect(event().status).toBe('failed');
+    // Start anyway still starts it.
+    failing = false;
+    await w.watcher.startEvent(event().id);
+    expect(w.started).toHaveLength(4);
+    expect(event()).toMatchObject({ status: 'started', sessionId: 'session-4' });
+  });
+
+  it('tries a start that failed again at a later check, not when a look-up checks its trigger in the same pass', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ maxAtOnce: 2 });
+    w.save({ source: { kind: 'issues', label: 'seshboard' }, name: 'Normal', maxAtOnce: 5 });
+    w.save({ source: { kind: 'issues', label: 'urgent' }, name: 'High', priority: 'high', intervalMinutes: 15, maxAtOnce: 1 });
+    await w.watcher.check();
+    // High's check at :15 starts #10, and #11 waits for its one slot.
+    w.fake.write((s) => s.issues!.push(issue(10, { labels: ['urgent'] }), issue(11, { labels: ['urgent'] })));
+    await w.tick();
+    await w.tick();
+    await w.tick();
+    const event11 = () => w.store.events().find((e) => e.fields.number === '11')!;
+    expect(event11().status).toBe('waiting');
+    // #10 is done: #11 takes the slot at the next pass and fails. Normal's last slot under the cap then checks High
+    // (not due), which must not put #11 back in the line.
+    w.sessions.set('session-1', null);
+    let failures = 1;
+    w.hooks.start = () => {
+      if (failures-- > 0) throw new Error('Could not make the worktree: busy');
+    };
+    w.fake.write((s) => s.issues!.push(issue(1), issue(2)));
+    await w.tick();
+    expect(w.started.map((s) => s.title)).toEqual(['#10 Issue 10', '#11 Issue 11', '#1 Issue 1', '#2 Issue 2']);
+    expect(event11()).toMatchObject({ status: 'failed', startTries: 1 });
+  });
+
+  it('never counts an error after a pipeline run started as a failed start', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' }, start: { kind: 'pipeline', pipelineId: 'builtin-plan-execute-validate-push' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    // The run is there, and telling about it goes wrong.
+    w.notices.push = () => {
+      throw new Error('the window went away');
+    };
+    await w.tick();
+    await w.tick();
+    expect(w.runStarts).toHaveLength(1);
+    expect(w.store.events().find((e) => e.fields.number === '88')).toMatchObject({ status: 'started', runId: 'run-1', startTries: 0 });
+  });
+
+  it('fails a start at once, without tries, when trying again gives the same answer', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    // The trigger's profile was deleted: the engine refuses every start the same way.
+    w.hooks.start = () => {
+      throw new RpcError('NOT_FOUND', 'No profile work');
+    };
+    await w.tick();
+    const event = () => w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event()).toMatchObject({ status: 'failed', startTries: 3, reason: "couldn't start: No profile work" });
+    await w.tick();
+    expect(w.started).toHaveLength(1);
+  });
+
+  it('keeps a long reason short enough to read back', async () => {
+    const w = world({ prs: [] });
+    w.save({ name: 'Reviews for you', source: { kind: 'reviews' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.prs!.push(pr(88)));
+    w.hooks.start = () => {
+      throw new Error(`Could not make the worktree: ${'fatal: something long. '.repeat(40)}`);
+    };
+    await w.tick();
+    const event = w.store.events().find((e) => e.fields.number === '88')!;
+    expect(event.status).toBe('failed');
+    expect(event.reason!.length).toBeLessThanOrEqual(300);
+    expect(event.reason).toMatch(/^couldn't start, tries again at the next check \(1 of 3\): Could not make the worktree: fatal: something long\./);
   });
 
   it('leaves a review whose session started and then failed as started', async () => {

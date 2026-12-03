@@ -160,7 +160,7 @@ export async function startTriggerEvent(event: Pick<TriggerEvent, 'id'>): Promis
     const { event: after } = await clientNow().call('triggers.startEvent', { eventId: event.id });
     if (after?.status === 'started' && after.sessionId) useSessions.getState().select(after.sessionId);
     else if (after?.status === 'queued') toast(`It's in the queue: ${after.reason ?? 'a limit holds it'}.`);
-    else if (after?.status === 'skipped') toast(`It didn't start: ${after.reason ?? 'unknown reason'}.`);
+    else if (after?.status === 'skipped' || after?.status === 'failed') toast(`It didn't start: ${after.reason ?? 'unknown reason'}.`);
   } catch (error) {
     toast(`Couldn't start it: ${error instanceof Error ? error.message : String(error)}`);
   }
