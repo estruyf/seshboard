@@ -51,6 +51,7 @@ import { PromptChips } from '../savedPrompts/PromptChips.tsx';
 import { useSavedPrompts } from '../savedPrompts/savedPromptsStore.ts';
 import { Composer, type SentParts } from '../composer/Composer.tsx';
 import { promptWithContext } from '../composer/contextItems.ts';
+import { padTag, tagIndex } from '../composer/tags.ts';
 import { StartButton } from './StartButton.tsx';
 import { RunOnSwitch } from './RunOnSwitch.tsx';
 import { RemoteNewSession } from '../computers/RemoteNewSession.tsx';
@@ -1359,6 +1360,12 @@ function LocalNewSession() {
   const projectName = cwd ? (project?.name ?? basename(cwd)) : null;
   /** Project tags are on, with a quick question to fall back to, and this is New session's own prompt (not a queued item). */
   const tagging = projectTagsOn && questionsDir !== null && !fromLater && !fromSchedule;
+  // Back on New session (another tab, a restart), the kept prompt still holds the project's tag: it is a pill again.
+  // Only a padded tag matches (`padTag`), so an `@name` typed by hand never picks the project.
+  useEffect(() => {
+    if (!tagging || taggedRoot !== null || !cwd || question || !projectName) return;
+    if (tagIndex(draftPrompt, padTag(`@${projectName}`)) >= 0) setTaggedRoot(cwd);
+  }, [tagging, taggedRoot, cwd, question, projectName, draftPrompt]);
   const tagList = (query: string) =>
     taggableProjects({ ordered, query, current: question ? null : cwd, nameOf: (root) => projects.get(root)?.name ?? basename(root), home }).map((root) => ({
       root,

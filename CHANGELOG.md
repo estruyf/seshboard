@@ -62,6 +62,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A project tag stays a pill.** A project picked with **@** in New session stays a pill when you go to another tab and come back. Before, it turned into plain text.
 - **Search finds the name you typed first.** In Quick start, the command palette and the project pickers, a name that contains what you typed as one piece now comes before one where the letters are spread out. Typing "int" lists intranet before moth-in-the-machine.
 - **A trigger tries a failed start again.** When a trigger's session couldn't start, for example because its worktree couldn't be made, the event now shows as failed with git's own message, and the trigger's next check tries it again, up to three times. Before, it showed as skipped and never started. Worktrees for several pull requests in one project are now made one at a time, and a slow checkout gets two minutes instead of 20 seconds.
 - **The message box in a short pane.** Notes above the message box (a large context, a suggested effort) scroll when a pane in split view is short, so the box and the model and effort under it stay in view.

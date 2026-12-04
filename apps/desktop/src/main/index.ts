@@ -10449,6 +10449,14 @@ async function runProjectTagStep(win: BrowserWindow): Promise<string> {
   const starting = (await js(startLabel)) as string;
   if (/^Ask/.test(starting)) return (await putBack(), 'with a project the button still reads Ask');
   await shot(win, 'project-tags-picked.png');
+  // Away to a session and back: the kept prompt's tag is still a pill (New session's own state starts over).
+  await js(`document.querySelector('[data-session-id="${smokeSessionId}"]').click()`);
+  if (!(await waitInPage(win, "!document.querySelector('[data-new-session-view]')", 3_000))) return (await putBack(), 'opening a session did not leave New session');
+  // The + button opens the kept prompt (⌘N from a session would open New session in that session's folder).
+  await waitInPage(win, "document.querySelector('[data-new-session-draft]')", 6_000);
+  await js("document.querySelector('[data-new-session]').click()");
+  if (!(await waitInPage(win, `document.querySelector('[data-route-project]') && ${prompt}?.value.includes('@')`, 5_000))) return (await putBack(), 'back on New session, the project or its tag is gone');
+  if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [data-tag-pill]')", 2_000))) return (await putBack(), 'back on New session, the tag is plain text, not a pill');
   // Backspace after the tag takes it out whole, and the project with it.
   await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
   pressKey(win, 'Backspace');
@@ -10471,7 +10479,7 @@ async function runProjectTagStep(win: BrowserWindow): Promise<string> {
     await waitInPage(win, "!document.querySelector('[data-route-question]')", 3_000);
   }
   await putBack();
-  return `ok: the card turned tags on; New session opened on a quick question (${JSON.stringify(asking)}); @ listed Projects first, picked ${JSON.stringify(name)} as a pill in the text (${JSON.stringify(starting)}); Backspace and the × took it out again`;
+  return `ok: the card turned tags on; New session opened on a quick question (${JSON.stringify(asking)}); @ listed Projects first, picked ${JSON.stringify(name)} as a pill in the text (${JSON.stringify(starting)}), still a pill after a visit to a session; Backspace and the × took it out again`;
 }
 
 /**
