@@ -5,6 +5,7 @@ import { keepAwakeDetail, keepAwakeLabel } from '../general/keepAwake.ts';
 import { BACKGROUND_LABEL, backgroundDetail, NEEDS_YOU_DETAIL, NEEDS_YOU_LABEL, QUICK_START_KEYWORDS, SHORTCUT_DETAIL } from '../general/quickStartCopy.ts';
 import { openAtLoginDetail } from '../general/openAtLogin.ts';
 import { shellCommandDetail } from '../general/shellCommand.ts';
+import { PROJECT_TAGS_DETAIL } from '../newSession/projectTags.ts';
 import { CODE_HIGHLIGHTING_DETAIL, FILE_ICONS_DETAIL, MINIMAL_MODE_DETAIL, PROJECT_COLORS_DETAIL } from '../theme/minimalCopy.ts';
 import { appIconDetail, DOCK_ACTIVITY_DETAIL, DOCK_ACTIVITY_LABEL } from '../theme/appIconCopy.ts';
 import { GLOBAL_EFFORT_DETAIL, GLOBAL_FALLBACK_DETAIL, GLOBAL_MODE_DETAIL, GLOBAL_MODEL_DETAIL } from '../../lib/modes.ts';
@@ -91,6 +92,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: WEB_PREVIEW_DETAIL,
       keywords: 'web preview dev server localhost site page',
       target: '[data-web-preview-setting]',
+    },
+    {
+      id: 'project-tags',
+      page: 'general',
+      label: 'Pick a project with @',
+      detail: PROJECT_TAGS_DETAIL,
+      keywords: 'tag mention at sign project new session quick question start faster',
+      target: '[data-project-tags-setting]',
     },
     {
       id: 'browser',

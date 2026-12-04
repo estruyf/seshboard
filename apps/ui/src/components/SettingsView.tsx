@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 import type { ConversationView, FileLinkClick, NewSessionMode, ProjectOrder, QuickActionsShow, SidebarStyle, ResumeAtLimit, StartupView, ToolActivity, TurnDetails, WhileWorking } from '@seshboard/protocol/bridge';
 import { GLOBAL_MODE_DETAIL, MODE_CHOICES, MODE_LABEL } from '../lib/modes.ts';
 import { BROWSER_CONTROL_DETAIL, BROWSER_DETAIL, BROWSER_SCRIPTS_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from './general/visualsCopy.ts';
+import { PROJECT_TAGS_DETAIL } from './newSession/projectTags.ts';
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from './transcript/sidePanelCopy.ts';
 import { useRightPanel } from '../state/rightPanelStore.ts';
 import { ESCAPE_TWICE_DETAIL } from './composer/escapeStop.ts';
@@ -597,6 +598,13 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               checked={prefs.webPreview}
               attr="data-web-preview-setting"
               onChange={(webPreview) => update({ webPreview })}
+            />
+            <Toggle
+              label="Pick a project with @"
+              detail={PROJECT_TAGS_DETAIL}
+              checked={prefs.projectTags}
+              attr="data-project-tags-setting"
+              onChange={(projectTags) => update({ projectTags, projectTagsIntro: 'done' })}
             />
           </Section>
           {/* The rest of the browser's settings are on its own page, Settings › Browser, shown while it is on. */}

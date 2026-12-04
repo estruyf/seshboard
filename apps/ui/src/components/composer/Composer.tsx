@@ -29,6 +29,8 @@ import { hasMarks, splitMarks } from './messageMarks.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useHosts } from '../../state/hostsStore.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useAttachments } from './useAttachments.ts';
@@ -62,7 +64,15 @@ const LARGE_BOX = 'max-h-80 min-h-24 @min-[860px]/new-session:max-h-none @min-[8
  * the box with a prompt Seshboard ships (`/create-canvas`), `session` a session to link, `github` an issue or pull
  * request to attach.
  */
-type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem };
+type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject };
+
+/** A project the `@` list offers on New session (`ComposerProps.projectTags`). */
+export interface TagProject {
+  root: string;
+  name: string;
+  /** Its branch, or its folder. */
+  detail: string;
+}
 interface Palette {
   kind: 'slash' | 'file' | 'issue';
   /** Where the token being completed starts (the `/`, `@` or `#`). */
@@ -184,6 +194,11 @@ export interface ComposerProps {
    * goes to Claude. Without it, `@` only lists files.
    */
   links?: { sessionId: string | null; root: string | null };
+  /**
+   * New session with project tags on: the `@` list offers these projects above sessions and files. Picking one takes
+   * the `@` and what was typed after it out of the text, and what is in the box goes along to that project's prompt.
+   */
+  projectTags?: { list(query: string): TagProject[]; onPick(root: string): void };
   /**
    * Issues and pull requests: `#` at the start of a word lists the project's (`root`) open ones, and a pasted link to
    * one offers to attach it. Only in a project with a remote on GitHub; without gh, one hint per project.
@@ -430,6 +445,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
   }, []);
   const lastKey = useRef(draftKey);
+  /** A project was picked from the `@` list: the next key is its, and the box goes along whatever that key holds. */
+  const carryToPicked = useRef(false);
   useEffect(() => {
     const store = useDrafts.getState();
     if (draftKey === lastKey.current) {
@@ -440,9 +457,25 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     lastKey.current = draftKey;
     const fromPreset = presetApplied.current;
     presetApplied.current = false;
+    const picked = carryToPicked.current;
+    carryToPicked.current = false;
     // The preset's text is written under the new key on the next pass.
     if (fromPreset || draftKey === undefined) return;
     const target = store.drafts[draftKey];
+    if (picked && previous !== undefined) {
+      // What was typed goes along. A prompt the project kept from before is not lost: it follows, under a blank line.
+      const kept = target && hasContent(target) ? target : null;
+      const nextText = kept ? [text, kept.text].filter((part) => part.trim()).join('\n\n') : text;
+      const nextAttachments = kept ? [...attachments, ...kept.attachments] : attachments;
+      if (store.drafts[previous]) store.moveDraft(previous, draftKey);
+      store.setDraft(draftKey, { text: joinSideToken(sideToken, nextText), attachments: nextAttachments, fill: fillState });
+      if (kept?.context?.length) store.addContext(draftKey, kept.context.map(({ id: _id, ...item }) => item as ContextItem));
+      if (kept) {
+        setText(nextText);
+        setAttachments(nextAttachments);
+      }
+      return;
+    }
     if (target && hasContent(target)) {
       loadText(target.text);
       setAttachments(target.attachments);
@@ -613,14 +646,17 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       const items = [...prompts, ...commands];
       return setPalette(items.length ? { kind: 'slash', start: token.start, items, active: 0 } : null);
     }
-    // Sessions to link come first, at once; files follow when the search answers.
+    // Projects (New session with project tags on), then sessions to link, come first, at once; files follow when the search answers.
+    const projectItems: PaletteItem[] = (props.projectTags?.list(token.query) ?? []).map((project) => ({ value: `project:${project.root}`, label: project.name, detail: project.detail, project }));
     const linked = new Set(chips.flatMap((c) => (c.kind === 'session' ? [c.sessionId] : [])));
-    const sessionItems: PaletteItem[] =
-      props.links && addContext
+    const sessionItems: PaletteItem[] = [
+      ...projectItems,
+      ...(props.links && addContext
         ? linkableSessions(useSessions.getState().sessions.values(), { selfId: props.links.sessionId, root: props.links.root, query: token.query })
             .filter((session) => !linked.has(session.id))
             .map((session) => ({ value: `session:${session.id}`, label: session.title, detail: branchOf(session) ?? '', session }))
-        : [];
+        : []),
+    ];
     setPalette(sessionItems.length ? { kind: 'file', start: token.start, items: sessionItems, active: 0 } : null);
     if (!client || !props.cwd) return;
     client.call('files.search', { cwd: props.cwd, query: token.query, limit: 8 }).then(
@@ -763,6 +799,17 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       setText(`${text.slice(0, palette.start)}${text.slice(end).replace(/^ /, '')}`);
       closePalette();
       addContext([chipItem(item.github)]);
+      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      return;
+    }
+    // A project from the @ list (New session): the @ and what was typed after it go, and New session moves to it.
+    if (item.project && props.projectTags) {
+      const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
+      const next = `${text.slice(0, palette.start)}${text.slice(end).replace(/^ /, '')}`;
+      setText(next);
+      closePalette();
+      carryToPicked.current = true;
+      props.projectTags.onPick(item.project.root);
       requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
       return;
     }
@@ -1224,7 +1271,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           className={`absolute right-0 left-0 z-10 max-h-72 overflow-y-auto rounded-lg border overlay ${paletteSide}`}
           style={room ? { maxHeight: room.height } : undefined}
           role="listbox"
-          aria-label={palette.kind === 'slash' ? (palette.items[0]?.prompt ? 'Saved prompts and commands' : 'Commands') : palette.items[0]?.session ? 'Sessions and files' : 'Files'}
+          aria-label={palette.kind === 'slash' ? (palette.items[0]?.prompt ? 'Saved prompts and commands' : 'Commands') : palette.items[0]?.project ? 'Projects, sessions and files' : palette.items[0]?.session ? 'Sessions and files' : 'Files'}
           data-palette
         >
           {palette.items.map((item, i) => {
@@ -1238,12 +1285,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                       ? 'Commands'
                       : null
                   : null
-                : palette.items[0]?.session
-                  ? i === 0
-                    ? 'Sessions'
-                    : !item.session && palette.items[i - 1]?.session
-                      ? 'Files'
-                      : null
+                : palette.items[0]?.session || palette.items[0]?.project
+                  ? i === 0 || atGroup(palette.items[i - 1]!) !== atGroup(item)
+                    ? atGroup(item)
+                    : null
                   : null;
             return (
               <Fragment key={item.value}>
@@ -1264,8 +1309,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   data-saved-prompt-option={item.prompt ? item.prompt.id : undefined}
                   data-built-in-prompt={item.builtIn ? item.builtIn.id : undefined}
                   data-link-option={item.session ? item.session.id : undefined}
+                  data-project-tag-option={item.project ? item.project.root : undefined}
                 >
-                  {item.session ? (
+                  {item.project ? (
+                    <ProjectTagOption project={item.project} />
+                  ) : item.session ? (
                     <LinkOption session={item.session} />
                   ) : item.prompt ? (
                     <>
@@ -1542,6 +1590,23 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     </div>
   );
 });
+
+/** The heading of an `@` list row's group: projects, then sessions, then files. */
+const atGroup = (item: PaletteItem) => (item.project ? 'Projects' : item.session ? 'Sessions' : 'Files');
+
+/** A project in New session's `@` list: its icon, name and branch (or folder). */
+function ProjectTagOption({ project }: { project: TagProject }) {
+  const info = useProjects((s) => s.projects.get(project.root));
+  return (
+    <>
+      <span className="shrink-0 self-center">
+        <ProjectIcon project={info} root={project.root} size={14} />
+      </span>
+      <span className="min-w-0 shrink truncate text-ui font-semibold text-text">{project.name}</span>
+      <span className="min-w-0 truncate font-mono text-meta text-muted">{project.detail}</span>
+    </>
+  );
+}
 
 /** A session in the `@` list: its status dot, title, branch and how long ago it was active. */
 function LinkOption({ session }: { session: SessionSummary }) {

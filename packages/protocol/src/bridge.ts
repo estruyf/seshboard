@@ -418,6 +418,9 @@ export type GithubStar = "ask" | "done";
 /** The browser's card in the sidebar after the update (`Preferences.browserIntro`). */
 export type BrowserIntro = "ask" | "done";
 
+/** The card on New session that offers project tags after the update (`Preferences.projectTagsIntro`). */
+export type ProjectTagsIntro = "ask" | "done";
+
 /**
  * The moments that can play a sound: Claude needs you (a permission, a question or a plan), finished a turn,
  * stopped with an error, and a project action that ended.
@@ -651,6 +654,13 @@ export interface Preferences {
   /** The sidebar's card that tells about the browser after the update: shown (`ask`, the browser on) until you open it or say Got it. */
   browserIntro: BrowserIntro;
   /**
+   * Settings › General › New sessions: "Pick a project with @". On, New session opens on a quick question, and the
+   * message box's `@` list offers your projects above sessions and files. Off by default.
+   */
+  projectTags: boolean;
+  /** New session's card that offers project tags after the update: shown (`ask`) until you turn them on or say Not now. */
+  projectTagsIntro: ProjectTagsIntro;
+  /**
    * Settings › General › Menu bar: "Show in the menu bar" ("in the notification area" on Windows). The working light,
    * what needs you and new work, from the menu bar's icon. On by default.
    */
@@ -850,6 +860,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   browserEnabled: true,
   webPreview: true,
   browserIntro: "ask",
+  projectTags: false,
+  projectTagsIntro: "ask",
   menuBar: true,
   keepRunning: true,
   hideDock: false,
@@ -1089,6 +1101,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.browserEnabled === "boolean") out.browserEnabled = raw.browserEnabled;
   if (typeof raw.webPreview === "boolean") out.webPreview = raw.webPreview;
   if (oneOf(["ask", "done"] as const, raw.browserIntro)) out.browserIntro = raw.browserIntro;
+  if (typeof raw.projectTags === "boolean") out.projectTags = raw.projectTags;
+  if (oneOf(["ask", "done"] as const, raw.projectTagsIntro)) out.projectTagsIntro = raw.projectTagsIntro;
   if (typeof raw.menuBar === "boolean") out.menuBar = raw.menuBar;
   if (typeof raw.keepRunning === "boolean") out.keepRunning = raw.keepRunning;
   if (typeof raw.hideDock === "boolean") out.hideDock = raw.hideDock;

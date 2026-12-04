@@ -4242,6 +4242,11 @@
       "page": "new-session/quick-questions"
     },
     {
+      "id": "feature:project-tags",
+      "name": "Pick a project with @: New session opens without a project, @ picks one, and without one Claude answers a quick question",
+      "page": "new-session/quick-questions"
+    },
+    {
       "id": "feature:quick-question-link",
       "name": "question=1 link",
       "page": "new-session/quick-questions"

@@ -191,7 +191,7 @@ const preferences = new PreferencesStore(join(app.getPath('userData'), 'preferen
 // of the screenshots (the smoke step that checks it asks for it), and so does the browser's card. The browser starts
 // off, so the web preview steps check the local-only preview; the browser's own steps turn it on.
 // The first launch setup stays closed too (its own steps open it); a driven profile reopened later keeps its own mark.
-if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
+if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', projectTagsIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
 
 /** Built-in and imported themes; a change (an import, an edited file) goes to every window. */
 const themes = new ThemeStore(join(app.getPath('userData'), 'themes'), BUILT_IN_THEMES, (state) => {
@@ -5161,6 +5161,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   await smokeRun.step('command palette, new session', () => runPaletteNewSessionStep(win), { cleanup: false });
   await smokeRun.step('unsent New session prompt', () => runUnsentNewSessionStep(win), { cleanup: false });
   await smokeRun.step('link a session with @', () => runLinkSessionStep(win), { cleanup: false });
+  await smokeRun.step('pick a project with @', () => runProjectTagStep(win), { cleanup: false });
   // Here New session has a folder (the project just added), so starting while Auto chooses can be checked too.
   await smokeRun.step('auto model: menu, chip, Stop while choosing, Auto off, settings', () => runAutoModelStep(win), { cleanup: false });
   await smokeRun.step('worktree name', () => runWorktreeNameStep(win), { cleanup: false });
@@ -10219,6 +10220,61 @@ async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
   if (!(await waitInPage(win, `!${chip} && ${prompt}.value === ''`, 3_000))) return 'the linked session chip did not go';
   return `ok: @ listed Sessions first; picked ${JSON.stringify(title)}, the box read ${JSON.stringify(text.trim())} with its chip; removed again`;
+}
+
+/**
+ * Project tags, read-only: New session's card turns them on; ⌘N then opens without a project (a quick question, the
+ * button says Ask) with the hint above the box; @ lists projects first, and picking one moves there with the text
+ * typed so far. The × goes back to no project. Nothing is sent; the switch and the card are put back.
+ */
+async function runProjectTagStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const prompt = "document.querySelector('[data-new-session-view] [data-composer]')";
+  const startLabel = "(document.querySelector('[data-new-session-view] [data-start-main]')?.innerText ?? '').trim()";
+  const putBack = async () => {
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    updatePreferences({ projectTags: false, projectTagsIntro: 'done' });
+  };
+  updatePreferences({ projectTags: false, projectTagsIntro: 'ask' });
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
+  if (!(await waitInPage(win, "document.querySelector('[data-project-tags-intro]')", 5_000))) return (await putBack(), 'New session shows no card about project tags');
+  await shot(win, 'project-tags-intro.png');
+  await js("document.querySelector('[data-project-tags-intro-on]').click()");
+  if (!(await waitInPage(win, "!document.querySelector('[data-project-tags-intro]')", 3_000))) return (await putBack(), 'Turn on did not close the card');
+  await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
+  if (!(await waitInPage(win, "document.querySelector('[data-route-question]') && document.querySelector('[data-project-tag-hint]')", 5_000))) return (await putBack(), 'with project tags on, New session did not open without a project and its hint');
+  const asking = (await js(startLabel)) as string;
+  if (!/^Ask/.test(asking)) return (await putBack(), `without a project the button reads ${JSON.stringify(asking)}, not Ask`);
+  await setFieldValue(win, '[data-new-session-view] [data-composer]', 'Fix the login ');
+  await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
+  await win.webContents.insertText('@');
+  if (!(await waitInPage(win, "document.querySelector('[data-palette] [data-project-tag-option]')", 4_000))) return (await putBack(), 'ok: no project to tag in this profile');
+  const heading = (await js("document.querySelector('[data-palette] [data-palette-heading]')?.innerText ?? ''")) as string;
+  if (!/projects/i.test(heading)) return (await putBack(), `the @ list starts with ${JSON.stringify(heading)}, not Projects`);
+  const name = (await js("document.querySelector('[data-palette] [data-project-tag-option] .font-semibold')?.innerText ?? ''")) as string;
+  await shot(win, 'project-tags-list.png');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  if (!(await waitInPage(win, "!document.querySelector('[data-route-question]') && document.querySelector('[data-route-project]') && !document.querySelector('[data-project-tag-hint]')", 3_000))) return (await putBack(), 'picking a project did not move New session to it');
+  const text = ((await js(`${prompt}.value`)) as string).trim();
+  if (text !== 'Fix the login') return (await putBack(), `after the pick the box reads ${JSON.stringify(text)}, not the text typed before the @`);
+  const starting = (await js(startLabel)) as string;
+  if (/^Ask/.test(starting)) return (await putBack(), 'with a project the button still reads Ask');
+  await shot(win, 'project-tags-picked.png');
+  await js("document.querySelector('[data-project-tag-clear]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-route-question]') && document.querySelector('[data-project-tag-hint]')", 3_000))) return (await putBack(), 'the × did not go back to no project');
+  // Back on the project, for the steps after this one, which need New session on a folder.
+  await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+  await js(`${prompt}.focus()`);
+  await win.webContents.insertText('@');
+  if (await waitInPage(win, "document.querySelector('[data-palette] [data-project-tag-option]')", 3_000)) {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    await waitInPage(win, "!document.querySelector('[data-route-question]')", 3_000);
+  }
+  await putBack();
+  return `ok: the card turned tags on; New session opened on a quick question (${JSON.stringify(asking)}); @ listed Projects first, picked ${JSON.stringify(name)} with the text kept (${JSON.stringify(starting)}); the × went back`;
 }
 
 /**
