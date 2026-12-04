@@ -9,7 +9,7 @@ import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { usePathText } from './syncParts.tsx';
 
-const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity' } as const;
+const TOOL_NAME = { claude: 'Claude Code', codex: 'Codex', copilot: 'GitHub Copilot', antigravity: 'Antigravity', vibe: 'Vibe' } as const;
 
 export const GROUP_INFO: Record<SyncGroup, { name: string; note: string | null }> = {
   claude: { name: 'Claude Code', note: 'Plugins sync as a list of marketplaces. Each device installs the plugin code itself.' },
@@ -42,7 +42,7 @@ export function ProfilesEditor({ info, edits, onChange }: { info: SyncWhatInfo; 
       {info.profiles.map((p) => {
         const syncAs = valueOf(p.profileId, p.syncAs);
         const on = syncAs !== null;
-        const unsupported = p.provider === 'antigravity';
+        const unsupported = p.provider === 'antigravity' || p.provider === 'vibe';
         return (
           <div key={p.profileId} role="row" className="grid grid-cols-[minmax(0,1fr)_minmax(0,10rem)_2.5rem] items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-border/45" data-sync-profile={p.profileId}>
             <span role="cell" className="min-w-0">

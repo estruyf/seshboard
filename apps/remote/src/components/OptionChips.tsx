@@ -3,6 +3,7 @@ import { ClaudeIcon } from './ClaudeIcon.tsx';
 import { CodexIcon } from './CodexIcon.tsx';
 import { AntigravityIcon } from './AntigravityIcon.tsx';
 import { CopilotIcon } from './CopilotIcon.tsx';
+import { MistralIcon } from './MistralIcon.tsx';
 import { createPortal } from 'react-dom';
 import { FolderGit2, Folder, Gauge, GitBranch, WandSparkles } from 'lucide-react';
 import { AUTO_MODEL, remoteBaseChoices, remoteBaseName, type Effort, type PermissionMode, type RemoteBranches, type RemoteOptions, type RemotePermissionMode, type RemoteSession, type RemoteProfile, type WorktreeBase } from '@seshboard/protocol/remote-client';
@@ -21,7 +22,7 @@ type Look = 'chip' | 'row';
 const DEFAULT = '__default__';
 
 /** Each other provider's mark, by its id. */
-const PROVIDER_ICONS: Record<NonNullable<RemoteProfile['provider']>['id'], typeof CopilotIcon> = { copilot: CopilotIcon, codex: CodexIcon, antigravity: AntigravityIcon };
+const PROVIDER_ICONS: Record<NonNullable<RemoteProfile['provider']>['id'], typeof CopilotIcon> = { copilot: CopilotIcon, codex: CodexIcon, antigravity: AntigravityIcon, vibe: MistralIcon };
 
 /** Another provider's mark (GitHub Copilot's, OpenAI Codex's). */
 function ProviderIcon({ id, ...rest }: { id: keyof typeof PROVIDER_ICONS } & Parameters<typeof CopilotIcon>[0]) {

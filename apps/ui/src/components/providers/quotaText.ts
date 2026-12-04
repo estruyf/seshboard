@@ -3,9 +3,10 @@ import type { OptionalProvider, ProviderQuota, SessionProvider } from '@seshboar
 /**
  * How a provider's usage comes: Copilot's premium requests (`providers.quota`), or plan windows as Claude Code's
  * (`usage.get`: Codex's rate limits, its 5-hour and weekly windows). A new provider must say. Antigravity has neither
- * over `agy acp` (its `/usage` is its terminal's): as a quota it shows none.
+ * over `agy acp` (its `/usage` is its terminal's), and Mistral Vibe has no plan limits in its API: as a quota, each
+ * shows none.
  */
-export const USAGE_KIND: Record<OptionalProvider, 'quota' | 'plan'> = { copilot: 'quota', codex: 'plan', antigravity: 'quota' };
+export const USAGE_KIND: Record<OptionalProvider, 'quota' | 'plan'> = { copilot: 'quota', codex: 'plan', antigravity: 'quota', vibe: 'quota' };
 
 /** Whether a profile's usage is plan windows (`usage.get`): Claude Code's, and Codex's. */
 export const hasPlanUsage = (provider: SessionProvider): boolean => provider === 'claude' || USAGE_KIND[provider] === 'plan';

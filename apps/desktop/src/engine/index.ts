@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createEngine, demoAntigravity, demoCodex, demoCopilot, type DemoUsage, type TrashScope } from '@seshboard/engine';
+import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -133,6 +133,9 @@ const engine = createEngine({
   // The smoke test and the screenshots: a made-up Antigravity CLI, signed in, whose `agy acp` answers in the process from
   // the demo home's step logs. Nothing reaches a real Antigravity.
   ...(process.env.SESHBOARD_STUB_AGY === '1' ? { antigravity: demoAntigravity(homedir()) } : {}),
+  // The smoke test and the screenshots: a made-up Vibe, signed in, whose app-server answers in the process from the
+  // demo home's journal files. Vibe is read-only here: nothing is started, and nothing reaches a real Vibe.
+  ...(process.env.SESHBOARD_STUB_VIBE === '1' ? { vibe: demoVibe() } : {}),
   // The smoke test and the screenshots: Clone from GitHub clones from a folder of local repositories, never the network.
   ...(process.env.SESHBOARD_CLONE_SOURCE ? { cloneSource: process.env.SESHBOARD_CLONE_SOURCE } : {}),
 });

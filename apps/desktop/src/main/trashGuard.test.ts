@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableCanvasPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableVibeSession, isTrashableCanvasPath } from './trashGuard.ts';
 
 // In this platform's form (C:Usersme.claude on Windows): the guard only takes normalised absolute paths.
 const config = resolve('/Users/me/.claude');
@@ -75,6 +75,51 @@ describe('isTrashableAgySession', () => {
       expect(isTrashableAgySession(join(data, 'conversations', `${id}.db`), join(home, '..'))).toBe(false);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isTrashableVibeSession', () => {
+  it("allows a session's folder under `logs/session/unified/`, and nothing else", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'trash-vibe-')));
+    try {
+      const unified = join(home, 'logs', 'session', 'unified');
+      mkdirSync(join(unified, id, 'journal'), { recursive: true });
+      writeFileSync(join(unified, id, 'journal', '0001.jsonl'), '');
+      mkdirSync(join(unified, 'other'), { recursive: true });
+      writeFileSync(join(unified, `${id}.jsonl`), '');
+      expect(isTrashableVibeSession(join(unified, id), home)).toBe(true);
+      // Not a file in the session's place, the folders themselves, another folder, or a file.
+      expect(isTrashableVibeSession(join(unified, `${id}.jsonl`), home)).toBe(false);
+      expect(isTrashableVibeSession(unified, home)).toBe(false);
+      expect(isTrashableVibeSession(join(unified, 'logs'), home)).toBe(false);
+      expect(isTrashableVibeSession(join(unified, 'other'), home)).toBe(false);
+      expect(isTrashableVibeSession(join(unified, id, 'journal', '0001.jsonl'), home)).toBe(false);
+      // Not in another home.
+      expect(isTrashableVibeSession(join(unified, id), join(home, '..'))).toBe(false);
+      if (canSymlink()) {
+        const real = join(home, 'elsewhere');
+        mkdirSync(real, { recursive: true });
+        const link = join(unified, 'linked');
+        symlinkSync(real, link, 'dir');
+        expect(isTrashableVibeSession(link, home)).toBe(false);
+      }
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!canSymlink())('refuses a session folder when a folder above it links out of the profile', () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'trash-vibe-')));
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'trash-vibe-outside-')));
+    try {
+      mkdirSync(join(outside, 'session', 'unified', id), { recursive: true });
+      // `logs` is a link to a folder outside the profile: the session's folder is really out there.
+      symlinkSync(outside, join(home, 'logs'), 'dir');
+      expect(isTrashableVibeSession(join(home, 'logs', 'session', 'unified', id), home)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 });

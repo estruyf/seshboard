@@ -1,0 +1,219 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { fakeVibeServer } from './vibeFakes.ts';
+import { vibeHome, vibeProvider, VIBE_INSTALL, VIBE_RESUME, type VibeProviderOptions } from './vibeProvider.ts';
+import { vibeSessionsDir } from './vibeFiles.ts';
+import type { VibeBinary } from './vibeBinary.ts';
+import type { ProviderAdapter, DriverEvents, DriverSession } from '../provider.ts';
+
+const INSTALL = 'Install Mistral Vibe to see its sessions here (`uv tool install mistral-vibe`).';
+
+const A = 'vibe-session-a';
+
+const binary = (over: Partial<VibeBinary> = {}): VibeBinary => ({ path: '/demo/bin/vibe', version: '3.2.0', appServer: '/demo/bin/vibe-app-server', ...over });
+
+/** A profile on a made-up default home, so the profile folder is Vibe's own default. */
+const ownProvider = (home: string, options: Partial<VibeProviderOptions> = {}): ProviderAdapter =>
+  vibeProvider({
+    profileId: 'p1',
+    vibeHome: home,
+    userHome: home,
+    shellEnv: async () => ({}),
+    binary: async () => binary(),
+    // The handlers are typed loosely: the fake's own type only knows the read methods of `Methods`.
+    createAppServer: (serverOptions) => fakeVibeServer({ 'session/list': () => ({ items: [], nextCursor: null }), ...recordEnv(serverOptions) } as never),
+    ...options,
+  });
+
+/** Records the environment the app-server would run with, for the tests to check `VIBE_HOME` against. */
+const recordEnv = (serverOptions: { env: () => Promise<Record<string, string | undefined>> }) => ({
+  'setup/status': async () => {
+    envSeen = await serverOptions.env();
+    return { hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' };
+  },
+});
+
+let envSeen: Record<string, string | undefined> = {};
+
+describe('vibeHome', () => {
+  it('is $VIBE_HOME, else ~/.vibe', () => {
+    expect(vibeHome({ VIBE_HOME: '/elsewhere/vibe' }, '/home/me')).toBe('/elsewhere/vibe');
+    expect(vibeHome({}, '/home/me')).toBe(join('/home/me', '.vibe'));
+  });
+});
+
+describe('vibeProvider', () => {
+  it('has the resume command, the Sign in command, a driver, and its sessions watched in logs/session/unified', () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      const provider = ownProvider(home);
+      expect(provider.id).toBe('vibe');
+      expect(provider.profileId).toBe('p1');
+      expect(provider.home).toBe(home);
+      expect(provider.folder).toBe(vibeSessionsDir(home));
+      expect(provider.resumeCommand).toBe(VIBE_RESUME);
+      // Settings › Profiles' Sign in button runs this in the profile's terminal.
+      expect(provider.signInCommand).toBe('vibe --setup');
+      // Sessions start and continue here (vibeDriver.ts); the reading server and the driver's are separate.
+      expect(provider.driver).toBeDefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves VIBE_HOME unset on the default folder, and sets it on the profile's own", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      // The profile on `~/.vibe` is Vibe's own default folder.
+      const own = vibeProvider({
+        profileId: 'p1',
+        vibeHome: join(home, '.vibe'),
+        userHome: home,
+        shellEnv: async () => ({}),
+        binary: async () => binary(),
+        createAppServer: (serverOptions) => fakeVibeServer({ 'setup/status': recordEnv(serverOptions)['setup/status'] }),
+      });
+      await own.status!();
+      expect(envSeen.VIBE_HOME).toBeUndefined();
+      // A profile of another folder runs Vibe against it.
+      const other = vibeProvider({
+        profileId: 'p2',
+        vibeHome: join(home, 'profiles', 'work'),
+        userHome: home,
+        shellEnv: async () => ({}),
+        binary: async () => binary(),
+        createAppServer: (serverOptions) => fakeVibeServer({ 'setup/status': recordEnv(serverOptions)['setup/status'] }),
+      });
+      expect(other.homeEnv).toEqual({ VIBE_HOME: join(home, 'profiles', 'work') });
+      envSeen = {};
+      await other.status!();
+      expect(envSeen.VIBE_HOME).toBe(join(home, 'profiles', 'work'));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('says whether Vibe is installed and signed in, without ever seeing the key', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      const provider = ownProvider(home);
+      const status = await provider.status!();
+      expect(status).toMatchObject({ binary: '/demo/bin/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', problem: null });
+      // Not installed: how to install it.
+      const missing = vibeProvider({ profileId: 'p1', vibeHome: home, userHome: home, shellEnv: async () => ({}), binary: async () => null });
+      expect(await missing.status!()).toMatchObject({ binary: null, signedIn: false, problem: INSTALL });
+      // Installed, without the app-server beside it: nothing can be read.
+      const noServer = vibeProvider({ profileId: 'p1', vibeHome: home, userHome: home, shellEnv: async () => ({}), binary: async () => binary({ appServer: null }) });
+      expect((await noServer.status!()).problem).toContain('vibe-app-server');
+      // Signed out: how to sign in, still without the key.
+      const signedOut = vibeProvider({
+        profileId: 'p1',
+        vibeHome: home,
+        userHome: home,
+        shellEnv: async () => ({}),
+        binary: async () => binary(),
+        createAppServer: () => fakeVibeServer({ 'setup/status': () => ({ hasApiKey: false, activeCredentialSource: null, activeModel: 'mistral-large-latest' }) as never }),
+      });
+      const out = await signedOut.status!();
+      expect(out.signedIn).toBe(false);
+      expect(out.problem).toMatch(/sign in/i);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('lists and reads its sessions through the app-server, and stops it in dispose', async () => {
+    let calls = 0;
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      const provider = ownProvider(home, {
+        createAppServer: () =>
+          fakeVibeServer({
+            'session/list': () => {
+              calls++;
+              return { items: [{ id: A, title: 'One', preview: 'First', cwd: home, createdAt: 1, updatedAt: 2, model: 'm', parentSessionId: null, rootSessionId: A, archivedAt: null, tokenUsage: null }], nextCursor: null };
+            },
+          }),
+      });
+      expect(await provider.source.list()).toMatchObject([{ sessionId: A, provider: 'vibe' }]);
+      expect(calls).toBe(1);
+      expect(await provider.source.info(A)).toMatchObject({ summary: 'One' });
+      await provider.dispose?.();
+      expect(calls).toBe(1);
+      // After dispose nothing starts the server again: the cached list answers, without a throw.
+      expect(await provider.source.list()).toHaveLength(1);
+      expect(calls).toBe(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('never throws from a list: a server that fails keeps the list empty and logs once', async () => {
+    const log = vi.fn();
+    const home = mkdtempSync(join(tmpdir(), 'vibe-provider-'));
+    try {
+      const provider = vibeProvider({
+        profileId: 'p1',
+        vibeHome: home,
+        userHome: home,
+        shellEnv: async () => ({}),
+        binary: async () => binary(),
+        createAppServer: () => fakeVibeServer({}),
+        log,
+      });
+      expect(await provider.source.list()).toEqual([]);
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('vibeProvider files', () => {
+  it('maps a change under a session folder to that session, and scans the journals', () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-files-'));
+    try {
+      const provider = ownProvider(home);
+      const journal = join(home, 'logs', 'session', 'unified', A, 'journal');
+      mkdirSync(journal, { recursive: true });
+      writeFileSync(join(journal, '0001.jsonl'), '{}\n');
+      expect(provider.files.sessionOf(`${A}${'\\'}journal${'\\'}0001.jsonl`)).toMatchObject({ sessionId: A });
+      expect(provider.files.sessionOf(`${A}/journal/0001.jsonl`)).toMatchObject({ sessionId: A });
+      expect(provider.files.sessionOf('notes.txt')).toBeNull();
+      expect(provider.files.files()).toEqual(new Map([[A, join(journal, '0001.jsonl')]]));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('hands delete the session folder, and says a session running here is in use', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'vibe-delete-'));
+    const provider = ownProvider(home, {
+      createAppServer: (serverOptions) =>
+        fakeVibeServer({
+          'session/list': () => ({ items: [], nextCursor: null }),
+          'session/start': () => ({ state: { session: { id: A, title: null, preview: null, cwd: '/work', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: A, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+          'session/stop': () => ({ closed: true }),
+        } as never),
+    });
+    try {
+      // Nothing on disk yet, then the folder as Vibe writes it.
+      expect(provider.trashPaths?.(A)).toEqual([]);
+      mkdirSync(join(vibeSessionsDir(home), A, 'journal'), { recursive: true });
+      expect(provider.trashPaths?.(A)).toEqual([join(vibeSessionsDir(home), A)]);
+      // Not a session's name: nothing, whatever sits there.
+      expect(provider.trashPaths?.('../..')).toEqual([]);
+      expect(await provider.inUse?.(A)).toBe(false);
+      const events: DriverEvents = { stream: () => {}, messages: () => {}, state: () => {}, permission: () => {}, permissionDone: () => {}, usage: () => {}, model: () => {} };
+      const session: DriverSession = await provider.driver!.start({ cwd: '/work', model: 'mistral-large-latest', permissionMode: 'default' }, events);
+      expect(await provider.inUse?.(A)).toBe(true);
+      await session.close();
+      expect((await provider.inUse?.(A)) ?? false).toBe(false);
+    } finally {
+      await provider.dispose?.();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

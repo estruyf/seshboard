@@ -23,6 +23,8 @@ const LAYOUT: Record<SessionProvider, { dirs: string[]; file: (name: string) => 
   codex: { dirs: ['sessions', 'archived_sessions'], file: (name) => name.startsWith('rollout-') && name.endsWith('.jsonl') },
   // Each conversation's step log; the reader takes only the one in `.system_generated/logs/`, not a file the agent wrote.
   antigravity: { dirs: [join('antigravity-cli', 'brain')], file: (name) => name === 'transcript.jsonl' },
+  // Vibe's journal files are its own format and are never parsed: nothing of its usage is read from them.
+  vibe: { dirs: [join('logs', 'session', 'unified')], file: () => false },
 };
 
 /**

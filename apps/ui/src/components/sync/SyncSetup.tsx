@@ -370,7 +370,7 @@ export function SyncSetup({ onClose }: { onClose(): void }) {
       <ul className="grid gap-0.5">
         {[
           { label: 'Where', value: url.trim(), detail: `${check?.visibility === 'public' ? 'Public Git repo, encrypted' : 'Private Git repo, your own Git login'}. Seshboard's clone goes in ${status ? pathText(status.cloneDir) : '~/.seshboard/sync'}.` },
-          { label: 'This device', value: deviceName.trim() || status?.deviceName || 'This device', detail: info ? `${info.profiles.filter((p) => p.provider !== 'antigravity' && (p.profileId in profiles ? profiles[p.profileId] : p.syncAs) !== null).length} profiles` : '' },
+          { label: 'This device', value: deviceName.trim() || status?.deviceName || 'This device', detail: info ? `${info.profiles.filter((p) => p.provider !== 'antigravity' && p.provider !== 'vibe' && (p.profileId in profiles ? profiles[p.profileId] : p.syncAs) !== null).length} profiles` : '' },
           { label: 'What', value: info ? whatTotal(info, what) : '', detail: info && info.held.length ? `${info.held.length} held back for a token` : 'Nothing held back' },
           {
             label: 'Projects',

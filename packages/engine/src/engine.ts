@@ -299,6 +299,8 @@ export interface EngineOptions {
   codex?: ProviderOptions['codex'];
   /** A fake `agy` and `agy acp` (tests, and the demo's `demoAntigravity`). Defaults to the user's own `agy`. */
   antigravity?: ProviderOptions['antigravity'];
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo's `demoVibe`). Defaults to the user's own `vibe`. */
+  vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
@@ -459,6 +461,7 @@ export type TrashScope =
   | { copilotHome: string }
   | { codexHome: string }
   | { agyHome: string }
+  | { vibeHome: string }
   | { repoRoot: string }
   | MemoryTrashScope
   /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
@@ -756,10 +759,11 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.copilot ? { copilot: options.copilot } : {}),
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
-    // Antigravity has no fork: Ask about this session's throwaway is a session of its own, which goes to the Trash after.
-    // Without a Trash (tests), it stays.
-    discard: async (_provider, home, paths) => {
-      if (options.trash && paths.length) await options.trash(paths, { agyHome: home });
+    ...(options.vibe ? { vibe: options.vibe } : {}),
+    // Antigravity has no fork and Vibe's fork is a session on disk: Ask's throwaway goes to the Trash after, in main,
+    // behind the guard for that provider. Without a Trash (tests), it stays.
+    discard: async (provider, home, paths) => {
+      if (options.trash && paths.length) await options.trash(paths, providerTrashScope(provider, home));
     },
   };
   const providerProfiles = new ProviderProfiles(() => profiles.providerProfiles(), (profile) => createProvider(profile, providerOptions));
@@ -3890,7 +3894,7 @@ export function createEngine(options: EngineOptions): Engine {
   /** Session files only ever go to the Trash: without a way to put them there, nothing is deleted. */
   /** The scope main checks another provider's session files against: its folder, named for its provider. */
   const providerTrashScope = (provider: OptionalProvider, home: string): TrashScope =>
-    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : { copilotHome: home };
+    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : provider === 'vibe' ? { vibeHome: home } : { copilotHome: home };
   const sessionTrash = () => {
     if (!options.trash) throw new RpcError('NO_TRASH', "Seshboard can't move sessions to the Trash here, so it won't delete them.");
     return options.trash;

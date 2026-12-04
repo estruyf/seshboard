@@ -65,8 +65,12 @@ describe('update checks of providers', () => {
     const agy = createProviderUpdater('antigravity', { env: {}, home: userHome, shellEnv, antigravity: { binary: async () => ({ path: join(userHome, '.local', 'bin', 'agy'), version: '1.5.12' }), latestVersion: async () => '1.5.16' } }, deps);
     await agy!.check();
     expect(agy!.state).toMatchObject({ provider: 'antigravity', name: 'Antigravity CLI', status: 'available', installedVersion: '1.5.12', latestVersion: '1.5.16', command: 'agy update' });
+    const vibe = createProviderUpdater('vibe', { env: {}, home: userHome, shellEnv, vibe: { binary: async () => ({ path: join(userHome, '.local', 'bin', 'vibe'), version: '3.2.0', appServer: null }), latestVersion: async () => '3.2.4' } }, deps);
+    await vibe!.check();
+    expect(vibe!.state).toMatchObject({ provider: 'vibe', name: 'Mistral Vibe', status: 'available', installedVersion: '3.2.0', latestVersion: '3.2.4', command: 'uv tool upgrade mistral-vibe' });
     copilot?.close();
     codex!.close();
     agy!.close();
+    vibe!.close();
   });
 });
