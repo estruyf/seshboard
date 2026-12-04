@@ -10231,9 +10231,11 @@ async function runProjectTagStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const prompt = "document.querySelector('[data-new-session-view] [data-composer]')";
   const startLabel = "(document.querySelector('[data-new-session-view] [data-start-main]')?.innerText ?? '').trim()";
+  // The switch goes off first: emptying the box with a tag in it would drop the project, which later steps need.
   const putBack = async () => {
-    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
     updatePreferences({ projectTags: false, projectTagsIntro: 'done' });
+    await waitInPage(win, "!document.querySelector('[data-project-tag-clear]')", 2_000);
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
   };
   updatePreferences({ projectTags: false, projectTagsIntro: 'ask' });
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
@@ -10258,12 +10260,23 @@ async function runProjectTagStep(win: BrowserWindow): Promise<string> {
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
   if (!(await waitInPage(win, "!document.querySelector('[data-route-question]') && document.querySelector('[data-route-project]') && !document.querySelector('[data-project-tag-hint]')", 3_000))) return (await putBack(), 'picking a project did not move New session to it');
   const text = ((await js(`${prompt}.value`)) as string).trim();
-  if (text !== 'Fix the login') return (await putBack(), `after the pick the box reads ${JSON.stringify(text)}, not the text typed before the @`);
+  if (text !== `Fix the login @${name}`) return (await putBack(), `after the pick the box reads ${JSON.stringify(text)}, not the text with the project's tag`);
+  if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [data-tag-pill]')", 2_000))) return (await putBack(), 'the tag is not drawn as a pill');
   const starting = (await js(startLabel)) as string;
   if (/^Ask/.test(starting)) return (await putBack(), 'with a project the button still reads Ask');
   await shot(win, 'project-tags-picked.png');
+  // Backspace after the tag takes it out whole, and the project with it.
+  await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
+  pressKey(win, 'Backspace');
+  if (!(await waitInPage(win, `document.querySelector('[data-route-question]') && ${prompt}.value.trim() === 'Fix the login'`, 3_000))) return (await putBack(), `Backspace after the tag did not take it and the project out (${JSON.stringify(await js(`${prompt}.value`))})`);
+  // The route's × takes the tag out of the text too.
+  await win.webContents.insertText(' @');
+  if (!(await waitInPage(win, "document.querySelector('[data-palette] [data-project-tag-option]')", 3_000))) return (await putBack(), 'the @ list did not open again');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  if (!(await waitInPage(win, "document.querySelector('[data-project-tag-clear]')", 3_000))) return (await putBack(), 'picking the project again did not move New session to it');
   await js("document.querySelector('[data-project-tag-clear]').click()");
-  if (!(await waitInPage(win, "document.querySelector('[data-route-question]') && document.querySelector('[data-project-tag-hint]')", 3_000))) return (await putBack(), 'the × did not go back to no project');
+  if (!(await waitInPage(win, `document.querySelector('[data-route-question]') && document.querySelector('[data-project-tag-hint]') && !${prompt}.value.includes('@')`, 3_000))) return (await putBack(), 'the × did not go back to no project and take the tag out');
   // Back on the project, for the steps after this one, which need New session on a folder.
   await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
   await js(`${prompt}.focus()`);
@@ -10274,7 +10287,7 @@ async function runProjectTagStep(win: BrowserWindow): Promise<string> {
     await waitInPage(win, "!document.querySelector('[data-route-question]')", 3_000);
   }
   await putBack();
-  return `ok: the card turned tags on; New session opened on a quick question (${JSON.stringify(asking)}); @ listed Projects first, picked ${JSON.stringify(name)} with the text kept (${JSON.stringify(starting)}); the × went back`;
+  return `ok: the card turned tags on; New session opened on a quick question (${JSON.stringify(asking)}); @ listed Projects first, picked ${JSON.stringify(name)} as a pill in the text (${JSON.stringify(starting)}); Backspace and the × took it out again`;
 }
 
 /**

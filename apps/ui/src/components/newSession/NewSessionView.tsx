@@ -160,6 +160,8 @@ function LocalNewSession() {
   const [suggestedName, setSuggestedName] = useState(randomWorktreeName);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [draftPrompt, setDraftPrompt] = useState('');
+  /** The project picked with `@`: its tag is in the text while New session works in it. */
+  const [taggedRoot, setTaggedRoot] = useState<string | null>(null);
   /** The images in the message box, which go to the queue with the prompt. */
   const [draftAttachments, setDraftAttachments] = useState<ImageAttachment[]>([]);
   /** The context chips in the message box (files, folders, pasted text), which go to the queue as chips. */
@@ -1871,7 +1873,28 @@ function LocalNewSession() {
               ultrathink={!runWith}
               savedPrompts={{ root: cwd && !question ? cwd : null, projectName: projectName ?? 'This project' }}
               links={{ sessionId: null, root: cwd }}
-              projectTags={tagging ? { list: tagList, onPick: changeFolder } : undefined}
+              projectTags={
+                tagging
+                  ? {
+                      list: tagList,
+                      onPick: (root) => {
+                        setTaggedRoot(root);
+                        changeFolder(root);
+                      },
+                      // Taking the tag out of the text goes back to no project.
+                      current:
+                        taggedRoot === cwd && cwd && !question && questionsDir
+                          ? {
+                              token: `@${projectName}`,
+                              onRemove: () => {
+                                setTaggedRoot(null);
+                                changeFolder(questionsDir);
+                              },
+                            }
+                          : undefined,
+                    }
+                  : undefined
+              }
               github={{ root: cwd && !question ? cwd : null }}
               onDraftLoaded={onDraftLoaded}
               restored={restored !== null}

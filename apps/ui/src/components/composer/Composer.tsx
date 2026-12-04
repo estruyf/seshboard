@@ -1,4 +1,4 @@
-import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, MessageCircleQuestion, Paperclip, Scissors, TextSelect } from 'lucide-react';
+import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, MessageCircleQuestion, Paperclip, Scissors, TextSelect, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -26,6 +26,7 @@ import { tokenAtCaret } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
+import { removeTag, tagBeforeCaret, tagIndex } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -34,7 +35,7 @@ import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useHosts } from '../../state/hostsStore.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useAttachments } from './useAttachments.ts';
-import { ariaShortcut, formatKeys, keysFor, matches, type ShortcutId } from '../../lib/shortcuts.ts';
+import { ariaShortcut, formatKeys, keysFor, matches, modKey, type ShortcutId } from '../../lib/shortcuts.ts';
 import { submitKey } from '../newSession/startMenu.ts';
 import { blanksLeft, fillMessage, scopeKey, slashScore, startFill, type FillState } from '../savedPrompts/fillModel.ts';
 import { PromptFiller, type PromptFillerHandle } from '../savedPrompts/PromptFiller.tsx';
@@ -198,7 +199,12 @@ export interface ComposerProps {
    * New session with project tags on: the `@` list offers these projects above sessions and files. Picking one takes
    * the `@` and what was typed after it out of the text, and what is in the box goes along to that project's prompt.
    */
-  projectTags?: { list(query: string): TagProject[]; onPick(root: string): void };
+  projectTags?: {
+    list(query: string): TagProject[];
+    onPick(root: string): void;
+    /** The project picked with `@`: its tag in the text (`@acme-store`), drawn as a pill. Taking the tag out calls `onRemove`. */
+    current?: { token: string; onRemove(): void };
+  };
   /**
    * Issues and pull requests: `#` at the start of a word lists the project's (`root`) open ones, and a pasted link to
    * one offers to attach it. Only in a project with a remote on GitHub; without gh, one hint per project.
@@ -307,8 +313,60 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** The word ultrathink, and a known slash command at the start: drawn under the text, in colour. */
   const commandNames = useMemo(() => props.commands.map((c) => c.name), [props.commands]);
   // A side question and the context after a filled prompt don't run commands.
-  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink }), [text, commandNames, props.ultrathink, sideToken, fillState]);
+  const tagNow = props.projectTags?.current;
+  const tagToken = tagNow?.token ?? null;
+  const tagTokens = useMemo(() => (tagToken ? [tagToken] : []), [tagToken]);
+  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink, tags: tagTokens }), [text, commandNames, props.ultrathink, sideToken, fillState, tagTokens]);
   const marked = hasMarks(marks);
+
+  // The project's tag (New session with project tags on). Taking it out of the text, any way, drops the project.
+  const onTagRemoved = useRef(tagNow?.onRemove);
+  onTagRemoved.current = tagNow?.onRemove;
+  /** The tag was in the text since the project was picked: once it is gone, so is the project. */
+  const tagSeen = useRef(false);
+  const removeProjectTag = () => {
+    if (!tagToken) return;
+    const el = ref.current;
+    const removed = removeTag(text, tagToken);
+    tagSeen.current = false;
+    setTagX(null);
+    if (removed) {
+      setText(removed.text);
+      requestAnimationFrame(() => el?.setSelectionRange(removed.caret, removed.caret));
+    }
+    onTagRemoved.current?.();
+  };
+  useEffect(() => {
+    if (!tagToken) return;
+    if (tagIndex(text, tagToken) >= 0) tagSeen.current = true;
+    else if (tagSeen.current) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+    }
+  }, [text, tagToken]);
+  // The project changed another way (the list, the route's ×): the old tag leaves the text.
+  const lastTag = useRef(tagToken);
+  useEffect(() => {
+    const previous = lastTag.current;
+    lastTag.current = tagToken;
+    tagSeen.current = tagToken !== null && tagIndex(text, tagToken) >= 0;
+    if (previous && previous !== tagToken) setText((current) => removeTag(current, previous)?.text ?? current);
+  }, [tagToken]);
+  /** Where the pill's × shows, while the pointer is over the pill (relative to the box's wrapper). */
+  const [tagX, setTagX] = useState<{ left: number; top: number } | null>(null);
+  const tagWrap = useRef<HTMLDivElement>(null);
+  const trackTagHover = (event: { clientX: number; clientY: number }) => {
+    const wrap = tagWrap.current;
+    const pill = wrap?.querySelector('[data-tag-pill]');
+    if (!wrap || !pill || !tagToken) return setTagX(null);
+    const rects = [...pill.getClientRects()];
+    const last = rects.at(-1);
+    // A little room around the pill, and up to the × over its corner.
+    const over = rects.some((r) => event.clientX >= r.left - 4 && event.clientX <= r.right + 10 && event.clientY >= r.top - 10 && event.clientY <= r.bottom + 4);
+    if (!over || !last) return setTagX(null);
+    const box = wrap.getBoundingClientRect();
+    setTagX({ left: last.right - box.left - 6, top: last.top - box.top - 9 });
+  };
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shooting, setShooting] = useState(false);
@@ -463,17 +521,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     if (fromPreset || draftKey === undefined) return;
     const target = store.drafts[draftKey];
     if (picked && previous !== undefined) {
-      // What was typed goes along. A prompt the project kept from before is not lost: it follows, under a blank line.
-      const kept = target && hasContent(target) ? target : null;
-      const nextText = kept ? [text, kept.text].filter((part) => part.trim()).join('\n\n') : text;
-      const nextAttachments = kept ? [...attachments, ...kept.attachments] : attachments;
+      // What is in the box goes along, over a prompt the project kept from before: the box is what you see and meant.
       if (store.drafts[previous]) store.moveDraft(previous, draftKey);
-      store.setDraft(draftKey, { text: joinSideToken(sideToken, nextText), attachments: nextAttachments, fill: fillState });
-      if (kept?.context?.length) store.addContext(draftKey, kept.context.map(({ id: _id, ...item }) => item as ContextItem));
-      if (kept) {
-        setText(nextText);
-        setAttachments(nextAttachments);
-      }
+      else store.removeDraft(draftKey);
+      store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState });
       return;
     }
     if (target && hasContent(target)) {
@@ -802,15 +853,17 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
       return;
     }
-    // A project from the @ list (New session): the @ and what was typed after it go, and New session moves to it.
+    // A project from the @ list (New session): its tag goes in the text, and New session moves to it.
     if (item.project && props.projectTags) {
+      // The tag stays in the text, as a pill: `@acme-store `, in place of the @ and what was typed after it.
+      const tag = `@${item.project.name} `;
       const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      const next = `${text.slice(0, palette.start)}${text.slice(end).replace(/^ /, '')}`;
-      setText(next);
+      setText(`${text.slice(0, palette.start)}${tag}${text.slice(end).replace(/^ /, '')}`);
       closePalette();
       carryToPicked.current = true;
       props.projectTags.onPick(item.project.root);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      const position = palette.start + tag.length;
+      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     // A session from the @ list: its label stays in the text, so the sentence still reads, and it becomes a chip.
@@ -982,6 +1035,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Backspace right after the project's tag takes the whole tag out, and the project with it.
+    const box = event.currentTarget;
+    if (event.key === 'Backspace' && tagToken && !event.altKey && !modKey(event) && box.selectionStart === box.selectionEnd && tagBeforeCaret(text, box.selectionStart, tagToken)) {
+      event.preventDefault();
+      removeProjectTag();
+      return;
+    }
     if (isContextMenuKey(event)) {
       event.preventDefault();
       setMenuAt(contextMenuPoint(null, event.currentTarget.getBoundingClientRect(), window.innerHeight));
@@ -1426,7 +1486,28 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             </span>
           )}
           {/* The wrapper holds the box's place in the row, so the coloured copy of the text can sit over exactly the box. */}
-          <div className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}>
+          <div
+            ref={tagWrap}
+            className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}
+            onMouseMove={tagToken ? trackTagHover : undefined}
+            onMouseLeave={tagToken ? () => setTagX(null) : undefined}
+          >
+          {tagX && tagToken && (
+            // Over the pill's corner: a pill can't make room for it without moving every letter after it.
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Remove ${tagToken}`}
+              data-tooltip={`Remove ${tagToken}`}
+              data-tag-remove
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={removeProjectTag}
+              className="absolute z-10 grid size-4 place-items-center rounded-full bg-card text-muted shadow-sm ring-1 ring-edge hover:text-text"
+              style={{ left: tagX.left, top: tagX.top }}
+            >
+              <X size={10} aria-hidden />
+            </button>
+          )}
           {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} />}
           <textarea
             data-composer
