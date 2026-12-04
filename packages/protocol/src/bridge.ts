@@ -11,6 +11,7 @@ import {
   type DeleteArchived,
 } from "./retention.ts";
 
+import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, type AutoModelPrefs } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
@@ -26,6 +27,7 @@ export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";
+export * from "./attention.ts";
 
 /**
  * The small API the preload script exposes on `window.seshboard`.
@@ -804,6 +806,11 @@ export interface Preferences {
   /** Settings › Notifications: a sound per moment, with or without the notification. */
   sounds: SoundPrefs;
   /**
+   * Settings › Attention: the mode, and per state whether a waiting session shows a banner, plays its sound and counts
+   * in the Dock. `notifications.enabled` and `sounds.enabled` stay the switches over every banner and sound.
+   */
+  attention: AttentionPrefs;
+  /**
    * When the first launch setup was finished or left (ms since epoch). Null on a fresh install, which opens the setup;
    * 0 for preferences saved before the setup existed, so people who used Seshboard before never see it uninvited.
    */
@@ -910,6 +917,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   githubStar: "ask",
   notifications: DEFAULT_NOTIFICATIONS,
   sounds: DEFAULT_SOUNDS,
+  attention: DEFAULT_ATTENTION,
   setupCompletedAt: null,
 };
 
@@ -1200,6 +1208,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   }
   const sounds = sanitizeSounds(raw);
   if (sounds) out.sounds = sounds;
+  if (raw.attention !== undefined) out.attention = sanitizeAttention(raw.attention, out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
   // A time, or null while the first launch setup is not finished; anything else keeps what was there.
   if (raw.setupCompletedAt === null || (typeof raw.setupCompletedAt === "number" && Number.isFinite(raw.setupCompletedAt) && raw.setupCompletedAt >= 0))
     out.setupCompletedAt = raw.setupCompletedAt === null ? null : Math.round(raw.setupCompletedAt);
@@ -1215,6 +1224,8 @@ export function preferencesFromDisk(input: unknown): Partial<Preferences> {
   const out = sanitizePreferences(input);
   const raw = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
   if (out.setupCompletedAt === undefined && Object.keys(raw).some((key) => key !== "setupCompletedAt")) out.setupCompletedAt = 0;
+  // Saved before attention modes: today's behaviour, from the notifications and sounds (a fresh install gets Push).
+  if (raw.attention === undefined && Object.keys(raw).length > 0) out.attention = deriveAttention(out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
   return out;
 }
 

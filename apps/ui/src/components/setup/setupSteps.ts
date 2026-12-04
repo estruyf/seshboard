@@ -11,7 +11,7 @@ export const SETUP_STEPS: ReadonlyArray<{ step: Exclude<SetupStep, 0>; label: st
   { step: 1, label: 'Your agents' },
   { step: 2, label: 'Your projects' },
   { step: 3, label: 'How it looks' },
-  { step: 4, label: 'When it needs you' },
+  { step: 4, label: 'How it tells you' },
   { step: 5, label: 'Ready' },
 ];
 

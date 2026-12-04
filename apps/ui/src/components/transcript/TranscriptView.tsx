@@ -1,4 +1,5 @@
 import { releaseUnread } from '../../state/keptUnread.ts';
+import { NextWaitingLine, SessionAttentionChip } from '../attention/SessionAttention.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -2026,6 +2027,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         <div className={`min-w-24 flex-1 @max-[560px]:min-w-16 ${tiled ? 'no-drag cursor-grab select-none' : ''}`} data-pane-handle={tiled ? true : undefined}>
           <h1 className="flex min-w-0 items-center gap-1.5 text-body leading-snug font-semibold" data-tooltip={titleTooltip}>
             <span className="truncate">{title}</span>
+            <SessionAttentionChip sessionId={sessionId} />
           </h1>
           {/* Status · project · branch. In a narrow pane: the dot and the branch. */}
           <div className="flex min-w-0 items-center gap-1.5 text-meta text-muted" data-session-meta>
@@ -2522,6 +2524,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                     ))}
                   </div>
                 )}
+                {/* After an answer here: the session that waited longest, a click away (Settings › Attention). */}
+                <NextWaitingLine sessionId={sessionId} asking={permissions.length > 0} />
                 {/* Mods' bands: under Seshboard's own cards, above Up next. */}
                 <ModBands sessionId={sessionId} profileId={profileId} working={running} />
                 {openElsewhere && otherProvider && (

@@ -45,6 +45,11 @@ export function contrastIssues(theme: ThemeFile, resolved: ResolvedTheme, syntax
       ['Text on accent', t['on-accent'], t.accent],
       ['Code on code background', syntax[mode]?.foreground ?? null, onTop(t['code-bg'], t.bg)],
       ['Comments on code background', syntax[mode]?.comment ?? null, onTop(t['code-bg'], t.bg)],
+      // Settings › Attention: each waiting state's word and time on its tint.
+      ['A question on its colour', t['state-question-ink'], onTop(t['state-question-tint'], t.bg)],
+      ['Needs OK on its colour', t['state-permission-ink'], onTop(t['state-permission-tint'], t.bg)],
+      ['To review on its colour', t['state-review-ink'], onTop(t['state-review-tint'], t.bg)],
+      ['An error on its colour', t['state-error-ink'], onTop(t['state-error-tint'], t.bg)],
     ];
     for (const [label, fg, bg] of pairs) {
       if (!fg) continue;
