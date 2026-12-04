@@ -54,3 +54,10 @@ export function splitTags(text: string, tokens: readonly string[]): { text: stri
   if (from < text.length) parts.push({ text: text.slice(from), tag: false });
   return parts;
 }
+
+/** What a pill shows: an icon in place of its `@` or `#`, and a colour by kind (`TagPill`). */
+export interface TagLook {
+  kind: 'project' | 'file' | 'folder' | 'session' | 'issue' | 'pr';
+  /** A project's folder, for its icon and colour. */
+  root?: string;
+}

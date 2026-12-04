@@ -1886,6 +1886,7 @@ function LocalNewSession() {
                         taggedRoot === cwd && cwd && !question && questionsDir
                           ? {
                               token: `@${projectName}`,
+                              root: cwd,
                               onRemove: () => {
                                 setTaggedRoot(null);
                                 changeFolder(questionsDir);

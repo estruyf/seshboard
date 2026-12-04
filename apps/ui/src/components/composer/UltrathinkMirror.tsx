@@ -1,5 +1,9 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { CircleDot, File, Folder, GitPullRequest, MessageSquare } from 'lucide-react';
 import type { MessageMark } from './messageMarks.ts';
+import type { TagLook } from './tags.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon, useProjectColor } from '../ProjectIcon.tsx';
 
 /**
  * The message drawn under its own text box, so the word ultrathink and a slash command at the start can have a
@@ -11,7 +15,7 @@ import type { MessageMark } from './messageMarks.ts';
  * The scroll offset and the scrollbar's width are written straight to the element, not through state, so they are in
  * the same frame as the box's own scroll (state would paint the old offset first).
  */
-export function UltrathinkMirror({ text, parts, textarea, className, disabled }: { text: string; parts: MessageMark[]; textarea: RefObject<HTMLTextAreaElement | null>; className: string; disabled?: boolean }) {
+export function UltrathinkMirror({ text, parts, textarea, className, disabled, tagLooks }: { text: string; parts: MessageMark[]; textarea: RefObject<HTMLTextAreaElement | null>; className: string; disabled?: boolean; tagLooks?: ReadonlyMap<string, TagLook> }) {
   const lines = useRef<HTMLDivElement>(null);
   const sync = () => {
     const el = textarea.current;
@@ -47,10 +51,7 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled }:
               {part.text}
             </span>
           ) : part.mark === 'tag' ? (
-            // A background and a ring only: the pill must not change the width of a single character.
-            <span key={i} className="rounded-sm bg-accent/20 text-accent-ink ring-2 ring-accent/20" data-tag-pill={part.text}>
-              {part.text}
-            </span>
+            <TagPill key={i} token={part.text} look={tagLooks?.get(part.text)} />
           ) : part.mark === 'command' ? (
             <span key={i} className="text-accent-ink" data-command-mark>
               {part.text}
@@ -63,5 +64,32 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled }:
         {text.endsWith('\n') && '​'}
       </div>
     </div>
+  );
+}
+
+const TAG_ICONS = { file: File, folder: Folder, session: MessageSquare, issue: CircleDot, pr: GitPullRequest } as const;
+
+/**
+ * A tag as a pill: an icon over its `@` or `#` (the sign stays, see-through, so every letter keeps its place) and a
+ * colour by kind. A project has its own icon and colour, a session the link colour, a file or an issue a neutral tint.
+ * A background and a ring only: the pill must not change the width of a single character.
+ */
+function TagPill({ token, look }: { token: string; look: TagLook | undefined }) {
+  const root = look?.kind === 'project' ? (look.root ?? null) : null;
+  const project = useProjects((s) => (root ? s.projects.get(root) : undefined));
+  const color = useProjectColor(project, root);
+  const tone = look?.kind === 'session' ? 'bg-link/15 text-link ring-link/15' : 'bg-text/10 text-text ring-text/10';
+  const tint = root && color ? { backgroundColor: `color-mix(in srgb, ${color} 22%, transparent)`, ['--tw-ring-color' as string]: `color-mix(in srgb, ${color} 22%, transparent)` } : undefined;
+  const Icon = look && look.kind !== 'project' ? TAG_ICONS[look.kind] : null;
+  return (
+    <span className={`rounded-sm ring-2 ${root && color ? 'text-text' : tone}`} style={tint} data-tag-pill={token} data-tag-kind={look?.kind}>
+      <span className="relative">
+        <span className="text-transparent">{token[0]}</span>
+        <span className="absolute inset-0 grid place-items-center">
+          {root ? <ProjectIcon project={project} root={root} size={11} /> : Icon ? <Icon size={11} strokeWidth={2.25} /> : <span>{token[0]}</span>}
+        </span>
+      </span>
+      {token.slice(1)}
+    </span>
   );
 }

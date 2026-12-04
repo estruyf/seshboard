@@ -26,7 +26,7 @@ import { tokenAtCaret } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
-import { removeTag, tagBeforeCaret, tagIndex } from './tags.ts';
+import { removeTag, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -203,7 +203,7 @@ export interface ComposerProps {
     list(query: string): TagProject[];
     onPick(root: string): void;
     /** The project picked with `@`: its tag in the text (`@acme-store`), drawn as a pill. Taking the tag out calls `onRemove`. */
-    current?: { token: string; onRemove(): void };
+    current?: { token: string; root: string; onRemove(): void };
   };
   /**
    * Issues and pull requests: `#` at the start of a word lists the project's (`root`) open ones, and a pasted link to
@@ -344,6 +344,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const chipTagsInText = useMemo(() => chipTags.filter((tag) => tagIndex(text, tag.token) >= 0), [chipTags, text]);
   const trayChips = useMemo(() => (chipTagsInText.length ? chips.filter((chip) => !chipTagsInText.some((tag) => tag.id === chip.id)) : chips), [chips, chipTagsInText]);
   const tagTokens = useMemo(() => [...(tagToken ? [tagToken] : []), ...chipTagsInText.map((tag) => tag.token)], [tagToken, chipTagsInText]);
+  const tagRoot = tagNow?.root ?? null;
+  const tagLooks = useMemo(() => {
+    const looks = new Map<string, TagLook>();
+    for (const chip of chips) {
+      const token = chipTagsInText.find((tag) => tag.id === chip.id)?.token;
+      if (!token) continue;
+      if (chip.kind === 'file') looks.set(token, { kind: chip.directory ? 'folder' : 'file' });
+      else if (chip.kind === 'session') looks.set(token, { kind: 'session' });
+      else if (chip.kind === 'github') looks.set(token, { kind: chip.type });
+    }
+    if (tagToken) looks.set(tagToken, { kind: 'project', ...(tagRoot ? { root: tagRoot } : {}) });
+    return looks;
+  }, [chips, chipTagsInText, tagToken, tagRoot]);
   const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink, tags: tagTokens }), [text, commandNames, props.ultrathink, sideToken, fillState, tagTokens]);
   const marked = hasMarks(marks);
 
@@ -1555,7 +1568,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               <X size={10} aria-hidden />
             </button>
           )}
-          {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} />}
+          {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} tagLooks={tagLooks} />}
           <textarea
             data-composer
             data-history={props.history?.length ?? 0}
