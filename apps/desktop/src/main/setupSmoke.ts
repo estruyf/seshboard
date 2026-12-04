@@ -227,7 +227,7 @@ export async function runSetupNotifyStep(win: BrowserWindow, deps: SetupSmoke): 
     deps.update({ focusLimit: null });
     if (!(await open(win, 4))) return 'the setup did not open on step 4';
     const modes = (await js(win, `[...document.querySelectorAll('[data-setup-attention]')].map((b) => b.dataset.setupAttention)`)) as string[];
-    if (modes.join(',') !== 'push,quiet,pull,mix') return `the step offers ${modes.join(', ') || 'no modes'}`;
+    if (modes.join(',') !== 'all,push,quiet,pull') return `the step offers ${modes.join(', ') || 'no modes'}`;
     if (!(await js(win, `!!document.querySelector('[data-setup-notifications-row]')`))) return 'the step has no Allow notifications anyway';
     const toggle = `document.querySelector('[data-setup-focus-switch]')`;
     if ((await js(win, `${toggle}.getAttribute('aria-checked')`)) !== 'false' || (await js(win, `!!document.querySelector('[data-setup-focus-limit]')`))) return 'focus mode does not start off';

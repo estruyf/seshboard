@@ -70,10 +70,10 @@ function AllowNotifications() {
 
 /** The modes as the setup says them, with Pull's preview of the colours in the list. */
 const WIZARD_MODES: ReadonlyArray<{ mode: Exclude<AttentionMode, 'custom'>; line: string }> = [
-  { mode: 'push', line: 'A banner and a sound the moment a session waits.' },
-  { mode: 'quiet', line: 'No banners or sounds. The Dock count and colours in the list.' },
+  { mode: 'all', line: 'Everything: colours in the list, a banner, a sound and the Dock count.' },
+  { mode: 'push', line: 'A banner and a sound the moment a session waits. No colours in the list.' },
+  { mode: 'quiet', line: 'No banners or sounds. Only the Dock count.' },
   { mode: 'pull', line: 'Nothing moves or makes a sound. The list shows who waits and for how long, in their own colour. You look when you choose.' },
-  { mode: 'mix', line: 'Pull, but tell me when a session stops with an error or needs my OK. Fine-tune it later in Settings.' },
 ];
 
 /** Pull's preview: a chip per state, in its colours, with a made-up wait. */

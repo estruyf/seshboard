@@ -1,5 +1,5 @@
-import { Activity, Bell, BellOff, SquareDot, type LucideIcon } from 'lucide-react';
-import { ATTENTION_LABEL, ATTENTION_MODE_LABEL, ATTENTION_MODES, ATTENTION_STATES, NUDGE_MINUTES, withAttentionChannel, type AttentionChannel, type AttentionMode, type AttentionState, type NudgeMinutes } from '@seshboard/protocol/client';
+import { Bell, BellDot, BellOff, BellRing, type LucideIcon } from 'lucide-react';
+import { ATTENTION_CHANNELS, ATTENTION_LABEL, ATTENTION_MODE_LABEL, ATTENTION_MODES, ATTENTION_STATES, NUDGE_MINUTES, withAttentionChannel, type AttentionChannel, type AttentionMode, type AttentionState, type NudgeMinutes } from '@seshboard/protocol/client';
 import { setAttentionMode } from '../../state/attentionNav.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -10,31 +10,31 @@ import { StateSquare } from './AttentionLook.tsx';
 
 /** Each mode's card: its icon and its line, as the design says them. */
 export const MODE_CARDS: Record<Exclude<AttentionMode, 'custom'>, { icon: LucideIcon; line: string }> = {
-  push: { icon: Bell, line: "Banners and sounds the moment a session waits. Today's way." },
-  quiet: { icon: SquareDot, line: 'No banners or sounds. The Dock count and colours in the list.' },
-  pull: { icon: BellOff, line: 'Nothing moves or makes a sound. Colours and waiting time. You look when you choose.' },
-  mix: { icon: Activity, line: 'Pull by default. A push only for the states you pick, like an error or a needed OK.' },
+  all: { icon: BellRing, line: 'Colours in the list, banners, sounds and the Dock count.' },
+  push: { icon: Bell, line: 'Banners, sounds and the Dock count the moment a session waits. No colours in the list.' },
+  quiet: { icon: BellDot, line: 'No banners or sounds. Only the Dock count.' },
+  pull: { icon: BellOff, line: 'Nothing moves or makes a sound. Colours in the list. You look when you choose.' },
 };
 
 /** The line beside "Per state", by mode. */
 const HELP: Record<AttentionMode, string> = {
-  push: 'Push lets every state through.',
+  all: 'All turns on everything for every state.',
+  push: 'Push lets every state through, without colours.',
   quiet: 'Quiet keeps only the Dock count.',
-  pull: 'Pull keeps everything in the list.',
-  mix: 'Mix starts from Pull. Tick what may reach you anyway.',
-  custom: 'Your own mix.',
+  pull: 'Pull keeps everything in the list, in colour.',
+  custom: 'Your own choice per state.',
 };
 
 /** What each row says after "When a session…". */
 const STATE_WORDS: Record<AttentionState, string> = { question: 'asks a question', permission: 'needs your OK', review: 'is ready to review', error: 'stops with an error' };
-const CHANNEL_LABEL: Record<AttentionChannel, string> = { banner: 'banner', sound: 'sound', badge: 'Dock count' };
+const CHANNEL_LABEL: Record<AttentionChannel, string> = { colour: 'colour in the list', banner: 'banner', sound: 'sound', badge: 'Dock count' };
 const NUDGE_LABEL: Record<NudgeMinutes, string> = { 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours' };
 /** The nudge's time when it is turned on without one picked. */
 const DEFAULT_NUDGE: NudgeMinutes = 60;
 
 /**
  * Settings › Attention: the mode (four cards), the table per state, the waiting time and the nudge. Picking a card
- * writes its table; changing a box after that makes the mode Custom. Colours and waiting time show in every mode.
+ * writes its table; changing a box after that makes the mode Custom. The waiting time shows in every mode.
  */
 export function AttentionSettings() {
   const attention = usePreferences((s) => s.prefs.attention);
@@ -58,7 +58,7 @@ export function AttentionSettings() {
                 type="button"
                 role="radio"
                 aria-checked={on}
-                tabIndex={on || (attention.mode === 'custom' && mode === 'push') ? 0 : -1}
+                tabIndex={on || (attention.mode === 'custom' && mode === ATTENTION_MODES[0]) ? 0 : -1}
                 onClick={() => setAttentionMode(mode)}
                 className={`grid content-start gap-1.5 rounded-xl border bg-card px-4 py-3.5 text-left ${on ? 'border-text ring-1 ring-text ring-inset' : 'border-border hover:border-faint'}`}
                 data-attention-mode-card={mode}
@@ -72,7 +72,7 @@ export function AttentionSettings() {
             );
           })}
         </RadioGroup>
-        <p className="text-ui text-muted">Colours and waiting time are in the list in every mode. The modes only decide what reaches you outside it.</p>
+        <p className="text-ui text-muted">Without colours, a waiting session looks as it always did. The waiting time shows in every mode.</p>
       </div>
 
       <section className="grid gap-2.5" aria-labelledby="attention-per-state">
@@ -107,10 +107,7 @@ export function AttentionSettings() {
                       {STATE_WORDS[state]}
                     </span>
                   </th>
-                  <td className="border-b border-border px-2 py-2.5 text-center">
-                    <Checkbox checked onChange={() => {}} label={`${ATTENTION_LABEL[state]}: colour in the list`} disabledReason="Always on" dataAttrs={{ 'data-attention-colour': state }} />
-                  </td>
-                  {(['banner', 'sound', 'badge'] as const).map((channel) => (
+                  {ATTENTION_CHANNELS.map((channel) => (
                     <td key={channel} className="border-b border-border px-2 py-2.5 text-center">
                       <Checkbox checked={attention.byState[state][channel]} onChange={(on) => setChannel(state, channel, on)} label={`${ATTENTION_LABEL[state]}: ${CHANNEL_LABEL[channel]}`} dataAttrs={{ 'data-attention-box': `${state}:${channel}` }} />
                     </td>

@@ -19049,11 +19049,11 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('settings › notifications: both switches, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
   await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));
   const attentionDeps: AttentionSmokeDeps = { preferences: () => preferences.get(), setPreferences: updatePreferences, recorded: recordedNotifications, notifier, shot: shotBoth, shotNow: (name) => shot(win, `${name}.png`), setScheme: (scheme) => setColorScheme(win, scheme), seedWaits: (seed) => engine.send({ type: 'smokeAttentionWaits', seed }) };
-  await step('attention: prefs: old preferences load as Push or Custom, the palette\'s Attention: Mix writes its table', () => runAttentionPrefsStep(attentionDeps, (mode) => runPaletteCommand(win, `Attention: ${mode === 'mix' ? 'Mix' : mode}`, `attention-${mode}`)));
-  await step('attention: push: Push shows four banners and counts four, Pull none and the Dock at 0, Mix the error and the OK', () => runAttentionPushStep(attentionDeps));
+  await step('attention: prefs: old preferences load as Push or Custom, the palette\'s Attention: All writes its table', () => runAttentionPrefsStep(attentionDeps, (mode) => runPaletteCommand(win, `Attention: ${mode === 'all' ? 'All' : mode}`, `attention-${mode}`)));
+  await step('attention: push: Push shows four banners and counts four, Pull none and the Dock at 0, Quiet none and four counted', () => runAttentionPushStep(attentionDeps));
   await step('attention: list: each waiting state with its word, square and timer, longest wait first with the total, Minimal keeps the timer', () => runAttentionListStep(win, attentionDeps));
   await step('attention: chip: the title bar chip names the mode and its menu switches it', () => runAttentionChipStep(win, attentionDeps));
-  await step('attention: settings: a ticked box makes Mix Custom, the colour boxes fixed on, the nudge off in Pull', () => runAttentionSettingsStep(win, attentionDeps));
+  await step('attention: settings: a cleared colour box makes Pull Custom, the nudge off in Pull', () => runAttentionSettingsStep(win, attentionDeps));
   await step('attention: wizard: the setup\'s step 4 starts on Push and picking Pull sets the mode', () => runAttentionWizardStep(win, attentionDeps));
   await step('attention: waiting: Activity › Waiting shows the seeded waits: the longest, a bar per state, the check-ins', () => runAttentionWaitingStep(win, attentionDeps));
   await step('projects', () => runProjectsStep(win), { timeoutMs: 60_000 });

@@ -17,40 +17,44 @@ import {
 } from './attention.ts';
 import { DEFAULT_NOTIFICATIONS, DEFAULT_SOUNDS, preferencesFromDisk, sanitizePreferences } from './bridge.ts';
 
-const on = { banner: true, sound: true, badge: true };
-const off = { banner: false, sound: false, badge: false };
+const every = (row: { colour: boolean; banner: boolean; sound: boolean; badge: boolean }) => ({ question: row, permission: row, review: row, error: row });
 
 describe('presets', () => {
-  it('Push lets everything through', () => {
-    expect(ATTENTION_PRESETS.push).toEqual({ question: on, permission: on, review: on, error: on });
+  it('All turns everything on', () => {
+    expect(ATTENTION_PRESETS.all).toEqual(every({ colour: true, banner: true, sound: true, badge: true }));
+  });
+  it('Push: banners, sounds and the Dock count, no colours', () => {
+    expect(ATTENTION_PRESETS.push).toEqual(every({ colour: false, banner: true, sound: true, badge: true }));
   });
   it('Quiet keeps only the Dock count', () => {
-    const quiet = { banner: false, sound: false, badge: true };
-    expect(ATTENTION_PRESETS.quiet).toEqual({ question: quiet, permission: quiet, review: quiet, error: quiet });
+    expect(ATTENTION_PRESETS.quiet).toEqual(every({ colour: false, banner: false, sound: false, badge: true }));
   });
-  it('Pull lets nothing through', () => {
-    expect(ATTENTION_PRESETS.pull).toEqual({ question: off, permission: off, review: off, error: off });
-  });
-  it('Mix is Pull with errors and a needed OK', () => {
-    expect(ATTENTION_PRESETS.mix).toEqual({ question: off, permission: { banner: true, sound: false, badge: true }, review: off, error: on });
+  it('Pull keeps only the colours', () => {
+    expect(ATTENTION_PRESETS.pull).toEqual(every({ colour: true, banner: false, sound: false, badge: false }));
   });
   it('each preset is recognised as itself', () => {
-    for (const mode of ['push', 'quiet', 'pull', 'mix'] as const) expect(presetOf(ATTENTION_PRESETS[mode])).toBe(mode);
+    for (const mode of ['all', 'push', 'quiet', 'pull'] as const) expect(presetOf(ATTENTION_PRESETS[mode])).toBe(mode);
   });
   it('picking a mode writes its table, and Pull turns the nudge off', () => {
     const start: AttentionPrefs = { ...DEFAULT_ATTENTION, nudgeAfterMinutes: 30 };
-    expect(withAttentionMode(start, 'mix')).toEqual({ ...start, mode: 'mix', byState: ATTENTION_PRESETS.mix });
+    expect(withAttentionMode(start, 'all')).toEqual({ ...start, mode: 'all', byState: ATTENTION_PRESETS.all });
     expect(withAttentionMode(start, 'pull').nudgeAfterMinutes).toBeNull();
   });
   it('a box changed after a preset makes it Custom', () => {
-    const mix = withAttentionMode(DEFAULT_ATTENTION, 'mix');
-    const changed = withAttentionChannel(mix, 'question', 'banner', true);
+    const pull = withAttentionMode(DEFAULT_ATTENTION, 'pull');
+    const changed = withAttentionChannel(pull, 'error', 'banner', true);
     expect(changed.mode).toBe('custom');
-    expect(changed.byState.question.banner).toBe(true);
+    expect(changed.byState.error.banner).toBe(true);
     // The preset it came from is left as it was.
-    expect(ATTENTION_PRESETS.mix.question.banner).toBe(false);
+    expect(ATTENTION_PRESETS.pull.error.banner).toBe(false);
     // Picking the card again resets the table.
-    expect(withAttentionMode(changed, 'mix').byState).toEqual(ATTENTION_PRESETS.mix);
+    expect(withAttentionMode(changed, 'pull').byState).toEqual(ATTENTION_PRESETS.pull);
+  });
+  it('the colour is a box like the others', () => {
+    const changed = withAttentionChannel(DEFAULT_ATTENTION, 'question', 'colour', true);
+    expect(changed.mode).toBe('custom');
+    expect(changed.byState.question.colour).toBe(true);
+    expect(changed.byState.error.colour).toBe(false);
   });
 });
 
@@ -62,13 +66,13 @@ describe('preferences saved before attention modes', () => {
   it('sounds off (the default): Custom, banners and the badge for every state, no sound', () => {
     const prefs = preferencesFromDisk({ notifications: { enabled: true }, sounds: { enabled: false } });
     expect(prefs.attention?.mode).toBe('custom');
-    expect(prefs.attention?.byState).toEqual({ question: { banner: true, sound: false, badge: true }, permission: { banner: true, sound: false, badge: true }, review: { banner: true, sound: false, badge: true }, error: { banner: true, sound: false, badge: true } });
+    expect(prefs.attention?.byState).toEqual(every({ colour: false, banner: true, sound: false, badge: true }));
   });
   it('notifications off and a moment set to no sound: only the sounds that play', () => {
     const prefs = preferencesFromDisk({ notifications: false, sounds: { enabled: true, byEvent: { needsYou: 'Ping', finished: 'none', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 } });
     expect(prefs.attention).toEqual({
       mode: 'custom',
-      byState: { question: { banner: false, sound: true, badge: true }, permission: { banner: false, sound: true, badge: true }, review: { banner: false, sound: false, badge: true }, error: { banner: false, sound: true, badge: true } },
+      byState: { question: { colour: false, banner: false, sound: true, badge: true }, permission: { colour: false, banner: false, sound: true, badge: true }, review: { colour: false, banner: false, sound: false, badge: true }, error: { colour: false, banner: false, sound: true, badge: true } },
       showWaiting: true,
       nudgeAfterMinutes: null,
     });
@@ -91,10 +95,15 @@ describe('preferences saved before attention modes', () => {
 describe('sanitizeAttention', () => {
   const derive = (raw: unknown) => sanitizeAttention(raw, DEFAULT_NOTIFICATIONS, DEFAULT_SOUNDS);
   it('keeps a valid saved value', () => {
-    const mix = { ...withAttentionMode(DEFAULT_ATTENTION, 'mix'), nudgeAfterMinutes: 60 };
-    expect(derive(mix)).toEqual(mix);
+    const all = { ...withAttentionMode(DEFAULT_ATTENTION, 'all'), nudgeAfterMinutes: 60 };
+    expect(derive(all)).toEqual(all);
   });
-  it('a preset whose table changed is Custom', () => {
+  it('a table saved without the colour takes the saved mode\'s', () => {
+    const { byState } = withAttentionMode(DEFAULT_ATTENTION, 'pull');
+    const without = Object.fromEntries(Object.entries(byState).map(([state, { colour: _, ...rest }]) => [state, rest]));
+    expect(derive({ mode: 'pull', byState: without })).toEqual(withAttentionMode(DEFAULT_ATTENTION, 'pull'));
+  });
+  it('a mode that no longer exists takes the preset its table matches', () => {
     expect(derive({ ...DEFAULT_ATTENTION, mode: 'mix' }).mode).toBe('push');
     const table = withAttentionChannel(DEFAULT_ATTENTION, 'error', 'sound', false).byState;
     expect(derive({ mode: 'push', byState: table }).mode).toBe('custom');
@@ -163,7 +172,8 @@ describe('sessionAttentions', () => {
     ]);
     expect(badgeCount(states, { byState: ATTENTION_PRESETS.push })).toBe(4);
     expect(badgeCount(states, { byState: ATTENTION_PRESETS.pull })).toBe(0);
-    expect(badgeCount(states, { byState: ATTENTION_PRESETS.mix })).toBe(2);
+    expect(badgeCount(states, { byState: ATTENTION_PRESETS.quiet })).toBe(4);
+    expect(badgeCount(states, { byState: withAttentionChannel(DEFAULT_ATTENTION, 'review', 'badge', false).byState })).toBe(3);
   });
 });
 

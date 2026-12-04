@@ -93,8 +93,15 @@ describe('Settings › Attention', () => {
     for (const d of decide(withAttentionMode(DEFAULT_ATTENTION, 'pull'))) expect(d).toEqual({ banner: false, sound: null, badge: false });
   });
 
-  it('Mix: an OK shows and counts, an error shows, plays and counts', () => {
-    expect(decide(withAttentionMode(DEFAULT_ATTENTION, 'mix'))).toEqual([
+  it('All: the same as Push outside the list', () => {
+    expect(decide(withAttentionMode(DEFAULT_ATTENTION, 'all'))).toEqual(decide(withAttentionMode(DEFAULT_ATTENTION, 'push')));
+  });
+
+  it('a custom mix: an OK shows and counts, an error shows, plays and counts', () => {
+    let mix = withAttentionMode(DEFAULT_ATTENTION, 'pull');
+    for (const channel of ['banner', 'badge'] as const) mix = withAttentionChannel(mix, 'permission', channel, true);
+    for (const channel of ['banner', 'sound', 'badge'] as const) mix = withAttentionChannel(mix, 'error', channel, true);
+    expect(decide(mix)).toEqual([
       { banner: false, sound: null, badge: false },
       { banner: true, sound: null, badge: true },
       { banner: false, sound: null, badge: false },

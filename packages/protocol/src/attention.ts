@@ -4,29 +4,30 @@ import type { LiveSession, SessionSummary } from "./sessions.ts";
 import { isSnoozed } from "./retention.ts";
 
 /**
- * Attention modes (Settings › Attention): what reaches you outside the list when a session waits. The list shows
- * every waiting session in its state's colour, with how long it waited, in every mode; the modes only decide the
- * banners, the sounds and the Dock count. Pure and shared: main decides with it, the engine records waits with it and
- * the renderer draws with it.
+ * Attention modes (Settings › Attention): how you hear about a session that waits. Per state, the mode decides the
+ * colour in the list, the banner, the sound and the Dock count. Pure and shared: main decides with it, the engine
+ * records waits with it and the renderer draws with it.
  */
 
-/** Push: banners and sounds. Quiet: only the Dock count. Pull: nothing. Mix: Pull plus what you tick. Custom: your own table. */
-export type AttentionMode = "push" | "quiet" | "pull" | "mix" | "custom";
-export const ATTENTION_MODES: readonly Exclude<AttentionMode, "custom">[] = ["push", "quiet", "pull", "mix"];
+/** All: everything on. Push: banners, sounds and the Dock count, no colours. Quiet: only the Dock count. Pull: only the colours. Custom: your own table. */
+export type AttentionMode = "all" | "push" | "quiet" | "pull" | "custom";
+export const ATTENTION_MODES: readonly Exclude<AttentionMode, "custom">[] = ["all", "push", "quiet", "pull"];
 
 /** Why a session waits on you: it asks a question, needs your OK (a permission or a plan), is ready to review, or stopped with an error. */
 export type AttentionState = "question" | "permission" | "review" | "error";
 export const ATTENTION_STATES: readonly AttentionState[] = ["question", "permission", "review", "error"];
 
-/** What may reach you outside the list for one state. */
+/** How one state reaches you. */
 export interface AttentionChannels {
+  /** The list and the session show the state's colour: the tint, the bar, the icon and the word. Off: the row as before. */
+  colour: boolean;
   banner: boolean;
   sound: boolean;
   /** The session counts in the Dock's badge (the taskbar's dot, the launcher's count). */
   badge: boolean;
 }
 export type AttentionChannel = keyof AttentionChannels;
-export const ATTENTION_CHANNELS: readonly AttentionChannel[] = ["banner", "sound", "badge"];
+export const ATTENTION_CHANNELS: readonly AttentionChannel[] = ["colour", "banner", "sound", "badge"];
 
 /** The nudge after a long wait, in minutes. */
 export const NUDGE_MINUTES = [15, 30, 60, 120] as const;
@@ -41,14 +42,16 @@ export interface AttentionPrefs {
   nudgeAfterMinutes: NudgeMinutes | null;
 }
 
-const all = (banner: boolean, sound: boolean, badge: boolean): AttentionChannels => ({ banner, sound, badge });
+const channels = (colour: boolean, banner: boolean, sound: boolean, badge: boolean): AttentionChannels => ({ colour, banner, sound, badge });
+/** The same channels for every state. */
+const every = (row: AttentionChannels): Record<AttentionState, AttentionChannels> => ({ question: { ...row }, permission: { ...row }, review: { ...row }, error: { ...row } });
 
-/** What each mode lets through, per state. Mix is Pull with errors (banner, sound, count) and a needed OK (banner, count). */
+/** What each mode turns on, the same for every state. */
 export const ATTENTION_PRESETS: Record<Exclude<AttentionMode, "custom">, Record<AttentionState, AttentionChannels>> = {
-  push: { question: all(true, true, true), permission: all(true, true, true), review: all(true, true, true), error: all(true, true, true) },
-  quiet: { question: all(false, false, true), permission: all(false, false, true), review: all(false, false, true), error: all(false, false, true) },
-  pull: { question: all(false, false, false), permission: all(false, false, false), review: all(false, false, false), error: all(false, false, false) },
-  mix: { question: all(false, false, false), permission: all(true, false, true), review: all(false, false, false), error: all(true, true, true) },
+  all: every(channels(true, true, true, true)),
+  push: every(channels(false, true, true, true)),
+  quiet: every(channels(false, false, false, true)),
+  pull: every(channels(true, false, false, false)),
 };
 
 const copyTable = (table: Record<AttentionState, AttentionChannels>): Record<AttentionState, AttentionChannels> =>
@@ -77,7 +80,7 @@ export function withAttentionChannel(prefs: AttentionPrefs, state: AttentionStat
 }
 
 /**
- * Today's behaviour, for preferences saved before attention modes: Show notifications gives the banners for every
+ * Today's behaviour, for preferences saved before attention modes: no colours, Show notifications gives the banners for every
  * state, each sound that is on gives that state's sound (Needs you for a question and an OK, Finished for a review, an
  * error for an error), and every state counts in the badge. Push if that is Push's table, else Custom.
  */
@@ -85,10 +88,10 @@ export function deriveAttention(notifications: Pick<NotificationPrefs, "enabled"
   const sound = (event: keyof SoundPrefs["byEvent"]) => sounds.enabled && sounds.byEvent[event] !== "none";
   const banner = notifications.enabled;
   const byState: Record<AttentionState, AttentionChannels> = {
-    question: all(banner, sound("needsYou"), true),
-    permission: all(banner, sound("needsYou"), true),
-    review: all(banner, sound("finished"), true),
-    error: all(banner, sound("error"), true),
+    question: channels(false, banner, sound("needsYou"), true),
+    permission: channels(false, banner, sound("needsYou"), true),
+    review: channels(false, banner, sound("finished"), true),
+    error: channels(false, banner, sound("error"), true),
   };
   return { mode: presetOf(byState) === "push" ? "push" : "custom", byState, showWaiting: true, nudgeAfterMinutes: null };
 }
@@ -100,15 +103,16 @@ export function deriveAttention(notifications: Pick<NotificationPrefs, "enabled"
 export function sanitizeAttention(raw: unknown, notifications: Pick<NotificationPrefs, "enabled">, sounds: Pick<SoundPrefs, "enabled" | "byEvent">): AttentionPrefs {
   if (typeof raw !== "object" || raw === null) return deriveAttention(notifications, sounds);
   const r = raw as Record<string, unknown>;
+  const savedMode = (["all", "push", "quiet", "pull", "custom"] as const).find((mode) => mode === r.mode);
   const savedTable = (typeof r.byState === "object" && r.byState !== null ? r.byState : {}) as Record<string, unknown>;
   const byState = Object.fromEntries(
     ATTENTION_STATES.map((state) => {
       const saved = (typeof savedTable[state] === "object" && savedTable[state] !== null ? savedTable[state] : {}) as Record<string, unknown>;
-      const fallback = DEFAULT_ATTENTION.byState[state];
+      // A channel missing from what is saved (the colour, added later) takes the saved mode's value, else the default's.
+      const fallback = (savedMode && savedMode !== "custom" ? ATTENTION_PRESETS[savedMode] : DEFAULT_ATTENTION.byState)[state];
       return [state, Object.fromEntries(ATTENTION_CHANNELS.map((channel) => [channel, typeof saved[channel] === "boolean" ? saved[channel] : fallback[channel]]))];
     }),
   ) as unknown as Record<AttentionState, AttentionChannels>;
-  const savedMode = (["push", "quiet", "pull", "mix", "custom"] as const).find((mode) => mode === r.mode);
   const preset = presetOf(byState);
   // A preset's name only while its table is the preset's; a table that is a preset's but was saved as Custom stays Custom.
   const mode: AttentionMode = savedMode && savedMode !== "custom" && savedMode === preset ? savedMode : savedMode === "custom" ? "custom" : preset;
@@ -125,7 +129,7 @@ export function sanitizeAttention(raw: unknown, notifications: Pick<Notification
 export const ATTENTION_LABEL: Record<AttentionState, string> = { question: "Question", permission: "Needs OK", review: "To review", error: "Error" };
 
 /** The mode's name. */
-export const ATTENTION_MODE_LABEL: Record<AttentionMode, string> = { push: "Push", quiet: "Quiet", pull: "Pull", mix: "Mix", custom: "Custom" };
+export const ATTENTION_MODE_LABEL: Record<AttentionMode, string> = { all: "All", push: "Push", quiet: "Quiet", pull: "Pull", custom: "Custom" };
 
 /** A waiting request's state: a question (AskUserQuestion), else an OK (a permission, or a plan to approve). */
 export const requestAttention = (toolName: string | null | undefined): "question" | "permission" => (toolName === "AskUserQuestion" ? "question" : "permission");

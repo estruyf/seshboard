@@ -293,9 +293,13 @@ function PickBox({ on, size, onToggle }: { on: boolean; size: number; onToggle()
   );
 }
 
-/** A waiting row's look (Settings › Attention): its state, how long it waited (null while the time is off), its detail. */
+/**
+ * A waiting row's look (Settings › Attention): its state, whether it shows in the state's colour, how long it waited
+ * (null while the time is off) and its detail.
+ */
 export interface RowAttention {
   state: AttentionState;
+  colour: boolean;
   ms: number | null;
   detail: string | null;
 }
@@ -389,6 +393,8 @@ export const SessionRow = memo(function SessionRow({
   const status = rowStatus(data);
   // Settings › Attention: why it waits, in its colours (not in Done).
   const att = archived ? null : attention;
+  // Its colours only while its state's colour is on; off, the row looks as it always did, with the timer.
+  const look = att?.colour ? att : null;
   // Whose session it is: from its transcript, or while it starts (not indexed yet) from what runs it. A session on
   // another computer has neither.
   const hostProvider = useHosts((s) => s.hosts.get(data.id)?.provider ?? null);
@@ -449,7 +455,7 @@ export const SessionRow = memo(function SessionRow({
   const note = archived || remote ? null : (data.summary?.note ?? null);
   const age =
     att && att.ms !== null ? (
-      <span className={`shrink-0 text-meta font-semibold tabular-nums ${STATE_TEXT[att.state]} ${hideForActions}`} data-row-wait={att.ms}>
+      <span className={`shrink-0 text-meta tabular-nums ${look ? `font-semibold ${STATE_TEXT[look.state]}` : ageTone} ${hideForActions}`} data-row-wait={att.ms}>
         {waitedText(att.ms)}
       </span>
     ) : (
@@ -465,7 +471,7 @@ export const SessionRow = memo(function SessionRow({
   const minimal = useMinimal();
   const profileRail = profile && !minimal ? PROFILE_DOT[profile.color] : null;
   // A waiting state's bar is in its ink (Settings › Attention); a profile's colour still wins, as for the status.
-  const stateRail = att && !inProject ? STATE_FILL[att.state] : null;
+  const stateRail = look && !inProject ? STATE_FILL[look.state] : null;
   const railTone = minimal ? null : (profileRail ?? stateRail ?? statusRail);
   const rail = railTone && (
     <span
@@ -525,8 +531,8 @@ export const SessionRow = memo(function SessionRow({
   const icon = (size: number) =>
     picking ? (
       <PickBox on={picked} size={size} onToggle={() => onTogglePick(data.id)} />
-    ) : att ? (
-      <StateSquare state={att.state} size={22} />
+    ) : look ? (
+      <StateSquare state={look.state} size={22} />
     ) : inProject ? (
       dot(size)
     ) : (
@@ -605,9 +611,9 @@ export const SessionRow = memo(function SessionRow({
   // tinted block the list draws behind them, so they need no fill of their own.
   const surface = picked
     ? ''
-    : att && !minimal
+    : look && !minimal
       ? // A waiting row keeps its state's tint; selected, a ring in its ink says so.
-        `${STATE_TINT[att.state]} ${selected ? `ring-[1.5px] ring-inset ${STATE_RING[att.state]}` : beside ? 'ring-1 ring-inset ring-border' : ''}`
+        `${STATE_TINT[look.state]} ${selected ? `ring-[1.5px] ring-inset ${STATE_RING[look.state]}` : beside ? 'ring-1 ring-inset ring-border' : ''}`
       : selected
       ? 'bg-selected'
       : beside
@@ -634,7 +640,7 @@ export const SessionRow = memo(function SessionRow({
     // branch, computer and what is open move to the tooltip.
     const tooltip = minimalRowTooltip({
       title: data.title,
-      waitingFor: att ? [ATTENTION_LABEL[att.state], att.detail].filter(Boolean).join(' · ') : waitingFor,
+      waitingFor: look ? [ATTENTION_LABEL[look.state], look.detail].filter(Boolean).join(' · ') : waitingFor,
       project: inProject ? null : projectName,
       branch,
       computer: remote ? (away ?? remote.computerName) : null,
@@ -651,7 +657,7 @@ export const SessionRow = memo(function SessionRow({
     return withActions(
       // Tight on the left: the mark sits near the row's edge and the title right after it.
       <button {...common} data-tooltip={tooltip} data-row-minimal style={roomStyle} className={`relative flex h-8 w-full items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-left text-meta ${surface} ${dim} ${room}`}>
-        {picking ? icon(14) : rowLeading(runRow ? 'run' : 'session', { minimal }) === 'state' ? <StatusIcon status={status} agent={agent} variant="minimal" tone={att ? STATE_TEXT[att.state] : undefined} label={att ? ATTENTION_LABEL[att.state] : undefined} /> : icon(14)}
+        {picking ? icon(14) : rowLeading(runRow ? 'run' : 'session', { minimal }) === 'state' ? <StatusIcon status={status} agent={agent} variant="minimal" tone={look ? STATE_TEXT[look.state] : undefined} label={look ? ATTENTION_LABEL[look.state] : undefined} /> : icon(14)}
         <span className={`min-w-0 flex-1 truncate text-body ${tone}`} data-row-title>
           {data.title}
         </span>
@@ -669,7 +675,7 @@ export const SessionRow = memo(function SessionRow({
       // One line: the state dot, the title and the age. The branch, what it waits for and its computer are in the tooltip.
       <button {...common} style={roomStyle} className={`relative flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-meta ${surface} ${dim} ${room}`}>
         {rail}
-        {picking ? icon(16) : att ? <StateSquare state={att.state} size={16} /> : dot(inProject ? 18 : 16)}
+        {picking ? icon(16) : look ? <StateSquare state={look.state} size={16} /> : dot(inProject ? 18 : 16)}
         <span className={`min-w-0 flex-1 truncate text-body ${titleTone}`}>{data.title}</span>
         {pin}
         {windowMark}
@@ -707,11 +713,11 @@ export const SessionRow = memo(function SessionRow({
         <ProviderMark session={whose} />
         {triggered !== null && <Zap size={11} className="shrink-0 text-trigger" aria-label={`Started by ${triggered || 'a trigger'}`} role="img" data-row-triggered />}
         {scheduled && <Repeat size={11} className="shrink-0" aria-label="From a schedule" role="img" data-row-scheduled />}
-        {att ? (
+        {look ? (
           // Why it waits, in its ink: "Question · Push to #2502, or open a new PR?".
-          <span className={`min-w-0 flex-1 truncate ${STATE_TEXT[att.state]}`} data-row-attention={att.state}>
-            <span className="font-semibold">{ATTENTION_LABEL[att.state]}</span>
-            {att.detail && ` · ${att.detail}`}
+          <span className={`min-w-0 flex-1 truncate ${STATE_TEXT[look.state]}`} data-row-attention={look.state}>
+            <span className="font-semibold">{ATTENTION_LABEL[look.state]}</span>
+            {look.detail && ` · ${look.detail}`}
           </span>
         ) : reminderText && status !== 'needs-you' ? (
           <span className="flex min-w-0 flex-1 items-center gap-1 text-unread" data-row-reminder>
@@ -794,7 +800,7 @@ export const SessionRow = memo(function SessionRow({
         ))}
         {/* The rail and the age's colour already say needs you, working and unread; the icon is for the rest. With no
             status its empty slot gives way to the terminal and browser marks, so they end under the age. */}
-        {!statusRail && !att && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
+        {!statusRail && !look && (status || opened.length === 0) && <StatusIcon status={status} agent={agent} />}
       </span>
     </span>
   );
@@ -960,6 +966,7 @@ export function Sidebar() {
   const listSelected = shownId;
   // Settings › Attention: what each session waits on (this computer's prompts and other computers'), and since when.
   const attentionShowWaiting = usePreferences((s) => s.prefs.attention.showWaiting);
+  const attentionTable = usePreferences((s) => s.prefs.attention.byState);
   const ownPrompts = useHosts((s) => s.permissions);
   const computerLists = useComputers((s) => s.lists);
   const hostErrors = useHosts((s) => s.hosts);
@@ -971,7 +978,9 @@ export function Sidebar() {
   /** A row's attention for its look: the state, the wait (while the time shows) and its second line's detail. */
   const attentionOfRow = (data: SessionRowData): RowAttention | null => {
     const wait = waitOfRow(data, waitRequests, now);
-    if (!wait) return null;
+    const colour = !!wait && attentionTable[wait.state].colour;
+    // Neither the colour nor the time: the row as it always was.
+    if (!wait || (!colour && !attentionShowWaiting)) return null;
     const files = catchUps.get(data.id)?.signals.diff?.files ?? null;
     const detail =
       wait.state === 'question' || wait.state === 'permission'
@@ -981,7 +990,7 @@ export function Sidebar() {
             ? `${files} ${files === 1 ? 'file' : 'files'} changed`
             : null
           : (hostErrors.get(data.id)?.error?.split('\n')[0]?.trim() || null);
-    return { state: wait.state, ms: attentionShowWaiting ? wait.ms : null, detail };
+    return { state: wait.state, colour, ms: attentionShowWaiting ? wait.ms : null, detail };
   };
   const rows = useMemo(
     () =>

@@ -59,7 +59,7 @@ export function attentionStateOf(event: Pick<AttentionEvent, 'kind' | 'attention
 
 /** What may reach you for a state: Settings › Attention's row, or everything without attention settings. */
 export function attentionChannels(state: AttentionState, prefs: Pick<AlertPrefs, 'attention'>): AttentionChannels {
-  return prefs.attention?.byState[state] ?? { banner: true, sound: true, badge: true };
+  return prefs.attention?.byState[state] ?? { colour: false, banner: true, sound: true, badge: true };
 }
 
 /**

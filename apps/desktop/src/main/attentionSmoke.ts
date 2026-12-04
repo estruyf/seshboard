@@ -31,8 +31,8 @@ export async function runAttentionChipStep(win: BrowserWindow, deps: AttentionSm
   const before = deps.preferences().attention;
   const chip = "document.querySelector('[data-title-bar] [data-title-attention]')";
   try {
-    deps.setPreferences({ attention: withAttentionMode(before, 'mix') });
-    if (!(await waitInPage(win, `${chip}?.dataset.titleAttention === 'mix' && ${chip}.textContent.includes('Mix')`, 3_000))) return `the chip does not say Mix: "${await js(win, `${chip}?.textContent ?? 'no chip'`)}"`;
+    deps.setPreferences({ attention: withAttentionMode(before, 'all') });
+    if (!(await waitInPage(win, `${chip}?.dataset.titleAttention === 'all' && ${chip}.textContent.includes('All')`, 3_000))) return `the chip does not say All: "${await js(win, `${chip}?.textContent ?? 'no chip'`)}"`;
     await js(win, `${chip}.click()`);
     if (!(await waitInPage(win, "document.querySelectorAll('[data-title-attention-mode]').length === 4 && !!document.querySelector('[data-title-attention-settings]')", 3_000))) return 'the chip did not open its menu with four modes and Attention settings…';
     await deps.shotNow('attention-chip-menu');
@@ -40,43 +40,41 @@ export async function runAttentionChipStep(win: BrowserWindow, deps: AttentionSm
     if (!(await waitInPage(win, `${chip}?.dataset.titleAttention === 'pull' && ${chip}.textContent.includes('Pull')`, 3_000))) return 'picking Pull in the menu did not switch the chip';
     const saved = deps.preferences().attention;
     if (saved.mode !== 'pull' || JSON.stringify(saved.byState) !== JSON.stringify(ATTENTION_PRESETS.pull)) return `picking Pull saved ${JSON.stringify(saved)}`;
-    return 'ok: the chip says Mix, its menu lists the four modes and Attention settings…, Pull switches it';
+    return 'ok: the chip says All, its menu lists the four modes and Attention settings…, Pull switches it';
   } finally {
     deps.setPreferences({ attention: before });
   }
 }
 
 /**
- * `attention: settings`: Attention settings… from the chip opens Settings › Attention on Mix; ticking a box makes it
- * Custom, the colour boxes are always on and can't be changed, and Pull turns the nudge off.
+ * `attention: settings`: Attention settings… from the chip opens Settings › Attention on Pull; clearing a colour box
+ * makes it Custom, and Pull turns the nudge off.
  */
 export async function runAttentionSettingsStep(win: BrowserWindow, deps: AttentionSmokeDeps): Promise<string> {
   const before = deps.preferences().attention;
   const page = "document.querySelector('[data-attention-settings]')";
   try {
-    deps.setPreferences({ attention: withAttentionMode(before, 'mix') });
+    deps.setPreferences({ attention: withAttentionMode(before, 'pull') });
     await js(win, "document.querySelector('[data-title-bar] [data-title-attention]').click()");
     if (!(await waitInPage(win, "!!document.querySelector('[data-title-attention-settings]')", 3_000))) return 'the chip has no Attention settings…';
     await js(win, "document.querySelector('[data-title-attention-settings]').click()");
-    if (!(await waitInPage(win, `${page}?.dataset.attentionSettings === 'mix'`, 5_000))) return `Settings › Attention did not open on Mix (${await js(win, `${page}?.dataset.attentionSettings ?? 'no page'`)})`;
+    if (!(await waitInPage(win, `${page}?.dataset.attentionSettings === 'pull'`, 5_000))) return `Settings › Attention did not open on Pull (${await js(win, `${page}?.dataset.attentionSettings ?? 'no page'`)})`;
     const nav = await js<string>(win, "document.querySelector('[aria-current=\"page\"][data-settings-section], [data-settings-nav] [aria-current]')?.textContent ?? ''");
     const help = await js<string>(win, "document.querySelector('[data-attention-help]')?.textContent ?? ''");
-    if (!help.startsWith('Mix starts from Pull')) return `the help line under Mix reads "${help}"`;
+    if (!help.startsWith('Pull keeps everything in the list')) return `the help line under Pull reads "${help}"`;
     await deps.shot('attention-settings');
-    const colours = await js<string[]>(win, "[...document.querySelectorAll('[data-attention-colour]')].map((b) => b.getAttribute('aria-disabled') + ':' + b.getAttribute('aria-checked'))");
-    if (colours.length !== 4 || colours.some((c) => c !== 'true:true')) return `the colour boxes are not all on and fixed: ${colours.join(', ')}`;
-    await js(win, "document.querySelector('[data-attention-colour]').click()");
-    if (deps.preferences().attention.mode !== 'mix') return 'clicking a colour box changed the mode';
-    const label = await js<string>(win, "document.querySelector('[data-attention-box=\"question:banner\"]')?.getAttribute('aria-label') ?? ''");
-    if (label !== 'Question: banner') return `the question's banner box is named "${label}"`;
-    await js(win, "document.querySelector('[data-attention-box=\"question:banner\"]').click()");
-    if (!(await waitInPage(win, `${page}?.dataset.attentionSettings === 'custom'`, 3_000))) return 'ticking a box did not make Mix Custom';
-    if (deps.preferences().attention.mode !== 'custom' || !deps.preferences().attention.byState.question.banner) return `the box saved ${JSON.stringify(deps.preferences().attention)}`;
+    const colours = await js<string[]>(win, "[...document.querySelectorAll('[data-attention-box$=\":colour\"]')].map((b) => b.getAttribute('aria-checked'))");
+    if (colours.length !== 4 || colours.some((c) => c !== 'true')) return `Pull's colour boxes are not all on: ${colours.join(', ')}`;
+    const label = await js<string>(win, "document.querySelector('[data-attention-box=\"question:colour\"]')?.getAttribute('aria-label') ?? ''");
+    if (label !== 'Question: colour in the list') return `the question's colour box is named "${label}"`;
+    await js(win, "document.querySelector('[data-attention-box=\"question:colour\"]').click()");
+    if (!(await waitInPage(win, `${page}?.dataset.attentionSettings === 'custom'`, 3_000))) return 'clearing a colour box did not make Pull Custom';
+    if (deps.preferences().attention.mode !== 'custom' || deps.preferences().attention.byState.question.colour) return `the box saved ${JSON.stringify(deps.preferences().attention)}`;
     await js(win, "document.querySelector('[data-attention-mode-card=\"pull\"]').click()");
     if (!(await waitInPage(win, `${page}?.dataset.attentionSettings === 'pull' && document.querySelector('[data-attention-nudge]')?.disabled === true`, 3_000))) return 'Pull did not turn the nudge off';
     const nudgeLine = await js<string>(win, "document.querySelector('[data-attention-nudge-row]')?.textContent ?? ''");
     if (!nudgeLine.includes('Off in Pull')) return `the nudge row does not say it is off in Pull: "${nudgeLine}"`;
-    return `ok: Settings › Attention on Mix${nav ? ` (${nav.trim()})` : ''}, a ticked box makes it Custom, the colour boxes fixed on, the nudge off in Pull`;
+    return `ok: Settings › Attention on Pull${nav ? ` (${nav.trim()})` : ''}, a cleared colour box makes it Custom, the nudge off in Pull`;
   } finally {
     deps.setPreferences({ attention: before });
     await js(win, "document.querySelector('[data-close-settings]')?.click()");
@@ -175,8 +173,9 @@ const WORD: Record<AttentionState, string> = { question: 'Question', permission:
 
 /**
  * `attention: list`: four listed sessions made to wait in this window (a question, an OK, an error, a review) show
- * their state's word, square and timer, longest wait first under Waiting for you with the total; Minimal mode keeps
- * the timer and drops the tint. Pictures in light and in Black and white.
+ * their state's word, square and timer, longest wait first under Waiting for you with the total; with the colour
+ * off (Push) they keep the timer without the tint; Minimal mode keeps the timer and drops the tint. Pictures in light
+ * and in Black and white.
  */
 export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSmokeDeps): Promise<string> {
   const before = deps.preferences();
@@ -186,7 +185,7 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
     await deps.setScheme(before.colorScheme === 'dark' ? 'dark' : 'light');
   };
   try {
-    deps.setPreferences({ minimalMode: false, attention: { ...before.attention, showWaiting: true } });
+    deps.setPreferences({ minimalMode: false, attention: { ...withAttentionMode(before.attention, 'all'), showWaiting: true } });
     if (!(await waitInPage(win, "!!document.querySelector('[data-sidebar-open]') && document.querySelectorAll('[data-session-list] [data-session-id]').length >= 4", 5_000))) return 'the sidebar does not list four sessions';
     // Four listed sessions that are idle here and not on screen (the one on screen would be read at once).
     const ids = await js<string[]>(win, "[...document.querySelectorAll('[data-session-list] [data-session-id]')].filter((b) => !b.dataset.remoteRow && !b.closest('[data-session-group=\"working\"]') && b.getAttribute('aria-current') !== 'true').map((b) => b.dataset.sessionId).slice(0, 4)");
@@ -222,6 +221,12 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
     await settle(win);
     await deps.shotNow('attention-list-black-and-white');
     deps.setPreferences({ themeId: before.themeId });
+    // Push has no colours: the rows look as before, with the timer.
+    deps.setPreferences({ attention: { ...withAttentionMode(before.attention, 'push'), showWaiting: true } });
+    if (!(await waitInPage(win, `(${WAITING_ROWS}).every((r) => !r.tint && !r.square && !r.line)`, 3_000))) return 'a waiting row keeps its colours in Push';
+    if ((await js<WaitingRowInfo[]>(win, WAITING_ROWS)).filter((r) => r.wait >= 0).length < 4) return 'a waiting row lost its timer in Push';
+    await deps.shotNow('attention-list-push');
+    deps.setPreferences({ attention: { ...withAttentionMode(before.attention, 'all'), showWaiting: true } });
     // Minimal mode: one line, no tint, the timer stays and the word is in the label.
     deps.setPreferences({ minimalMode: true });
     if (!(await waitInPage(win, `(${WAITING_ROWS}).filter((r) => r.minimal).length >= 4`, 3_000))) return 'Minimal mode did not show the waiting rows on one line';
@@ -229,7 +234,7 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
     if (minimal.some((r) => r.tint)) return 'a waiting row keeps its tint in Minimal mode';
     if (minimal.some((r) => r.wait < 0)) return 'a waiting row lost its timer in Minimal mode';
     await deps.shotNow('attention-list-minimal');
-    return `ok: four waiting rows (${rows.map((r) => `${r.state} ${Math.round(r.wait / 60_000)}m`).join(', ')}), longest first, the header's total, Minimal keeps the timers without the tint`;
+    return `ok: four waiting rows (${rows.map((r) => `${r.state} ${Math.round(r.wait / 60_000)}m`).join(', ')}), longest first, the header's total, Push and Minimal keep the timers without the tint`;
   } finally {
     await restore();
   }
@@ -237,9 +242,9 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
 
 /**
  * `attention: prefs`: preferences saved before attention modes load as today's behaviour (notifications and every
- * sound on: Push; sounds off: Custom), and picking Mix writes Mix's table.
+ * sound on: Push; sounds off: Custom), and picking All writes All's table.
  */
-export async function runAttentionPrefsStep(deps: AttentionSmokeDeps, pickMode: (mode: 'mix') => Promise<boolean>): Promise<string> {
+export async function runAttentionPrefsStep(deps: AttentionSmokeDeps, pickMode: (mode: 'all') => Promise<boolean>): Promise<string> {
   const before = deps.preferences().attention;
   try {
     const sounds = { enabled: true, byEvent: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 };
@@ -249,10 +254,10 @@ export async function runAttentionPrefsStep(deps: AttentionSmokeDeps, pickMode: 
     if (quiet?.mode !== 'custom') return `old preferences with sounds off loaded as ${quiet?.mode}, not Custom`;
     if (STATES.some((state) => quiet.byState[state].sound || !quiet.byState[state].banner || !quiet.byState[state].badge)) return `sounds off did not keep the banners and the count: ${JSON.stringify(quiet.byState)}`;
     deps.setPreferences({ attention: withAttentionMode(before, 'push') });
-    if (!(await pickMode('mix'))) return 'picking Mix did not set the mode';
+    if (!(await pickMode('all'))) return 'picking All did not set the mode';
     const now = deps.preferences().attention;
-    if (now.mode !== 'mix' || JSON.stringify(now.byState) !== JSON.stringify(ATTENTION_PRESETS.mix)) return `picking Mix wrote ${JSON.stringify(now)}`;
-    return 'ok: old preferences load as Push (all on) and Custom (sounds off), Mix writes its table';
+    if (now.mode !== 'all' || JSON.stringify(now.byState) !== JSON.stringify(ATTENTION_PRESETS.all)) return `picking All wrote ${JSON.stringify(now)}`;
+    return 'ok: old preferences load as Push (all on) and Custom (sounds off), All writes its table';
   } finally {
     deps.setPreferences({ attention: before });
   }
@@ -260,7 +265,7 @@ export async function runAttentionPrefsStep(deps: AttentionSmokeDeps, pickMode: 
 
 /**
  * `attention: push`: a session event in each state. Push shows four banners and counts four; Pull shows none and the
- * Dock says nothing; Mix shows the error and the OK only, and counts those two.
+ * Dock says nothing; Quiet shows none and counts four.
  */
 export async function runAttentionPushStep(deps: AttentionSmokeDeps): Promise<string> {
   const before = { attention: deps.preferences().attention, notifications: deps.preferences().notifications, sounds: deps.preferences().sounds, notificationsPausedUntil: deps.preferences().notificationsPausedUntil, badgeReminders: deps.preferences().notifications.badgeReminders };
@@ -294,10 +299,10 @@ export async function runAttentionPushStep(deps: AttentionSmokeDeps): Promise<st
     const pull = run(withAttentionMode(before.attention, 'pull'));
     if (pull.banners.length) return `Pull gave banners: ${pull.banners.join(', ')}`;
     if (pull.total !== 0) return `the Dock says ${pull.total} in Pull`;
-    const mix = run(withAttentionMode(before.attention, 'mix'));
-    if (mix.banners.sort().join(',') !== 'error,permission') return `Mix gave banners for ${mix.banners.join(', ') || 'nothing'}, not the error and the OK`;
-    if (mix.badge !== 2) return `Mix counted ${mix.badge} in the Dock, not 2`;
-    return `ok: Push 4 banners and 4 counted, Pull none and the Dock at 0, Mix the error and the OK (2 counted)`;
+    const quiet = run(withAttentionMode(before.attention, 'quiet'));
+    if (quiet.banners.length) return `Quiet gave banners: ${quiet.banners.join(', ')}`;
+    if (quiet.badge !== 4) return `Quiet counted ${quiet.badge} of the four waits in the Dock`;
+    return `ok: Push 4 banners and 4 counted, Pull none and the Dock at 0, Quiet none and 4 counted`;
   } finally {
     deps.notifier.smokeSetWaits(new Map());
     deps.setPreferences({ attention: before.attention, notifications: before.notifications, notificationsPausedUntil: before.notificationsPausedUntil });

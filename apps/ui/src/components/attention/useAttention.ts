@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { AttentionState } from '@seshboard/protocol/client';
 import { nextWaiting, waitingFor, type RowWait } from '../../state/attention.ts';
 import { waitingRequestsNow } from '../../state/waitRequests.ts';
 import { useComputers } from '../../state/computersStore.ts';
@@ -27,6 +28,9 @@ export function useSessionWait(sessionId: string | null): RowWait | null {
 
 /** Whether the waiting time shows (Settings › Attention). */
 export const useShowWaiting = () => usePreferences((s) => s.prefs.attention.showWaiting);
+
+/** Whether a state shows in its colour (Settings › Attention). Off: the session looks as it did before the colours. */
+export const useStateColour = (state: AttentionState | null) => usePreferences((s) => (state ? s.prefs.attention.byState[state].colour : false));
 
 /** The waiting session that waited longest, other than `currentId`: what "Next:" names. */
 export function useNextWaiting(currentId: string | null, rows?: readonly SessionRowData[]): { row: SessionRowData; wait: RowWait } | null {

@@ -2073,7 +2073,7 @@
     },
     {
       "id": "settings:notifications",
-      "name": "Settings: Attention (Push, Quiet, Pull or Mix, the table per state, the waiting time and the nudge), with notifications and sounds",
+      "name": "Settings: Attention (All, Push, Quiet or Pull, the table per state, the waiting time and the nudge), with notifications and sounds",
       "page": "settings/notifications"
     },
     {
@@ -6018,7 +6018,7 @@
     },
     {
       "id": "feature:title-bar-notifications",
-      "name": "The attention chip in the title bar (in the bell's place): the mode and when you last looked (looked 18m ago); its menu picks Push, Quiet, Pull or Mix, turns notifications and sounds on or off, turns on Do not disturb, and opens Attention settings…",
+      "name": "The attention chip in the title bar (in the bell's place): the mode and when you last looked (looked 18m ago); its menu picks All, Push, Quiet or Pull, turns notifications and sounds on or off, turns on Do not disturb, and opens Attention settings…",
       "page": "settings/notifications"
     },
     {
@@ -6237,8 +6237,8 @@
       "page": "settings/notifications"
     },
     {
-      "id": "palette:attention-mix",
-      "name": "Attention: Mix",
+      "id": "palette:attention-all",
+      "name": "Attention: All",
       "page": "settings/notifications"
     },
     {
@@ -6253,7 +6253,7 @@
     },
     {
       "id": "feature:attention-modes",
-      "name": "Attention modes: Push (banners and sounds), Quiet (the Dock count only), Pull (nothing moves; colours and waiting time in the list) or Mix (Pull plus what you tick), with a table per state (a question, a needed OK, a review, an error) for the banner, the sound and the Dock count; existing settings carry over; a gentle nudge after a long wait (not in Pull); waiting sessions in the list in their state's colour with an icon, a word and how long they waited, longest first under Waiting for you with the total, in Minimal mode and Black and white too; the state chip in the session header, the question and permission card's label, and a Next: line after you answer; the four state colours in the theme format",
+      "name": "Attention modes: All (colours in the list, banners, sounds and the Dock count), Push (banners, sounds and the Dock count, no colours; the default), Quiet (the Dock count only) or Pull (nothing moves; colours in the list), with a table per state (a question, a needed OK, a review, an error) for the colour in the list, the banner, the sound and the Dock count; without colours a waiting session looks as it did, with its timer; existing settings carry over; a gentle nudge after a long wait (not in Pull); waiting sessions in the list in their state's colour with an icon, a word and how long they waited, longest first under Waiting for you with the total, in Minimal mode and Black and white too; the state chip in the session header, the question and permission card's label, and a Next: line after you answer; the four state colours in the theme format",
       "page": "settings/notifications"
     },
     {
