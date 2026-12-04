@@ -63,7 +63,8 @@ describe('vibeUpdater', () => {
     const home = join(tmpdir(), `seshboard-vibe-updater-${Math.floor(Math.random() * 1e9)}`);
     const bin = join(home, '.local', 'bin');
     mkdirSync(bin, { recursive: true });
-    const uv = join(bin, 'uv');
+    // The updater looks for uv.exe on Windows (uvCandidates), so the fake one takes this platform's name.
+    const uv = join(bin, process.platform === 'win32' ? 'uv.exe' : 'uv');
     writeFileSync(uv, '#!/bin/sh\n');
     chmodSync(uv, 0o755);
     const updater = vibeUpdater({
