@@ -23,8 +23,20 @@ export function taggableProjects(input: { ordered: readonly string[]; query: str
   return filterFolders(others, query, input.nameOf, input.home).slice(0, MAX_TAG_PROJECTS);
 }
 
-/** The line above the message box while no project is picked. */
-export const PROJECT_TAG_HINT = "Type @ and a project's name to work in it. Without a project, Claude answers a quick question.";
+/**
+ * The line above the message box with project tags on: what `@` and `#` add, and what a message without a project is.
+ * Without a project there are no files and no repository, so `@` finds projects and sessions only, and `#` nothing.
+ */
+export function tagHints(withProject: boolean): { sign: '@' | '#' | null; text: string }[] {
+  if (!withProject) return [
+    { sign: '@', text: 'Project or session' },
+    { sign: null, text: 'No project: a quick question' },
+  ];
+  return [
+    { sign: '@', text: 'Project, session or file' },
+    { sign: '#', text: 'Issue or pull request' },
+  ];
+}
 
 /** The card on New session that offers project tags once, after the update. */
 export const PROJECT_TAGS_INTRO = {

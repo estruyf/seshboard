@@ -1,6 +1,6 @@
 import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
-import { AtSign, ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_MODEL, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
@@ -89,7 +89,7 @@ import { useStartUnder } from '../../state/startUnderStore.ts';
 import { currentCheckoutBlocked, forkCaution, linkBanner, NO_AUTOSTART, otherRepository, prBranch, readOnlyFork, startNote, startPrompt, takenWorktreeNames, uniqueWorktreeName, worktreeNameFor } from '../github/githubStart.ts';
 import { chipItem, reasonLine } from '../github/githubText.ts';
 import { activityByProject, latestBranches, orderProjects, tileStatus } from './projectTiles.ts';
-import { PROJECT_TAG_HINT, taggableProjects } from './projectTags.ts';
+import { tagHints, taggableProjects } from './projectTags.ts';
 import { ProjectTagsIntro } from './ProjectTagsIntro.tsx';
 import { addOrSelect } from './pathInput.ts';
 import { branchLabel, branchNote } from './trayLabels.ts';
@@ -1642,11 +1642,15 @@ function LocalNewSession() {
           {!fromLater && <PromptChips root={cwd && !question ? cwd : null} draftKey={draftKey} />}
 
           {projectTagsIntro && !fromLater && !fromSchedule && <ProjectTagsIntro />}
-          {/* Project tags on and no project picked yet: how to pick one, and what happens without. */}
-          {tagging && question && (
-            <p className="flex shrink-0 items-center gap-1.5 px-1 text-meta text-muted" data-project-tag-hint>
-              <AtSign size={12} aria-hidden className="shrink-0 text-accent-ink" />
-              {PROJECT_TAG_HINT}
+          {/* Project tags on: what @ and # add here, and, before a project is picked, what a message without one is. */}
+          {tagging && (
+            <p className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-1 text-meta text-muted" data-project-tag-hint>
+              {tagHints(!question).map((hint) => (
+                <span key={hint.text} className="flex items-center gap-1.5" data-project-tag-question={hint.sign ? undefined : true}>
+                  {hint.sign && <span className="rounded bg-text/8 px-1 font-mono text-ui text-text">{hint.sign}</span>}
+                  {hint.text}
+                </span>
+              ))}
             </p>
           )}
 
