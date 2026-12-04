@@ -250,7 +250,7 @@ export function ThemeSettings() {
         <Toggle label="Minimal mode" detail={MINIMAL_MODE_DETAIL} checked={minimalMode} attr="data-minimal-mode" onChange={(minimalMode) => update({ minimalMode })} />
         <div className="grid gap-3">
           <div>
-            <h3 className="text-ui font-semibold text-text">Theme</h3>
+            <h3 className="text-ui font-semibold text-text" data-settings-heading="Theme">Theme</h3>
             <p className="text-meta text-muted">The colours. Minimal mode works with any of them.</p>
           </div>
           <AppearanceCards choice={choice} colorTheme={colorTheme} mode={mode} onPick={(pick) => update(appearancePatch(pick, { colorThemeId }))} />

@@ -4627,6 +4627,30 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * The outline of a settings page, read-only: General's sections show under its row in the list, the one at the top is
+ * marked, a click on the last scrolls to it and marks it, and a page with one section shows none.
+ */
+async function runSettingsOutlineStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const items = "[...document.querySelectorAll('[data-settings-nav] [data-settings-outline-item]')]";
+  const wasOpen = (await js("!!document.querySelector('[data-settings]')")) as boolean;
+  await js("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-settings-nav] [data-settings-section=\"general\"]')", 3_000))) return 'Settings did not open';
+  await js("document.querySelector('[data-settings-nav] [data-settings-section=\"general\"]').click()");
+  if (!(await waitInPage(win, `${items}.length >= 3 && ${items}[0].getAttribute('aria-current') === 'location'`, 3_000))) return `General shows no outline with its first section marked (${String(await js(`${items}.map((b) => b.dataset.settingsOutlineItem).join(', ')`))})`;
+  const labels = (await js(`${items}.map((b) => b.dataset.settingsOutlineItem)`)) as string[];
+  if (labels[0] !== 'On startup') return `the outline starts with ${JSON.stringify(labels[0])}`;
+  await shot(win, 'settings-outline.png');
+  await js(`${items}.at(-1).click()`);
+  if (!(await waitInPage(win, `${items}.at(-1).getAttribute('aria-current') === 'location' && document.querySelector('[data-settings-page]').parentElement.scrollTop > 0`, 3_000))) return 'a click on the last section did not scroll to it and mark it';
+  // About has one section: no outline.
+  await js("document.querySelector('[data-settings-nav] [data-settings-section=\"about\"]').click()");
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-page="about"]') && ${items}.length === 0`, 3_000))) return 'a page with one section shows an outline';
+  if (!wasOpen) await js("document.querySelector('[data-close-settings]')?.click()");
+  return `ok: General listed ${labels.length} sections (${labels.slice(0, 3).join(', ')}…), the last was scrolled to and marked, About showed none`;
+}
+
 async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const key = (keyCode: string) => {
@@ -18952,6 +18976,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('setup: again', () => runSetupAgainStep(win, setup));
   await step('settings: theme, sidebar style, session scope, tool activity, open at login, keep awake, startup and quit prompt apply at once and are saved', () => runSettingsStep(win));
   await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
+  await step('settings outline: a page lists its sections under its row, the one on screen marked, a click scrolls to it', () => runSettingsOutlineStep(win));
   await step('settings groups: four headers and the bottom block, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
   await step('focus limit', () => runFocusStep(win));
   await step('settings › sessions: archive days, deleting asks first, overview picks a month (nothing deleted)', () => runSessionsSettingsStep(win));

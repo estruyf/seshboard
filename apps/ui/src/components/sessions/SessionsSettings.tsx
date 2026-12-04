@@ -86,7 +86,7 @@ function Heading({ title, children, action }: { title: string; children?: ReactN
   return (
     <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
-        <h2 className="text-body font-semibold">{title}</h2>
+        <h2 className="text-body font-semibold" data-settings-heading={title}>{title}</h2>
         {children && <p className="mt-0.5 text-ui text-muted">{children}</p>}
       </div>
       {action}

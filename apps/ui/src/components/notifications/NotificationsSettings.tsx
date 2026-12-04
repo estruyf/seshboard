@@ -29,7 +29,7 @@ function CardHeader({ label, detail, icon, children }: { label: string; detail: 
     <label className="flex cursor-pointer items-center gap-3 px-4 py-3.5" data-setting-row>
       <span className="flex shrink-0 text-muted">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="block text-ui font-semibold text-text">{label}</span>
+        <span className="block text-ui font-semibold text-text" data-settings-heading={label}>{label}</span>
         <span className="block text-meta text-muted">{detail}</span>
       </span>
       {children}

@@ -2057,6 +2057,11 @@
       "page": "focus-limit"
     },
     {
+      "id": "feature:settings-outline",
+      "name": "Settings outline: the open page's sections under its row, the one on screen marked, a click scrolls to it",
+      "page": "settings"
+    },
+    {
       "id": "settings:general",
       "name": "Settings: General (On startup)",
       "page": "getting-started/first-launch"
