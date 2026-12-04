@@ -1705,17 +1705,25 @@ function LocalNewSession() {
                     style={tagging && questionsDir && projectColor ? { backgroundColor: `color-mix(in srgb, ${projectColor} 18%, transparent)` } : undefined}
                     data-route-project-pill={tagging && questionsDir ? true : undefined}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setPickerRequest((n) => n + 1)}
-                      aria-label={`Project: ${projectName}. Change project`}
-                      data-tooltip={cwd}
-                      data-route-project
-                      className={`flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50 ${tagging && questionsDir ? 'pr-1' : ''}`}
-                    >
-                      <ProjectIcon project={project} root={cwd} size={16} />
-                      <span className="truncate">{projectName}</span>
-                    </button>
+                    {tagging && questionsDir ? (
+                      // A tag, not a menu: the project changes with @ or the list, and the × drops it.
+                      <span className="flex h-7 min-w-0 shrink items-center gap-1.5 pr-1 pl-1.5 text-ui font-semibold text-text" data-tooltip={cwd} data-route-project>
+                        <ProjectIcon project={project} root={cwd} size={16} />
+                        <span className="truncate">{projectName}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPickerRequest((n) => n + 1)}
+                        aria-label={`Project: ${projectName}. Change project`}
+                        data-tooltip={cwd}
+                        data-route-project
+                        className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50"
+                      >
+                        <ProjectIcon project={project} root={cwd} size={16} />
+                        <span className="truncate">{projectName}</span>
+                      </button>
+                    )}
                     {tagging && questionsDir && (
                       <button
                         type="button"
