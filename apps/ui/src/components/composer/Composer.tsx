@@ -22,7 +22,7 @@ import { MAX_ATTACHMENTS, mergeAttachments } from './images.ts';
 import { screenshotOutcome } from './screenshot.ts';
 import { PromptHistory, recallAnnouncement, routeArrow, type Recall } from './promptHistory.ts';
 import { askFromBox, joinSideToken, SIDE_DESCRIPTION, SIDE_TOKEN, sideKey, splitSideToken, withSideCommand } from './sideToken.ts';
-import { tokenAtCaret } from './tokens.ts';
+import { tokenAtCaret, tokenSpan } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
@@ -898,29 +898,30 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       startPrompt(prompt);
       return;
     }
-    // An issue or pull request from the # list becomes a chip; the # and what was typed after it go.
-    if (item.github && addContext) {
-      // Its #148 stays in the text, as a pill.
-      const tag = `${padTag(`#${item.github.number}`)} `;
-      const end = palette.start + 1 + (/^[^\s#]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${tag}${text.slice(end).replace(/^ /, '')}`);
+    /**
+     * A tag goes in place of the `@` or `#` and the word typed after it, found in the box's own text now (`tokenSpan`):
+     * the list may have opened a while ago. Without the sign any more, it goes in at the caret.
+     */
+    const putTag = (tag: string, sign: '@' | '#') => {
+      const live = el.value;
+      const span = tokenSpan(live, caret, palette.start, sign) ?? { start: caret, end: caret };
+      setText(`${live.slice(0, span.start)}${tag}${live.slice(span.end).replace(/^ /, '')}`);
       closePalette();
-      addContext([chipItem(item.github)]);
-      const position = palette.start + tag.length;
+      const position = span.start + tag.length;
       requestAnimationFrame(() => el.setSelectionRange(position, position));
+    };
+    // An issue or pull request from the # list: its #148 stays in the text, as a pill, with its chip.
+    if (item.github && addContext) {
+      putTag(`${padTag(`#${item.github.number}`)} `, '#');
+      addContext([chipItem(item.github)]);
       return;
     }
     // A project from the @ list (New session): its tag goes in the text, and New session moves to it.
     if (item.project && props.projectTags) {
       // The tag stays in the text, as a pill: `@acme-store `, in place of the @ and what was typed after it.
-      const tag = `${padTag(`@${item.project.name}`)} `;
-      const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${tag}${text.slice(end).replace(/^ /, '')}`);
-      closePalette();
+      putTag(`${padTag(`@${item.project.name}`)} `, '@');
       carryToPicked.current = true;
       props.projectTags.onPick(item.project.root);
-      const position = palette.start + tag.length;
-      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     // A session from the @ list: its label stays in the text, so the sentence still reads, and it becomes a chip.
@@ -932,26 +933,16 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         return;
       }
       const label = uniqueLabel(linkLabel(item.session.title), linkedNow.map((c) => (c as { label: string }).label));
-      const mention = `${padTag(`@${label}`)} `;
-      // The `@` and what was typed after it go, wherever the caret is by now.
-      const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${mention}${text.slice(end).replace(/^ /, '')}`);
-      closePalette();
+      putTag(`${padTag(`@${label}`)} `, '@');
       addContext([{ kind: 'session', sessionId: item.session.id, label }]);
-      const position = palette.start + mention.length;
-      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     // A file from the @ list becomes a chip; the @ and what was typed after it go.
     if (palette.kind === 'file' && addContext && cwd) {
       // Its @ mention stays in the text, as a pill.
       const file: ContextItem = { kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false };
-      const tag = `${padTag(chipToken(file, cwd)!)} `;
-      setText(`${text.slice(0, palette.start)}${tag}${text.slice(caret).replace(/^ /, '')}`);
-      closePalette();
+      putTag(`${padTag(chipToken(file, cwd)!)} `, '@');
       addContext([file]);
-      const position = palette.start + tag.length;
-      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     const next = `${text.slice(0, palette.start)}${item.value} ${text.slice(caret)}`;
