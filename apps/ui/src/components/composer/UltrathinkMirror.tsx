@@ -70,26 +70,36 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled, t
 const TAG_ICONS = { file: File, folder: Folder, session: MessageSquare, issue: CircleDot, pr: GitPullRequest } as const;
 
 /**
- * A tag as a pill: an icon over its `@` or `#` (the sign stays, see-through, so every letter keeps its place) and a
- * colour by kind. A project has its own icon and colour, a session the link colour, a file or an issue a neutral tint.
- * A background and a ring only: the pill must not change the width of a single character.
+ * A tag as a pill: an icon over its `@` or `#` (the sign stays, see-through, so every letter keeps its place in the
+ * box) and a colour by kind. A project has its own icon and colour, a session the link colour, a file or an issue a
+ * neutral tint. The icon starts where the sign does. The rest of the tag is drawn a few pixels to the right (more
+ * after a `#`, which is narrower than the icon), and the pill's tint reaches that far: a gap, with no letter in the
+ * box moved.
  */
 function TagPill({ token, look }: { token: string; look: TagLook | undefined }) {
   const root = look?.kind === 'project' ? (look.root ?? null) : null;
   const project = useProjects((s) => (root ? s.projects.get(root) : undefined));
   const color = useProjectColor(project, root);
-  const tone = look?.kind === 'session' ? 'bg-link/15 text-link ring-link/15' : 'bg-text/10 text-text ring-text/10';
-  const tint = root && color ? { backgroundColor: `color-mix(in srgb, ${color} 22%, transparent)`, ['--tw-ring-color' as string]: `color-mix(in srgb, ${color} 22%, transparent)` } : undefined;
+  const tint = root && color ? `color-mix(in srgb, ${color} 22%, transparent)` : look?.kind === 'session' ? 'color-mix(in srgb, var(--color-link) 15%, transparent)' : 'color-mix(in srgb, var(--color-text) 10%, transparent)';
+  const shift = token[0] === '#' ? 4 : 1;
   const Icon = look && look.kind !== 'project' ? TAG_ICONS[look.kind] : null;
+  const size = token[0] === '#' ? 9 : 10;
   return (
-    <span className={`rounded-sm ring-2 ${root && color ? 'text-text' : tone}`} style={tint} data-tag-pill={token} data-tag-kind={look?.kind}>
+    <span
+      className={`rounded-sm ${look?.kind === 'session' ? 'text-link' : 'text-text'}`}
+      style={{ backgroundColor: tint, boxShadow: `0 0 0 2px ${tint}, ${shift + 2}px 0 0 0 ${tint}` }}
+      data-tag-pill={token}
+      data-tag-kind={look?.kind}
+    >
       <span className="relative">
         <span className="text-transparent">{token[0]}</span>
-        <span className="absolute inset-0 grid place-items-center">
-          {root ? <ProjectIcon project={project} root={root} size={11} /> : Icon ? <Icon size={11} strokeWidth={2.25} /> : <span>{token[0]}</span>}
+        <span className="absolute top-0 bottom-0 left-0 flex items-center">
+          {root ? <ProjectIcon project={project} root={root} size={size} /> : Icon ? <Icon size={size} strokeWidth={2.25} /> : <span>{token[0]}</span>}
         </span>
       </span>
-      {token.slice(1)}
+      <span className="relative" style={{ left: shift }}>
+        {token.slice(1)}
+      </span>
     </span>
   );
 }
