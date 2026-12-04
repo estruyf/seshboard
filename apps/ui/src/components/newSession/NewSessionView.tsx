@@ -1699,30 +1699,36 @@ function LocalNewSession() {
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setPickerRequest((n) => n + 1)}
-                    aria-label={`Project: ${projectName}. Change project`}
-                    data-tooltip={cwd}
-                    data-route-project
-                    className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50"
+                  {/* With project tags on, the project is a pill with its × inside: back to no project, a quick question. */}
+                  <span
+                    className={`flex h-7 min-w-0 shrink items-center rounded-md ${tagging && questionsDir ? (projectColor ? '' : 'bg-text/8') : ''}`}
+                    style={tagging && questionsDir && projectColor ? { backgroundColor: `color-mix(in srgb, ${projectColor} 18%, transparent)` } : undefined}
+                    data-route-project-pill={tagging && questionsDir ? true : undefined}
                   >
-                    <ProjectIcon project={project} root={cwd} size={16} />
-                    <span className="truncate">{projectName}</span>
-                  </button>
-                  {/* With project tags on, back to no project: a quick question. */}
-                  {tagging && questionsDir && (
                     <button
                       type="button"
-                      onClick={() => changeFolder(questionsDir)}
-                      aria-label="Ask without a project"
-                      data-tooltip="Ask without a project"
-                      data-project-tag-clear
-                      className="grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-border/50 hover:text-text"
+                      onClick={() => setPickerRequest((n) => n + 1)}
+                      aria-label={`Project: ${projectName}. Change project`}
+                      data-tooltip={cwd}
+                      data-route-project
+                      className={`flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50 ${tagging && questionsDir ? 'pr-1' : ''}`}
                     >
-                      <X size={13} aria-hidden />
+                      <ProjectIcon project={project} root={cwd} size={16} />
+                      <span className="truncate">{projectName}</span>
                     </button>
-                  )}
+                    {tagging && questionsDir && (
+                      <button
+                        type="button"
+                        onClick={() => changeFolder(questionsDir)}
+                        aria-label="Ask without a project"
+                        data-tooltip="Ask without a project"
+                        data-project-tag-clear
+                        className="mr-1 grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-border/60 hover:text-text"
+                      >
+                        <X size={12} strokeWidth={2.25} aria-hidden />
+                      </button>
+                    )}
+                  </span>
                   <span aria-hidden className="text-faint">
                     /
                   </span>
