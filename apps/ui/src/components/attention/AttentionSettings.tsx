@@ -1,0 +1,160 @@
+import { Activity, Bell, BellOff, SquareDot, type LucideIcon } from 'lucide-react';
+import { ATTENTION_LABEL, ATTENTION_MODE_LABEL, ATTENTION_MODES, ATTENTION_STATES, NUDGE_MINUTES, withAttentionChannel, type AttentionChannel, type AttentionMode, type AttentionState, type NudgeMinutes } from '@seshboard/protocol/client';
+import { setAttentionMode } from '../../state/attentionNav.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
+import { Checkbox } from '../ui/Checkbox.tsx';
+import { RadioGroup } from '../ui/Radio.tsx';
+import { Select } from '../ui/Select.tsx';
+import { Switch } from '../ui/Toggle.tsx';
+import { StateSquare } from './AttentionLook.tsx';
+
+/** Each mode's card: its icon and its line, as the design says them. */
+export const MODE_CARDS: Record<Exclude<AttentionMode, 'custom'>, { icon: LucideIcon; line: string }> = {
+  push: { icon: Bell, line: "Banners and sounds the moment a session waits. Today's way." },
+  quiet: { icon: SquareDot, line: 'No banners or sounds. The Dock count and colours in the list.' },
+  pull: { icon: BellOff, line: 'Nothing moves or makes a sound. Colours and waiting time. You look when you choose.' },
+  mix: { icon: Activity, line: 'Pull by default. A push only for the states you pick, like an error or a needed OK.' },
+};
+
+/** The line beside "Per state", by mode. */
+const HELP: Record<AttentionMode, string> = {
+  push: 'Push lets every state through.',
+  quiet: 'Quiet keeps only the Dock count.',
+  pull: 'Pull keeps everything in the list.',
+  mix: 'Mix starts from Pull. Tick what may reach you anyway.',
+  custom: 'Your own mix.',
+};
+
+/** What each row says after "When a session…". */
+const STATE_WORDS: Record<AttentionState, string> = { question: 'asks a question', permission: 'needs your OK', review: 'is ready to review', error: 'stops with an error' };
+const CHANNEL_LABEL: Record<AttentionChannel, string> = { banner: 'banner', sound: 'sound', badge: 'Dock count' };
+const NUDGE_LABEL: Record<NudgeMinutes, string> = { 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours' };
+/** The nudge's time when it is turned on without one picked. */
+const DEFAULT_NUDGE: NudgeMinutes = 60;
+
+/**
+ * Settings › Attention: the mode (four cards), the table per state, the waiting time and the nudge. Picking a card
+ * writes its table; changing a box after that makes the mode Custom. Colours and waiting time show in every mode.
+ */
+export function AttentionSettings() {
+  const attention = usePreferences((s) => s.prefs.attention);
+  const notificationsOn = usePreferences((s) => s.prefs.notifications.enabled);
+  const soundsOn = usePreferences((s) => s.prefs.sounds.enabled);
+  const update = usePreferences((s) => s.update);
+  const pull = attention.mode === 'pull';
+  const setChannel = (state: AttentionState, channel: AttentionChannel, on: boolean) => update({ attention: withAttentionChannel(attention, state, channel, on) });
+  const off = [!notificationsOn && 'Notifications are off below, so no banner shows.', !soundsOn && 'Sounds are off below, so no sound plays.'].filter(Boolean);
+
+  return (
+    <div className="@container grid gap-6" data-attention-settings={attention.mode}>
+      <div className="grid gap-2.5">
+        <RadioGroup label="Mode" className="grid grid-cols-2 gap-3 @min-[760px]:grid-cols-4">
+          {ATTENTION_MODES.map((mode) => {
+            const { icon: Icon, line } = MODE_CARDS[mode];
+            const on = attention.mode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                tabIndex={on || (attention.mode === 'custom' && mode === 'push') ? 0 : -1}
+                onClick={() => setAttentionMode(mode)}
+                className={`grid content-start gap-1.5 rounded-xl border bg-card px-4 py-3.5 text-left ${on ? 'border-text ring-1 ring-text ring-inset' : 'border-border hover:border-faint'}`}
+                data-attention-mode-card={mode}
+              >
+                <span className="flex items-center gap-2 text-title font-semibold">
+                  <Icon size={16} aria-hidden />
+                  {ATTENTION_MODE_LABEL[mode]}
+                </span>
+                <span className="text-ui leading-relaxed text-muted">{line}</span>
+              </button>
+            );
+          })}
+        </RadioGroup>
+        <p className="text-ui text-muted">Colours and waiting time are in the list in every mode. The modes only decide what reaches you outside it.</p>
+      </div>
+
+      <section className="grid gap-2.5" aria-labelledby="attention-per-state">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <h2 id="attention-per-state" className="text-title font-semibold">
+            Per state
+          </h2>
+          <span className="text-ui text-muted" data-attention-help>
+            {HELP[attention.mode]}
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-body" data-attention-table>
+            <thead>
+              <tr className="text-meta text-muted">
+                <th scope="col" className="border-b border-border px-2 py-2.5 text-left font-semibold">
+                  When a session…
+                </th>
+                {['Colour in the list', 'Banner', 'Sound', 'Dock count'].map((head) => (
+                  <th key={head} scope="col" className="border-b border-border px-2 py-2.5 text-center font-semibold">
+                    {head}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {ATTENTION_STATES.map((state) => (
+                <tr key={state} data-attention-row={state}>
+                  <th scope="row" className="border-b border-border px-2 py-2.5 text-left font-semibold">
+                    <span className="flex items-center gap-2">
+                      <StateSquare state={state} size={22} />
+                      {STATE_WORDS[state]}
+                    </span>
+                  </th>
+                  <td className="border-b border-border px-2 py-2.5 text-center">
+                    <Checkbox checked onChange={() => {}} label={`${ATTENTION_LABEL[state]}: colour in the list`} disabledReason="Always on" dataAttrs={{ 'data-attention-colour': state }} />
+                  </td>
+                  {(['banner', 'sound', 'badge'] as const).map((channel) => (
+                    <td key={channel} className="border-b border-border px-2 py-2.5 text-center">
+                      <Checkbox checked={attention.byState[state][channel]} onChange={(on) => setChannel(state, channel, on)} label={`${ATTENTION_LABEL[state]}: ${CHANNEL_LABEL[channel]}`} dataAttrs={{ 'data-attention-box': `${state}:${channel}` }} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {off.length > 0 && <p className="text-meta text-muted">{off.join(' ')}</p>}
+      </section>
+
+      <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label="Waiting time" data-attention-waiting>
+        <div className="flex items-center gap-4 px-4 py-3.5" data-setting-row>
+          <span className="min-w-0 flex-1">
+            <span className="block text-ui font-semibold text-text">Show how long each session waited</span>
+            <span className="block text-meta text-muted">A timer on waiting sessions, and the longest wait first in the list.</span>
+          </span>
+          <Switch checked={attention.showWaiting} onChange={(showWaiting) => update({ attention: { ...attention, showWaiting } })} label="Show how long each session waited" dataAttrs={{ 'data-attention-show-waiting': true }} />
+        </div>
+        <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-4 py-3.5 ${pull ? 'opacity-60' : ''}`} aria-disabled={pull || undefined} data-setting-row data-attention-nudge-row>
+          <span className="min-w-0 flex-1">
+            <span className="block text-ui font-semibold text-text">A gentle nudge after a long wait</span>
+            <span className="block text-meta text-muted">{pull ? 'Off in Pull.' : 'One quiet banner when a session has waited longer than you set.'}</span>
+          </span>
+          <span className="text-ui text-muted">after</span>
+          <Select<string>
+            label="Nudge after"
+            value={String(attention.nudgeAfterMinutes ?? DEFAULT_NUDGE)}
+            disabled={pull || attention.nudgeAfterMinutes === null}
+            options={NUDGE_MINUTES.map((m) => ({ value: String(m), label: NUDGE_LABEL[m] }))}
+            onChange={(value) => update({ attention: { ...attention, nudgeAfterMinutes: Number(value) as NudgeMinutes } })}
+            className="field h-7 w-30 shrink-0 px-2.5 text-ui outline-none"
+            dataAttrs={{ 'data-attention-nudge-after': true }}
+          />
+          <Switch
+            checked={!pull && attention.nudgeAfterMinutes !== null}
+            disabled={pull}
+            onChange={(on) => update({ attention: { ...attention, nudgeAfterMinutes: on ? DEFAULT_NUDGE : null } })}
+            label="A gentle nudge after a long wait"
+            dataAttrs={{ 'data-attention-nudge': true }}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}

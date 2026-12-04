@@ -17,6 +17,7 @@ import { usePreferences } from '../state/preferencesStore.ts';
 import { MemorySettings } from './memory/MemorySettings.tsx';
 import { NewPromptButton, SavedPromptsSettings } from './savedPrompts/SavedPromptsSettings.tsx';
 import { NotificationsSettings } from './notifications/NotificationsSettings.tsx';
+import { AttentionSettings } from './attention/AttentionSettings.tsx';
 import { PipelinesSettings } from './pipelines/editor/PipelinesSettings.tsx';
 import { SessionsSettings } from './sessions/SessionsSettings.tsx';
 import { useSessions, type SettingsSection } from '../state/sessionsStore.ts';
@@ -470,9 +471,14 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
       );
     case 'notifications':
       return (
-        <Section title="Notifications and sounds" description="How Seshboard gets your attention while you work in another session or app. Nothing for the session you are looking at.">
-          <NotificationsSettings />
-        </Section>
+        <>
+          <Section title="Attention" description="How Seshboard tells you a session is waiting. Agents can wait. You choose when to look.">
+            <AttentionSettings />
+          </Section>
+          <Section title="Notifications and sounds" description="The switches over every banner and sound, the sound for each moment, reminders and Do not disturb. Nothing for the session you are looking at.">
+            <NotificationsSettings />
+          </Section>
+        </>
       );
     case 'focus':
       return (

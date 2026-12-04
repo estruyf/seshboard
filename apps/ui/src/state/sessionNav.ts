@@ -12,6 +12,7 @@ import { inScope } from './sidebarRows.ts';
 import { useComputers } from './computersStore.ts';
 import { filterBySource } from './remoteRows.ts';
 import { currentRemoteRows, openRow, shownRowId } from './useRemoteRows.ts';
+import { waitingOrderNow } from './waitRequests.ts';
 
 /** What the HUD says after a jump: where you landed ("2 of 6"), or that there was nowhere to go. */
 export type HudMessage = { kind: 'session'; id: string; position: number; total: number } | { kind: 'note'; text: string };
@@ -44,7 +45,8 @@ export function currentOrder() {
   const rows = filterBySource([...local, ...currentRemoteRows()], useComputers.getState().hidden);
   const open = useSidebar.getState().state === 'open';
   const quick = quickInfoOf(useCatchUp.getState().cards);
-  return sidebarOrder(sidebarGroups(rows, { now: Date.now(), archiveAfterDays, search: open ? filter : '', project: open ? useProjects.getState().filter : null, sort, quick, kept }));
+  const now = Date.now();
+  return sidebarOrder(sidebarGroups(rows, { now, archiveAfterDays, search: open ? filter : '', project: open ? useProjects.getState().filter : null, sort, quick, kept, waiting: waitingOrderNow(now) }));
 }
 
 function land(id: string, order: readonly { id: string }[]) {

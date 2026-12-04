@@ -1194,4 +1194,24 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE trigger_events ADD COLUMN start_tries INTEGER NOT NULL DEFAULT 0;
   `,
+  // v81: Attention modes (Settings › Attention, Activity › Waiting): how long each session waited on you, per state
+  // ('question', 'permission', 'review', 'error'), from when it got that state to when it lost it (null while it still
+  // waits); `computer_id` for a wait on another computer (null: this one). And your check-ins: you answered a question
+  // or an OK, or opened a waiting session. Kept 90 days. What nothing else has: they survive a cache rebuild.
+  `
+  CREATE TABLE attention_waits (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    started_at  INTEGER NOT NULL,
+    ended_at    INTEGER,
+    computer_id TEXT
+  );
+  CREATE INDEX attention_waits_started ON attention_waits (started_at);
+  CREATE INDEX attention_waits_open ON attention_waits (ended_at) WHERE ended_at IS NULL;
+  CREATE TABLE attention_check_ins (
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX attention_check_ins_at ON attention_check_ins (at);
+  `,
 ];

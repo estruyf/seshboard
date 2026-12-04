@@ -33,6 +33,7 @@ import { cleanUpWorktrees, openProject } from '../../state/projectPageStore.ts';
 import { copyForClaudeApp, importFromClaudeExport, pasteFromClaudeApp } from '../memory/memoryDialogs.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { goToAdjacentSession, goToNextNeedsYou } from '../../state/sessionNav.ts';
+import { goToNextWaiting, setAttentionMode } from '../../state/attentionNav.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { popOut } from '../../state/popoutsStore.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
@@ -135,6 +136,8 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     goToSession: (direction) => goToAdjacentSession(direction),
     openSession: (sessionId) => useSessions.getState().select(sessionId),
     goToNextNeedsYou: () => goToNextNeedsYou(),
+    goToNextWaiting: () => goToNextWaiting(),
+    setAttentionMode: (mode) => setAttentionMode(mode),
     manageProjects: () => manage(),
     openProject: (root, tab) => openProject(root, tab),
     cleanUpWorktrees: (root) => cleanUpWorktrees(root),

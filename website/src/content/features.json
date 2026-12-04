@@ -738,7 +738,7 @@
     },
     {
       "id": "palette:settings-notifications",
-      "name": "Settings: Notifications",
+      "name": "Settings: Attention",
       "page": "settings/notifications"
     },
     {
@@ -2073,7 +2073,7 @@
     },
     {
       "id": "settings:notifications",
-      "name": "Settings: Notifications",
+      "name": "Settings: Attention (Push, Quiet, Pull or Mix, the table per state, the waiting time and the nudge), with notifications and sounds",
       "page": "settings/notifications"
     },
     {
@@ -6013,12 +6013,12 @@
     },
     {
       "id": "feature:title-bar",
-      "name": "The title bar: Back and Forward, a search field that opens Go to, the notifications bell, and the Panel, Tools panel and More buttons",
+      "name": "The title bar: Back and Forward, a search field that opens Go to, the attention chip, and the Panel, Tools panel and More buttons",
       "page": "sessions/rail"
     },
     {
       "id": "feature:title-bar-notifications",
-      "name": "The bell in the title bar: shows whether notifications are on, and its menu turns notifications and sounds on or off, and turns on Do not disturb",
+      "name": "The attention chip in the title bar (in the bell's place): the mode and when you last looked (looked 18m ago); its menu picks Push, Quiet, Pull or Mix, turns notifications and sounds on or off, turns on Do not disturb, and opens Attention settings…",
       "page": "settings/notifications"
     },
     {
@@ -6220,6 +6220,46 @@
       "id": "feature:first-launch-setup",
       "name": "The first launch setup: find your coding agents, add your projects, pick a calm look, and turn on notifications and focus mode, in five steps; Run setup again in Settings › General",
       "page": "getting-started/first-launch"
+    },
+    {
+      "id": "palette:attention-push",
+      "name": "Attention: Push",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:attention-quiet",
+      "name": "Attention: Quiet",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:attention-pull",
+      "name": "Attention: Pull",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:attention-mix",
+      "name": "Attention: Mix",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "palette:next-waiting",
+      "name": "Go to the next waiting session (the one that waited longest)",
+      "page": "sessions/states"
+    },
+    {
+      "id": "shortcut:session.next-waiting",
+      "name": "Go to the next waiting session (no key by default)",
+      "page": "sessions/states"
+    },
+    {
+      "id": "feature:attention-modes",
+      "name": "Attention modes: Push (banners and sounds), Quiet (the Dock count only), Pull (nothing moves; colours and waiting time in the list) or Mix (Pull plus what you tick), with a table per state (a question, a needed OK, a review, an error) for the banner, the sound and the Dock count; existing settings carry over; a gentle nudge after a long wait (not in Pull); waiting sessions in the list in their state's colour with an icon, a word and how long they waited, longest first under Waiting for you with the total, in Minimal mode and Black and white too; the state chip in the session header, the question and permission card's label, and a Next: line after you answer; the four state colours in the theme format",
+      "page": "settings/notifications"
+    },
+    {
+      "id": "feature:activity-waiting",
+      "name": "Activity › Waiting: how long agents waited for you, how often you checked in, the typical and the longest wait, waiting per hour in the state colours with your check-ins, your rhythm and the longest waits; kept 90 days",
+      "page": "sessions/activity"
     }
   ]
 }

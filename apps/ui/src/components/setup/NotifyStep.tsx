@@ -1,6 +1,9 @@
 import { Check } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { FOCUS_LIMIT_MAX, FOCUS_LIMIT_MIN } from '@seshboard/protocol/bridge';
+import { useEffect, useRef, useState } from 'react';
+import { ATTENTION_MODE_LABEL, FOCUS_LIMIT_MAX, FOCUS_LIMIT_MIN, type AttentionMode, type AttentionState } from '@seshboard/protocol/bridge';
+import { setAttentionMode } from '../../state/attentionNav.ts';
+import { STATE_TEXT, STATE_TINT } from '../attention/AttentionLook.tsx';
+import { RadioGroup, RadioMark } from '../ui/Radio.tsx';
 import { currentPlatform } from '../../lib/platform.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { lastLimit, rememberLimit } from '../focus/focusLimit.ts';
@@ -9,18 +12,6 @@ import { Button } from '../ui/Button.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { StepHeader } from './SetupWizard.tsx';
-
-function SettingRow({ title, detail, children, data }: { title: string; detail: string; children: ReactNode; data: Record<`data-${string}`, boolean> }) {
-  return (
-    <div className="flex items-center gap-4 border-t border-border px-[18px] py-4 first:border-t-0" {...data}>
-      <div className="min-w-0 flex-1">
-        <div className="text-[15px] font-semibold">{title}</div>
-        <div className="mt-0.5 text-[13px] leading-normal text-muted">{detail}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 /**
  * Notifications' button: Allow sends one (the first notification is what makes the system ask), then reads the
@@ -77,11 +68,27 @@ function AllowNotifications() {
   );
 }
 
-/** Step 4: notifications, a sound and the Dock's light, then focus mode (optional, off). */
+/** The modes as the setup says them, with Pull's preview of the colours in the list. */
+const WIZARD_MODES: ReadonlyArray<{ mode: Exclude<AttentionMode, 'custom'>; line: string }> = [
+  { mode: 'push', line: 'A banner and a sound the moment a session waits.' },
+  { mode: 'quiet', line: 'No banners or sounds. The Dock count and colours in the list.' },
+  { mode: 'pull', line: 'Nothing moves or makes a sound. The list shows who waits and for how long, in their own colour. You look when you choose.' },
+  { mode: 'mix', line: 'Pull, but tell me when a session stops with an error or needs my OK. Fine-tune it later in Settings.' },
+];
+
+/** Pull's preview: a chip per state, in its colours, with a made-up wait. */
+const SAMPLES: ReadonlyArray<{ state: AttentionState; text: string }> = [
+  { state: 'question', text: 'Question · 31m' },
+  { state: 'permission', text: 'Needs OK · 22m' },
+  { state: 'review', text: 'To review · 7m' },
+  { state: 'error', text: 'Error · 12m' },
+];
+
+/** Step 4: how Seshboard tells you a session waits (Settings › Attention's mode), notifications, then focus mode (optional, off). */
 export function NotifyStep() {
   const prefs = usePreferences((s) => s.prefs);
   const update = usePreferences((s) => s.update);
-  const mac = currentPlatform() === 'darwin';
+  const mode = prefs.attention.mode;
   const focusOn = prefs.focusLimit !== null;
   const limit = prefs.focusLimit ?? lastLimit();
   const setLimit = (next: number) => {
@@ -91,33 +98,50 @@ export function NotifyStep() {
   };
   return (
     <div className="grid max-w-[680px] gap-7" data-setup-notify>
-      <StepHeader step={4} title="Hear when a session needs you">
-        A session waits when it asks a question or needs your OK. Seshboard tells you, so you can work on something else meanwhile.
+      <StepHeader step={4} title="When a session waits, how should we tell you?">
+        Agents can wait. Pick how much they&apos;re allowed to pull at you. You can change it any time in Settings › Attention.
       </StepHeader>
-      <section aria-label="Notifications" className="overflow-hidden rounded-xl border border-border">
-        <SettingRow title="Notifications" detail="A banner when a session needs you, with Allow and Deny right in it." data={{ 'data-setup-notifications-row': true }}>
-          <AllowNotifications />
-        </SettingRow>
-        <SettingRow title="A sound" detail="A short sound, only when Seshboard is not in front." data={{ 'data-setup-sound-row': true }}>
-          <Switch checked={prefs.sounds.enabled} label="A sound" onChange={(enabled) => update({ sounds: { enabled } })} dataAttrs={{ 'data-setup-sound': true }} />
-        </SettingRow>
-        {mac && (
-          <SettingRow title="Show work on the Dock icon" detail="The icon lights up while an agent works. The count of sessions waiting for you is always there." data={{ 'data-setup-dock-row': true }}>
-            <Switch
-              checked={prefs.dockActivity !== 'off'}
-              label="Show work on the Dock icon"
-              // On keeps Smooth for whoever picked it in Settings; otherwise Light, the default.
-              onChange={(on) => update({ dockActivity: on ? (prefs.dockActivity === 'off' ? 'light' : prefs.dockActivity) : 'off' })}
-              dataAttrs={{ 'data-setup-dock': true }}
-            />
-          </SettingRow>
-        )}
-        <div className="flex items-center gap-4 border-t border-border bg-sidebar px-[18px] py-3">
-          <span className="flex-1 text-[13.5px] text-muted">Check it works</span>
-          <Button size="lg" onClick={() => window.seshboard?.testNotification()} data-setup-notifications-test>
-            Send a test
-          </Button>
+      <RadioGroup label="Attention mode" className="grid gap-2.5">
+        {WIZARD_MODES.map(({ mode: m, line }) => {
+          const on = mode === m;
+          return (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              tabIndex={on || (mode === 'custom' && m === 'push') ? 0 : -1}
+              onClick={() => setAttentionMode(m)}
+              className={`flex w-full items-start gap-4 rounded-xl border bg-card px-[18px] py-4 text-left ${on ? 'border-text ring-1 ring-text ring-inset' : 'border-border hover:border-faint'}`}
+              data-setup-attention={m}
+            >
+              <RadioMark checked={on} className="mt-0.5" />
+              <span className="min-w-0 flex-1">
+                <span className="mb-0.5 block text-[15px] font-semibold">
+                  {ATTENTION_MODE_LABEL[m]}
+                  {m === 'pull' && <span className="ml-2 text-ui font-semibold text-muted">Recommended for deep work</span>}
+                </span>
+                <span className="block text-[13px] leading-normal text-muted">{line}</span>
+                {m === 'pull' && (
+                  <span className="mt-2.5 flex flex-wrap gap-1.5" aria-hidden>
+                    {SAMPLES.map(({ state, text }) => (
+                      <span key={state} className={`inline-flex h-[22px] items-center rounded-md px-2 text-meta font-semibold ${STATE_TINT[state]} ${STATE_TEXT[state]}`}>
+                        {text}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </RadioGroup>
+      <section aria-label="Notifications" className="flex items-center gap-4 rounded-xl bg-sidebar px-[18px] py-3.5" data-setup-notifications-row>
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-semibold">Allow notifications anyway</div>
+          <div className="mt-0.5 text-[13px] leading-normal text-muted">Needed if you switch to Push later, or want a nudge after a long wait.</div>
         </div>
+        <AllowNotifications />
       </section>
       <section aria-labelledby="setup-focus" className="overflow-hidden rounded-xl bg-sidebar" data-setup-focus>
         <label className="flex cursor-pointer items-start gap-5 px-[18px] py-4">

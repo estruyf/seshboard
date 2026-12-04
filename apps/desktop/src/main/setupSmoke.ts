@@ -216,23 +216,19 @@ export async function runSetupLookStep(win: BrowserWindow, deps: SetupSmoke): Pr
   }
 }
 
-/** setup: notify. The sound and Dock switches write their preferences; focus mode starts off and sets the limit. */
+/** setup: notify. It offers the four attention modes and Allow notifications; focus mode starts off and sets the limit. */
 export async function runSetupNotifyStep(win: BrowserWindow, deps: SetupSmoke): Promise<string> {
   const before = deps.prefs();
-  const was = { sounds: { enabled: before.sounds.enabled }, dockActivity: before.dockActivity, focusLimit: before.focusLimit };
+  const was = { focusLimit: before.focusLimit };
   // The stepper remembers the limit it ends on (the page's localStorage), which a later step would find as its default.
   const rememberedKey = 'focus.lastLimit';
   const remembered = (await js(win, `localStorage.getItem('${rememberedKey}')`)) as string | null;
   try {
     deps.update({ focusLimit: null });
     if (!(await open(win, 4))) return 'the setup did not open on step 4';
-    await js(win, `document.querySelector('[data-setup-sound]').click()`);
-    if (!(await until(() => deps.prefs().sounds.enabled === !was.sounds.enabled))) return 'the sound switch did not write sounds.enabled';
-    if (process.platform === 'darwin') {
-      const dockOn = deps.prefs().dockActivity !== 'off';
-      await js(win, `document.querySelector('[data-setup-dock]').click()`);
-      if (!(await until(() => (deps.prefs().dockActivity !== 'off') === !dockOn))) return 'the Dock switch did not write dockActivity';
-    } else if (await js(win, `!!document.querySelector('[data-setup-dock-row]')`)) return 'the Dock row shows outside macOS';
+    const modes = (await js(win, `[...document.querySelectorAll('[data-setup-attention]')].map((b) => b.dataset.setupAttention)`)) as string[];
+    if (modes.join(',') !== 'push,quiet,pull,mix') return `the step offers ${modes.join(', ') || 'no modes'}`;
+    if (!(await js(win, `!!document.querySelector('[data-setup-notifications-row]')`))) return 'the step has no Allow notifications anyway';
     const toggle = `document.querySelector('[data-setup-focus-switch]')`;
     if ((await js(win, `${toggle}.getAttribute('aria-checked')`)) !== 'false' || (await js(win, `!!document.querySelector('[data-setup-focus-limit]')`))) return 'focus mode does not start off';
     if (deps.prefs().focusLimit !== null) return 'focus mode off has a limit';
@@ -246,7 +242,7 @@ export async function runSetupNotifyStep(win: BrowserWindow, deps: SetupSmoke): 
     }
     await deps.shot('setup-notify.png');
     if (!(await until(() => deps.prefs().focusLimit === 4))) return `the stepper set the limit to ${String(deps.prefs().focusLimit)}, not 4`;
-    return 'ok: the sound and Dock switches are saved, focus mode starts off and sets the limit to 4';
+    return 'ok: the four attention modes and Allow notifications, focus mode starts off and sets the limit to 4';
   } finally {
     await close(win);
     deps.update(was);

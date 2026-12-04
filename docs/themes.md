@@ -97,7 +97,7 @@ And Demo Time, the built-in theme, which sets every token (exporting it from Set
       "border": "#e1e4e8", "overlay-border": "#d1d5da", "field-border": "#8b8e95", "overlay-shadow": "#15181f33",
       "text": "#202736", "muted": "#505869", "faint": "#687082", "link": "#005cc5",
       "selected": "#2027361a", "focus-ring": "#916c008c", "scrim": "#15181f59",
-      "ok": "#00806f", "warn": "#d1186b", "error": "#d73a49", "caution": "#b35900", "unread": "#005cc5", "memory": "#8250df", "remote": "#7048e8", "paper": "#fbfaf7", "paper-text": "#1f2328", "trigger": "#6f42c1", "pipeline": "#6741d9", "ultrathink-a": "#d6336c", "ultrathink-b": "#b35900", "ultrathink-c": "#2b8a3e", "ultrathink-d": "#1971c2",
+      "ok": "#00806f", "warn": "#d1186b", "error": "#d73a49", "caution": "#b35900", "unread": "#005cc5", "state-question-ink": "#005cc5", "state-question-tint": "#e6eff9", "state-permission-ink": "#7a4100", "state-permission-tint": "#fff4e5", "state-review-ink": "#007b6b", "state-review-tint": "#e6f2f1", "state-error-ink": "#cc2e40", "state-error-tint": "#fbebed", "memory": "#8250df", "remote": "#7048e8", "paper": "#fbfaf7", "paper-text": "#1f2328", "trigger": "#6f42c1", "pipeline": "#6741d9", "ultrathink-a": "#d6336c", "ultrathink-b": "#b35900", "ultrathink-c": "#2b8a3e", "ultrathink-d": "#1971c2",
       "accent": "#ffd43b", "accent-ink": "#916c00", "on-accent": "#15181f",
       "diff-added": "#00806f1f", "diff-removed": "#d73a491f",
       "terminal-bg": "#0d1016", "terminal-shadow": "#15181f29",
@@ -116,7 +116,7 @@ And Demo Time, the built-in theme, which sets every token (exporting it from Set
       "border": "#2d3142", "overlay-border": "#414861", "field-border": "#787b82", "overlay-shadow": "#000000b3",
       "text": "#d9dbe1", "muted": "#9ba4b7", "faint": "#8b94a6", "link": "#74c0fc",
       "selected": "#d9dbe11c", "focus-ring": "#ffd43b8c", "scrim": "#00000099",
-      "ok": "#51cf66", "warn": "#ed217c", "error": "#ff6b6b", "caution": "#ffa94d", "unread": "#74c0fc", "memory": "#b197fc", "remote": "#b197fc", "paper": "#15181f", "paper-text": "#d9dbe1", "trigger": "#b197fc", "pipeline": "#9775fa", "ultrathink-a": "#ff6b9d", "ultrathink-b": "#ffa94d", "ultrathink-c": "#69db7c", "ultrathink-d": "#74c0fc",
+      "ok": "#51cf66", "warn": "#ed217c", "error": "#ff6b6b", "caution": "#ffa94d", "unread": "#74c0fc", "state-question-ink": "#74c0fc", "state-question-tint": "#22303e", "state-permission-ink": "#ffa94d", "state-permission-tint": "#362c25", "state-review-ink": "#51cf66", "state-review-tint": "#1d3229", "state-error-ink": "#ff6b6b", "state-error-tint": "#36242a", "memory": "#b197fc", "remote": "#b197fc", "paper": "#15181f", "paper-text": "#d9dbe1", "trigger": "#b197fc", "pipeline": "#9775fa", "ultrathink-a": "#ff6b9d", "ultrathink-b": "#ffa94d", "ultrathink-c": "#69db7c", "ultrathink-d": "#74c0fc",
       "accent": "#ffd43b", "accent-ink": "#ffd43b", "on-accent": "#15181f",
       "diff-added": "#51cf661f", "diff-removed": "#ff6b6b1f",
       "terminal-bg": "#0d1016", "terminal-shadow": "#0000008c",
@@ -176,12 +176,14 @@ For each mode, Seshboard first generates every token from `canvas` and `accent`,
 | `focus-ring` | `accent-ink` at 55% |
 | `field-border` | 45% of `text` over the canvas, moved until it reaches 3:1 against the canvas, sidebar, cards and popovers |
 | `diff-added`, `diff-removed` | `ok` and `error` at 14% |
+| `state-*-tint` | the state's colour at 10% (light) or 14% (dark) over the canvas: `link` for a question, an amber for an OK, `ok` for a review, `error` for an error |
+| `state-*-ink` | the same colour, moved until it reaches 4.5:1 on its tint, the canvas and the sidebar |
 | `scrim`, `overlay-shadow`, `terminal-shadow` | near-black at Demo Time's strengths |
 | `terminal-bg` | dark in both modes, in the canvas's hue |
 
 From Demo Time's own canvas and accent, the generator lands close to Demo Time. The differences: `on-accent` is pure black (Demo Time uses its near-black `#15181f`); on a white canvas the greys and text take a hint of the yellow accent instead of Demo Time's cool blue-grey; the diff backgrounds are 14% (Demo Time's are 12%); `accent-ink` (`#8f7400` instead of `#916c00`) and dark `warn` are solved to just 4.5:1. Demo Time itself always uses its exact values.
 
-When a theme is imported, the dialog lists which colours are generated, with swatches, and warns about any pair under WCAG AA: text and muted text on the background, text on the accent, and code (plain and comments) on the code background. The theme still imports.
+When a theme is imported, the dialog lists which colours are generated, with swatches, and warns about any pair under WCAG AA: text and muted text on the background, text on the accent, code (plain and comments) on the code background, and each waiting state's ink on its tint. The theme still imports. A monochrome theme (Black and white) keeps its state tints grey: the icon and the word on each waiting session carry the state there.
 
 ## Every token and where it shows
 
@@ -211,6 +213,10 @@ The names are the `--sb-*` CSS variables without the prefix. Values are Demo Tim
 | `error` | failures, removed lines' marks, usage from 85% | `#d73a49` | `#ff6b6b` |
 | `caution` | a level getting high: usage bars and the context ring from 60% | `#b35900` | `#ffa94d` |
 | `unread` | finished and not read yet: rail, dot | `#005cc5` | `#74c0fc` |
+| `state-question-ink`, `-tint` | a session that asks you a question (Settings › Attention): its waiting time, word, icon and bar, and its row's background | `#005cc5`, `#e6eff9` | `#74c0fc`, `#22303e` |
+| `state-permission-ink`, `-tint` | a session that needs your OK: a permission or a plan | `#7a4100`, `#fff4e5` | `#ffa94d`, `#362c25` |
+| `state-review-ink`, `-tint` | a finished session to review | `#007b6b`, `#e6f2f1` | `#51cf66`, `#1d3229` |
+| `state-error-ink`, `-tint` | a session that stopped with an error | `#cc2e40`, `#fbebed` | `#ff6b6b`, `#36242a` |
 | `memory` | Claude Code memory: MEMORY.md in What loads here | `#8250df` | `#b197fc` |
 | `remote` | only things on another computer: its chips, the badge on its project icons, the line over its sessions | `#7048e8` | `#b197fc` |
 | `trigger` | event triggers: the bolt on a session a trigger started, event fields in a trigger's prompt | `#6f42c1` | `#b197fc` |

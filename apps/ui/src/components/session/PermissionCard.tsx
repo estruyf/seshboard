@@ -1,4 +1,6 @@
 import { Check, CircleHelp, ClipboardList, MessageCircleQuestion, PencilLine, ShieldQuestion, SquareTerminal } from 'lucide-react';
+import { requestAttention } from '@seshboard/protocol/client';
+import { CARD_LABEL, STATE_BORDER, STATE_TEXT } from '../attention/AttentionLook.tsx';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { agentName, midSentence, type ApprovalCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
 import { openApprovalEditor, useApprovalEditor } from '../../state/approvalEditorStore.ts';
@@ -617,16 +619,22 @@ function PlanApproval({ request, titleId, cardRef }: CardProps) {
 export function PermissionCard({ request, cwd }: { request: PermissionRequest; cwd: string | null }) {
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
+  // Settings › Attention: a question or an OK, framed and labelled in its state's ink.
+  const state = requestAttention(request.toolName);
   return (
     <section
       ref={cardRef}
       aria-labelledby={titleId}
-      // A faint pink tint over the card colour, so the frame reads as "needs you" in both themes.
+      // A faint pink tint over the card colour, so the card reads as waiting on you in both themes.
       // The margin keeps the 4px ring inside the scrolling list that holds the cards.
-      className="rounded-xl border border-warn/55 bg-[color-mix(in_oklab,var(--color-warn)_5%,var(--color-card))] px-4 py-3 ring-4 ring-warn/10"
+      className={`rounded-xl border-[1.5px] ${STATE_BORDER[state]} bg-[color-mix(in_oklab,var(--color-warn)_5%,var(--color-card))] px-4 py-3 ring-4 ring-warn/10`}
       data-permission-request
       data-permission-session={request.sessionId}
+      data-attention={state}
     >
+      <p className={`mb-1 text-meta font-semibold tracking-wider uppercase ${STATE_TEXT[state]}`} data-permission-label>
+        {CARD_LABEL[state]}
+      </p>
       {request.toolName === 'AskUserQuestion' ? (
         <AskUserQuestion request={request} titleId={titleId} cardRef={cardRef} />
       ) : request.toolName === 'ExitPlanMode' ? (

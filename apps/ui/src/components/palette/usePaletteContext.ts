@@ -234,6 +234,7 @@ export function usePaletteContext(): PaletteContext {
     focusLimit: prefs.focusLimit,
     notifications: prefs.notifications.enabled,
     dnd: dndState(prefs.notificationsPausedUntil, Date.now()),
+    attentionMode: prefs.attention.mode,
     browser: prefs.browserEnabled,
     webPreview: prefs.webPreview,
     browserPage:

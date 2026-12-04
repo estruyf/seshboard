@@ -196,6 +196,18 @@ process.parentPort.on('message', (event) => {
     }
     return;
   }
+  // The smoke run's Activity › Waiting step: made-up waits and check-ins, or null to take them away.
+  if (data?.type === 'smokeAttentionWaits') {
+    const { seed } = data as { seed?: unknown };
+    const valid = (w: unknown): w is { sessionId: string; state: 'question' | 'permission' | 'review' | 'error'; startedAt: number; endedAt: number } => {
+      const r = w as Record<string, unknown> | null;
+      return !!r && typeof r.sessionId === 'string' && ['question', 'permission', 'review', 'error'].includes(r.state as string) && typeof r.startedAt === 'number' && typeof r.endedAt === 'number';
+    };
+    const s = seed as { waits?: unknown; checkIns?: unknown } | null | undefined;
+    if (s === null) engine.smokeAttentionWaits(null);
+    else if (s && Array.isArray(s.waits) && Array.isArray(s.checkIns)) engine.smokeAttentionWaits({ waits: s.waits.filter(valid), checkIns: s.checkIns.filter((at): at is number => typeof at === 'number') });
+    return;
+  }
   // The smoke run's orchestrator step: a stand-in session becomes an orchestrator and calls one of its tools.
   if (data?.type === 'smokeOrchestrator') {
     const { sessionId, projectRoot, tool, args } = data as { sessionId?: unknown; projectRoot?: unknown; tool?: unknown; args?: unknown };

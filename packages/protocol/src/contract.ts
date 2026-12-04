@@ -287,6 +287,17 @@ export const BrowserProfile = z.object({
 });
 export type BrowserProfile = z.infer<typeof BrowserProfile>;
 
+/** One recorded wait (`attention.waits`): a session in one attention state, from when it got it to when it lost it. */
+const AttentionWaitSchema = z.object({
+  id: z.number().int(),
+  sessionId: z.string(),
+  state: z.enum(['question', 'permission', 'review', 'error']),
+  startedAt: z.number(),
+  /** Null while it still waits. */
+  endedAt: z.number().nullable(),
+  title: z.string().nullable(),
+});
+
 export const contract = {
   requests: {
     'system.info': {
@@ -2025,6 +2036,14 @@ export const contract = {
      * The day in short. A past day's is written once, after the day is over, and kept; today's again when its sessions
      * changed. `fresh` (Regenerate) always writes it again. `others`: sessions on other computers to count too.
      */
+    // --- Attention (Settings › Attention, Activity › Waiting) ---------------------------------------------
+    /** The waits (each session's time in an attention state) that overlap `from`–`to`, and your check-ins in it. */
+    'attention.waits': {
+      params: z.object({ from: z.number(), to: z.number() }),
+      result: z.object({ waits: z.array(AttentionWaitSchema), checkIns: z.array(z.number()) }),
+    },
+    /** When you last checked in: answered a question or an OK, or opened a waiting session. Null before the first. */
+    'attention.lastCheckIn': { params: z.object({}), result: z.object({ at: z.number().nullable() }) },
     'activity.summary': {
       params: z.object({ day: ActivityDay, timeZone: z.string().max(100).default('UTC'), fresh: z.boolean().default(false), others: z.array(ActivitySummaryExtra).max(200).default([]) }),
       result: z.object({ summary: ActivitySummary.nullable(), state: ActivitySummaryState }),
@@ -2101,6 +2120,8 @@ export const contract = {
   },
   events: {
     'engine.log': LogEntry,
+    /** You checked in (Settings › Attention): the title bar's chip says when you last looked. */
+    'attention.checkedIn': z.object({ at: z.number() }),
     'sessions.changed': SessionsChanged,
     /** Full replacement of the live-session list whenever the registry changes. */
     'sessions.live': z.object({ live: z.array(LiveSession) }),

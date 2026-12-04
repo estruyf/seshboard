@@ -1,4 +1,4 @@
-import { Activity, AppWindow, LayoutDashboard, Archive, ArchiveRestore, RefreshCw, Bell, Bookmark, Brain, FolderGit2, Gauge, Globe, Info, ListTree, MessageSquare, Palette, PanelLeft, Puzzle, SlidersHorizontal, Smartphone, SquareCode, Target, type LucideIcon, Users, Zap } from 'lucide-react';
+import { Activity, AppWindow, LayoutDashboard, Archive, ArchiveRestore, RefreshCw, BellRing, Bookmark, Brain, FolderGit2, Gauge, Globe, Info, ListTree, MessageSquare, Palette, PanelLeft, Puzzle, SlidersHorizontal, Smartphone, SquareCode, Target, type LucideIcon, Users, Zap } from 'lucide-react';
 import type { SettingsSection } from '../state/sessionsStore.ts';
 
 /** What a Settings page is about: Seshboard itself, how Claude behaves, the things you keep, what Seshboard talks to; `bottom` is the rarely used ones under a line. */
@@ -28,7 +28,7 @@ export const SETTINGS_SECTIONS: readonly SettingsPage[] = [
   { id: 'browser', label: 'Browser', icon: Globe, group: 'app' },
   { id: 'theme', label: 'Theme', icon: Palette, group: 'app' },
   { id: 'sidebar', label: 'Sidebar', icon: PanelLeft, group: 'app' },
-  { id: 'notifications', label: 'Notifications', icon: Bell, group: 'app' },
+  { id: 'notifications', label: 'Attention', icon: BellRing, group: 'app' },
   { id: 'focus', label: 'Focus', icon: Target, group: 'app' },
   { id: 'conversation', label: 'Conversation', icon: MessageSquare, group: 'claude' },
   { id: 'profiles', label: 'Profiles', icon: Users, group: 'claude' },
