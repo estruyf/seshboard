@@ -1,6 +1,6 @@
 import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
-import { tagIndex } from './tags.ts';
+import { stripTagPads, tagIndex } from './tags.ts';
 
 /** A chip in the context tray: an item to send with the message, and an id to remove it by. */
 export type ContextChip = ContextItem & { id: string };
@@ -122,12 +122,14 @@ export function fenceFor(text: string): string {
 }
 
 /**
- * The message Claude gets: what you typed, then the files as `@` mentions on one line (Claude reads them itself), then
+ * The message Claude gets: what you typed (without the tags' padding), then the files as `@` mentions on one line (Claude reads them itself), then
  * each piece of text in a fenced block under its label, then a stub for each linked session, which the engine turns
  * into a brief about it when the message goes to Claude (docs/session-linking.md), then a stub for each attached issue
  * or pull request, which the engine turns into its title, link, labels and text.
  */
 export function promptWithContext(text: string, chips: readonly ContextItem[], cwd: string | null): string {
+  // The tags' padding is only for the pills in the box.
+  text = stripTagPads(text);
   // A file whose tag is in the text already (`@src/app.ts`, picked from the @ list) is mentioned there.
   const files = chips.filter((c): c is Extract<ContextItem, { kind: 'file' }> => c.kind === 'file' && tagIndex(text, mentionFor(c, cwd)) < 0);
   const texts = chips.filter((c): c is Extract<ContextItem, { kind: 'text' }> => c.kind === 'text');

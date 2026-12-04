@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { removeTag, splitTags, tagBeforeCaret, tagIndex } from './tags.ts';
+import { padTag, removeTag, splitTags, stripTagPads, tagBeforeCaret, tagIndex } from './tags.ts';
 
 describe('tags', () => {
   it('finds a tag only as a whole word', () => {
@@ -29,5 +29,13 @@ describe('tags', () => {
       { text: ' now', tag: false },
     ]);
     expect(splitTags('plain', ['@acme'])).toEqual([{ text: 'plain', tag: false }]);
+  });
+  it('pads a tag with narrow spaces that the message drops', () => {
+    const padded = padTag('#32');
+    expect(padded).toBe('\u2005#\u200532\u2004');
+    expect(tagIndex(`look at ${padded} now`, padded)).toBe(8);
+    // Its own padding is not a space between words.
+    expect(tagIndex(`look at ${padded} now`, '#32')).toBe(-1);
+    expect(stripTagPads(`look at ${padded} now`)).toBe('look at #32 now');
   });
 });

@@ -70,36 +70,32 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled, t
 const TAG_ICONS = { file: File, folder: Folder, session: MessageSquare, issue: CircleDot, pr: GitPullRequest } as const;
 
 /**
- * A tag as a pill: an icon over its `@` or `#` (the sign stays, see-through, so every letter keeps its place in the
- * box) and a colour by kind. A project has its own icon and colour, a session the link colour, a file or an issue a
- * neutral tint. The icon starts where the sign does. The rest of the tag is drawn a few pixels to the right (more
- * after a `#`, which is narrower than the icon), and the pill's tint reaches that far: a gap, with no letter in the
- * box moved.
+ * A tag as a pill, over its padded text (`padTag`): the narrow spaces around the sign and at the end are real
+ * characters, so the pill's padding and the gap after its icon take room the box knows about, and the spaces around
+ * the tag are its margin. The icon sits over the sign (kept, see-through), centred on it. The colour goes by kind: a
+ * project its own icon and colour, a session the link colour, a file or an issue a neutral tint. The pill grows up and
+ * down with padding only: on an inline element that never moves the line.
  */
 function TagPill({ token, look }: { token: string; look: TagLook | undefined }) {
   const root = look?.kind === 'project' ? (look.root ?? null) : null;
   const project = useProjects((s) => (root ? s.projects.get(root) : undefined));
   const color = useProjectColor(project, root);
   const tint = root && color ? `color-mix(in srgb, ${color} 22%, transparent)` : look?.kind === 'session' ? 'color-mix(in srgb, var(--color-link) 15%, transparent)' : 'color-mix(in srgb, var(--color-text) 10%, transparent)';
-  const shift = token[0] === '#' ? 4 : 1;
   const Icon = look && look.kind !== 'project' ? TAG_ICONS[look.kind] : null;
-  const size = token[0] === '#' ? 9 : 10;
+  const [lead, sign, gap] = [token[0] ?? '', token[1] ?? '', token[2] ?? ''];
+  // A # is narrower than an @: its icon is a size smaller, so the gaps on either side stay even.
+  const size = sign === '#' ? 9 : 11;
   return (
-    <span
-      className={`rounded-sm ${look?.kind === 'session' ? 'text-link' : 'text-text'}`}
-      style={{ backgroundColor: tint, boxShadow: `0 0 0 2px ${tint}, ${shift + 2}px 0 0 0 ${tint}` }}
-      data-tag-pill={token}
-      data-tag-kind={look?.kind}
-    >
+    <span className={`rounded-md py-0.5 ${look?.kind === 'session' ? 'text-link' : 'text-text'}`} style={{ backgroundColor: tint }} data-tag-pill={token} data-tag-kind={look?.kind}>
+      {lead}
       <span className="relative">
-        <span className="text-transparent">{token[0]}</span>
-        <span className="absolute top-0 bottom-0 left-0 flex items-center">
-          {root ? <ProjectIcon project={project} root={root} size={size} /> : Icon ? <Icon size={size} strokeWidth={2.25} /> : <span>{token[0]}</span>}
+        <span className="text-transparent">{sign}</span>
+        <span className="absolute inset-y-0 left-1/2 flex -translate-x-1/2 items-center">
+          {root ? <ProjectIcon project={project} root={root} size={size} /> : Icon ? <Icon size={size} strokeWidth={2.25} /> : <span>{sign}</span>}
         </span>
       </span>
-      <span className="relative" style={{ left: shift }}>
-        {token.slice(1)}
-      </span>
+      {gap}
+      {token.slice(3)}
     </span>
   );
 }

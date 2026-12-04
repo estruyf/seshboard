@@ -205,6 +205,8 @@ describe('tags in the text', () => {
     const file = { kind: 'file' as const, path: '/repo/src/app.ts', directory: false };
     expect(promptWithContext('look at @src/app.ts now', [file], '/repo')).toBe('look at @src/app.ts now');
     expect(promptWithContext('look at this', [file], '/repo')).toBe('look at this\n\n@src/app.ts');
+    // The tag's padding stays in the box.
+    expect(promptWithContext('look at \u2005@\u2005src/app.ts\u2004 now', [file], '/repo')).toBe('look at @src/app.ts now');
   });
 });
 

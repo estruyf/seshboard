@@ -26,7 +26,7 @@ import { tokenAtCaret } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
-import { removeTag, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
+import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -333,11 +333,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // Tags in the text, drawn as pills: the project picked with @ (New session), and each chip whose tag is in the text
   // (a file's @ mention, a linked session's @label, an issue's #148). A chip with its tag in the text leaves the tray.
   const tagNow = props.projectTags?.current;
-  const tagToken = tagNow?.token ?? null;
+  // In the text a tag stands with its padding (`padTag`), which makes room for the pill.
+  const tagToken = tagNow ? padTag(tagNow.token) : null;
   const chipTags = useMemo(
     () => chips.flatMap((chip) => {
       const token = chipToken(chip, props.cwd ?? null);
-      return token ? [{ id: chip.id, token }] : [];
+      return token ? [{ id: chip.id, token: padTag(token) }] : [];
     }),
     [chips, props.cwd],
   );
@@ -900,7 +901,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // An issue or pull request from the # list becomes a chip; the # and what was typed after it go.
     if (item.github && addContext) {
       // Its #148 stays in the text, as a pill.
-      const tag = `#${item.github.number} `;
+      const tag = `${padTag(`#${item.github.number}`)} `;
       const end = palette.start + 1 + (/^[^\s#]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
       setText(`${text.slice(0, palette.start)}${tag}${text.slice(end).replace(/^ /, '')}`);
       closePalette();
@@ -912,7 +913,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // A project from the @ list (New session): its tag goes in the text, and New session moves to it.
     if (item.project && props.projectTags) {
       // The tag stays in the text, as a pill: `@acme-store `, in place of the @ and what was typed after it.
-      const tag = `@${item.project.name} `;
+      const tag = `${padTag(`@${item.project.name}`)} `;
       const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
       setText(`${text.slice(0, palette.start)}${tag}${text.slice(end).replace(/^ /, '')}`);
       closePalette();
@@ -931,7 +932,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         return;
       }
       const label = uniqueLabel(linkLabel(item.session.title), linkedNow.map((c) => (c as { label: string }).label));
-      const mention = `@${label} `;
+      const mention = `${padTag(`@${label}`)} `;
       // The `@` and what was typed after it go, wherever the caret is by now.
       const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
       setText(`${text.slice(0, palette.start)}${mention}${text.slice(end).replace(/^ /, '')}`);
@@ -945,7 +946,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     if (palette.kind === 'file' && addContext && cwd) {
       // Its @ mention stays in the text, as a pill.
       const file: ContextItem = { kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false };
-      const tag = `${chipToken(file, cwd)} `;
+      const tag = `${padTag(chipToken(file, cwd)!)} `;
       setText(`${text.slice(0, palette.start)}${tag}${text.slice(caret).replace(/^ /, '')}`);
       closePalette();
       addContext([file]);
@@ -1557,8 +1558,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             <button
               type="button"
               tabIndex={-1}
-              aria-label={`Remove ${tagX.token}`}
-              data-tooltip={`Remove ${tagX.token}`}
+              aria-label={`Remove ${stripTagPads(tagX.token)}`}
+              data-tooltip={`Remove ${stripTagPads(tagX.token)}`}
               data-tag-remove
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => removePill(tagX.token)}

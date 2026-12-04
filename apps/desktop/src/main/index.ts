@@ -10197,7 +10197,7 @@ async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const prompt = "document.querySelector('[data-new-session-view] [data-composer]')";
   // The linked session's @label stays in the text as a pill, not a chip in the tray.
-  const chip = "document.querySelector('[data-new-session-view] [data-tag-pill^=\"@\"]')";
+  const chip = "document.querySelector('[data-new-session-view] [data-tag-kind=\"session\"]')";
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
   if (!(await waitInPage(win, `!!document.querySelector('[data-folder-select]')?.dataset.value && ${prompt} && !${prompt}.disabled`, 5_000))) return 'New session has no folder to link from';
   await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
@@ -10214,9 +10214,10 @@ async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   await shot(win, 'link-session-list.png');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
-  if (!(await waitInPage(win, `${chip} && /^@[^@]+$/.test(${prompt}.value.trim()) && !document.querySelector('[data-new-session-view] [data-context-chip="session"]')`, 3_000))) return `picking a session did not put its name as a pill in place of the @ (${JSON.stringify(await js(`${prompt}.value`))})`;
+  if (!(await waitInPage(win, `${chip} && /^@[^@]+$/.test(${prompt}.value.replace(/[\\u2004\\u2005]/g, '').trim()) && !document.querySelector('[data-new-session-view] [data-context-chip="session"]')`, 3_000))) return `picking a session did not put its name as a pill in place of the @ (${JSON.stringify(await js(`${prompt}.value`))})`;
   await shot(win, 'link-session-chip.png');
-  const text = (await js(`${prompt}.value`)) as string;
+  // The tag's padding (narrow spaces) is only for the pill: the message goes without it.
+  const text = ((await js(`${prompt}.value`)) as string).replace(/[\u2004\u2005]/g, '');
   // Backspace after the pill takes it out whole, and the link with it.
   await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
   pressKey(win, 'Backspace');
@@ -10261,7 +10262,7 @@ async function runProjectTagStep(win: BrowserWindow): Promise<string> {
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
   if (!(await waitInPage(win, "!document.querySelector('[data-route-question]') && document.querySelector('[data-route-project]') && !document.querySelector('[data-project-tag-hint]')", 3_000))) return (await putBack(), 'picking a project did not move New session to it');
-  const text = ((await js(`${prompt}.value`)) as string).trim();
+  const text = ((await js(`${prompt}.value`)) as string).replace(/[\u2004\u2005]/g, '').trim();
   if (text !== `Fix the login @${name}`) return (await putBack(), `after the pick the box reads ${JSON.stringify(text)}, not the text with the project's tag`);
   if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [data-tag-pill]')", 2_000))) return (await putBack(), 'the tag is not drawn as a pill');
   const starting = (await js(startLabel)) as string;
@@ -11159,7 +11160,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   const composer = `document.querySelector(${JSON.stringify(box)})`;
   const list = "document.querySelector('[data-new-session-view] [data-github-list]')";
   // Picked from the list, #32 stays in the text as a pill, not a chip in the tray.
-  const chip = "document.querySelector('[data-new-session-view] [data-tag-pill=\"#32\"]')";
+  const chip = "document.querySelector('[data-new-session-view] [data-tag-pill=\"\\u2005#\\u200532\\u2004\"]')";
   const root = await newSessionOnSmokeGithub(win);
   if (!root) return 'New session did not open on the throwaway GitHub checkout';
   const clear = async () => {
@@ -11182,7 +11183,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   const label = (await js(`${list}.querySelector('[role=option][aria-selected=true]').getAttribute('aria-label')`)) as string;
   if (!label.startsWith('Issue 32, Start a session from a GitHub issue or pull request, open, enhancement')) return (await clear(), `the row reads ${JSON.stringify(label)}`);
   pressKey(win, 'Return');
-  if (!(await waitInPage(win, `${chip} && ${composer}.value === 'can you look at #32 ' && !${list} && !document.querySelector('[data-new-session-view] [data-github-chip]')`, 3_000))) return (await clear(), `↩ did not put #32 in the text as a pill in place of #start (${JSON.stringify(await js(`${composer}.value`))})`);
+  if (!(await waitInPage(win, `${chip} && ${composer}.value.replace(/[\\u2004\\u2005]/g, '') === 'can you look at #32 ' && !${list} && !document.querySelector('[data-new-session-view] [data-github-chip]')`, 3_000))) return (await clear(), `↩ did not put #32 in the text as a pill in place of #start (${JSON.stringify(await js(`${composer}.value`))})`);
   await shot(win, 'github-chip.png');
   // Esc keeps typing: the list stays closed for that word.
   await win.webContents.insertText('#');
@@ -11191,7 +11192,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   await win.webContents.insertText('11');
   await new Promise((resolve) => setTimeout(resolve, 600));
   if (await js(`!!${list}`)) return (await clear(), 'the list came back after Esc while typing the same word');
-  if (!(await js(`${composer}.value === 'can you look at #32 #11' && !!${chip}`))) return (await clear(), 'Esc changed the text or the pill');
+  if (!(await js(`${composer}.value.replace(/[\\u2004\\u2005]/g, '') === 'can you look at #32 #11' && !!${chip}`))) return (await clear(), 'Esc changed the text or the pill');
   // # in the middle of a word is text.
   await setFieldValue(win, box, 'written in C');
   await js(`${composer}.focus(); ${composer}.setSelectionRange(12, 12)`);

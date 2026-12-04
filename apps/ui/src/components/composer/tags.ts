@@ -1,10 +1,30 @@
 /**
+ * A tag's room in the text. The box is a plain text area, so a pill can only take room that real characters give it:
+ * a quarter-em space before the sign (the pill's left padding), one after it (the gap between icon and name) and a
+ * third-em space at the end (the right padding, a little more on the text side). Nobody types these spaces, so they
+ * mark a tag's padding, and `stripTagPads` takes them out before the message goes.
+ */
+const PAD = '\u2005';
+const PAD_END = '\u2004';
+
+/** A tag as it stands in the box's text, with its padding: `@acme-store` becomes ` @ acme-store ` in narrow spaces. */
+export function padTag(token: string): string {
+  return `${PAD}${token[0] ?? ''}${PAD}${token.slice(1)}${PAD_END}`;
+}
+
+/** A space between words: not a tag's own padding. */
+const isSpace = (char: string) => /\s/.test(char) && char !== PAD && char !== PAD_END;
+
+/** The text as it is sent: without the tags' padding. */
+export const stripTagPads = (text: string): string => text.replace(/[\u2004\u2005]/g, '');
+
+/**
  * Tags in the message box's text (`@acme-store`, the project New session works in): drawn as a pill by the copy under
  * the box, taken out whole by Backspace or the pill's ×. A tag is its exact text, ending at a space, a line or the end.
  * Pure, for testing.
  */
 
-/** Where `token` stands as a tag in `text` (its first time), or -1: what follows it must be a space, a line end or the end. */
+/** Where `token` stands as a tag in `text` (its first time), or -1: what follows it must be a space, a line end or the end (a tag's own padding is not a space here). */
 export function tagIndex(text: string, token: string): number {
   if (!token) return -1;
   let from = 0;
@@ -13,7 +33,7 @@ export function tagIndex(text: string, token: string): number {
     if (at < 0) return -1;
     const after = text[at + token.length];
     const before = at === 0 ? undefined : text[at - 1];
-    if ((after === undefined || /\s/.test(after)) && (before === undefined || /\s/.test(before))) return at;
+    if ((after === undefined || isSpace(after)) && (before === undefined || isSpace(before))) return at;
     from = at + 1;
   }
 }
