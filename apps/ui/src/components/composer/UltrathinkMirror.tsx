@@ -48,7 +48,7 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled }:
             </span>
           ) : part.mark === 'tag' ? (
             // A background and a ring only: the pill must not change the width of a single character.
-            <span key={i} className="rounded-sm bg-accent/20 text-accent-ink ring-2 ring-accent/20" data-tag-pill>
+            <span key={i} className="rounded-sm bg-accent/20 text-accent-ink ring-2 ring-accent/20" data-tag-pill={part.text}>
               {part.text}
             </span>
           ) : part.mark === 'command' ? (

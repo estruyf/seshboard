@@ -5,7 +5,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { attachmentsAfterSend, textAfterSend } from './afterSend.ts';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
 import { hasContent } from '../../state/drafts.ts';
@@ -313,60 +313,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** The word ultrathink, and a known slash command at the start: drawn under the text, in colour. */
   const commandNames = useMemo(() => props.commands.map((c) => c.name), [props.commands]);
   // A side question and the context after a filled prompt don't run commands.
-  const tagNow = props.projectTags?.current;
-  const tagToken = tagNow?.token ?? null;
-  const tagTokens = useMemo(() => (tagToken ? [tagToken] : []), [tagToken]);
-  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink, tags: tagTokens }), [text, commandNames, props.ultrathink, sideToken, fillState, tagTokens]);
-  const marked = hasMarks(marks);
-
-  // The project's tag (New session with project tags on). Taking it out of the text, any way, drops the project.
-  const onTagRemoved = useRef(tagNow?.onRemove);
-  onTagRemoved.current = tagNow?.onRemove;
-  /** The tag was in the text since the project was picked: once it is gone, so is the project. */
-  const tagSeen = useRef(false);
-  const removeProjectTag = () => {
-    if (!tagToken) return;
-    const el = ref.current;
-    const removed = removeTag(text, tagToken);
-    tagSeen.current = false;
-    setTagX(null);
-    if (removed) {
-      setText(removed.text);
-      requestAnimationFrame(() => el?.setSelectionRange(removed.caret, removed.caret));
-    }
-    onTagRemoved.current?.();
-  };
-  useEffect(() => {
-    if (!tagToken) return;
-    if (tagIndex(text, tagToken) >= 0) tagSeen.current = true;
-    else if (tagSeen.current) {
-      tagSeen.current = false;
-      onTagRemoved.current?.();
-    }
-  }, [text, tagToken]);
-  // The project changed another way (the list, the route's ×): the old tag leaves the text.
-  const lastTag = useRef(tagToken);
-  useEffect(() => {
-    const previous = lastTag.current;
-    lastTag.current = tagToken;
-    tagSeen.current = tagToken !== null && tagIndex(text, tagToken) >= 0;
-    if (previous && previous !== tagToken) setText((current) => removeTag(current, previous)?.text ?? current);
-  }, [tagToken]);
-  /** Where the pill's × shows, while the pointer is over the pill (relative to the box's wrapper). */
-  const [tagX, setTagX] = useState<{ left: number; top: number } | null>(null);
-  const tagWrap = useRef<HTMLDivElement>(null);
-  const trackTagHover = (event: { clientX: number; clientY: number }) => {
-    const wrap = tagWrap.current;
-    const pill = wrap?.querySelector('[data-tag-pill]');
-    if (!wrap || !pill || !tagToken) return setTagX(null);
-    const rects = [...pill.getClientRects()];
-    const last = rects.at(-1);
-    // A little room around the pill, and up to the × over its corner.
-    const over = rects.some((r) => event.clientX >= r.left - 4 && event.clientX <= r.right + 10 && event.clientY >= r.top - 10 && event.clientY <= r.bottom + 4);
-    if (!over || !last) return setTagX(null);
-    const box = wrap.getBoundingClientRect();
-    setTagX({ left: last.right - box.left - 6, top: last.top - box.top - 9 });
-  };
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shooting, setShooting] = useState(false);
@@ -383,6 +329,100 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // A queued item has no draft: its chips live here, and go back to the queue with it.
   const [localChips, setLocalChips] = useState<ContextChip[]>(NO_CHIPS);
   const chips = draftKey !== undefined ? storedChips : localChips;
+
+  // Tags in the text, drawn as pills: the project picked with @ (New session), and each chip whose tag is in the text
+  // (a file's @ mention, a linked session's @label, an issue's #148). A chip with its tag in the text leaves the tray.
+  const tagNow = props.projectTags?.current;
+  const tagToken = tagNow?.token ?? null;
+  const chipTags = useMemo(
+    () => chips.flatMap((chip) => {
+      const token = chipToken(chip, props.cwd ?? null);
+      return token ? [{ id: chip.id, token }] : [];
+    }),
+    [chips, props.cwd],
+  );
+  const chipTagsInText = useMemo(() => chipTags.filter((tag) => tagIndex(text, tag.token) >= 0), [chipTags, text]);
+  const trayChips = useMemo(() => (chipTagsInText.length ? chips.filter((chip) => !chipTagsInText.some((tag) => tag.id === chip.id)) : chips), [chips, chipTagsInText]);
+  const tagTokens = useMemo(() => [...(tagToken ? [tagToken] : []), ...chipTagsInText.map((tag) => tag.token)], [tagToken, chipTagsInText]);
+  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink, tags: tagTokens }), [text, commandNames, props.ultrathink, sideToken, fillState, tagTokens]);
+  const marked = hasMarks(marks);
+
+  const dropChips = (ids: readonly string[]) => {
+    if (!ids.length) return;
+    if (draftKey !== undefined) useDrafts.getState().removeContext(draftKey, [...ids]);
+    else setLocalChips((current) => current.filter((chip) => !ids.includes(chip.id)));
+  };
+  const onTagRemoved = useRef(tagNow?.onRemove);
+  onTagRemoved.current = tagNow?.onRemove;
+  /** The project's tag was in the text since the project was picked: once it is gone, so is the project. */
+  const tagSeen = useRef(false);
+  /** The chips whose tag has been in the text: once it is gone, so is the chip. */
+  const chipsSeen = useRef(new Set<string>());
+  useEffect(() => {
+    chipsSeen.current = new Set();
+  }, [draftKey]);
+  /** Takes a pill's tag out of the text, and what it added with it: the project, or the chip. */
+  const removePill = (token: string) => {
+    const el = ref.current;
+    const removed = removeTag(text, token);
+    setTagX(null);
+    if (removed) {
+      setText(removed.text);
+      requestAnimationFrame(() => el?.setSelectionRange(removed.caret, removed.caret));
+    }
+    if (token === tagToken) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+      return;
+    }
+    const ids = chipTags.filter((tag) => tag.token === token).map((tag) => tag.id);
+    for (const id of ids) chipsSeen.current.delete(id);
+    dropChips(ids);
+  };
+  useEffect(() => {
+    if (!tagToken) return;
+    if (tagIndex(text, tagToken) >= 0) tagSeen.current = true;
+    else if (tagSeen.current) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+    }
+  }, [text, tagToken]);
+  // A chip's tag deleted from the text, any way: the chip goes too.
+  useEffect(() => {
+    const gone: string[] = [];
+    for (const tag of chipTags) {
+      if (tagIndex(text, tag.token) >= 0) chipsSeen.current.add(tag.id);
+      else if (chipsSeen.current.has(tag.id)) {
+        chipsSeen.current.delete(tag.id);
+        gone.push(tag.id);
+      }
+    }
+    dropChips(gone);
+  }, [text, chipTags]);
+  // The project changed another way (the list, the route's ×): the old tag leaves the text.
+  const lastTag = useRef(tagToken);
+  useEffect(() => {
+    const previous = lastTag.current;
+    lastTag.current = tagToken;
+    tagSeen.current = tagToken !== null && tagIndex(text, tagToken) >= 0;
+    if (previous && previous !== tagToken) setText((current) => removeTag(current, previous)?.text ?? current);
+  }, [tagToken]);
+  /** The pill under the pointer, and where its × shows (relative to the box's wrapper). */
+  const [tagX, setTagX] = useState<{ token: string; left: number; top: number } | null>(null);
+  const tagWrap = useRef<HTMLDivElement>(null);
+  const trackTagHover = (event: { clientX: number; clientY: number }) => {
+    const wrap = tagWrap.current;
+    if (!wrap) return;
+    const box = wrap.getBoundingClientRect();
+    for (const pill of wrap.querySelectorAll<HTMLElement>('[data-tag-pill]')) {
+      const rects = [...pill.getClientRects()];
+      const last = rects.at(-1);
+      // A little room around the pill, and up to the × over its corner.
+      const over = rects.some((r) => event.clientX >= r.left - 4 && event.clientX <= r.right + 10 && event.clientY >= r.top - 10 && event.clientY <= r.bottom + 4);
+      if (over && last && pill.dataset.tagPill) return setTagX({ token: pill.dataset.tagPill, left: last.right - box.left - 6, top: last.top - box.top - 9 });
+    }
+    setTagX(null);
+  };
   const addContext =
     draftKey !== undefined
       ? (items: readonly ContextItem[]) => useDrafts.getState().addContext(draftKey, items)
@@ -846,11 +886,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
     // An issue or pull request from the # list becomes a chip; the # and what was typed after it go.
     if (item.github && addContext) {
+      // Its #148 stays in the text, as a pill.
+      const tag = `#${item.github.number} `;
       const end = palette.start + 1 + (/^[^\s#]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${text.slice(end).replace(/^ /, '')}`);
+      setText(`${text.slice(0, palette.start)}${tag}${text.slice(end).replace(/^ /, '')}`);
       closePalette();
       addContext([chipItem(item.github)]);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      const position = palette.start + tag.length;
+      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     // A project from the @ list (New session): its tag goes in the text, and New session moves to it.
@@ -887,11 +930,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
     // A file from the @ list becomes a chip; the @ and what was typed after it go.
     if (palette.kind === 'file' && addContext && cwd) {
-      const next = `${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`;
-      setText(next);
+      // Its @ mention stays in the text, as a pill.
+      const file: ContextItem = { kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false };
+      const tag = `${chipToken(file, cwd)} `;
+      setText(`${text.slice(0, palette.start)}${tag}${text.slice(caret).replace(/^ /, '')}`);
       closePalette();
-      addContext([{ kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false }]);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      addContext([file]);
+      const position = palette.start + tag.length;
+      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     const next = `${text.slice(0, palette.start)}${item.value} ${text.slice(caret)}`;
@@ -1035,11 +1081,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Backspace right after the project's tag takes the whole tag out, and the project with it.
+    // Backspace right after a tag takes the whole tag out, and what it added with it (the project, the chip).
     const box = event.currentTarget;
-    if (event.key === 'Backspace' && tagToken && !event.altKey && !modKey(event) && box.selectionStart === box.selectionEnd && tagBeforeCaret(text, box.selectionStart, tagToken)) {
+    const pill = event.key === 'Backspace' && !event.altKey && !modKey(event) && box.selectionStart === box.selectionEnd ? tagTokens.find((token) => tagBeforeCaret(text, box.selectionStart, token)) : undefined;
+    if (pill) {
       event.preventDefault();
-      removeProjectTag();
+      removePill(pill);
       return;
     }
     if (isContextMenuKey(event)) {
@@ -1422,7 +1469,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           </>
         )}
         <ContextTray
-          chips={chips}
+          chips={trayChips}
           cwd={cwd}
           className="mb-2"
           onRemove={(id) => {
@@ -1489,19 +1536,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           <div
             ref={tagWrap}
             className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}
-            onMouseMove={tagToken ? trackTagHover : undefined}
-            onMouseLeave={tagToken ? () => setTagX(null) : undefined}
+            onMouseMove={tagTokens.length ? trackTagHover : undefined}
+            onMouseLeave={tagTokens.length ? () => setTagX(null) : undefined}
           >
-          {tagX && tagToken && (
+          {tagX && tagTokens.includes(tagX.token) && (
             // Over the pill's corner: a pill can't make room for it without moving every letter after it.
             <button
               type="button"
               tabIndex={-1}
-              aria-label={`Remove ${tagToken}`}
-              data-tooltip={`Remove ${tagToken}`}
+              aria-label={`Remove ${tagX.token}`}
+              data-tooltip={`Remove ${tagX.token}`}
               data-tag-remove
               onMouseDown={(e) => e.preventDefault()}
-              onClick={removeProjectTag}
+              onClick={() => removePill(tagX.token)}
               className="absolute z-10 grid size-4 place-items-center rounded-full bg-card text-muted shadow-sm ring-1 ring-edge hover:text-text"
               style={{ left: tagX.left, top: tagX.top }}
             >

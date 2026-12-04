@@ -10196,7 +10196,8 @@ async function runUnsentNewSessionStep(win: BrowserWindow): Promise<string> {
 async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const prompt = "document.querySelector('[data-new-session-view] [data-composer]')";
-  const chip = "document.querySelector('[data-new-session-view] [data-context-chip=\"session\"]')";
+  // The linked session's @label stays in the text as a pill, not a chip in the tray.
+  const chip = "document.querySelector('[data-new-session-view] [data-tag-pill^=\"@\"]')";
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
   if (!(await waitInPage(win, `!!document.querySelector('[data-folder-select]')?.dataset.value && ${prompt} && !${prompt}.disabled`, 5_000))) return 'New session has no folder to link from';
   await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
@@ -10213,13 +10214,14 @@ async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   await shot(win, 'link-session-list.png');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
-  if (!(await waitInPage(win, `${chip} && /^@[^@]+$/.test(${prompt}.value.trim())`, 3_000))) return `picking a session did not add its chip and put its name in place of the @ (${JSON.stringify(await js(`${prompt}.value`))})`;
+  if (!(await waitInPage(win, `${chip} && /^@[^@]+$/.test(${prompt}.value.trim()) && !document.querySelector('[data-new-session-view] [data-context-chip="session"]')`, 3_000))) return `picking a session did not put its name as a pill in place of the @ (${JSON.stringify(await js(`${prompt}.value`))})`;
   await shot(win, 'link-session-chip.png');
   const text = (await js(`${prompt}.value`)) as string;
-  await js(`${chip}.querySelector('[data-context-chip-remove]').click()`);
-  await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
-  if (!(await waitInPage(win, `!${chip} && ${prompt}.value === ''`, 3_000))) return 'the linked session chip did not go';
-  return `ok: @ listed Sessions first; picked ${JSON.stringify(title)}, the box read ${JSON.stringify(text.trim())} with its chip; removed again`;
+  // Backspace after the pill takes it out whole, and the link with it.
+  await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
+  pressKey(win, 'Backspace');
+  if (!(await waitInPage(win, `!${chip} && ${prompt}.value === ''`, 3_000))) return `Backspace did not take the linked session out (${JSON.stringify(await js(`${prompt}.value`))})`;
+  return `ok: @ listed Sessions first; picked ${JSON.stringify(title)}, the box read ${JSON.stringify(text.trim())} as a pill; Backspace took it out`;
 }
 
 /**
@@ -11156,12 +11158,12 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   const box = '[data-new-session-view] [data-composer]';
   const composer = `document.querySelector(${JSON.stringify(box)})`;
   const list = "document.querySelector('[data-new-session-view] [data-github-list]')";
-  const chip = "document.querySelector('[data-new-session-view] [data-github-chip=\"issue:32\"]')";
+  // Picked from the list, #32 stays in the text as a pill, not a chip in the tray.
+  const chip = "document.querySelector('[data-new-session-view] [data-tag-pill=\"#32\"]')";
   const root = await newSessionOnSmokeGithub(win);
   if (!root) return 'New session did not open on the throwaway GitHub checkout';
   const clear = async () => {
     if (await js(`!!${list}`)) pressKey(win, 'Escape');
-    if (await js(`!!${chip}`)) await js(`${chip}.querySelector('[data-context-chip-remove]').click()`);
     await setFieldValue(win, box, '');
   };
   await js(`${composer}.focus()`);
@@ -11180,11 +11182,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   const label = (await js(`${list}.querySelector('[role=option][aria-selected=true]').getAttribute('aria-label')`)) as string;
   if (!label.startsWith('Issue 32, Start a session from a GitHub issue or pull request, open, enhancement')) return (await clear(), `the row reads ${JSON.stringify(label)}`);
   pressKey(win, 'Return');
-  if (!(await waitInPage(win, `${chip} && ${composer}.value === 'can you look at ' && !${list}`, 3_000))) return (await clear(), `↩ did not add the chip and take #start out (${JSON.stringify(await js(`${composer}.value`))})`);
-  const chipLabel = (await js(`${chip}.querySelector('button').getAttribute('aria-label')`)) as string;
-  if (chipLabel !== 'Issue 32 attached, open on GitHub') return (await clear(), `the chip is labelled ${JSON.stringify(chipLabel)}`);
-  // The chip's detail comes from gh: its label and comments.
-  if (!(await waitInPage(win, `${chip}.innerText.includes('enhancement · 4 comments')`, 5_000))) return (await clear(), `the chip shows ${JSON.stringify(await js(`${chip}.innerText`))}`);
+  if (!(await waitInPage(win, `${chip} && ${composer}.value === 'can you look at #32 ' && !${list} && !document.querySelector('[data-new-session-view] [data-github-chip]')`, 3_000))) return (await clear(), `↩ did not put #32 in the text as a pill in place of #start (${JSON.stringify(await js(`${composer}.value`))})`);
   await shot(win, 'github-chip.png');
   // Esc keeps typing: the list stays closed for that word.
   await win.webContents.insertText('#');
@@ -11193,7 +11191,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   await win.webContents.insertText('11');
   await new Promise((resolve) => setTimeout(resolve, 600));
   if (await js(`!!${list}`)) return (await clear(), 'the list came back after Esc while typing the same word');
-  if (!(await js(`${composer}.value === 'can you look at #11' && !!${chip}`))) return (await clear(), 'Esc changed the text or the chip');
+  if (!(await js(`${composer}.value === 'can you look at #32 #11' && !!${chip}`))) return (await clear(), 'Esc changed the text or the pill');
   // # in the middle of a word is text.
   await setFieldValue(win, box, 'written in C');
   await js(`${composer}.focus(); ${composer}.setSelectionRange(12, 12)`);
@@ -11201,10 +11199,10 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   await new Promise((resolve) => setTimeout(resolve, 600));
   if (await js(`!!${list}`)) return (await clear(), 'C# opened the list');
   await clear();
-  if (!(await waitInPage(win, `!${chip} && ${composer}.value === ''`, 3_000))) return 'could not take the chip and the text out again';
+  if (!(await waitInPage(win, `!${chip} && ${composer}.value === '' && !document.querySelector('[data-new-session-view] [data-github-chip]')`, 3_000))) return 'could not take the pill and the text out again';
   const attached = await attachedRowInDemo(win);
   if (attached.startsWith('failed')) return attached;
-  return `ok: # listed Issues then Pull requests for ${SMOKE_GITHUB_REPO} (fork flagged), typing narrowed it, ↩ added #32 as a chip with its labels and comments, Esc kept typing, C# stayed text; ${attached}`;
+  return `ok: # listed Issues then Pull requests for ${SMOKE_GITHUB_REPO} (fork flagged), typing narrowed it, ↩ put #32 in the text as a pill, Esc kept typing, C# stayed text; ${attached}`;
 }
 
 /** Takes New session's box back to empty after a GitHub step: the chips out, no text. */
@@ -18827,7 +18825,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('links', () => runDeepLinkStep(win), { timeoutMs: 45_000 });
   await step('site actions: start session from a page in the browser', () => runStartFromPageStep(win), { timeoutMs: 45_000 });
   await step('shell command: Settings installs and removes seshboard, sesh and switchboard, a folder argument opens New session', () => runShellCommandStep(win));
-  await step('# lists issues and pull requests (fake gh), ↩ adds a chip, Esc keeps typing, an Attached row (nothing sent)', () => runGithubListStep(win), { timeoutMs: 45_000 });
+  await step('# lists issues and pull requests (fake gh), ↩ adds a pill, Esc keeps typing, an Attached row (nothing sent)', () => runGithubListStep(win), { timeoutMs: 45_000 });
   await step('new session from an issue (⌥↩) and a pull request (palette), fork caution, not started', () => runGithubNewSessionStep(win), { timeoutMs: 45_000 });
   await step('link with an issue and autostart=1 fills in New session and never starts; another repository is refused', () => runGithubLinkStep(win), { timeoutMs: 45_000 });
   await step('VS Code companion', () => runCompanionStep(win));
