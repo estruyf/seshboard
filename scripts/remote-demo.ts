@@ -26,6 +26,7 @@ import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
+import { VIBE_MODES } from '../packages/engine/src/providers/vibe/vibeModes.ts';
 
 const APP_URL = process.env.SESHBOARD_REMOTE_APP_URL ?? 'http://localhost:5199/remote/';
 const PORT = Number(process.env.PORT ?? 47699);
@@ -46,6 +47,8 @@ const PROFILES = [
   { id: 'copilot', name: 'Copilot', color: 'purple' as const, defaults: NO_DEFAULTS },
   // An OpenAI Codex profile, the same way.
   { id: 'codex', name: 'Codex', color: 'green' as const, defaults: NO_DEFAULTS },
+  // Mistral Vibe, the same way.
+  { id: 'vibe', name: 'Vibe', color: 'orange' as const, defaults: NO_DEFAULTS },
 ];
 /** The profile a demo session runs with: its project's. */
 const profileOf = (root: string) => PROJECTS.find((p) => p.root === root)?.profileId ?? 'default';
@@ -58,6 +61,8 @@ interface DemoSession {
   minutesAgo: number;
   state: 'needs-you' | 'running' | 'idle' | null;
   unread?: boolean;
+  /** Another provider's session (Mistral Vibe), whose transcript opens and whose message box continues it. */
+  provider?: 'vibe';
   /** A pipeline step's sub-session: the session (or run row) it sits under. */
   parentId?: string;
 }
@@ -182,6 +187,7 @@ const summaries = (): SessionSummary[] =>
         unread: !read.has(s.id) && (s.unread ?? false),
         inApp: true,
         profileId: profileOf(s.root),
+        ...(s.provider ? { provider: s.provider } : {}),
         parentId: s.parentId ?? null,
       }) as SessionSummary,
   );
@@ -212,6 +218,7 @@ const hosts = (): SessionHostInfo[] =>
         queueHold: null,
         profileId: profileOf(s.root),
         backgroundTasks: s.state === 'running' ? background : [],
+        ...(s.provider ? { provider: s.provider } : {}),
         ...(suggestions.has(s.id) ? { suggestion: suggestions.get(s.id) } : {}),
       }) as unknown as SessionHostInfo,
   );
@@ -722,8 +729,8 @@ const hub: RemoteHub = new RemoteHub({
     setTimeout(() => hub.sessionsChanged(), 0);
     return { sessionId: id };
   },
-  // The Copilot profile is GitHub Copilot's and the Codex one OpenAI Codex's, each with its modes and two models; their
-  // sessions start like the others.
+  // The Copilot profile is GitHub Copilot's, the Codex one OpenAI Codex's and the Vibe one Mistral Vibe's, each with
+  // its own modes and models; their sessions start like the others.
   providerOfProfile: (profileId) =>
     profileId === 'codex'
       ? {
@@ -732,6 +739,14 @@ const hub: RemoteHub = new RemoteHub({
           // Codex's own modes, as this computer's catalog has them.
           modes: CODEX_MODES,
           supports: ['delete', 'effort', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+        }
+      : profileId === 'vibe'
+      ? {
+          id: 'vibe',
+          name: 'Mistral Vibe',
+          // The phone's modes are Claude Code's four: Bypass permissions (beyond them) isn't offered there, as the engine does.
+          modes: VIBE_MODES.filter((m): m is typeof m & { value: 'default' | 'acceptEdits' | 'plan' | 'auto' } => ['default', 'acceptEdits', 'plan', 'auto'].includes(m.value)),
+          supports: ['delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
         }
       : profileId === 'copilot'
       ? {
@@ -751,6 +766,9 @@ const hub: RemoteHub = new RemoteHub({
     models: profileId === 'codex' ? [
       { value: 'gpt-5.3-codex', displayName: 'GPT-5.3 Codex', description: '', supportsEffort: true },
       { value: 'gpt-5.3-codex-mini', displayName: 'GPT-5.3 Codex Mini', description: '', supportsEffort: true },
+    ] : profileId === 'vibe' ? [
+      { value: 'mistral-large-latest', displayName: 'Mistral Large', description: '', supportsEffort: true },
+      { value: 'mistral-small-latest', displayName: 'Mistral Small', description: '', supportsEffort: true },
     ] : [
       { value: 'gpt-5-mini', displayName: 'GPT-5 mini', description: '', supportsEffort: false },
       { value: 'claude-sonnet-5', displayName: 'Claude Sonnet 5', description: '', supportsEffort: true },

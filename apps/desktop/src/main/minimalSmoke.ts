@@ -48,7 +48,7 @@ export async function runMinimalPreferenceStep(win: BrowserWindow, deps: Minimal
 const row = (id: string) => `document.querySelector('[data-session-list] [data-session-id="${id}"]')`;
 
 /**
- * minimal: layout. With Minimal mode on: a waiting stand-in's row is one line with the Needs you dot and a bold title,
+ * minimal: layout. With Minimal mode on: a waiting stand-in's row is one line with the Needs OK dot and a bold title,
  * a working one has the turning arc, the rail of tools has no numbers, and the message box says its chips in one line.
  */
 export async function runMinimalLayoutStep(win: BrowserWindow, deps: MinimalSmoke): Promise<string> {
@@ -87,7 +87,8 @@ export async function runMinimalLayoutStep(win: BrowserWindow, deps: MinimalSmok
     const badge = (await js(win, `(() => { const b = document.querySelector('${views} [data-nav="sessions"] [data-needs-you-pill]'); return b ? { dot: b.hasAttribute('data-badge-dot'), text: b.textContent } : null; })()`)) as { dot: boolean; text: string } | null;
     if (!badge?.dot || /\d/.test(badge.text)) return `Sessions on the nav rail has no plain dot for what needs you (${JSON.stringify(badge)})`;
     if (got.height > 36) return `the waiting row is ${got.height}px tall, not one line`;
-    if (got.dot !== 'Needs you') return `the waiting row has no Needs you dot (${String(got.dot)})`;
+    // Settings › Attention: the dot says why it waits (the stand-in's made-up prompt is a permission: Needs OK), in its state's ink.
+    if (got.dot !== 'Needs OK') return `the waiting row has no Needs OK dot (${String(got.dot)})`;
     if (got.bold !== '600') return `the waiting row's title is not bold (${String(got.bold)})`;
     if (got.tile) return 'the row still shows its project tile';
     if (!got.spinner) return 'the working row has no turning arc';
@@ -111,7 +112,7 @@ export async function runMinimalLayoutStep(win: BrowserWindow, deps: MinimalSmok
     if (rows.tiles > 0) return `${rows.tiles} sidebar rows still show a project tile`;
     if (rows.queued > 0 && rows.queue !== rows.session) return `queued titles start at ${rows.queue}px, sessions at ${rows.session}px`;
     await deps.shot('minimal-layout.png');
-    return `ok: one-line rows (Needs you dot, bold title, the arc), no project tiles${rows.queued ? `, queued titles in line at ${rows.queue}px` : ' (no queued prompts in the list)'}, no counts on the rail, the box says "${got.summary}"`;
+    return `ok: one-line rows (Needs OK dot, bold title, the arc), no project tiles${rows.queued ? `, queued titles in line at ${rows.queue}px` : ' (no queued prompts in the list)'}, no counts on the rail, the box says "${got.summary}"`;
   } finally {
     deps.host(ids.waiting, folder.path, 'closed');
     deps.host(ids.working, folder.path, 'closed');

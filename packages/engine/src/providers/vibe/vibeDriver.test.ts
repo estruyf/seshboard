@@ -1,0 +1,429 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
+import type { DriverEvents, DriverStatus } from '../provider.ts';
+import { ASK_TIMEOUT_MS } from '../../host/sideQuestions.ts';
+import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
+import { vibeCardId, vibeDriver, vibeInput, vibeModelOption } from './vibeDriver.ts';
+import type { HistoryItem, SessionState } from './vibeProtocol.ts';
+
+const S = 's-1';
+const OTHER = 's-2';
+const CWD = '/work/app';
+
+const state = (id: string, model = 'mistral-large-latest') => ({ state: { session: { id, title: null, preview: null, cwd: CWD, createdAt: 1, updatedAt: 2, model, parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } });
+
+const turn = (id: string, inputEntryId = 'e-in') => ({ turn: { id, sessionId: S, status: 'in_progress', inputEntryId, startedAt: 3, completedAt: null, error: null } });
+
+const callbackRequest = (callbackId: string) => ({ id: 11, method: 'callback/call', params: { callback: { callbackId, sessionId: S, detail: { kind: 'approval', effect: { toolName: 'bash', input: { command: 'ls' } } } } } });
+
+function recorder() {
+  const states: string[] = [];
+  const permissions: Array<Omit<PermissionRequest, 'sessionId'>> = [];
+  const done: string[] = [];
+  const models: string[] = [];
+  const usages: Array<{ contextTokens?: number; contextMax?: number }> = [];
+  const events: DriverEvents = {
+    stream: () => {},
+    messages: () => {},
+    state: (state, error) => void states.push(error ? `${state}: ${error}` : state),
+    permission: (request) => void permissions.push(request),
+    permissionDone: (requestId) => void done.push(requestId),
+    usage: (usage) => void usages.push(usage),
+    model: (model) => void models.push(model),
+  };
+  return { events, states, permissions, done, models, usages };
+}
+
+/** A driver over a fake app-server, with cards and notifications that only record what they get. */
+function setup(extra: { start?: Record<string, unknown>; failStart?: Error } = {}) {
+  const server = fakeVibeServer({
+    'session/start': () => (extra.failStart ? Promise.reject(extra.failStart) : (extra.start as never) ?? state(S)),
+    'session/resume': ({ sessionId }) => state(sessionId),
+    'turn/start': ({ message }) => ({ turn: { id: `t-${(message as unknown[]).length}`, sessionId: S, status: 'in_progress', inputEntryId: `e-${(message as unknown[]).length}`, startedAt: 3, completedAt: null, error: null } }),
+    'turn/steer': () => ({ accepted: true }),
+    'turn/interrupt': () => ({ accepted: true }),
+    'session/stop': () => ({ closed: true }),
+    'session/approvalPolicy/update': () => ({}),
+    'config/model/write': () => ({}),
+    'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high', 'max'] }, { name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] }], activeModel: null } }),
+    'session/context/read': () => ({ breakdown: { contextWindow: 128_000, usedTokens: 1_200, measured: true } }),
+    'callback/result': () => ({}),
+    'session/rename': ({ title }) => ({ title, updatedAt: '2025-12-01T10:00:00Z' }),
+    'session/rewind/read': () => ({ hasFileChanges: true, paths: ['/work/app/a.ts'] }),
+    'session/rewind': () => ({ message: 'prompt two', restoreErrors: [], restoredPaths: ['/work/app/a.ts'], state: state(S).state, sessionLog: {} }),
+  });
+  const status: DriverStatus = { binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null };
+  const answers: Array<{ request: unknown; decision: PermissionDecision }> = [];
+  const driver = vibeDriver({
+    server,
+    connect: () => server,
+    status: async () => status,
+    permissions: {
+      request: (requestId, request) => (request.method === 'callback/call' ? { requestId, toolName: 'Bash', toolUseId: null, input: { command: 'ls' }, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 } : null),
+      answer: (request, decision) => (answers.push({ request, decision }), { type: 'approval', decision: { type: decision.behavior === 'allow' ? 'approve' : 'deny' } }),
+    },
+  });
+  const calls = (method: string) => server.calls.filter((c) => c.method === method).map((c) => c.params as Record<string, unknown>);
+  return { server, driver, answers, calls };
+}
+
+describe('vibeInput', () => {
+  it('is the text, with pasted images as inline data', () => {
+    expect(vibeInput('hi', [{ type: 'image', name: 'shot.png', mediaType: 'image/png', data: 'AAAA' }])).toEqual([
+      { type: 'text', text: 'hi' },
+      { type: 'image', attachment: { source: { kind: 'inline', data: 'AAAA' }, alias: 'shot.png', mimeType: 'image/png' } },
+    ]);
+  });
+});
+
+describe('vibeModelOption', () => {
+  it('takes the levels Seshboard has a name for, and says when a model takes none', () => {
+    expect(vibeModelOption({ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'max', 'xhigh'] })).toEqual({
+      value: 'mistral-large-latest',
+      displayName: 'Large',
+      description: '',
+      supportsEffort: true,
+      efforts: ['low', 'medium', 'max', 'xhigh'],
+    });
+    expect(vibeModelOption({ name: 'Quick', alias: 'quick', displayName: 'Quick', thinkingLevels: ['off'] })).toEqual({ value: 'quick', displayName: 'Quick', description: '', supportsEffort: false });
+  });
+});
+
+describe('vibeDriver', () => {
+  it('starts a session with the folder, the mode\'s policy, the model, the effort, and sessionOnly, and holds the server', async () => {
+    const { server, driver } = setup();
+    const { events } = recorder();
+    const session = await driver.start({ cwd: CWD, model: 'quick', effort: 'high', permissionMode: 'acceptEdits', instructions: 'Be brief.' }, events);
+    expect(session.sessionId).toBe(S);
+    expect(server.calls[0]).toEqual({ method: 'session/start', params: { agentConfig: { cwd: CWD, approvalPolicy: 'accept-edits', instructions: 'Be brief.' }, model: 'quick', reasoningEffort: 'high', sessionOnly: true } });
+    expect(server.holds()).toBe(1);
+    // Delete refuses while the driver holds a session: this is the set it looks at (Vibe keeps no locks of its own).
+    expect(driver.sessions()).toEqual(new Set([S]));
+    await session.close();
+    expect(server.holds()).toBe(0);
+    expect(driver.sessions().size).toBe(0);
+  });
+
+  it('resumes the session named, with the folder and the policy, and its context as the meter starts', async () => {
+    const { server, driver } = setup();
+    const { events, usages } = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions', resume: OTHER }, events);
+    expect(session.sessionId).toBe(OTHER);
+    expect(server.calls[0]).toEqual({ method: 'session/resume', params: { sessionId: OTHER, agentConfig: { cwd: CWD, approvalPolicy: 'auto-approve' } } });
+    // What the session's context holds now, before the first `session/statsUpdated` arrives.
+    expect(server.calls.some((c) => c.method === 'session/context/read' && (c.params as { sessionId?: string }).sessionId === OTHER)).toBe(true);
+    expect(usages).toEqual([{ contextTokens: 1_200, contextMax: 128_000 }]);
+    await session.close();
+  });
+
+  it('sends a message as a turn, and answers with the id the transcript will give the entry', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const id = await session.send('hello', []);
+    expect(id).toBe('t-1~e-1');
+    expect(server.calls.find((c) => c.method === 'turn/start')?.params).toMatchObject({ sessionId: S, message: [{ type: 'text', text: 'hello' }] });
+    await session.close();
+  });
+
+  it('steers into the turn under way, and starts the next one when the steer comes too late', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('first', []);
+    // The turn under way (turn/started named it): the message goes into it.
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    await session.send('quick one', [], true);
+    expect(server.calls.at(-1)).toMatchObject({ method: 'turn/steer', params: { expectedTurnId: 't-1' } });
+    // The turn is over: a steer would be refused, so it starts the next turn instead.
+    server.notify({ method: 'turn/completed', params: { sessionId: S, turn: { id: 't-1', status: 'completed' } } });
+    await session.send('after', [], true);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
+  it('acknowledges a callback at once, shows the card, and answers it with callback/result', async () => {
+    const { server, driver, answers } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    // The server asks; the answer goes out before the person has picked.
+    await expect(server.ask(callbackRequest('cb-9') as never)).resolves.toEqual({ callbackId: 'cb-9', accepted: true });
+    expect(rec.permissions).toHaveLength(1);
+    expect(rec.permissions[0]).toMatchObject({ requestId: vibeCardId(S, 'cb-9'), toolName: 'Bash' });
+    session.respond(vibeCardId(S, 'cb-9'), { behavior: 'allow', always: true });
+    await Promise.resolve();
+    expect(answers).toHaveLength(1);
+    expect(server.calls.at(-1)).toMatchObject({ method: 'callback/result', params: { sessionId: S, result: { callbackId: 'cb-9' } } });
+    expect(rec.done).toEqual([vibeCardId(S, 'cb-9')]);
+    await session.close();
+  });
+
+  it('refuses a callback whose answer Seshboard cannot put into Vibe\'s terms, so the turn never waits for ever', async () => {
+    const server = fakeVibeServer({ 'session/start': () => state(S), 'session/context/read': () => ({ breakdown: { contextWindow: 0, usedTokens: 0, measured: true } }), 'callback/result': () => ({}), 'session/stop': () => ({ closed: true }) });
+    const driver = vibeDriver({
+      server,
+      connect: () => server,
+      status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: null, login: null, problem: null }),
+      permissions: { request: (requestId) => ({ requestId, toolName: 'Bash', toolUseId: null, input: {}, title: null, description: null, decisionReason: null, blockedPath: null, alwaysLabel: null, agentId: null, createdAt: 1 }), answer: () => null },
+    });
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    await server.ask(callbackRequest('cb-a') as never);
+    await server.ask({ id: 13, method: 'callback/call', params: { callback: { callbackId: 'cb-q', sessionId: S, detail: { kind: 'user_input', request: { questions: [{ question: 'Which?' }] } } } } } as never);
+    session.respond(vibeCardId(S, 'cb-a'), { behavior: 'allow' });
+    session.respond(vibeCardId(S, 'cb-q'), { behavior: 'allow' });
+    await Promise.resolve();
+    expect(server.calls.filter((c) => c.method === 'callback/result').map((c) => c.params)).toEqual([
+      { sessionId: S, result: { callbackId: 'cb-a', output: { type: 'approval', decision: { type: 'deny' } } } },
+      { sessionId: S, result: { callbackId: 'cb-q', output: { type: 'user_input', result: { answers: [], cancelled: true } } } },
+    ]);
+    expect(rec.done).toEqual([vibeCardId(S, 'cb-a'), vibeCardId(S, 'cb-q')]);
+    await session.close();
+  });
+
+  it('interrupts the turn when a denial says to', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('go', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    server.ask(callbackRequest('cb-1') as never);
+    session.respond(vibeCardId(S, 'cb-1'), { behavior: 'deny', interrupt: true });
+    await Promise.resolve();
+    expect(server.calls.at(-1)).toMatchObject({ method: 'turn/interrupt', params: { expectedTurnId: 't-1' } });
+    await session.close();
+  });
+
+  it('refuses a callback about a session Seshboard does not run', async () => {
+    const { server, driver } = setup();
+    const driverSession = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await expect(server.ask({ id: 12, method: 'callback/call', params: { callback: { callbackId: 'cb-x', sessionId: 'unknown', detail: { kind: 'approval' } } } } as never)).rejects.toThrow('No session in Seshboard');
+    await driverSession.close();
+  });
+
+  it('changes the mode mid-session, and the model and effort through config/model/write', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: 'quick', permissionMode: 'default' }, recorder().events);
+    await session.setMode('acceptEdits');
+    expect(server.calls.at(-1)).toEqual({ method: 'session/approvalPolicy/update', params: { sessionId: S, approvalPolicy: 'accept-edits' } });
+    await session.setModel('mistral-large-latest');
+    expect(server.calls.at(-1)).toEqual({ method: 'config/model/write', params: { sessionId: S, modelAlias: 'mistral-large-latest', sessionOnly: true } });
+    await session.setEffort?.('low');
+    // The effort goes with the model the session itself runs on (the answer's `model`), not the picker's.
+    expect(server.calls.at(-1)).toEqual({ method: 'config/model/write', params: { sessionId: S, modelAlias: 'mistral-large-latest', reasoningEffort: 'low', sessionOnly: true } });
+    await session.close();
+  });
+
+  it('lists the models from the catalogue, and no commands', async () => {
+    const { driver } = setup();
+    const models = await driver.models();
+    expect(models.map((m) => m.value)).toEqual(['mistral-large-latest', 'quick']);
+    expect(await driver.commands()).toEqual([]);
+  });
+
+  describe('ask', () => {
+    const userEntry: HistoryItem = { id: 'e-user', turnId: 't1', createdAt: 1, type: 'message', role: 'user', content: [{ type: 'text', text: 'Fix the parser' }] };
+    const forkState: { sourceSessionId: string; state: SessionState } = { sourceSessionId: S, state: { session: { id: 'fork-1', title: null, preview: null, cwd: CWD, createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: S, rootSessionId: S, archivedAt: null, tokenUsage: null }, history: [], turns: [] } };
+    /** An assistant entry with its whole text, as `history/entryUpdated` leaves it. */
+    const reply = (text: string): HistoryItem => ({ id: 'e-reply', turnId: 't-ask', createdAt: 2, type: 'message', role: 'assistant', generationStatus: 'completed', content: [{ type: 'text', text }] } as never);
+
+    /** The session's turns after the first: Ask must keep them all. */
+    const laterTurns: HistoryItem[] = [
+      { id: 'e-reply-1', turnId: 't1', createdAt: 2, type: 'message', role: 'assistant', content: [{ type: 'text', text: 'Done.' }] },
+      { id: 'e-user-2', turnId: 't2', createdAt: 3, type: 'message', role: 'user', content: [{ type: 'text', text: 'Now the tests' }] },
+      { id: 'e-reply-2', turnId: 't2', createdAt: 4, type: 'message', role: 'assistant', content: [{ type: 'text', text: 'Added.' }] },
+      { id: 'e-user-3', turnId: 't3', createdAt: 5, type: 'message', role: 'user', content: [{ type: 'text', text: 'And the docs' }] },
+    ];
+
+    function askSetup(discarded: string[] = [], { failPolicy = false } = {}) {
+      const server = fakeVibeServer({
+        // Typed loosely: the fake's own type only knows the read methods of `Methods`. Two pages, so the anchor is
+        // looked for past the first one.
+        'session/history/list': ({ page }) => ((page as { cursor?: string | null } | undefined)?.cursor === 'p2' ? { items: laterTurns.slice(2), nextCursor: null } : { items: [userEntry, ...laterTurns.slice(0, 2)], nextCursor: 'p2' }),
+        'session/fork': () => forkState,
+        'session/approvalPolicy/update': () => (failPolicy ? Promise.reject(new Error('unknown policy')) : {}),
+        'turn/start': () => ({ turn: { id: 't-ask', sessionId: 'fork-1', status: 'in_progress', inputEntryId: 'e-in', startedAt: 3, completedAt: null, error: null } }),
+        'turn/interrupt': () => ({ accepted: true }),
+        'session/stop': () => ({ closed: true }),
+        'callback/result': () => ({}),
+        'session/list': () => ({ items: [], nextCursor: null }),
+        'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+        // As Vibe's own: what Ask sends after the fork reaches it only if the fork is attached to this connection.
+      }, { oneSession: true });
+      const driver = vibeDriver({ server, connect: () => server, status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: 'os_keyring', login: null, problem: null }), discard: async (id) => void discarded.push(id), permissions: { request: () => null, answer: () => null } });
+      return { server, driver };
+    }
+
+    it('forks the session at its last user message, asks in the fork read-only, and throws the fork away', async () => {
+      const discarded: string[] = [];
+      const { server, driver } = askSetup(discarded);
+      const deltas: string[] = [];
+      const forks: string[] = [];
+      const answer = driver.ask({ sessionId: S, cwd: CWD, model: null, prompt: 'What changed here?', onText: (text) => void deltas.push('delta' in text ? text.delta : 'RESET'), onFork: (id) => void forks.push(id) });
+      // The card comes back taken (Vibe wants that at once), and the reply streams in while it is being written.
+      await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
+      server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: { ...reply('It rewrote'), generationStatus: 'in_progress' } } });
+      server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: reply('It rewrote `parse()`.') } });
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      const result = await answer;
+      expect(forks).toEqual(['fork-1']);
+      expect(result).toEqual({ answer: 'It rewrote `parse()`.', spent: 0 });
+      expect(deltas.join('')).toContain('rewrote');
+      // The fork anchors at the last user message (on the second page), so it keeps every turn, attached on a
+      // connection of its own (Vibe shuts an unattached fork down at once), in the session's folder. Vibe ignores a policy named on a fork, so none is sent there.
+      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toEqual({ sourceSessionId: S, entryId: 'e-user-3', attach: true, agentConfig: { cwd: CWD } });
+      // The fork is set to ask before the question goes out: it would otherwise run on its source's policy.
+      const methods = server.calls.map((c) => c.method);
+      expect(server.calls.find((c) => c.method === 'session/approvalPolicy/update')!.params).toEqual({ sessionId: 'fork-1', approvalPolicy: 'ask' });
+      expect(methods.indexOf('session/approvalPolicy/update')).toBeLessThan(methods.indexOf('turn/start'));
+      expect(server.calls.find((c) => c.method === 'turn/start')!.params).toMatchObject({ sessionId: 'fork-1' });
+      // The fork's own connection stops it, and its folder goes to the Trash.
+      expect(server.calls.some((c) => c.method === 'session/stop' && (c.params as { sessionId?: string }).sessionId === 'fork-1')).toBe(true);
+      expect(discarded).toEqual(['fork-1']);
+    });
+
+    it('sends no question when Vibe refuses to make the fork ask first, and still throws the fork away', async () => {
+      const discarded: string[] = [];
+      const { server, driver } = askSetup(discarded, { failPolicy: true });
+      const result = await driver.ask({ sessionId: S, cwd: CWD, model: null, prompt: 'What changed here?', onText: () => {}, onFork: () => {} });
+      expect(result.answer).toBeNull();
+      expect(result.error).toContain("Couldn't make Vibe's fork read-only");
+      expect(server.calls.some((c) => c.method === 'turn/start')).toBe(false);
+      expect(discarded).toEqual(['fork-1']);
+    });
+
+    it('answers its own callbacks read-only: what only reads is allowed, the rest is declined', async () => {
+      const { server, driver } = askSetup();
+      const pending = driver.ask({ sessionId: S, cwd: CWD, model: null, prompt: 'What changed here?', onText: () => {}, onFork: () => {} });
+      await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
+      const read = await server.ask({ id: 21, method: 'callback/call', params: { callback: { callbackId: 'cb-read', sessionId: 'fork-1', detail: { kind: 'approval', effect: { toolName: 'file_system.read_file', input: { file_path: '/work/app/a.ts' } } } } } } as never);
+      expect(read).toEqual({ callbackId: 'cb-read', accepted: true });
+      const write = await server.ask({ id: 22, method: 'callback/call', params: { callback: { callbackId: 'cb-write', sessionId: 'fork-1', detail: { kind: 'approval', effect: { toolName: 'file_system.edit', input: { file_path: '/work/app/a.ts' } } } } } } as never);
+      expect(write).toEqual({ callbackId: 'cb-write', accepted: true });
+      const asked = await server.ask({ id: 23, method: 'callback/call', params: { callback: { callbackId: 'cb-ask', sessionId: 'fork-1', detail: { kind: 'user_input', request: { questions: [{ question: 'Which one?' }] } } } } } as never);
+      expect(asked).toEqual({ callbackId: 'cb-ask', accepted: true });
+      const results = server.calls.filter((c) => c.method === 'callback/result').map((c) => c.params as { sessionId: string; result: { callbackId: string; output: { type: string; decision?: { type: string }; result?: { cancelled?: boolean } } } });
+      expect(results).toEqual([
+        { sessionId: 'fork-1', result: { callbackId: 'cb-read', output: { type: 'approval', decision: { type: 'approve' } } } },
+        { sessionId: 'fork-1', result: { callbackId: 'cb-write', output: { type: 'approval', decision: { type: 'deny' } } } },
+        { sessionId: 'fork-1', result: { callbackId: 'cb-ask', output: { type: 'user_input', result: { answers: [], cancelled: true } } } },
+      ]);
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      await pending;
+    });
+
+    it('interrupts a fork that takes too long, and says so', async () => {
+      vi.useFakeTimers();
+      try {
+        const { server, driver } = askSetup();
+        const pending = driver.ask({ sessionId: S, cwd: CWD, model: null, prompt: 'What changed here?', onText: () => {}, onFork: () => {} });
+        await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
+        // Nothing answers the turn: when the timer is up, the fork is interrupted and the question failed, not hung.
+        await vi.advanceTimersByTimeAsync(ASK_TIMEOUT_MS + 1);
+        expect(await pending).toEqual({ answer: null, error: 'Vibe took too long to answer', spent: 0 });
+        expect(server.calls.some((c) => c.method === 'turn/interrupt' && (c.params as { sessionId?: string }).sessionId === 'fork-1')).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('runs each session on a connection of its own, so a second session leaves the first one running', async () => {
+    // As Vibe's own app-server: one session attached per connection, and a start there would shut the first down.
+    const handlers = {
+      'session/start': () => state(S),
+      'session/resume': ({ sessionId }: { sessionId: string }) => state(sessionId),
+      'session/context/read': () => ({ breakdown: { contextWindow: 0, usedTokens: 0, measured: true } }),
+      'turn/start': ({ sessionId }: { sessionId: string }) => ({ turn: { id: `t-${sessionId}`, sessionId, status: 'in_progress', inputEntryId: 'e-in', startedAt: 3, completedAt: null, error: null } }),
+      'turn/interrupt': () => ({ accepted: true }),
+      'session/stop': () => ({ closed: true }),
+    };
+    const conns: FakeVibeServer[] = [];
+    const driver = vibeDriver({
+      server: fakeVibeServer({}),
+      connect: () => {
+        const conn = fakeVibeServer(handlers as never, { oneSession: true });
+        conns.push(conn);
+        return conn;
+      },
+      status: async () => ({ binary: '/fake/vibe', version: '3.2.0', signedIn: true, account: null, login: null, problem: null }),
+    });
+    const first = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await first.send('go', []);
+    conns[0]!.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    const second = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: OTHER }, recorder().events);
+    expect(conns).toHaveLength(2);
+    // The first session still answers on its own connection.
+    await expect(first.send('and more', [])).resolves.toBeTruthy();
+    expect(driver.sessions()).toEqual(new Set([S, OTHER]));
+    await first.close();
+    // Close stops the turn and the session on its own connection, and ends that connection's process.
+    expect(conns[0]!.calls.map((c) => c.method)).toEqual(expect.arrayContaining(['turn/interrupt', 'session/stop']));
+    expect(conns[0]!.disposed).toBe(1);
+    expect(conns[1]!.calls.some((c) => c.method === 'session/stop')).toBe(false);
+    await second.close();
+    expect(conns[1]!.calls.at(-1)).toEqual({ method: 'session/stop', params: { sessionId: OTHER } });
+    expect(conns[1]!.disposed).toBe(1);
+  });
+
+  it('keeps the last list and says so when the process goes, and resumes it on the next message', async () => {
+    const { server, driver } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, rec.events);
+    server.exit();
+    expect(rec.states).toEqual(['error: Vibe stopped. Send a message to continue the session.']);
+    // The next message opens it again, in the fresh process.
+    await session.send('again', []);
+    expect(server.calls.filter((c) => c.method === 'session/resume')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('surfaces a failed start as the error it is, with nothing left held', async () => {
+    const { server, driver } = setup({ failStart: new Error('No API key found. Run `vibe --setup`.') });
+    await expect(driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events)).rejects.toThrow('No API key found');
+    expect(server.holds()).toBe(0);
+  });
+
+  it('renames a running session in Vibe', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.rename!('A better name');
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rename', params: { sessionId: S, title: 'A better name' } });
+    await session.close();
+  });
+
+  it('rewinds at a message: what would be restored first, then the message and its files, in place', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    // The dry run says what would change, without dropping anything.
+    const preview = await session.rewind!('t-9~e-9', true);
+    expect(preview).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind/read', params: { sessionId: S, entryId: 'e-9' } });
+    // The rewind drops the message and restores the files; nothing failed.
+    const done = await session.rewind!('t-9~e-9', false);
+    expect(done).toEqual({ canRewind: true, error: null, files: ['/work/app/a.ts'], insertions: 0, deletions: 0 });
+    expect(server.calls.at(-1)).toEqual({ method: 'session/rewind', params: { sessionId: S, entryId: 'e-9', restoreFiles: true, inplace: true } });
+    // A restore that fails is the error the card shows.
+    server.setHandler?.('session/rewind', () => ({ message: 'prompt', restoreErrors: ['/work/app/a.ts could not be restored'], restoredPaths: [], state: state(S).state, sessionLog: {} }));
+    const failed = await session.rewind!('t-9~e-9', false);
+    expect(failed.canRewind).toBe(true);
+    expect(failed.error).toBe('/work/app/a.ts could not be restored');
+    await session.close();
+  });
+
+  it('refuses a rewind while its turn runs', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('go', []);
+    server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
+    const refused = await session.rewind!('t-1~e-in', false);
+    expect(refused.canRewind).toBe(false);
+    expect(refused.error).toBe('Wait until it finishes, then rewind.');
+    await session.close();
+  });
+
+  it('lets go of every session on dispose', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await driver.dispose();
+    expect(server.holds()).toBe(0);
+    expect(session).toBeDefined();
+  });
+});

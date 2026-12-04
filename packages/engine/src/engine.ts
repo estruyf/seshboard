@@ -86,6 +86,8 @@ import {
   type ClaudeWorktreeRequest,
   type WorktreeRequest,
   focusSessions,
+  sessionAttentions,
+  type AttentionState,
   projectOf,
   type LaterItem,
   type LaterDraft,
@@ -190,6 +192,7 @@ import { UsageInsights } from './usage/usageInsights.ts';
 import { scopeOf } from './usage/usageScanner.ts';
 import { ModelRouter, RoutingStore, stubRoute } from './autoModel/router.ts';
 import { CatchUpService } from './catchUp/catchUpService.ts';
+import { AttentionRecorder } from './attention/attentionRecorder.ts';
 import { ActivityService } from './activity/activityService.ts';
 import { stubDaySummary } from './activity/daySummary.ts';
 import { CatchUpStore, CatchUpUsageStore } from './catchUp/catchUpStore.ts';
@@ -296,6 +299,8 @@ export interface EngineOptions {
   codex?: ProviderOptions['codex'];
   /** A fake `agy` and `agy acp` (tests, and the demo's `demoAntigravity`). Defaults to the user's own `agy`. */
   antigravity?: ProviderOptions['antigravity'];
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo's `demoVibe`). Defaults to the user's own `vibe`. */
+  vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
@@ -456,6 +461,7 @@ export type TrashScope =
   | { copilotHome: string }
   | { codexHome: string }
   | { agyHome: string }
+  | { vibeHome: string }
   | { repoRoot: string }
   | MemoryTrashScope
   /** Device sync taking a file it owns off this device: in a tool's config folder, or a memory folder (`trashGuard.ts`). */
@@ -494,6 +500,11 @@ export interface Engine {
    * goes when the session moves on, or when Allow or Deny answers it (the menu bar's Allow).
    */
   smokeQueueHost(host: { sessionId: string; cwd: string; state: 'running' | 'needs-you' | 'idle' | 'closed'; outcome?: 'clean' | 'error' | 'stopped'; compacting?: boolean; apiRetry?: ApiRetry | null; fast?: { blocked: string | null; on?: boolean }; suggestion?: string | null }): void;
+  /**
+   * With `stubQueueStarts` only: made-up waits and check-ins for Activity › Waiting (the smoke test's), or null to take
+   * exactly those away again. Real ones are left alone.
+   */
+  smokeAttentionWaits(seed: { waits: Array<{ sessionId: string; state: AttentionState; startedAt: number; endedAt: number }>; checkIns: number[] } | null): void;
   /**
    * The smoke test (`stubQueueStarts` only): while on, `session.create` starts a stand-in session (`smokeQueueHost`)
    * instead of Claude Code, and records what it got. For the menu bar's new work.
@@ -631,6 +642,8 @@ export function createEngine(options: EngineOptions): Engine {
   const canvasStartAsks = new Map<string, (allow: boolean) => void>();
   /** Set once the canvases exist: the ones that watch sessions (`host.onSessions`) hear a change. */
   let canvasSessionsHook: () => void = () => {};
+  /** Set once the sessions and hosts exist: records how long each session waits on you (Activity › Waiting). */
+  let attentionHook: () => void = () => {};
   let memorySyncTimer: ReturnType<typeof setTimeout> | undefined;
   /** The broadcast events a connection asked for (`events.only`); a connection that never asked gets them all. */
   const eventFilters = new WeakMap<HandlerContext<Contract>, ReadonlySet<string>>();
@@ -658,6 +671,7 @@ export function createEngine(options: EngineOptions): Engine {
       companion?.sessionsChanged();
       remote?.sessionsChanged();
       canvasSessionsHook();
+      attentionHook();
     }
     // Pushes to paired phones: a prompt opened, a turn ended.
     if (name === 'session.permission') remote?.permissionAsked(payload as PermissionRequest);
@@ -745,10 +759,11 @@ export function createEngine(options: EngineOptions): Engine {
     ...(options.copilot ? { copilot: options.copilot } : {}),
     ...(options.codex ? { codex: options.codex } : {}),
     ...(options.antigravity ? { antigravity: options.antigravity } : {}),
-    // Antigravity has no fork: Ask about this session's throwaway is a session of its own, which goes to the Trash after.
-    // Without a Trash (tests), it stays.
-    discard: async (_provider, home, paths) => {
-      if (options.trash && paths.length) await options.trash(paths, { agyHome: home });
+    ...(options.vibe ? { vibe: options.vibe } : {}),
+    // Antigravity has no fork and Vibe's fork is a session on disk: Ask's throwaway goes to the Trash after, in main,
+    // behind the guard for that provider. Without a Trash (tests), it stays.
+    discard: async (provider, home, paths) => {
+      if (options.trash && paths.length) await options.trash(paths, providerTrashScope(provider, home));
     },
   };
   const providerProfiles = new ProviderProfiles(() => profiles.providerProfiles(), (profile) => createProvider(profile, providerOptions));
@@ -2215,6 +2230,39 @@ export function createEngine(options: EngineOptions): Engine {
     },
   });
   canvasSessionsHook = () => canvases.sessionsChanged();
+  // Attention (Settings › Attention): each session's waits, from the same states main and the window colour by.
+  const attentionRecorder = new AttentionRecorder(cache.db);
+  let attentionQueued = false;
+  const recordAttention = () => {
+    const hostList = [...hosts.list().hosts, ...smokeHosts.values()];
+    const live = liveList().filter((entry) => !ephemeral.has(entry.sessionId));
+    const ids = new Set([...hostList.map((h) => h.sessionId), ...live.map((l) => l.sessionId), ...hosts.list().permissions.map((p) => p.sessionId)]);
+    const summaries = new Map([...ids].flatMap((id) => {
+      const summary = sessions.get(id);
+      return summary ? [[id, summary] as const] : [];
+    }));
+    attentionRecorder.update(sessionAttentions({ hosts: hostList, permissions: hosts.list().permissions, sessions: summaries, live, external: true }));
+  };
+  // Several events arrive together (a turn ends: its host, its summary): one look after them.
+  attentionHook = () => {
+    if (attentionQueued) return;
+    attentionQueued = true;
+    queueMicrotask(() => {
+      attentionQueued = false;
+      try {
+        recordAttention();
+      } catch (error) {
+        log('warn', `Recording a wait failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+  };
+  /** The smoke test's made-up waits, to take away again (`smokeAttentionWaits`). */
+  let smokeAttentionClear: (() => void) | null = null;
+  /** You answered or opened a waiting session: a check-in (once in five minutes), which the title bar's chip shows. */
+  const attentionCheckIn = () => {
+    const at = attentionRecorder.checkIn();
+    if (at !== null) broadcast('attention.checkedIn', { at });
+  };
   /** A canvas's refusal as the window reads it (UNTRUSTED, CHANGED, NOT_FOUND), anything else as it is. */
   const canvasViewers = new WeakSet<object>();
   const canvasCall = async <T>(run: () => T | Promise<T>): Promise<T> => {
@@ -3846,7 +3894,7 @@ export function createEngine(options: EngineOptions): Engine {
   /** Session files only ever go to the Trash: without a way to put them there, nothing is deleted. */
   /** The scope main checks another provider's session files against: its folder, named for its provider. */
   const providerTrashScope = (provider: OptionalProvider, home: string): TrashScope =>
-    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : { copilotHome: home };
+    provider === 'codex' ? { codexHome: home } : provider === 'antigravity' ? { agyHome: home } : provider === 'vibe' ? { vibeHome: home } : { copilotHome: home };
   const sessionTrash = () => {
     if (!options.trash) throw new RpcError('NO_TRASH', "Seshboard can't move sessions to the Trash here, so it won't delete them.");
     return options.trash;
@@ -4351,6 +4399,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'sessions.markViewed': ({ sessionId }) => {
+      // Opening a session that waits on you is a check-in.
+      if (attentionRecorder.waitingState(sessionId) !== null) attentionCheckIn();
       sessions.markViewed(sessionId);
       return {};
     },
@@ -4813,6 +4863,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { mods: listMods(runtimes.map((p, i) => ({ profileId: p.id, configDir: p.configDir, env: envs[i]! }))) };
     },
     'session.respond': ({ requestId, decision }) => {
+      attentionCheckIn();
       if (respondStandIn(requestId, decision)) return {};
       hosts.respond(requestId, decision);
       return {};
@@ -4873,6 +4924,8 @@ export function createEngine(options: EngineOptions): Engine {
     'usage.sessionCost': ({ sessionId, profileId }) => ({ cost: insights.sessionCost(profileId && profiles.has(profileId) ? profileId : profiles.defaultId(), sessionId) }),
 
     'activity.range': async (params) => ({ entries: await activity.range(params) }),
+    'attention.waits': ({ from, to }) => attentionRecorder.range(from, to, (id) => sessions.get(id)?.title || null),
+    'attention.lastCheckIn': () => ({ at: attentionRecorder.lastCheckIn() }),
     'activity.summary': (params) => activity.summary(params),
 
     'questions.folder': () => ({ path: questions.ensure() }),
@@ -6133,6 +6186,11 @@ export function createEngine(options: EngineOptions): Engine {
       globalFallbackModel = model;
     },
     smokeQueueHost: standInHost,
+    smokeAttentionWaits: (seed) => {
+      if (!options.stubQueueStarts) return;
+      smokeAttentionClear?.();
+      smokeAttentionClear = seed ? attentionRecorder.smokeSeed(seed.waits, seed.checkIns) : null;
+    },
     smokeStubCreate: (on) => {
       stubCreate = on;
     },

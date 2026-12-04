@@ -5,6 +5,8 @@ import { useSessions } from './sessionsStore.ts';
 
 /** What the page sums up: the day picked in the strip, the week of the strip, or a range of days. */
 export type ActivitySpan = 'day' | 'week' | 'range';
+/** Activity's two pages: the sessions, and Waiting. */
+export type ActivityPage = 'sessions' | 'waiting';
 
 interface ActivityState {
   /** The day on screen; null is today, also after midnight. */
@@ -20,6 +22,9 @@ interface ActivityState {
   expanded: ReadonlySet<string>;
   /** The projects opened in Range, which starts with only their names: it can hold two months of sessions. */
   openProjects: ReadonlySet<string>;
+  /** What the page shows: the sessions, or how long agents waited for you (Settings › Attention). */
+  view: ActivityPage;
+  setView(view: ActivityPage): void;
   /** Picking a day always shows that day, also from the week or a range. */
   showDay(day: string | null): void;
   setSpan(span: ActivitySpan): void;
@@ -44,6 +49,8 @@ export const useActivity = create<ActivityState>()((set) => ({
   project: null,
   expanded: new Set(),
   openProjects: new Set(),
+  view: 'sessions',
+  setView: (view) => set({ view }),
   showDay: (day) => set({ day, week: stripWeek(day, dayOf(Date.now())), span: 'day' }),
   // Range starts as the last seven days: they always have something in them, unlike this week on a Monday morning.
   setSpan: (span) => set((s) => ({ span, range: s.range ?? (span === 'range' ? { from: addDays(dayOf(Date.now()), 1 - WEEK_DAYS), to: null } : null) })),

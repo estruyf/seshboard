@@ -13,14 +13,20 @@ export function StatusIcon({
   status,
   agent,
   variant = 'standard',
+  tone,
+  label: stateLabel,
 }: {
   status: RowStatus;
   /** Who works in the session (`agentNameOf`). */
   agent?: string;
   /** `minimal`: Minimal mode's marks, by shape (`minimalMark`). */
   variant?: 'standard' | 'minimal';
+  /** Minimal mode: the mark drawn in this text colour class instead (a waiting state's ink, Settings › Attention). */
+  tone?: string;
+  /** Minimal mode: what the mark says instead (the waiting state's word). */
+  label?: string;
 }) {
-  if (variant === 'minimal') return <MinimalStatusIcon status={status} />;
+  if (variant === 'minimal') return <MinimalStatusIcon status={status} tone={tone} label={stateLabel} />;
   if (!status) return <span className="size-3.5 shrink-0" aria-hidden />;
   const label = statusLabel(status, agent);
   switch (status) {
@@ -68,17 +74,18 @@ const ARC = 'M21 12a9 9 0 1 1-6.2-8.56';
  * that turns (working; it stays still with reduced motion), a 7px ring (to review), the red badge (failed), nothing
  * (open). Each mark is a labelled image.
  */
-function MinimalStatusIcon({ status }: { status: RowStatus }) {
-  const { mark, label } = minimalMark(status);
-  // 10px wide: the marks are 7 to 10px, and the title stays close to the row's edge.
-  const slot = 'flex h-3 w-2.5 shrink-0 items-center justify-center';
+function MinimalStatusIcon({ status, tone, label: said }: { status: RowStatus; tone?: string; label?: string }) {
+  const { mark, label: own_ } = minimalMark(status);
+  const label = said ?? own_;
+  // 10px wide: the marks are 7 to 10px, and the title stays close to the row's edge. A waiting state draws in its ink.
+  const slot = `flex h-3 w-2.5 shrink-0 items-center justify-center${tone ? ` ${tone}` : ''}`;
   if (mark === 'none' || !label) return <span className={slot} aria-hidden data-minimal-mark="none" />;
   const own = { role: 'img', 'aria-label': label, 'data-tooltip': label, 'data-minimal-mark': mark } as const;
   switch (mark) {
     case 'dot':
       return (
         <span className={slot} {...own}>
-          <span className="size-[7px] rounded-full bg-text" />
+          <span className={`size-[7px] rounded-full ${tone ? 'bg-current' : 'bg-text'}`} />
         </span>
       );
     case 'spinner':
@@ -92,13 +99,15 @@ function MinimalStatusIcon({ status }: { status: RowStatus }) {
     case 'ring':
       return (
         <span className={slot} {...own}>
-          <span className="size-[7px] rounded-full border-[1.5px] border-muted" />
+          <span className={`size-[7px] rounded-full border-[1.5px] ${tone ? 'border-current' : 'border-muted'}`} />
         </span>
       );
     case 'error':
       return (
         <span className={slot} {...own}>
-          <span className="flex size-2.5 items-center justify-center rounded-full bg-error text-[8px] font-bold text-white">!</span>
+          <span className={`flex size-2.5 items-center justify-center rounded-full text-[8px] font-bold ${tone ? 'bg-current' : 'bg-error'}`}>
+            <span className={tone ? 'text-bg' : 'text-white'}>!</span>
+          </span>
         </span>
       );
   }

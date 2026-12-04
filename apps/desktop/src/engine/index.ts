@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createEngine, demoAntigravity, demoCodex, demoCopilot, type DemoUsage, type TrashScope } from '@seshboard/engine';
+import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -133,6 +133,9 @@ const engine = createEngine({
   // The smoke test and the screenshots: a made-up Antigravity CLI, signed in, whose `agy acp` answers in the process from
   // the demo home's step logs. Nothing reaches a real Antigravity.
   ...(process.env.SESHBOARD_STUB_AGY === '1' ? { antigravity: demoAntigravity(homedir()) } : {}),
+  // The smoke test and the screenshots: a made-up Vibe, signed in, whose app-server answers in the process from the
+  // demo home's journal files. Vibe is read-only here: nothing is started, and nothing reaches a real Vibe.
+  ...(process.env.SESHBOARD_STUB_VIBE === '1' ? { vibe: demoVibe() } : {}),
   // The smoke test and the screenshots: Clone from GitHub clones from a folder of local repositories, never the network.
   ...(process.env.SESHBOARD_CLONE_SOURCE ? { cloneSource: process.env.SESHBOARD_CLONE_SOURCE } : {}),
 });
@@ -194,6 +197,18 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && typeof cwd === 'string' && (state === 'running' || state === 'needs-you' || state === 'idle' || state === 'closed')) {
       engine.smokeQueueHost({ sessionId, cwd, state, ...(outcome === 'clean' || outcome === 'error' || outcome === 'stopped' ? { outcome } : {}), ...(typeof compacting === 'boolean' ? { compacting } : {}), ...(apiRetry === null ? { apiRetry: null } : ApiRetry.safeParse(apiRetry).success ? { apiRetry: apiRetry as ApiRetry } : {}), ...(fast ? { fast } : {}), ...(typeof suggestion === 'string' || suggestion === null ? { suggestion } : {}) });
     }
+    return;
+  }
+  // The smoke run's Activity › Waiting step: made-up waits and check-ins, or null to take them away.
+  if (data?.type === 'smokeAttentionWaits') {
+    const { seed } = data as { seed?: unknown };
+    const valid = (w: unknown): w is { sessionId: string; state: 'question' | 'permission' | 'review' | 'error'; startedAt: number; endedAt: number } => {
+      const r = w as Record<string, unknown> | null;
+      return !!r && typeof r.sessionId === 'string' && ['question', 'permission', 'review', 'error'].includes(r.state as string) && typeof r.startedAt === 'number' && typeof r.endedAt === 'number';
+    };
+    const s = seed as { waits?: unknown; checkIns?: unknown } | null | undefined;
+    if (s === null) engine.smokeAttentionWaits(null);
+    else if (s && Array.isArray(s.waits) && Array.isArray(s.checkIns)) engine.smokeAttentionWaits({ waits: s.waits.filter(valid), checkIns: s.checkIns.filter((at): at is number => typeof at === 'number') });
     return;
   }
   // The smoke run's orchestrator step: a stand-in session becomes an orchestrator and calls one of its tools.

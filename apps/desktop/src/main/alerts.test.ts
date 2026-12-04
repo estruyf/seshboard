@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, type SoundPrefs } from '@seshboard/protocol/bridge';
-import { alertFor, heldKindOf, louder, soundEventOf, type AlertPrefs } from './alerts.ts';
+import { ATTENTION_PRESETS, DEFAULT_ATTENTION, withAttentionChannel, withAttentionMode, type AttentionPrefs } from '@seshboard/protocol/bridge';
+import { alertFor, attentionStateOf, heldKindOf, louder, sessionAlert, soundEventOf, type AlertPrefs } from './alerts.ts';
 import type { AttentionEvent } from './attention.ts';
 
 const KINDS = ['needs-you', 'finished', 'failed', 'action-done', 'resumed', 'checks-failed', 'checks-passed'] as const;
@@ -56,6 +57,75 @@ describe('alertFor', () => {
 
   it('does nothing for the session you are looking at', () => {
     expect(alertFor('needs-you', true, prefs({ enabled: true, byEvent: ALL }))).toEqual({ notify: false, sound: null });
+  });
+});
+
+describe('Settings › Attention', () => {
+  const EVENTS = [
+    { kind: 'needs-you', attention: 'question' },
+    { kind: 'needs-you', attention: 'permission' },
+    { kind: 'finished' },
+    { kind: 'failed' },
+  ] as const;
+  const withMode = (attention: AttentionPrefs): AlertPrefs => ({ ...prefs({ enabled: true, byEvent: ALL }), attention });
+  const decide = (attention: AttentionPrefs) => EVENTS.map((event) => sessionAlert(event, withMode(attention)));
+
+  it('maps session events to states, and leaves the others alone', () => {
+    expect(EVENTS.map(attentionStateOf)).toEqual(['question', 'permission', 'review', 'error']);
+    expect(attentionStateOf({ kind: 'needs-you' })).toBe('permission');
+    expect(attentionStateOf({ kind: 'action-done' })).toBeNull();
+  });
+
+  it('Push: a banner, a sound and the count for every state', () => {
+    expect(decide(withAttentionMode(DEFAULT_ATTENTION, 'push'))).toEqual([
+      { banner: true, sound: 'needsYou', badge: true },
+      { banner: true, sound: 'needsYou', badge: true },
+      { banner: true, sound: 'finished', badge: true },
+      { banner: true, sound: 'error', badge: true },
+    ]);
+  });
+
+  it('Quiet: only the count', () => {
+    for (const d of decide(withAttentionMode(DEFAULT_ATTENTION, 'quiet'))) expect(d).toEqual({ banner: false, sound: null, badge: true });
+  });
+
+  it('Pull: nothing', () => {
+    for (const d of decide(withAttentionMode(DEFAULT_ATTENTION, 'pull'))) expect(d).toEqual({ banner: false, sound: null, badge: false });
+  });
+
+  it('All: the same as Push outside the list', () => {
+    expect(decide(withAttentionMode(DEFAULT_ATTENTION, 'all'))).toEqual(decide(withAttentionMode(DEFAULT_ATTENTION, 'push')));
+  });
+
+  it('a custom mix: an OK shows and counts, an error shows, plays and counts', () => {
+    let mix = withAttentionMode(DEFAULT_ATTENTION, 'pull');
+    for (const channel of ['banner', 'badge'] as const) mix = withAttentionChannel(mix, 'permission', channel, true);
+    for (const channel of ['banner', 'sound', 'badge'] as const) mix = withAttentionChannel(mix, 'error', channel, true);
+    expect(decide(mix)).toEqual([
+      { banner: false, sound: null, badge: false },
+      { banner: true, sound: null, badge: true },
+      { banner: false, sound: null, badge: false },
+      { banner: true, sound: 'error', badge: true },
+    ]);
+  });
+
+  it('a custom table, with the switches over all banners and sounds', () => {
+    const custom = withAttentionChannel(withAttentionMode(DEFAULT_ATTENTION, 'pull'), 'review', 'sound', true);
+    expect(decide(custom)[2]).toEqual({ banner: false, sound: 'finished', badge: false });
+    // Sounds off in Settings › Notifications: no sound, whatever the table says.
+    expect(sessionAlert({ kind: 'finished' }, { ...prefs({ enabled: false, byEvent: ALL }), attention: DEFAULT_ATTENTION }).sound).toBeNull();
+    expect(sessionAlert({ kind: 'finished' }, { ...prefs({ notifications: false, enabled: true, byEvent: ALL }), attention: DEFAULT_ATTENTION }).banner).toBe(false);
+  });
+
+  it('leaves events that are not a session\'s to their own rules', () => {
+    const pull = withMode(withAttentionMode(DEFAULT_ATTENTION, 'pull'));
+    expect(alertFor('action-done', false, pull)).toEqual({ notify: true, sound: 'actionEnded' });
+    expect(alertFor('reminder', false, pull)).toEqual({ notify: true, sound: 'finished' });
+    expect(ATTENTION_PRESETS.pull.error.banner).toBe(false);
+  });
+
+  it('the nudge is a banner without a sound', () => {
+    expect(alertFor('nudge', false, withMode(DEFAULT_ATTENTION))).toEqual({ notify: true, sound: null });
   });
 });
 

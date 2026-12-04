@@ -104,17 +104,55 @@ export function fieldBorder(tokens: Pick<ThemeTokens, 'text' | 'bg' | 'sidebar' 
   return solvedHex(toOklch(mixed), [tokens.bg, tokens.sidebar, tokens.card, tokens.popover].map(read), FIELD_CONTRAST, away);
 }
 
+/** How much of a state's colour tints its rows (Settings › Attention), over the canvas. */
+export const STATE_TINT_ALPHA = { light: 0.1, dark: 0.14 } as const;
+/** An amber for a session that needs your OK, where no other token has one. */
+const STATE_AMBER = { light: '#c26a00', dark: '#ffa94d' } as const;
+/** WCAG AA: a state's word and time on its tint, and on the canvas and sidebar around it. */
+export const STATE_INK_CONTRAST = 4.5;
+
+export type StateToken = `state-${'question' | 'permission' | 'review' | 'error'}-${'ink' | 'tint'}`;
+
+/**
+ * The four attention states' colours: a tint (the state's colour at 10%, 14% in dark mode, over the canvas) and an
+ * ink (the same colour, moved until it reads at 4.5:1 on that tint, the canvas and the sidebar). A question takes the
+ * link colour, an OK an amber, a review ok and an error error.
+ */
+export function stateTokens(mode: ThemeMode, tokens: Pick<ThemeTokens, 'link' | 'ok' | 'error' | 'bg' | 'sidebar'>): Record<StateToken, string> {
+  const bg = read(tokens.bg);
+  const away = contrast(bg, BLACK) >= contrast(bg, WHITE) ? 'darker' : 'lighter';
+  const pair = (base: string) => {
+    const tint = toHex(composite({ ...read(base), a: STATE_TINT_ALPHA[mode] }, bg));
+    return { tint, ink: solvedHex(toOklch(read(base)), [read(tint), bg, read(tokens.sidebar)], STATE_INK_CONTRAST, away) };
+  };
+  const question = pair(tokens.link);
+  const permission = pair(STATE_AMBER[mode]);
+  const review = pair(tokens.ok);
+  const error = pair(tokens.error);
+  return {
+    'state-question-ink': question.ink,
+    'state-question-tint': question.tint,
+    'state-permission-ink': permission.ink,
+    'state-permission-tint': permission.tint,
+    'state-review-ink': review.ink,
+    'state-review-tint': review.tint,
+    'state-error-ink': error.ink,
+    'state-error-tint': error.tint,
+  };
+}
+
 /** The tokens derived from others after a theme's own colours are applied (unless the theme sets them). */
 export function deriveTokens(
   mode: ThemeMode,
-  tokens: Pick<ThemeTokens, 'text' | 'accent-ink' | 'ok' | 'error' | 'bg' | 'sidebar' | 'card' | 'popover'>,
-): Pick<ThemeTokens, 'selected' | 'focus-ring' | 'diff-added' | 'diff-removed' | 'field-border'> {
+  tokens: Pick<ThemeTokens, 'text' | 'accent-ink' | 'ok' | 'error' | 'link' | 'bg' | 'sidebar' | 'card' | 'popover'>,
+): Pick<ThemeTokens, 'selected' | 'focus-ring' | 'diff-added' | 'diff-removed' | 'field-border' | StateToken> {
   return {
     selected: withAlpha(tokens.text, SELECTED_ALPHA[mode]),
     'focus-ring': withAlpha(tokens['accent-ink'], FOCUS_ALPHA),
     'diff-added': withAlpha(tokens.ok, DIFF_ALPHA),
     'diff-removed': withAlpha(tokens.error, DIFF_ALPHA),
     'field-border': fieldBorder(tokens),
+    ...stateTokens(mode, tokens),
   };
 }
 
@@ -178,7 +216,7 @@ export function generateTokens(mode: ThemeMode, canvas: string, accent: string):
   const paperHex = mode === 'dark' ? toHex(read(canvas)) : hex({ l: clampL(base.l - 0.012), c: Math.min(0.03, Math.max(base.c, 0.008)), h: base.c >= 0.012 ? base.h : 90 });
   const paperText = mode === 'dark' ? text : solvedHex(toOklch(read(text)), [read(paperHex)], CONTRAST.text, away);
 
-  const tokens: Omit<ThemeTokens, 'selected' | 'focus-ring' | 'diff-added' | 'diff-removed'> = {
+  const tokens: Omit<ThemeTokens, 'selected' | 'focus-ring' | 'diff-added' | 'diff-removed' | StateToken> = {
     bg: toHex(read(canvas)),
     sidebar: hex(sidebar),
     card: hex(card),
@@ -265,4 +303,18 @@ export function workingLight(mode: ThemeMode, canvas: string, accent: string): P
 }
 
 /** Tokens that are worked out from others after a theme's colours are applied. */
-export const DERIVED_TOKENS: readonly ThemeToken[] = ['selected', 'focus-ring', 'diff-added', 'diff-removed', 'field-border'];
+export const DERIVED_TOKENS: readonly ThemeToken[] = [
+  'selected',
+  'focus-ring',
+  'diff-added',
+  'diff-removed',
+  'field-border',
+  'state-question-ink',
+  'state-question-tint',
+  'state-permission-ink',
+  'state-permission-tint',
+  'state-review-ink',
+  'state-review-tint',
+  'state-error-ink',
+  'state-error-tint',
+];

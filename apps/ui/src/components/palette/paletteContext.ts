@@ -1,3 +1,4 @@
+import type { AttentionMode } from '@seshboard/protocol/client';
 import type { PromptScope } from '@seshboard/protocol/client';
 import type { ColorScheme, ConversationView, SidebarGroup, SidebarStyle } from '@seshboard/protocol/bridge';
 import type { SidebarState } from '../../state/sidebarWidth.ts';
@@ -116,6 +117,8 @@ export interface PaletteContext {
   focusLimit: number | null;
   /** Settings › Notifications: notifications and sounds on or off. */
   notifications: boolean;
+  /** Settings › Attention: the mode. */
+  attentionMode?: AttentionMode;
   /** Do not disturb: off (null), on until a time, or on until you turn it off. */
   dnd?: 'timed' | 'until-off' | null;
   sounds: boolean;

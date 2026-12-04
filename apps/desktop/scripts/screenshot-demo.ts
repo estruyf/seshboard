@@ -14,6 +14,7 @@ import { BUILT_IN_PIPELINES, changesMessage, fillStepPrompt } from '../../../pac
 import { CODEX_DEMO_THREADS, codexDemoRollout } from '../../../packages/engine/src/providers/codex/codexDemo.ts';
 import { AGY_DEMO_SESSIONS, agyDemoLog } from '../../../packages/engine/src/providers/antigravity/agyDemo.ts';
 import { agyLogFile } from '../../../packages/engine/src/providers/antigravity/agyFiles.ts';
+import { VIBE_DEMO_SESSIONS, vibeDemoJournalLine } from '../../../packages/engine/src/providers/vibe/vibeDemo.ts';
 import type { PipelineClaudeStep, StepActionResult } from '../../../packages/protocol/src/pipelineSchema.ts';
 
 const VERSION = '2.1.287';
@@ -25,7 +26,7 @@ const DAY = 24 * HOUR;
 export interface DemoWorld {
   home: string;
   /** Session ids the screenshot tour opens. */
-  sessions: { hero: string; working: string; needsYou: string; copilot: string; codex: string[]; antigravity: string[] };
+  sessions: { hero: string; working: string; needsYou: string; copilot: string; codex: string[]; antigravity: string[]; vibe: string[] };
   /** The older sessions by title, with the config folder each was written to (the website's Auto model pictures). */
   history: Record<string, { id: string; configDir: string }>;
   /** Processes that stand in for Claude Code running in a terminal; stop them when done. */
@@ -805,10 +806,11 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
   const copilot = writeCopilotDemo(home, acme, now - 3 * HOUR);
   const codex = writeCodexDemo(home, acme, now - 2 * HOUR);
   const antigravity = writeAgyDemo(home, acme, now - 4 * HOUR);
+  const vibe = writeVibeDemo(home, acme, now - 5 * HOUR);
 
   return {
     home,
-    sessions: { hero: hero.id, working: working.id, needsYou: needsYou.id, copilot, codex, antigravity },
+    sessions: { hero: hero.id, working: working.id, needsYou: needsYou.id, copilot, codex, antigravity, vibe },
     history: written,
     stop: () => sleepers.forEach((child) => child.kill()),
   };
@@ -885,6 +887,23 @@ function writeAgyDemo(home: string, cwd: string, at: number): string[] {
     writeFileSync(file, agyDemoLog(session, cwd, time));
     utimesSync(file, time, time);
     return session.id;
+  });
+}
+
+/**
+ * Mistral Vibe sessions on acme-store (read-only), as journal files in `~/.vibe/logs/session/unified/<id>/journal/`:
+ * shown once a Vibe profile is added. The demo's Vibe (SESHBOARD_STUB_VIBE) lists the sessions that have a journal
+ * here and answers their history itself; a file holds only its first line. Returns their ids, newest first.
+ */
+function writeVibeDemo(home: string, cwd: string, at: number): string[] {
+  return VIBE_DEMO_SESSIONS.map((item, i) => {
+    const time = new Date(at - i * 7 * HOUR);
+    const dir = join(home, '.vibe', 'logs', 'session', 'unified', item.id, 'journal');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, '0001.jsonl');
+    writeFileSync(file, vibeDemoJournalLine(item, cwd, time));
+    utimesSync(file, time, time);
+    return item.id;
   });
 }
 

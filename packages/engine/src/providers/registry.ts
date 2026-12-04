@@ -18,6 +18,12 @@ import { AGY_RESUME, agyHome, agyInstall, agyProvider } from './antigravity/agyP
 import { findAgy, type AgyBinary } from './antigravity/agyBinary.ts';
 import { agyUpdater, type AgyLatestVersion } from './antigravity/agyUpdate.ts';
 import type { AcpConnection, AcpConnectionOptions } from './acp/acpConnection.ts';
+import { vibeTrashPaths } from './vibe/vibeFiles.ts';
+import { VIBE_INSTALL, VIBE_RESUME, vibeHome, vibeProvider } from './vibe/vibeProvider.ts';
+import { VIBE_MODES } from './vibe/vibeModes.ts';
+import type { VibeAppServer, VibeAppServerOptions } from './vibe/vibeAppServer.ts';
+import { findVibe, type VibeBinary } from './vibe/vibeBinary.ts';
+import { vibeUpdater, type VibeLatestVersion } from './vibe/vibeUpdate.ts';
 import type { ForkRecord } from './providerForks.ts';
 
 export interface ProviderOptions {
@@ -32,6 +38,8 @@ export interface ProviderOptions {
   codex?: { binary?: () => Promise<CodexBinary | null>; createAppServer?: (options: AppServerOptions) => AppServer; latestVersion?: CodexLatestVersion };
   /** A fake `agy` and `agy acp` (tests and the demo), and the newest version its update check finds (the demo). */
   antigravity?: { binary?: () => Promise<AgyBinary | null>; createConnection?: (options: AcpConnectionOptions) => AcpConnection; latestVersion?: AgyLatestVersion };
+  /** A fake `vibe` and `vibe-app-server` (tests and the demo), and the newest version its update check finds (the demo). */
+  vibe?: { binary?: () => Promise<VibeBinary | null>; createAppServer?: (options: VibeAppServerOptions) => VibeAppServer; latestVersion?: VibeLatestVersion };
   /** Moves a provider's own throwaway files to the Trash (Antigravity's Ask session), checked by main with its folder. */
   discard?: (provider: OptionalProvider, home: string, paths: string[]) => Promise<void>;
   /** Where a provider says what went wrong while it reads (a Codex that won't start). */
@@ -43,7 +51,7 @@ export interface ProviderOptions {
 }
 
 /** The update check of a provider's CLI (Settings › About), for a provider with a profile. Null for one without it yet. */
-export function createProviderUpdater(provider: OptionalProvider, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {} }: ProviderOptions, deps: ProviderUpdaterDeps) {
+export function createProviderUpdater(provider: OptionalProvider, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {} }: ProviderOptions, deps: ProviderUpdaterDeps) {
   const stringEnv = async () => Object.fromEntries(Object.entries(await shellEnv()).filter((e): e is [string, string] => typeof e[1] === 'string'));
   switch (provider) {
     case 'copilot':
@@ -69,6 +77,14 @@ export function createProviderUpdater(provider: OptionalProvider, { env, home, s
         binary: antigravity.binary ?? (async () => findAgy(await shellEnv(), home)),
         env: stringEnv,
         ...(antigravity.latestVersion ? { latest: antigravity.latestVersion } : {}),
+      });
+    case 'vibe':
+      return vibeUpdater({
+        ...deps,
+        binary: vibe.binary ?? (async () => findVibe(await shellEnv(), home)),
+        env: stringEnv,
+        home,
+        ...(vibe.latestVersion ? { latest: vibe.latestVersion } : {}),
       });
   }
 }
@@ -120,6 +136,25 @@ export function providerCatalog({ env, home }: Pick<ProviderOptions, 'env' | 'ho
       // Seshboard makes. `agy acp` has no fork, rename or rewind yet.
       supports: ['delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
     },
+    {
+      id: 'vibe',
+      name: PROVIDER_NAMES.vibe,
+      defaultFolder: vibeHome(env, home),
+      resumeCommand: VIBE_RESUME,
+      installCommand: VIBE_INSTALL,
+      // Read and run through the profile's `vibe-app-server` (`vibeDriver.ts`): sessions start and continue there, its
+      // approval and question callbacks as Seshboard's cards. Rename names the session in Vibe's own list, Fork (also
+      // Edit and resend) copies a session at one of its messages keeping that message's whole turn, Rewind drops it and
+      // everything after and restores the files (which Codex cannot), Delete moves its folder under
+      // `logs/session/unified/` to the Trash (never Vibe's own delete, which removes it for good), the thinking level
+      // goes on `session/start` and a running session's `config/model/write`, Ask about this session asks a
+      // throwaway fork behind a read-only policy, which goes to the Trash after, and a worktree or a branch is
+      // Seshboard's own git step at start: the session starts in the folder it made (`agentConfig.cwd`). Start later,
+      // a schedule and a trigger go through the same start as New session, so they need nothing of Vibe's own.
+      canStart: true,
+      modes: VIBE_MODES,
+      supports: ['rename', 'fork', 'rewind', 'delete', 'effort', 'ask', 'worktree', 'branch', 'later', 'schedule', 'trigger'],
+    },
   ];
 }
 
@@ -148,7 +183,7 @@ export async function detectProvider(info: ProviderInfo, options: ProviderOption
 }
 
 /** The adapter for one provider profile: its folder, its runtime and its login. */
-export function createProvider(profile: ProviderProfile, { home, shellEnv, copilot = {}, codex = {}, antigravity = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
+export function createProvider(profile: ProviderProfile, { env, home, shellEnv, copilot = {}, codex = {}, antigravity = {}, vibe = {}, log, forks, onSessionChanged, discard }: ProviderOptions): ProviderAdapter {
   const kind: OptionalProvider = profile.provider;
   switch (kind) {
     case 'copilot':
@@ -165,6 +200,18 @@ export function createProvider(profile: ProviderProfile, { home, shellEnv, copil
         ...(log ? { log } : {}),
         ...(onSessionChanged ? { onSessionChanged } : {}),
         ...(discard ? { discard: (paths: string[]) => discard('antigravity', profile.home, paths) } : {}),
+      });
+    case 'vibe':
+      return vibeProvider({
+        profileId: profile.id,
+        vibeHome: profile.home,
+        userHome: home,
+        shellEnv,
+        env,
+        ...vibe,
+        ...(log ? { log } : {}),
+        // Ask about this session's throwaway fork is a session of its own on disk: to the Trash after.
+        ...(discard ? { discard: (sessionId: string) => discard('vibe', profile.home, vibeTrashPaths(profile.home, sessionId)) } : {}),
       });
   }
 }

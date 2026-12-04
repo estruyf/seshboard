@@ -418,6 +418,16 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'auto-model-lean', page: 'conversation', label: 'When in doubt', detail: 'Which way to lean on a close call: Cheaper, Balanced or Stronger.', keywords: 'auto model cost', target: '[data-auto-model-lean]' },
     { id: 'auto-model-suggest', page: 'conversation', label: 'Suggest a stronger model later', detail: 'More effort first, then the next model, when a session grows past its first prompt. Never switches by itself.', keywords: 'auto model upgrade', target: '[data-auto-model-suggest]' },
 
+    // Attention: the modes, the table per state, the waiting time and the nudge
+    { id: 'attention', page: 'notifications', label: 'Attention', detail: 'How Seshboard tells you a session is waiting: All, Push, Quiet or Pull.', keywords: 'attention mode waiting interrupt deep work focus banner sound dock count badge', target: '[data-attention-mode-card="push"]' },
+    { id: 'attention-all', page: 'notifications', label: 'All', detail: 'Colours in the list, banners, sounds and the Dock count.', keywords: 'attention mode all everything colours banners sounds dock count', target: '[data-attention-mode-card="all"]' },
+    { id: 'attention-push', page: 'notifications', label: 'Push', detail: 'Banners, sounds and the Dock count the moment a session waits. No colours in the list.', keywords: 'attention mode push banners sounds notify', target: '[data-attention-mode-card="push"]' },
+    { id: 'attention-quiet', page: 'notifications', label: 'Quiet', detail: 'No banners or sounds. Only the Dock count.', keywords: 'attention mode quiet dock count badge silent', target: '[data-attention-mode-card="quiet"]' },
+    { id: 'attention-pull', page: 'notifications', label: 'Pull', detail: 'Nothing moves or makes a sound. Colours in the list. You look when you choose.', keywords: 'attention mode pull deep work nothing silent focus', target: '[data-attention-mode-card="pull"]' },
+    { id: 'attention-per-state', page: 'notifications', label: 'Per state', detail: 'The colour in the list, a banner, a sound and the Dock count for a question, a needed OK, a review and an error.', keywords: 'attention table question permission review error colour color tint banner sound dock count custom', target: '[data-attention-table]' },
+    { id: 'attention-show-waiting', page: 'notifications', label: 'Show how long each session waited', detail: 'A timer on waiting sessions, and the longest wait first in the list.', keywords: 'attention waiting time timer longest wait', target: '[data-attention-show-waiting]' },
+    { id: 'attention-nudge', page: 'notifications', label: 'A gentle nudge after a long wait', detail: 'One quiet banner when a session has waited longer than you set.', keywords: 'attention nudge reminder long wait banner', target: '[data-attention-nudge]' },
+
     // Notifications and sounds
     {
       id: 'notifications',

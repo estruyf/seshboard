@@ -8,6 +8,7 @@ import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, Pro
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
+import { fakeVibeServer, session as vibeSession } from './providers/vibe/vibeFakes.ts';
 import type { CopilotSdkClient, CopilotSdkSession, CopilotSessionOptions } from './providers/copilot/copilotDriver.ts';
 import type { CopilotEvent } from './providers/copilot/copilotEvents.ts';
 import type { SdkRuntime } from './host/hostManager.ts';
@@ -84,7 +85,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -106,6 +107,8 @@ function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; tr
     copilot: extra.copilot ?? { binary: async () => null },
     // Never the machine's own `codex`, nor its `~/.codex`.
     codex: extra.codex ?? { binary: async () => null },
+    // Never the machine's own `vibe`, nor its `~/.vibe`.
+    vibe: extra.vibe ?? { binary: async () => null },
   });
   const { port1, port2 } = new MessageChannel();
   const detach = engine.attach(messagePortTransport(asDomPort(port1)));
@@ -165,7 +168,7 @@ describe('engine over a MessagePort', () => {
     ];
     writeFileSync(join(folder, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
 
-    expect((await client.call('providers.list', {})).providers).toEqual([expect.objectContaining({ id: 'copilot', name: 'GitHub Copilot', canStart: true }), expect.objectContaining({ id: 'codex', canStart: true }), expect.objectContaining({ id: 'antigravity', name: 'Google Antigravity', canStart: true })]);
+    expect((await client.call('providers.list', {})).providers).toEqual([expect.objectContaining({ id: 'copilot', name: 'GitHub Copilot', canStart: true }), expect.objectContaining({ id: 'codex', canStart: true }), expect.objectContaining({ id: 'antigravity', name: 'Google Antigravity', canStart: true }), expect.objectContaining({ id: 'vibe', name: 'Mistral Vibe', canStart: true })]);
     await client.call('sessions.refresh', {});
     expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === id)).toBe(false);
 
@@ -236,6 +239,35 @@ describe('engine over a MessagePort', () => {
     await client.call('session.delete', { sessionId: id });
     expect(trashed).toEqual([[rollout]]);
     expect(trashScopes).toEqual([{ codexHome }]);
+    expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === id)).toBe(false);
+  });
+
+  it("moves a deleted Vibe session's folder to the Trash, never through Vibe's own delete", async () => {
+    const trashed: string[][] = [];
+    const trashScopes: TrashScope[] = [];
+    const id = '019a0000-0000-7000-8000-00000000000b';
+    let vibeHome = '';
+    const server = fakeVibeServer({
+      // As Vibe does: a session whose journal is gone is left out (the folder is what the list stands on here).
+      'session/list': () => ({ items: existsSync(join(vibeHome, 'logs', 'session', 'unified', id)) ? [vibeSession(id, { title: 'Parser fix', cwd: PARSER })] : [], nextCursor: null }),
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+    });
+    const { client, dataDir } = connect({ trashed, trashScopes, vibe: { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer: () => server } });
+    // A Vibe profile's folder in the test's own folder, never the machine's ~/.vibe.
+    vibeHome = join(dataDir, 'vibe');
+    const folder = join(vibeHome, 'logs', 'session', 'unified', id);
+    mkdirSync(join(folder, 'journal'), { recursive: true });
+    writeFileSync(join(folder, 'journal', '0001.jsonl'), '{}\n');
+
+    const { id: profileId } = await client.call('profiles.add', { name: 'Vibe', color: 'orange', configDir: vibeHome, provider: 'vibe' });
+    await client.call('sessions.refresh', {});
+    expect((await client.call('sessions.list', {})).sessions.find((s) => s.id === id)).toMatchObject({ provider: 'vibe', profileId, title: 'Parser fix' });
+
+    // Never Vibe's own `session/delete`, which is for good: the folder goes to the Trash, in main.
+    expect(server.calls.some((c) => c.method === 'session/delete' || c.method === 'storage/sessions/delete')).toBe(false);
+    await client.call('session.delete', { sessionId: id });
+    expect(trashed).toEqual([[folder]]);
+    expect(trashScopes).toEqual([{ vibeHome }]);
     expect((await client.call('sessions.list', {})).sessions.some((s) => s.id === id)).toBe(false);
   });
 
@@ -475,6 +507,69 @@ describe('engine over a MessagePort', () => {
     await rpc.call('session.create', { cwd: repo, prompt: 'On the branch', profileId, checkoutBranch: 'feature' });
     expect(folders[1]).toBe(repo);
     expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('feature');
+  });
+
+  it('starts a Vibe session in a worktree Seshboard makes, or on a branch it checks out first', async () => {
+    const starts: Array<{ cwd?: string }> = [];
+    const server = fakeVibeServer({
+      'session/list': () => ({ items: [], nextCursor: null }),
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+      // Seshboard's git steps make the worktree (or switch the branch) and start the session in that folder.
+      'session/start': ({ agentConfig }) => (starts.push(agentConfig as { cwd?: string }), { state: { session: { id: NEW, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: NEW, archivedAt: null, tokenUsage: null }, history: [], turns: [] } }),
+      'turn/start': () => ({ turn: { id: 't1', sessionId: NEW, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
+      'session/stop': () => ({ closed: true }),
+    });
+    const NEW = '019a0000-0000-7000-8000-00000000000d';
+    // git runs with the login shell's PATH: this machine's here.
+    const { client, dataDir } = connect({ path: process.env.PATH ?? '', vibe: { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer: () => server } });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-vibe-git-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'first']);
+    await git(repo, ['branch', 'feature']);
+    const { id: profileId } = await client.call('profiles.add', { name: 'Vibe', color: 'orange', configDir: join(dataDir, 'vibe'), provider: 'vibe' });
+
+    // A new worktree: Seshboard makes it, and Vibe starts in it (`agentConfig.cwd`).
+    await client.call('session.create', { cwd: repo, prompt: 'In a worktree', profileId, worktree: { name: 'vibe-try', baseRef: 'head' } });
+    const worktree = join(repo, '.claude', 'worktrees', 'vibe-try');
+    expect(starts[0]).toMatchObject({ cwd: worktree });
+    expect((await git(worktree, ['branch', '--show-current'])).trim()).toBe('worktree-vibe-try');
+
+    // A branch to check out: switched first, then Vibe starts in the folder.
+    await client.call('session.create', { cwd: repo, prompt: 'On the branch', profileId, checkoutBranch: 'feature' });
+    expect(starts[1]).toMatchObject({ cwd: repo });
+    expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('feature');
+  });
+
+  it('starts a queued item and a schedule with a Vibe profile through Vibe', async () => {
+    const starts: Array<{ model?: string | null; reasoningEffort?: string | null; agentConfig?: { cwd?: string; approvalPolicy?: string } }> = [];
+    const ids = ['019a0000-0000-7000-8000-00000000000e', '019a0000-0000-7000-8000-00000000000f'];
+    let made = 0;
+    const server = fakeVibeServer({
+      'session/list': () => ({ items: [], nextCursor: null }),
+      'setup/status': () => ({ hasApiKey: true, activeCredentialSource: 'os_keyring', activeModel: 'mistral-large-latest' }),
+      'config/read': () => ({ config: { models: [{ name: 'Large', alias: 'mistral-large-latest', displayName: 'Large', thinkingLevels: ['off', 'low', 'medium', 'high'] }], activeModel: null } }),
+      'session/start': ({ agentConfig, model, reasoningEffort }) => {
+        const id = ids[made++]!;
+        starts.push({ model, reasoningEffort, agentConfig: agentConfig as { cwd?: string; approvalPolicy?: string } });
+        return { state: { session: { id, title: null, preview: null, cwd: (agentConfig as { cwd?: string }).cwd ?? '', createdAt: 1, updatedAt: 2, model: 'mistral-large-latest', parentSessionId: null, rootSessionId: id, archivedAt: null, tokenUsage: null }, history: [], turns: [] } };
+      },
+      'turn/start': ({ sessionId }) => ({ turn: { id: `t-${sessionId}`, sessionId, status: 'in_progress', inputEntryId: 'e1', startedAt: 3, completedAt: null, error: null } }),
+    });
+    const { client, dataDir } = connect({ vibe: { binary: async () => ({ path: '/fake/vibe', version: '3.2.0', appServer: '/fake/vibe-app-server' }), createAppServer: () => server } });
+    const { id: profileId } = await client.call('profiles.add', { name: 'Vibe', color: 'orange', configDir: join(dataDir, 'vibe'), provider: 'vibe' });
+
+    // A queued item with the Vibe profile starts Vibe, with its model, effort and mode.
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Queued for Vibe', model: 'mistral-large-latest', effort: 'high', permissionMode: 'default', profileId } });
+    expect(await client.call('later.start', { id: item.id })).toEqual({ sessionId: ids[0] });
+    expect(starts[0]).toMatchObject({ model: 'mistral-large-latest', reasoningEffort: 'high', agentConfig: { cwd: dataDir, approvalPolicy: 'ask' } });
+
+    // A schedule's run too: the same start as New session, through the profile.
+    const draft = { cwd: dataDir, prompt: 'Review open pull requests', model: 'mistral-large-latest', permissionMode: 'default' as const, profileId };
+    const { schedule } = await client.call('schedules.save', { schedule: { name: 'Review', draft, rule: { kind: 'weekdays', time: '08:00' }, missed: 'run', paused: false } });
+    const { run } = await client.call('schedules.runNow', { id: schedule.id });
+    expect(run).toMatchObject({ result: 'started', sessionId: ids[1] });
+    expect(starts[1]).toMatchObject({ agentConfig: { cwd: dataDir } });
   });
 
   it('runs a pipeline step with Copilot when the step says so, read-only, with the first Copilot profile', async () => {

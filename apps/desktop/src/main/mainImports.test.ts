@@ -75,6 +75,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'apiRetry.ts',
   'appIcons.ts',
   'appUpdate.ts',
+  'attention.ts',
   'autoModel.ts',
   'automationSwitch.ts',
   'backupConstants.ts',

@@ -50,6 +50,7 @@ import { installBrowserAgent } from './browserAgent.ts';
 import { runBrowserAgentStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
+import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
 import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
@@ -62,7 +63,7 @@ import { notificationPermission, notificationSettingsUrl } from './notificationP
 import { browserHostStatus, browserTargets, installBrowserHost, removeBrowserHost, type HostInstall } from './browserExtensionHost.ts';
 import { Cancelled, commandFolders, folderFromArgv, installShellCommand, pathCheck, readShellCommand, removeShellCommand, SHELL_COMMAND_NAMES, shellCommandDir, shellCommandPlan, type ShellCommandPlan } from './shellCommand.ts';
 import { ThemeStore } from './themes.ts';
-import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
+import { isConfigDir, isTrashableAgySession, isTrashableCodexSession, isTrashableCopilotSession, isTrashableInstructionFile, isTrashableMemoryFile, isTrashableSyncPath, isTrashableCopilotMemoryFile, isTrashableVibeSession, isTrashableRepoFile, isTrashableSessionPath, isTrashableThemeFile, isTrashableCanvasPath } from './trashGuard.ts';
 import { Updater } from './updater.ts';
 import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
@@ -728,7 +729,7 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
   if (browserCall?.type === 'browser-tool' && typeof browserCall.id === 'number' && browserCall.request) {
     return { type: 'browser-tool-result', id: browserCall.id, result: await browserAgent.run(browserCall.request) };
   }
-  const request = message as { type?: unknown; id?: unknown; key?: unknown; paths?: unknown; repoRoot?: unknown; configDir?: unknown; memoryDir?: unknown; instructionsRoot?: unknown; copilotHome?: unknown; codexHome?: unknown; agyHome?: unknown; on?: unknown } | null;
+  const request = message as { type?: unknown; id?: unknown; key?: unknown; paths?: unknown; repoRoot?: unknown; configDir?: unknown; memoryDir?: unknown; instructionsRoot?: unknown; copilotHome?: unknown; codexHome?: unknown; agyHome?: unknown; vibeHome?: unknown; on?: unknown } | null;
   // Keep awake until done: a session with the flag on works, or the last one finished.
   if (request?.type === 'keep-awake') {
     sessionsAwake.apply(request.on === true);
@@ -781,6 +782,7 @@ async function handleEngineRequest(message: unknown): Promise<unknown> {
     if (typeof request.copilotHome === 'string') return await trashCopilotForEngine(request.id, request.paths, request.copilotHome);
     if (typeof request.codexHome === 'string') return await trashCodexForEngine(request.id, request.paths, request.codexHome);
     if (typeof request.agyHome === 'string') return await trashAgyForEngine(request.id, request.paths, request.agyHome);
+    if (typeof request.vibeHome === 'string') return await trashVibeForEngine(request.id, request.paths, request.vibeHome);
     return await trashForEngine(request.id, request.paths, request.repoRoot, request.configDir);
   } catch (error) {
     return { type: 'trash-result', id: request.id, error: (error as Error).message };
@@ -820,6 +822,17 @@ async function trashCodexForEngine(id: number, requested: unknown[], codexHome: 
   const refused = paths.filter((p) => !isTrashableCodexSession(p, codexHome));
   if (refused.length > 0 || paths.length !== requested.length) {
     return { type: 'trash-result', id, error: `Refusing to move files outside Codex's sessions folders: ${refused.join(', ')}` };
+  }
+  for (const path of paths) await shell.trashItem(path);
+  return { type: 'trash-result', id };
+}
+
+/** Moves a Mistral Vibe session's folder to the Trash after checking it is one, in the profile's `VIBE_HOME`. */
+async function trashVibeForEngine(id: number, requested: unknown[], vibeHome: string): Promise<unknown> {
+  const paths = requested.filter((p): p is string => typeof p === 'string');
+  const refused = paths.filter((p) => !isTrashableVibeSession(p, vibeHome));
+  if (refused.length > 0 || paths.length !== requested.length) {
+    return { type: 'trash-result', id, error: `Refusing to move folders outside Vibe's sessions folder: ${refused.join(', ')}` };
   }
   for (const path of paths) await shell.trashItem(path);
   return { type: 'trash-result', id };
@@ -4610,6 +4623,150 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Antigravity didn't say it has no Antigravity CLI to run sessions (${said || 'nothing said'})`;
     return `ok: offered, added without a sign in, Antigravity is ready on Google AI Pro; its session has the mark, its steps, a message box, Ask, Tools and Open in Antigravity CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Antigravity CLI`;
+  } finally {
+    if (profileId) {
+      await openPage('profiles');
+      await js(`document.querySelector('[data-profile-ready-done]')?.click()`);
+      await js(`document.querySelector('[data-profile="${profileId}"] [data-remove-profile]')?.click()`);
+      const confirm = "[...document.querySelectorAll('[role=alertdialog] button, [role=dialog] button')].find((b) => b.textContent.trim() === 'Remove')";
+      if (await waitInPage(win, `!!${confirm}`, 3_000)) await js(`${confirm}.click()`);
+      await waitInPage(win, `!${markedRow}`, 10_000);
+    }
+    if (!scopeWasAll && (await openPage('sidebar'))) {
+      if (await waitInPage(win, `${scope}?.getAttribute('aria-checked') === 'true'`, 3_000)) await js(`${scope}?.click()`);
+    }
+    await js("document.querySelector('[data-close-settings]')?.click()");
+    if (addedProject) await removeProjectInProjects(win, addedProject);
+  }
+}
+
+/**
+ * Mistral Vibe. Settings › Profiles offers Mistral Vibe found on this computer; Add profile on it uses `~/.vibe` and,
+ * signed in there already, skips the sign in: Vibe is ready. Its session in the sidebar has Mistral's mark, its tool
+ * calls as steps (the read and the edit of total.ts) and a message box, Ask, and a ⋯ menu with Rename. New session on it
+ * has Vibe's models, thinking levels and modes; Start says what the demo's Vibe says (it runs nothing). The demo's Vibe
+ * is made up (SESHBOARD_STUB_VIBE): installed, signed in, two models, two sessions in `~/.vibe`, and an app-server that
+ * answers in the engine. Elsewhere the step is skipped: it never reaches a real Vibe. The profile and the project it
+ * added are removed again.
+ */
+async function runVibeStep(win: BrowserWindow): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return 'ok: skipped, only with the demo\'s made-up Mistral Vibe (npm run smoke:demo)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const markedRow = "document.querySelector('[data-session-id]:has([data-provider-mark=\"vibe\"])')";
+  const scope = "document.querySelector('[data-settings-page=\"sidebar\"] [data-session-scope]')";
+  const page = "document.querySelector('[data-settings-page=\"profiles\"]')";
+  const offer = `${page}?.querySelector('[data-provider-offer="vibe"]')`;
+  const openPage = async (section: string) => {
+    await js("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]')?.click()");
+    if (!(await waitInPage(win, `document.querySelector('[data-settings-nav] [data-settings-section="${section}"]')`, 3_000))) return false;
+    await js(`document.querySelector('[data-settings-nav] [data-settings-section="${section}"]').click()`);
+    return waitInPage(win, `!!document.querySelector('[data-settings-page="${section}"]')`, 3_000);
+  };
+  if (!(await openPage('sidebar'))) return 'no Sidebar page in Settings';
+  if (!(await waitInPage(win, `!!${scope}`, 3_000))) return 'no Show sessions from other apps switch';
+  const scopeWasAll = (await js(`${scope}.getAttribute('aria-checked') === 'true'`)) as boolean;
+  if (!scopeWasAll) await js(`${scope}.click()`);
+  let profileId: string | null = null;
+  let addedProject: string | null = null;
+  const nsv = '[data-new-session-view]';
+  const box = `document.querySelector('${nsv} [data-composer]')`;
+  try {
+    // 1. The offer, and Add profile on its own folder, signed in there already.
+    if (!(await openPage('profiles'))) return 'no Profiles page in Settings';
+    if (!(await waitInPage(win, `!!${offer}`, 15_000))) return 'no offer for Mistral Vibe in Settings › Profiles';
+    const offerText = (await js(`${offer}.textContent`)) as string;
+    if (!/Mistral Vibe/.test(offerText) || !offerText.includes('2 sessions')) return `the Vibe offer reads ${JSON.stringify(offerText)}`;
+    await js(`${offer}.querySelector('[data-provider-offer-add]').click()`);
+    if (!(await waitInPage(win, `${page}.querySelector('[data-new-profile-tool="vibe"]')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Add Vibe profile did not open Add profile with Vibe picked';
+    if (!(await waitInPage(win, `!${page}.querySelector('[data-add-profile-next]').disabled`, 10_000))) return 'Next stays off for Vibe (the demo vibe was not found)';
+    await js(`${page}.querySelector('[data-add-profile-next]').click()`);
+    const folderField = `${page}.querySelector('[data-new-profile-folder]')`;
+    if (!(await waitInPage(win, `/^~[\\\\/]\\.vibe$/.test(${folderField}?.value ?? '')`, 3_000))) return `Add profile with Vibe offers ${String(await js(`${folderField}?.value`))}, not ~/.vibe`;
+    if (!(await waitInPage(win, `!!${page}.querySelector('[data-new-profile-signed-in]')`, 5_000))) return "Add profile with Vibe doesn't say it is signed in already";
+    await js(`${page}.querySelector('[data-add-profile-submit]').click()`);
+    const ready = `${page}.querySelector('[data-profile-ready]')`;
+    if (!(await waitInPage(win, `${ready}?.textContent.includes('Vibe is ready')`, 10_000))) return `adding the profile did not end on Vibe is ready (${String(await js(`${ready}?.textContent`))})`;
+    profileId = (await js(`${ready}.dataset.profileReady`)) as string;
+    await js(`${ready}.querySelector('[data-profile-ready-done]').click()`);
+    await js("document.querySelector('[data-close-settings]')?.click()");
+
+    // 2. Its session: the mark, its steps (the read and the edit of total.ts), and a message box for Vibe.
+    if (!(await waitInPage(win, `!!${markedRow}`, 15_000))) return 'no Vibe session showed in the sidebar after adding the profile';
+    const id = (await js(`${markedRow}.dataset.sessionId`)) as string;
+    const view = `document.querySelector('[data-current-session="${id}"]')`;
+    await js(`document.querySelector('[data-session-id="${id}"]')?.click()`);
+    if (!(await waitInPage(win, `!!${view}?.querySelector('[data-composer]')`, 10_000))) return 'the Vibe session has no message box';
+    if (await js(`!!${view}.querySelector('[data-read-only-session]')`)) return 'the Vibe session still says it is read-only';
+    const fold = `${view}.querySelector('[data-activity] > button')`;
+    if (!(await waitInPage(win, `!!${fold}`, 10_000))) return 'the Vibe transcript shows no tool activity';
+    if ((await js(`${fold}.getAttribute('aria-expanded')`)) !== 'true') await js(`${fold}.click()`);
+    const steps = `[...${view}.querySelectorAll('[data-activity] [data-step]')].map((s) => s.textContent.trim())`;
+    if (!(await waitInPage(win, `${steps}.some((t) => t.includes('total.ts'))`, 5_000))) return `the Vibe transcript's steps have no step on total.ts (${JSON.stringify(await js(steps))})`;
+    await shot(win, 'vibe-session.png');
+    // Its ⋯ menu: Tools, Open in Vibe's CLI, and Rename (Vibe renames).
+    await js(`${view}.querySelector('[data-more-menu]').click()`);
+    const menuOk = await waitInPage(win, "!!document.querySelector('[role=menu] [data-provider-tools]') && !!document.querySelector('[role=menu] [data-open-provider-cli=\"vibe\"]') && !!document.querySelector('[role=menu] [data-rename-session]')", 3_000);
+    pressKey(win, 'Escape');
+    if (!menuOk) return "the Vibe session's ⋯ menu doesn't have Tools, Open in Vibe's CLI and Rename";
+    if (!(await waitInPage(win, `!!${view}.querySelector('[data-toggle-ask]')`, 5_000))) return 'the Vibe session has no Ask';
+
+    // 3. New session on the Vibe profile: its mark, models, thinking levels and modes; Start refused by the demo.
+    await js("document.querySelector('[data-new-session]')?.click()");
+    const chip = `document.querySelector('${nsv} [data-profile-select]')`;
+    if (!(await waitInPage(win, `!!${chip}`, 5_000))) return 'New session has no profile chip';
+    const folderOf = `document.querySelector('${nsv} [data-folder-select]')?.dataset.value`;
+    if (!(await js(`!!${folderOf}`))) {
+      await js(`document.querySelector('${nsv} [data-add-folder]')?.click()`);
+      if (!(await waitInPage(win, "!!document.querySelector('[data-add-project-dialog] [data-known-project][data-added=\"false\"]')", 5_000))) return 'New session has no project to add';
+      addedProject = (await js(
+        "(() => { const all = [...document.querySelectorAll('[data-add-project-dialog] [data-known-project][data-added=\"false\"]')].map((e) => e.dataset.knownProject); return all.find((r) => /acme-store$/.test(r)) ?? all[0]; })()",
+      )) as string;
+      await js(`document.querySelector(${JSON.stringify(`[data-known-project=${JSON.stringify(addedProject)}]`)}).click()`);
+      if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(`[data-known-project=${JSON.stringify(addedProject)}]`)})?.dataset.added === 'true'`, 3_000))) return 'the project was not added';
+      pressKey(win, 'Escape');
+      await waitInPage(win, "!document.querySelector('[data-add-project-dialog]')", 3_000);
+      if (!(await js(`${folderOf} === ${JSON.stringify(addedProject)}`))) {
+        if (!(await waitInPage(win, `!!document.querySelector(${JSON.stringify(`${nsv} [data-folder-option=${JSON.stringify(addedProject)}]`)})`, 3_000))) return 'the added project is not offered in New session';
+        await js(`document.querySelector(${JSON.stringify(`${nsv} [data-folder-option=${JSON.stringify(addedProject)}]`)}).click()`);
+      }
+      if (!(await waitInPage(win, `${folderOf} === ${JSON.stringify(addedProject)}`, 5_000))) return 'New session did not pick the added project';
+    }
+    await js(`${chip}.click()`);
+    const choice = `document.querySelector('[data-menu="profile"] [data-choice=${JSON.stringify(profileId)}]')`;
+    if (!(await waitInPage(win, `!!${choice}`, 3_000))) return "New session's profile menu has no Vibe profile";
+    await js(`${choice}.click()`);
+    if (!(await waitInPage(win, `${box}?.placeholder === 'What should Vibe work on?'`, 5_000))) return `New session with Vibe asks ${JSON.stringify(await js(`${box}?.placeholder`))}`;
+    if (!(await waitInPage(win, `!!document.querySelector('${nsv} [data-chip-provider="vibe"]')`, 3_000))) return 'New session with the Vibe profile has no Mistral mark';
+    const menuChoices = async (name: string) => {
+      await js(`document.querySelector('${nsv} [data-${name}-select]')?.click()`);
+      const open = await waitInPage(win, `!!document.querySelector('[data-menu="${name}"]')`, 3_000);
+      const values = open ? ((await js(`[...document.querySelectorAll('[data-menu="${name}"] [data-choice]')].map((b) => b.dataset.choice)`)) as string[]) : [];
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('[data-menu="${name}"]')`, 2_000);
+      return values;
+    };
+    const models = await menuChoices('model');
+    if (!models.includes('mistral-large-latest') || !models.includes('mistral-small-latest')) return `New session's model menu with Vibe lists ${JSON.stringify(models)}`;
+    await js(`document.querySelector('${nsv} [data-model-select]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-menu="model"] [data-choice="mistral-large-latest"]')`, 3_000))) return 'the model menu did not open again';
+    await js(`document.querySelector('[data-menu="model"] [data-choice="mistral-large-latest"]').click()`);
+    const efforts = await menuChoices('effort');
+    if (efforts.join(',') !== ',low,medium,high') return `New session's effort menu with Vibe lists ${JSON.stringify(efforts)}`;
+    const modes = await menuChoices('mode');
+    if (modes.join(',') !== 'default,acceptEdits,bypassPermissions') return `New session's mode menu with Vibe lists ${JSON.stringify(modes)}`;
+    await shot(win, 'new-session-vibe.png');
+    const toggle = `document.querySelector('${nsv} [data-worktree-switch]')`;
+    if (await js(`${toggle}?.getAttribute('aria-checked') === 'true'`)) await js(`${toggle}.click()`);
+    await js(`${box}.focus()`);
+    await win.webContents.insertText('Smoke: a prompt for Vibe');
+    const start = `document.querySelector('${nsv} [data-composer-submit]')`;
+    if (!(await waitInPage(win, `!!${start} && !${start}.disabled`, 5_000))) return "typing in New session with Vibe didn't make Start usable";
+    await js(`${start}.click()`);
+    const refused = await waitInPage(win, "document.body.innerText.includes('The demo has no Vibe to run sessions')", 10_000);
+    const said = refused ? '' : String(await js("[...document.querySelectorAll('[role=alert], [role=status], [data-toast]')].map((e) => e.textContent).join(' | ')"));
+    await setFieldValue(win, `${nsv} [data-composer]`, '');
+    if (!refused) return `Start with the demo's Vibe didn't say it has no Vibe to run sessions (${said || 'nothing said'})`;
+    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe`;
   } finally {
     if (profileId) {
       await openPage('profiles');
@@ -15784,6 +15941,15 @@ async function openPalette(win: BrowserWindow, keyCode: string, modifiers: Array
   return waitInPage(win, `${PALETTE_MODE} === ${JSON.stringify(mode)} && document.activeElement?.matches('[data-palette-input]')`, 3_000);
 }
 
+/** Runs a palette command by typing its title and pressing Return: true once it ran (the palette closed). */
+async function runPaletteCommand(win: BrowserWindow, title: string, id: string): Promise<boolean> {
+  if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return false;
+  await win.webContents.insertText(title);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-palette-command="${id}"]')`, 2_000))) return (await closePalette(win), false);
+  pressKey(win, 'Return');
+  return waitInPage(win, "!document.querySelector('[data-command-palette]')", 2_000);
+}
+
 async function closePalette(win: BrowserWindow): Promise<boolean> {
   pressKey(win, 'Escape');
   return waitInPage(win, "!document.querySelector('[data-command-palette]')", 2_000);
@@ -19038,12 +19204,21 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));
   await step('settings › notifications: both switches, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
   await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));
+  const attentionDeps: AttentionSmokeDeps = { preferences: () => preferences.get(), setPreferences: updatePreferences, recorded: recordedNotifications, notifier, shot: shotBoth, shotNow: (name) => shot(win, `${name}.png`), setScheme: (scheme) => setColorScheme(win, scheme), seedWaits: (seed) => engine.send({ type: 'smokeAttentionWaits', seed }) };
+  await step('attention: prefs: old preferences load as Push or Custom, the palette\'s Attention: All writes its table', () => runAttentionPrefsStep(attentionDeps, (mode) => runPaletteCommand(win, `Attention: ${mode === 'all' ? 'All' : mode}`, `attention-${mode}`)));
+  await step('attention: push: Push shows four banners and counts four, Pull none and the Dock at 0, Quiet none and four counted', () => runAttentionPushStep(attentionDeps));
+  await step('attention: list: each waiting state with its word, square and timer, longest wait first with the total, Minimal keeps the timer', () => runAttentionListStep(win, attentionDeps));
+  await step('attention: chip: the title bar chip names the mode and its menu switches it', () => runAttentionChipStep(win, attentionDeps));
+  await step('attention: settings: a cleared colour box makes Pull Custom, the nudge off in Pull', () => runAttentionSettingsStep(win, attentionDeps));
+  await step('attention: wizard: the setup\'s step 4 starts on Push and picking Pull sets the mode', () => runAttentionWizardStep(win, attentionDeps));
+  await step('attention: waiting: Activity › Waiting shows the seeded waits: the longest, a bar per state, the check-ins', () => runAttentionWaitingStep(win, attentionDeps));
   await step('projects', () => runProjectsStep(win), { timeoutMs: 60_000 });
   await step('profiles', () => runProfilesStep(win));
   // After the steps that need New session on no folder: picking the project it adds is remembered.
   await step('providers: Copilot CLI offered in Settings › Profiles, added in two screens, Copilot is ready, New session says what switching turned off, set as the project profile, its session and ⋯ menu (never started), removed again', () => runProvidersStep(win), { timeoutMs: 90_000 });
   await step('codex: Codex CLI offered and added without a sign in, Codex is ready, New session with its models, efforts and modes (Start refused by the demo), its session with a message box, removed again', () => runCodexStep(win), { timeoutMs: 90_000 });
   await step('antigravity: Antigravity CLI offered and added without a sign in, Antigravity is ready, its session with its steps and a message box, New session with its models, thinking levels and modes (Start refused by the demo), removed again', () => runAntigravityStep(win), { timeoutMs: 90_000 });
+  await step('vibe: Mistral Vibe offered and added without a sign in, Vibe is ready, its session with its steps, a message box and Rename, New session with its models, thinking levels and modes (Start refused by the demo), removed again', () => runVibeStep(win), { timeoutMs: 90_000 });
   // After projects and profiles: it adds a project (removed again), and New session may stay on its folder.
   await step('new session layout: three columns, two and stacked by the width, no page scroll, Add to queue at the focus limit', () => runNewSessionLayoutStep(win), { timeoutMs: 90_000 });
   await step('add a project in New session: the Add project dialog, a typed path, Tab, ↩, and a refused drop', () => runAddFolderStep(win));
@@ -19080,7 +19255,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, a model picked in Options shows in the accent colour', runPhoneOptionsStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: New session, Start is dim while empty and ready with a task', runPhoneStartStep, { timeoutMs: 75_000 });
-  await step('remote app on a phone: New session with a Copilot or Codex profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: New session with a Copilot, Codex or Vibe profile, in its own models and modes', runPhoneProviderStep, { timeoutMs: 75_000 });
   await closeRemotePhone();
   // Every built-in theme in light and dark (about 11s locally) runs over 30s on a CI runner.
   // Every built-in theme in both modes: about 11 s here, and over 120 s on the macOS runners, so it gets room.

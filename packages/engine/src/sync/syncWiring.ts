@@ -191,7 +191,8 @@ export function createSync(deps: SyncDeps) {
     const taken = new Set<string>();
     for (const entry of deps.profiles.exportEntries()) {
       const tool = entry.provider;
-      if (tool === 'antigravity' || !on(tool)) continue;
+      // Vibe's files are its own journal format and are never read: like Antigravity, nothing of a profile syncs yet.
+      if (tool === 'antigravity' || tool === 'vibe' || !on(tool)) continue;
       const syncAs = syncAsOf(entry.id, entry.name);
       if (!syncAs) continue;
       const prefix = toolPrefix(tool, syncAs);
@@ -276,7 +277,8 @@ export function createSync(deps: SyncDeps) {
       profileId: e.id,
       provider: e.provider,
       name: e.name,
-      syncAs: e.provider === 'antigravity' ? null : syncAsOf(e.id, e.name),
+      // Antigravity's and Vibe's profiles never sync (their files are their own formats): no name to sync as.
+      syncAs: e.provider === 'antigravity' || e.provider === 'vibe' ? null : syncAsOf(e.id, e.name),
       folder: e.provider === 'claude' ? deps.profiles.runtime(e.id).configDir : e.dir,
       builtIn: e.dir === null,
     }));

@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import type { StreamDelta } from '@seshboard/protocol';
+import type { RawSessionMessage } from '../../claude/transcript.ts';
+import { VibeLive, applyPatch } from './vibeLive.ts';
+
+function live() {
+  const messages: RawSessionMessage[][] = [];
+  const deltas: StreamDelta[] = [];
+  const states: string[] = [];
+  const usages: Array<{ contextTokens?: number; contextMax?: number }> = [];
+  const models: string[] = [];
+  const events = {
+    stream: (delta: Omit<StreamDelta, 'sessionId'>) => void deltas.push({ ...delta, sessionId: 's1' }),
+    messages: (m: RawSessionMessage[]) => void messages.push(m),
+    state: (state: 'running' | 'idle' | 'error', error?: string) => void states.push(error ? `${state}: ${error}` : state),
+    usage: (usage: { contextTokens?: number; contextMax?: number }) => void usages.push(usage),
+    model: (model: string) => void models.push(model),
+  };
+  return { events, messages, deltas, states, usages, models };
+}
+
+const entry = (extra: Record<string, unknown> = {}) => ({
+  id: 'e1',
+  sessionId: 's1',
+  turnId: 't1',
+  createdAt: 1000,
+  type: 'message',
+  role: 'assistant',
+  content: [{ type: 'text', text: 'Hello' }],
+  ...extra,
+});
+
+describe('applyPatch', () => {
+  it('applies add, replace, remove and append (a string grows, an array gains at the end)', () => {
+    const value: Record<string, unknown> = { text: 'Hel', items: ['a'] };
+    applyPatch(value, [
+      { op: 'append', path: '/text', value: 'lo' },
+      { op: 'append', path: '/items', value: 'b' },
+      { op: 'add', path: '/extra', value: 5 },
+      { op: 'replace', path: '/items/0', value: 'A' },
+      { op: 'test', path: '/extra', value: 5 },
+    ]);
+    expect(value).toEqual({ text: 'Hello', items: ['A', 'b'], extra: 5 });
+    applyPatch(value, [{ op: 'remove', path: '/extra' }]);
+    expect(value).toEqual({ text: 'Hello', items: ['A', 'b'] });
+  });
+
+  it('creates the objects a path goes through, so a patch sent early still applies', () => {
+    const value: Record<string, unknown> = { id: 'e1' };
+    applyPatch(value, [{ op: 'add', path: '/state/outputText', value: 'done' }]);
+    expect(value).toEqual({ id: 'e1', state: { outputText: 'done' } });
+  });
+
+  it('replaces the whole entry for the empty path, and leaves a path into a scalar alone', () => {
+    const value: Record<string, unknown> = { id: 'e1', text: 'a' };
+    applyPatch(value, [{ op: 'replace', path: '', value: { id: 'e1', text: 'b' } }]);
+    expect(value).toEqual({ id: 'e1', text: 'b' });
+    // A replacement drops the keys the new value doesn't have.
+    applyPatch(value, [{ op: 'replace', path: '', value: { id: 'e1' } }]);
+    expect(value).toEqual({ id: 'e1' });
+    value.text = 'b';
+    applyPatch(value, [{ op: 'replace', path: '/text/deep', value: 1 }]);
+    expect(value).toEqual({ id: 'e1', text: 'b' });
+  });
+
+  it('inserts with add at an array index, as RFC 6902 says, and overwrites with replace', () => {
+    const value: Record<string, unknown> = { content: ['first', 'third'] };
+    applyPatch(value, [{ op: 'add', path: '/content/1', value: 'second' }]);
+    expect(value.content).toEqual(['first', 'second', 'third']);
+    // A move, as jsonpatch spells it: a remove, then an add.
+    applyPatch(value, [{ op: 'remove', path: '/content/0' }, { op: 'add', path: '/content/2', value: 'first' }]);
+    expect(value.content).toEqual(['second', 'third', 'first']);
+    applyPatch(value, [{ op: 'replace', path: '/content/0', value: 'two' }]);
+    expect(value.content).toEqual(['two', 'third', 'first']);
+  });
+});
+
+describe('VibeLive', () => {
+  it('turns an added entry into the message a read would give, with the same ids', () => {
+    const v = live();
+    const session = new VibeLive(v.events, 'mistral-large-latest');
+    session.handle({ method: 'history/entryAdded', params: { sessionId: 's1', entry: entry() } });
+    expect(v.messages).toHaveLength(1);
+    expect(v.messages[0]![0]).toMatchObject({ uuid: 't1~e1' });
+    expect(v.messages[0]!.some((m) => JSON.stringify(m.message).includes('Hello'))).toBe(true);
+  });
+
+  it('streams a reply as its text grows and clears it when the complete message arrives', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    session.handle({ method: 'history/entryAdded', params: { sessionId: 's1', entry: entry({ generationStatus: 'in_progress', content: [{ type: 'text', text: 'Hel' }] }) } });
+    session.handle({ method: 'history/entryUpdated', params: { sessionId: 's1', entryId: 'e1', patch: [{ op: 'append', path: '/content/0/text', value: 'lo' }] } });
+    expect(v.deltas.map((d) => `${d.kind}:${d.text}`)).toEqual(['text:Hel', 'text:lo']);
+    // No complete message yet: the streamed text stands until the entry finishes.
+    expect(v.messages).toHaveLength(0);
+    session.handle({ method: 'history/entryUpdated', params: { sessionId: 's1', entryId: 'e1', patch: [{ op: 'replace', path: '/generationStatus', value: 'completed' }] } });
+    expect(v.deltas.at(-1)).toMatchObject({ kind: 'clear' });
+    expect(v.messages).toHaveLength(1);
+  });
+
+  it('says the turn is running and idle, and fails with Vibe\'s message', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    session.handle({ method: 'turn/started', params: { sessionId: 's1', turn: { id: 't1' } } });
+    session.handle({ method: 'turn/completed', params: { sessionId: 's1', turn: { id: 't1', status: 'completed' } } });
+    session.handle({ method: 'turn/completed', params: { sessionId: 's1', turn: { id: 't2', status: 'failed', error: { message: 'No key' } } } });
+    expect(v.states).toEqual(['running', 'idle', 'error: No key']);
+  });
+
+  it('flushes a finished turn\'s entries in order, so the transcript is what a later read gives', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    session.handle({ method: 'history/entryAdded', params: { sessionId: 's1', entry: entry({ id: 'e0', role: 'user', content: [{ type: 'text', text: 'hi' }] }) } });
+    session.handle({ method: 'history/entryAdded', params: { sessionId: 's1', entry: entry() } });
+    v.messages.length = 0;
+    session.handle({ method: 'turn/completed', params: { sessionId: 's1', turn: { id: 't1', status: 'completed' } } });
+    expect(v.messages).toHaveLength(1);
+    expect(v.messages[0]!.map((m) => m.uuid)).toEqual(['t1~e0', 't1~e1']);
+  });
+
+  it('reports the context meter and the session\'s own model', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    session.setSession({ id: 's1', model: 'mistral-large-latest' });
+    session.handle({ method: 'session/statsUpdated', params: { sessionId: 's1', stats: { contextTokens: 1200 }, contextWindow: 128_000 } });
+    expect(v.usages).toEqual([{ contextTokens: 1200, contextMax: 128_000 }]);
+    expect(v.models).toEqual(['mistral-large-latest']);
+  });
+
+  it('follows the session\'s model when a patch changes it', () => {
+    const v = live();
+    const session = new VibeLive(v.events);
+    session.setSession({ id: 's1', model: 'mistral-large-latest' });
+    session.handle({ method: 'session/updated', params: { sessionId: 's1', patch: [{ op: 'replace', path: '/model', value: 'devstral-medium' }] } });
+    expect(v.models).toEqual(['mistral-large-latest', 'devstral-medium']);
+  });
+
+  it('never throws on a notification of a shape it does not know', () => {
+    const session = new VibeLive(live().events);
+    expect(() => session.handle({ method: 'future/event', params: { anything: { deep: [1, 2] } } })).not.toThrow();
+    expect(() => session.handle({ method: 'history/entryAdded' })).not.toThrow();
+  });
+});

@@ -608,6 +608,14 @@ export const SHORTCUTS = [
     section: "sessions",
   },
   {
+    id: "session.next-waiting",
+    keys: [],
+    action: "Go to the next waiting session",
+    section: "sessions",
+    context: "The one that waited longest",
+    note: "No key by default: use the line under the conversation after you answer, or the command palette",
+  },
+  {
     id: "session.new-window",
     keys: ["mod+alt+o"],
     action: "Open this session in a new window",
