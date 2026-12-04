@@ -38,6 +38,8 @@ const PLANS: Record<string, Plan> = {
   'next-session': navigate('next'),
   'previous-session': navigate('previous'),
   'next-needs-you': navigate('needs-you'),
+  // Opening the session that waited longest is the main window's list's job; a pop-out shows one session.
+  'next-waiting': 'hide',
   search: search(false),
   'search-memory': search(true),
 
@@ -115,6 +117,14 @@ const PLANS: Record<string, Plan> = {
   'focus-on': 'here',
   'focus-off': 'here',
   'focus-set': 'here',
+  'dnd-hour': 'here',
+  'dnd-for': 'here',
+  'attention-all': 'here',
+  'attention-push': 'here',
+  'attention-quiet': 'here',
+  'attention-pull': 'here',
+  'dnd-add': 'here',
+  'dnd-off': 'here',
   'notifications-off': 'here',
   'notifications-on': 'here',
   'sounds-on': 'here',

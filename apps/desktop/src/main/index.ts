@@ -7,18 +7,18 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, NOTIFICATION_PAUSES, pauseUntil, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
+import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
+import { checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, LOCAL_FILE_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
 import { AppIcon } from './appIcon.ts';
 import { DOCK_LOOKS, DockActivity } from './dockActivity.ts';
 import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActivity.ts';
-import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
+import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, dndMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
@@ -43,13 +43,15 @@ import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
 import { isVisualFrameUrl, McpAppDocuments, visualFrameResponse } from './visualFrame.ts';
+import { LocalFilePages, localFilePagesSecret } from './localFilePages.ts';
 import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
-import { runBrowserAgentStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
-import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
+import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
+import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
 import { runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
@@ -74,7 +76,12 @@ import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.t
 const here = import.meta.dirname;
 // Claude's visuals are drawn in a page of their own (`visualFrame.ts`). Standard and secure, like https: so URLs in it
 // resolve and it may load the CDNs' scripts. It must be named before the app is ready.
-protocol.registerSchemesAsPrivileged([{ scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true } }]);
+// Files on this computer in the browser (`localFilePages.ts`): standard and secure too, so relative links resolve, each
+// folder is an origin of its own and a page's `fetch` of its own files works.
+protocol.registerSchemesAsPrivileged([
+  { scheme: VISUAL_SCHEME, privileges: { standard: true, secure: true } },
+  { scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
 // Variables named before the rename (SWITCHBOARD_…) still count, before anything reads them.
 adoptLegacyEnv(process.env);
 const smokeOutDir = process.env.SESHBOARD_SMOKE_OUT;
@@ -185,7 +192,7 @@ const preferences = new PreferencesStore(join(app.getPath('userData'), 'preferen
 // of the screenshots (the smoke step that checks it asks for it), and so does the browser's card. The browser starts
 // off, so the web preview steps check the local-only preview; the browser's own steps turn it on.
 // The first launch setup stays closed too (its own steps open it); a driven profile reopened later keeps its own mark.
-if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
+if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', projectTagsIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
 
 /** Built-in and imported themes; a change (an import, an edited file) goes to every window. */
 const themes = new ThemeStore(join(app.getPath('userData'), 'themes'), BUILT_IN_THEMES, (state) => {
@@ -342,6 +349,9 @@ function updatePreferences(patch: unknown): void {
   updateWindowBackgrounds();
   sendEngineSettings(next);
   notifier?.prefsChanged();
+  updateDockMenu();
+  // Linux's tray menu is built ahead: say Do not disturb's new state there.
+  if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IpcChannel.preferencesChanged, next);
 }
 
@@ -366,6 +376,8 @@ const orchestratorMcpServer = () => ({ command: process.execPath, args: [join(he
 const canvasRunner = () => ({ command: process.execPath, args: [join(here, 'canvas-runner.js'), join(here, 'canvas-sdk.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 
 function sendEngineSettings(prefs: Preferences): void {
+  // Do not disturb: the engine holds phone pushes (and notify_me) until then.
+  engine?.sendStanding({ type: 'doNotDisturb', until: prefs.notificationsPausedUntil });
   engine?.sendStanding({ type: 'retention', archiveAfterDays: prefs.archiveAfterDays, deleteArchived: prefs.deleteArchived, doneOnMerge: prefs.doneOnMerge });
   // Settings › Conversation › Auto model: the queue routes its prompts in the engine, with these.
   engine?.sendStanding({ type: 'autoModel', prefs: prefs.autoModel });
@@ -513,8 +525,11 @@ function sessionWindow(sessionId: string): BrowserWindow | null {
   const popout = popouts.get(sessionId);
   return popout && !popout.isDestroyed() ? popout : mainWindow;
 }
+/** Files on this computer in the browser: their addresses and what each page may read (`localFilePages.ts`). */
+const localFilePages = new LocalFilePages(localFilePagesSecret(join(app.getPath('userData'), 'local-file-pages.key')));
 /** The browser tools: a session's calls drive its page, in the window that shows its browser (its browser window, its pop-out, else the main window). */
 const browserAgent = installBrowserAgent({
+  localFiles: localFilePages,
   windowFor: (sessionId) => {
     const browser = browserPopouts.get(sessionId);
     return browser && !browser.isDestroyed() ? browser : sessionWindow(sessionId);
@@ -537,6 +552,8 @@ function sessionOnScreen(): string | null {
   return win ? (focusedSessions.get(win.webContents.id) ?? null) : null;
 }
 const recordedNotifications: RecordedAlert[] = [];
+/** The summaries Do not disturb gave when it ended, in smoke runs. */
+const recordedSummaries: string[] = [];
 /** Scheduled runs the engine reported (the smoke run's schedules step reads their titles). */
 const recordedScheduleRuns: ScheduleRunEvent[] = [];
 /** Sounds the smoke run would have played (it never makes a sound). */
@@ -985,11 +1002,10 @@ nativeTheme.on('updated', () => menuBar.refresh());
 // Reduce motion and the Dock's file are read when the animation starts, so a change of appearance asks it to look again.
 nativeTheme.on('updated', () => dockActivity.refresh());
 
-/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Pause notifications, Quit. */
+/** The icon's right-click menu (on Linux its only one): the counts, Open Seshboard, New session…, the Triggers and Schedules switches, Do not disturb, Quit. */
 function trayContextMenu(): Menu {
-  const paused = (preferences.get().notificationsPausedUntil ?? 0) > Date.now();
   return Menu.buildFromTemplate(
-    trayMenu(trayCounts, paused, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
+    trayMenu(trayCounts, preferences.get().notificationsPausedUntil, trayTriggers, Date.now(), traySchedules).map((item): MenuItemConstructorOptions => {
       if (item.kind === 'line') return { label: item.label, enabled: false };
       if (item.kind === 'separator') return { type: 'separator' };
       if (item.kind === 'triggers' || item.kind === 'schedules') {
@@ -1016,9 +1032,30 @@ function trayContextMenu(): Menu {
   );
 }
 
-/** Pause notifications: no notifications or sounds until then (null resumes them). */
+/** Do not disturb: no notifications, sounds, Dock bounce or phone pushes until then (null turns it off). */
 function pauseNotifications(choice: NotificationPause | null): void {
   updatePreferences({ notificationsPausedUntil: choice ? pauseUntil(choice, new Date()) : null });
+}
+
+/**
+ * The Dock's menu (macOS): Do not disturb, with its state and choices. Built again whenever preferences change, and when
+ * a timed one ends (nothing in preferences changes then, so main looks again at its end).
+ */
+let dockMenuTimer: ReturnType<typeof setTimeout> | undefined;
+function updateDockMenu(): void {
+  const until = preferences.get().notificationsPausedUntil;
+  const now = Date.now();
+  clearTimeout(dockMenuTimer);
+  // Linux's tray menu is built ahead too: it says the new state when a timed one ends.
+  if (isPaused(until, now) && !untilTurnedOff(until) && (process.platform === 'darwin' || process.platform === 'linux')) {
+    dockMenuTimer = setTimeout(() => {
+      updateDockMenu();
+      if (process.platform === 'linux') tray?.setContextMenu(trayContextMenu());
+    }, Math.min(until! - now + 50, 2_147_483_647));
+  }
+  if (process.platform !== 'darwin' || !app.dock) return;
+  const dnd = dndMenu(until, now);
+  app.dock.setMenu(Menu.buildFromTemplate([{ label: dnd.label, submenu: dnd.choices.map((choice) => ({ label: choice.label, click: () => pauseNotifications(choice.id === 'resume' ? null : choice.id) })) }]));
 }
 
 /** Quit Seshboard from the menu bar: through the quit guard, as ⌘Q does. */
@@ -1437,6 +1474,7 @@ function showDock(): void {
     appIcon.apply(preferences.get().appIcon);
     dockActivity.setMode(preferences.get().dockActivity);
     notifier?.refreshBadge();
+    updateDockMenu();
   });
 }
 
@@ -3712,6 +3750,62 @@ async function settingsStepChecks(win: BrowserWindow): Promise<string> {
  * that one; hovering a sound in the list, ▶ and the volume each "play" one (recorded, never heard). Sounds off
  * keeps the choices. Everything is put back.
  */
+/**
+ * Do not disturb (#416): ⌘⌥D turns it on for an hour and the title bar's sign shows the time left; an event in the
+ * meantime shows nothing (recorded as held); Add 30 minutes moves its end; Turn off ends it with one summary; the palette
+ * takes a typed time (45m). Only this throwaway profile's preferences change, and they go back.
+ */
+async function runDoNotDisturbStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const dndEnd = () => preferences.get().notificationsPausedUntil;
+  const restore = () => updatePreferences({ notificationsPausedUntil: null });
+  const fail = (why: string) => (restore(), why);
+  restore();
+  if (!(await waitInPage(win, "!document.querySelector('[data-dnd-sign]')", 2_000))) return fail('the sign showed while Do not disturb was off');
+
+  const before = Date.now();
+  pressKey(win, 'D', ['meta', 'alt']);
+  if (!(await until(() => (dndEnd() ?? 0) > before + 50 * 60_000 && (dndEnd() ?? 0) <= Date.now() + 60 * 60_000))) return fail(`⌘⌥D did not turn it on for an hour (${dndEnd()})`);
+  if (!(await waitInPage(win, "/^(59|60)m$|^1h$/.test(document.querySelector('[data-dnd-sign]')?.dataset.dndSign ?? '')", 3_000))) return fail(`the sign did not show about an hour left (${await js("document.querySelector('[data-dnd-sign]')?.dataset.dndSign")})`);
+
+  // An event now: held, so no notification and no sound, and the summary counts it.
+  const recorded = recordedNotifications.length;
+  notifier.smokeHandle([{ kind: 'needs-you', sessionId: 'smoke-dnd', title: 'Claude needs you', body: 'Smoke: Do not disturb' }]);
+  const held = recordedNotifications.slice(recorded).find((n) => n.sessionId === 'smoke-dnd');
+  if (!held || held.notify || held.sound) return fail(`an event in Do not disturb was not held: ${JSON.stringify(held)}`);
+
+  // The sign's menu: Add 30 minutes, then Turn off.
+  const end = dndEnd()!;
+  await js("document.querySelector('[data-dnd-sign]').click()");
+  if (!(await waitInPage(win, "!!document.querySelector('[data-dnd-add=\"30\"]')", 2_000))) return fail("the sign's menu has no Add 30 minutes");
+  await shot(win, 'do-not-disturb.png');
+  await js("document.querySelector('[data-dnd-add=\"30\"]').click()");
+  if (!(await until(() => dndEnd() === end + 30 * 60_000))) return fail(`Add 30 minutes did not move its end (${end} to ${dndEnd()})`);
+  const summaries = recordedSummaries.length;
+  await js("document.querySelector('[data-dnd-sign]').click()");
+  if (!(await waitInPage(win, "!!document.querySelector('[data-dnd-off]')", 2_000))) return fail("the sign's menu has no Turn off");
+  await js("document.querySelector('[data-dnd-off]').click()");
+  if (!(await until(() => dndEnd() === null)) || !(await waitInPage(win, "!document.querySelector('[data-dnd-sign]')", 2_000))) return fail('Turn off left it on, or the sign showing');
+  if (!(await until(() => recordedSummaries.length > summaries))) return fail('turning it off gave no summary');
+  const summary = recordedSummaries.at(-1)!;
+  if (!summary.includes('1 needs you')) return fail(`the summary does not count the held event: "${summary}"`);
+
+  // The palette: Do not disturb… with a typed time.
+  if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return fail('the palette did not open');
+  await win.webContents.insertText('Do not disturb…');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-palette-command=\"dnd-for\"]')", 2_000))) return (await closePalette(win), fail('the palette has no Do not disturb…'));
+  pressKey(win, 'Return');
+  if (!(await waitInPage(win, `${PALETTE_STEP} === 'pick'`, 2_000))) return (await closePalette(win), fail('Do not disturb… did not ask for how long'));
+  await win.webContents.insertText('45m');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-palette-option^=\"at:\"]')", 2_000))) return (await closePalette(win), fail('a typed 45m gave no choice'));
+  const typed = Date.now();
+  pressKey(win, 'Return');
+  if (!(await until(() => Math.abs((dndEnd() ?? 0) - (typed + 45 * 60_000)) < 10_000))) return (await closePalette(win), fail(`45m did not set it for 45 minutes (${dndEnd()})`));
+  if (!(await waitInPage(win, "!!document.querySelector('[data-dnd-sign]')", 2_000))) return fail('the sign did not show after the palette');
+  restore();
+  return `ok: ⌘⌥D on for an hour with its sign, a needs-you event held, Add 30 minutes, Turn off with "${summary}", the palette's 45m`;
+}
+
 async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -4690,6 +4784,30 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/**
+ * The outline of a settings page, read-only: General's sections show under its row in the list, the one at the top is
+ * marked, a click on the last scrolls to it and marks it, and a page with one section shows none.
+ */
+async function runSettingsOutlineStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const items = "[...document.querySelectorAll('[data-settings-nav] [data-settings-outline-item]')]";
+  const wasOpen = (await js("!!document.querySelector('[data-settings]')")) as boolean;
+  await js("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-settings-nav] [data-settings-section=\"general\"]')", 3_000))) return 'Settings did not open';
+  await js("document.querySelector('[data-settings-nav] [data-settings-section=\"general\"]').click()");
+  if (!(await waitInPage(win, `${items}.length >= 3 && ${items}[0].getAttribute('aria-current') === 'location'`, 3_000))) return `General shows no outline with its first section marked (${String(await js(`${items}.map((b) => b.dataset.settingsOutlineItem).join(', ')`))})`;
+  const labels = (await js(`${items}.map((b) => b.dataset.settingsOutlineItem)`)) as string[];
+  if (labels[0] !== 'On startup') return `the outline starts with ${JSON.stringify(labels[0])}`;
+  await shot(win, 'settings-outline.png');
+  await js(`${items}.at(-1).click()`);
+  if (!(await waitInPage(win, `${items}.at(-1).getAttribute('aria-current') === 'location' && document.querySelector('[data-settings-page]').parentElement.scrollTop > 0`, 3_000))) return 'a click on the last section did not scroll to it and mark it';
+  // About has one section: no outline.
+  await js("document.querySelector('[data-settings-nav] [data-settings-section=\"about\"]').click()");
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-page="about"]') && ${items}.length === 0`, 3_000))) return 'a page with one section shows an outline';
+  if (!wasOpen) await js("document.querySelector('[data-close-settings]')?.click()");
+  return `ok: General listed ${labels.length} sections (${labels.slice(0, 3).join(', ')}…), the last was scrolled to and marked, About showed none`;
+}
+
 async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const key = (keyCode: string) => {
@@ -5224,6 +5342,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   await smokeRun.step('command palette, new session', () => runPaletteNewSessionStep(win), { cleanup: false });
   await smokeRun.step('unsent New session prompt', () => runUnsentNewSessionStep(win), { cleanup: false });
   await smokeRun.step('link a session with @', () => runLinkSessionStep(win), { cleanup: false });
+  await smokeRun.step('pick a project with @', () => runProjectTagStep(win), { cleanup: false });
   // Here New session has a folder (the project just added), so starting while Auto chooses can be checked too.
   await smokeRun.step('auto model: menu, chip, Stop while choosing, Auto off, settings', () => runAutoModelStep(win), { cleanup: false });
   await smokeRun.step('worktree name', () => runWorktreeNameStep(win), { cleanup: false });
@@ -10258,7 +10377,8 @@ async function runUnsentNewSessionStep(win: BrowserWindow): Promise<string> {
 async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const prompt = "document.querySelector('[data-new-session-view] [data-composer]')";
-  const chip = "document.querySelector('[data-new-session-view] [data-context-chip=\"session\"]')";
+  // The linked session's @label stays in the text as a pill, not a chip in the tray.
+  const chip = "document.querySelector('[data-new-session-view] [data-tag-kind=\"session\"]')";
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
   if (!(await waitInPage(win, `!!document.querySelector('[data-folder-select]')?.dataset.value && ${prompt} && !${prompt}.disabled`, 5_000))) return 'New session has no folder to link from';
   await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
@@ -10275,13 +10395,83 @@ async function runLinkSessionStep(win: BrowserWindow): Promise<string> {
   await shot(win, 'link-session-list.png');
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
-  if (!(await waitInPage(win, `${chip} && /^@[^@]+$/.test(${prompt}.value.trim())`, 3_000))) return `picking a session did not add its chip and put its name in place of the @ (${JSON.stringify(await js(`${prompt}.value`))})`;
+  if (!(await waitInPage(win, `${chip} && /^@[^@]+$/.test(${prompt}.value.replace(/[\\u2004\\u2005]/g, '').trim()) && !document.querySelector('[data-new-session-view] [data-context-chip="session"]')`, 3_000))) return `picking a session did not put its name as a pill in place of the @ (${JSON.stringify(await js(`${prompt}.value`))})`;
   await shot(win, 'link-session-chip.png');
-  const text = (await js(`${prompt}.value`)) as string;
-  await js(`${chip}.querySelector('[data-context-chip-remove]').click()`);
+  // The tag's padding (narrow spaces) is only for the pill: the message goes without it.
+  const text = ((await js(`${prompt}.value`)) as string).replace(/[\u2004\u2005]/g, '');
+  // Backspace after the pill takes it out whole, and the link with it.
+  await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
+  pressKey(win, 'Backspace');
+  if (!(await waitInPage(win, `!${chip} && ${prompt}.value === ''`, 3_000))) return `Backspace did not take the linked session out (${JSON.stringify(await js(`${prompt}.value`))})`;
+  return `ok: @ listed Sessions first; picked ${JSON.stringify(title)}, the box read ${JSON.stringify(text.trim())} as a pill; Backspace took it out`;
+}
+
+/**
+ * Project tags, read-only: New session's card turns them on; ⌘N then opens without a project (a quick question, the
+ * button says Ask) with the hint above the box; @ lists projects first, and picking one moves there with the text
+ * typed so far. The × goes back to no project. Nothing is sent; the switch and the card are put back.
+ */
+async function runProjectTagStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const prompt = "document.querySelector('[data-new-session-view] [data-composer]')";
+  const startLabel = "(document.querySelector('[data-new-session-view] [data-start-main]')?.innerText ?? '').trim()";
+  // The switch goes off first: emptying the box with a tag in it would drop the project, which later steps need.
+  const putBack = async () => {
+    updatePreferences({ projectTags: false, projectTagsIntro: 'done' });
+    await waitInPage(win, "!document.querySelector('[data-project-tag-clear]')", 2_000);
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+  };
+  updatePreferences({ projectTags: false, projectTagsIntro: 'ask' });
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
+  if (!(await waitInPage(win, "document.querySelector('[data-project-tags-intro]')", 5_000))) return (await putBack(), 'New session shows no card about project tags');
+  await shot(win, 'project-tags-intro.png');
+  await js("document.querySelector('[data-project-tags-intro-on]').click()");
+  if (!(await waitInPage(win, "!document.querySelector('[data-project-tags-intro]')", 3_000))) return (await putBack(), 'Turn on did not close the card');
   await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
-  if (!(await waitInPage(win, `!${chip} && ${prompt}.value === ''`, 3_000))) return 'the linked session chip did not go';
-  return `ok: @ listed Sessions first; picked ${JSON.stringify(title)}, the box read ${JSON.stringify(text.trim())} with its chip; removed again`;
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'N', modifiers: [MOD_MODIFIER] });
+  if (!(await waitInPage(win, "document.querySelector('[data-route-question]') && document.querySelector('[data-project-tag-question]')", 5_000))) return (await putBack(), 'with project tags on, New session did not open without a project and its hint');
+  const asking = (await js(startLabel)) as string;
+  if (!/^Ask/.test(asking)) return (await putBack(), `without a project the button reads ${JSON.stringify(asking)}, not Ask`);
+  await setFieldValue(win, '[data-new-session-view] [data-composer]', 'Fix the login ');
+  await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
+  await win.webContents.insertText('@');
+  if (!(await waitInPage(win, "document.querySelector('[data-palette] [data-project-tag-option]')", 4_000))) return (await putBack(), 'ok: no project to tag in this profile');
+  const heading = (await js("document.querySelector('[data-palette] [data-palette-heading]')?.innerText ?? ''")) as string;
+  if (!/projects/i.test(heading)) return (await putBack(), `the @ list starts with ${JSON.stringify(heading)}, not Projects`);
+  const name = (await js("document.querySelector('[data-palette] [data-project-tag-option] .font-semibold')?.innerText ?? ''")) as string;
+  await shot(win, 'project-tags-list.png');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  if (!(await waitInPage(win, "!document.querySelector('[data-route-question]') && document.querySelector('[data-route-project]') && !document.querySelector('[data-project-tag-question]')", 3_000))) return (await putBack(), 'picking a project did not move New session to it');
+  const text = ((await js(`${prompt}.value`)) as string).replace(/[\u2004\u2005]/g, '').trim();
+  if (text !== `Fix the login @${name}`) return (await putBack(), `after the pick the box reads ${JSON.stringify(text)}, not the text with the project's tag`);
+  if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [data-tag-pill]')", 2_000))) return (await putBack(), 'the tag is not drawn as a pill');
+  const starting = (await js(startLabel)) as string;
+  if (/^Ask/.test(starting)) return (await putBack(), 'with a project the button still reads Ask');
+  await shot(win, 'project-tags-picked.png');
+  // Backspace after the tag takes it out whole, and the project with it.
+  await js(`${prompt}.focus(); ${prompt}.setSelectionRange(${prompt}.value.length, ${prompt}.value.length)`);
+  pressKey(win, 'Backspace');
+  if (!(await waitInPage(win, `document.querySelector('[data-route-question]') && ${prompt}.value.trim() === 'Fix the login'`, 3_000))) return (await putBack(), `Backspace after the tag did not take it and the project out (${JSON.stringify(await js(`${prompt}.value`))})`);
+  // The route's × takes the tag out of the text too.
+  await win.webContents.insertText(' @');
+  if (!(await waitInPage(win, "document.querySelector('[data-palette] [data-project-tag-option]')", 3_000))) return (await putBack(), 'the @ list did not open again');
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  if (!(await waitInPage(win, "document.querySelector('[data-project-tag-clear]')", 3_000))) return (await putBack(), 'picking the project again did not move New session to it');
+  await js("document.querySelector('[data-project-tag-clear]').click()");
+  if (!(await waitInPage(win, `document.querySelector('[data-route-question]') && document.querySelector('[data-project-tag-question]') && !${prompt}.value.includes('@')`, 3_000))) return (await putBack(), 'the × did not go back to no project and take the tag out');
+  // Back on the project, for the steps after this one, which need New session on a folder.
+  await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+  await js(`${prompt}.focus()`);
+  await win.webContents.insertText('@');
+  if (await waitInPage(win, "document.querySelector('[data-palette] [data-project-tag-option]')", 3_000)) {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    await waitInPage(win, "!document.querySelector('[data-route-question]')", 3_000);
+  }
+  await putBack();
+  return `ok: the card turned tags on; New session opened on a quick question (${JSON.stringify(asking)}); @ listed Projects first, picked ${JSON.stringify(name)} as a pill in the text (${JSON.stringify(starting)}); Backspace and the × took it out again`;
 }
 
 /**
@@ -11150,12 +11340,12 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   const box = '[data-new-session-view] [data-composer]';
   const composer = `document.querySelector(${JSON.stringify(box)})`;
   const list = "document.querySelector('[data-new-session-view] [data-github-list]')";
-  const chip = "document.querySelector('[data-new-session-view] [data-github-chip=\"issue:32\"]')";
+  // Picked from the list, #32 stays in the text as a pill, not a chip in the tray.
+  const chip = "document.querySelector('[data-new-session-view] [data-tag-pill=\"\\u2005#\\u200532\\u2004\"]')";
   const root = await newSessionOnSmokeGithub(win);
   if (!root) return 'New session did not open on the throwaway GitHub checkout';
   const clear = async () => {
     if (await js(`!!${list}`)) pressKey(win, 'Escape');
-    if (await js(`!!${chip}`)) await js(`${chip}.querySelector('[data-context-chip-remove]').click()`);
     await setFieldValue(win, box, '');
   };
   await js(`${composer}.focus()`);
@@ -11174,11 +11364,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   const label = (await js(`${list}.querySelector('[role=option][aria-selected=true]').getAttribute('aria-label')`)) as string;
   if (!label.startsWith('Issue 32, Start a session from a GitHub issue or pull request, open, enhancement')) return (await clear(), `the row reads ${JSON.stringify(label)}`);
   pressKey(win, 'Return');
-  if (!(await waitInPage(win, `${chip} && ${composer}.value === 'can you look at ' && !${list}`, 3_000))) return (await clear(), `↩ did not add the chip and take #start out (${JSON.stringify(await js(`${composer}.value`))})`);
-  const chipLabel = (await js(`${chip}.querySelector('button').getAttribute('aria-label')`)) as string;
-  if (chipLabel !== 'Issue 32 attached, open on GitHub') return (await clear(), `the chip is labelled ${JSON.stringify(chipLabel)}`);
-  // The chip's detail comes from gh: its label and comments.
-  if (!(await waitInPage(win, `${chip}.innerText.includes('enhancement · 4 comments')`, 5_000))) return (await clear(), `the chip shows ${JSON.stringify(await js(`${chip}.innerText`))}`);
+  if (!(await waitInPage(win, `${chip} && ${composer}.value.replace(/[\\u2004\\u2005]/g, '') === 'can you look at #32 ' && !${list} && !document.querySelector('[data-new-session-view] [data-github-chip]')`, 3_000))) return (await clear(), `↩ did not put #32 in the text as a pill in place of #start (${JSON.stringify(await js(`${composer}.value`))})`);
   await shot(win, 'github-chip.png');
   // Esc keeps typing: the list stays closed for that word.
   await win.webContents.insertText('#');
@@ -11187,7 +11373,7 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   await win.webContents.insertText('11');
   await new Promise((resolve) => setTimeout(resolve, 600));
   if (await js(`!!${list}`)) return (await clear(), 'the list came back after Esc while typing the same word');
-  if (!(await js(`${composer}.value === 'can you look at #11' && !!${chip}`))) return (await clear(), 'Esc changed the text or the chip');
+  if (!(await js(`${composer}.value.replace(/[\\u2004\\u2005]/g, '') === 'can you look at #32 #11' && !!${chip}`))) return (await clear(), 'Esc changed the text or the pill');
   // # in the middle of a word is text.
   await setFieldValue(win, box, 'written in C');
   await js(`${composer}.focus(); ${composer}.setSelectionRange(12, 12)`);
@@ -11195,10 +11381,10 @@ async function runGithubListStep(win: BrowserWindow): Promise<string> {
   await new Promise((resolve) => setTimeout(resolve, 600));
   if (await js(`!!${list}`)) return (await clear(), 'C# opened the list');
   await clear();
-  if (!(await waitInPage(win, `!${chip} && ${composer}.value === ''`, 3_000))) return 'could not take the chip and the text out again';
+  if (!(await waitInPage(win, `!${chip} && ${composer}.value === '' && !document.querySelector('[data-new-session-view] [data-github-chip]')`, 3_000))) return 'could not take the pill and the text out again';
   const attached = await attachedRowInDemo(win);
   if (attached.startsWith('failed')) return attached;
-  return `ok: # listed Issues then Pull requests for ${SMOKE_GITHUB_REPO} (fork flagged), typing narrowed it, ↩ added #32 as a chip with its labels and comments, Esc kept typing, C# stayed text; ${attached}`;
+  return `ok: # listed Issues then Pull requests for ${SMOKE_GITHUB_REPO} (fork flagged), typing narrowed it, ↩ put #32 in the text as a pill, Esc kept typing, C# stayed text; ${attached}`;
 }
 
 /** Takes New session's box back to empty after a GitHub step: the chips out, no text. */
@@ -15755,6 +15941,15 @@ async function openPalette(win: BrowserWindow, keyCode: string, modifiers: Array
   return waitInPage(win, `${PALETTE_MODE} === ${JSON.stringify(mode)} && document.activeElement?.matches('[data-palette-input]')`, 3_000);
 }
 
+/** Runs a palette command by typing its title and pressing Return: true once it ran (the palette closed). */
+async function runPaletteCommand(win: BrowserWindow, title: string, id: string): Promise<boolean> {
+  if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return false;
+  await win.webContents.insertText(title);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-palette-command="${id}"]')`, 2_000))) return (await closePalette(win), false);
+  pressKey(win, 'Return');
+  return waitInPage(win, "!document.querySelector('[data-command-palette]')", 2_000);
+}
+
 async function closePalette(win: BrowserWindow): Promise<boolean> {
   pressKey(win, 'Escape');
   return waitInPage(win, "!document.querySelector('[data-command-palette]')", 2_000);
@@ -18821,7 +19016,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('links', () => runDeepLinkStep(win), { timeoutMs: 45_000 });
   await step('site actions: start session from a page in the browser', () => runStartFromPageStep(win), { timeoutMs: 45_000 });
   await step('shell command: Settings installs and removes seshboard, sesh and switchboard, a folder argument opens New session', () => runShellCommandStep(win));
-  await step('# lists issues and pull requests (fake gh), ↩ adds a chip, Esc keeps typing, an Attached row (nothing sent)', () => runGithubListStep(win), { timeoutMs: 45_000 });
+  await step('# lists issues and pull requests (fake gh), ↩ adds a pill, Esc keeps typing, an Attached row (nothing sent)', () => runGithubListStep(win), { timeoutMs: 45_000 });
   await step('new session from an issue (⌥↩) and a pull request (palette), fork caution, not started', () => runGithubNewSessionStep(win), { timeoutMs: 45_000 });
   await step('link with an issue and autostart=1 fills in New session and never starts; another repository is refused', () => runGithubLinkStep(win), { timeoutMs: 45_000 });
   await step('VS Code companion', () => runCompanionStep(win));
@@ -18880,6 +19075,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   };
   const sidebarDeps: SidebarGroupSmokeDeps = { shot: shotBoth, setPreferences: updatePreferences, preferences: () => preferences.get() };
   await step('sidebar group by project: View › Project, a header per project, what needs you under the first', () => runSidebarGroupByProjectStep(win, sidebarDeps));
+  await step('sidebar group by computer: View › Computer, this computer first', () => runSidebarGroupByComputerStep(win, sidebarDeps));
   await step('sidebar fold project: a folded project says what is in it, unfolding brings its rows back', () => runSidebarFoldProjectStep(win, sidebarDeps));
   await step('sidebar compact: View › Compact rows makes rows one line', () => runSidebarCompactStep(win, sidebarDeps));
   await step('tool rail: a toolbar at the right edge, Changes opens in front and closes again', () => runToolRailStep(win, shotBoth, smokeSessionId));
@@ -18946,6 +19142,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('setup: again', () => runSetupAgainStep(win, setup));
   await step('settings: theme, sidebar style, session scope, tool activity, open at login, keep awake, startup and quit prompt apply at once and are saved', () => runSettingsStep(win));
   await step('settings search: ⌘F, results per page, Enter and Escape, and every setting opens at its row', () => runSettingsSearchStep(win), { timeoutMs: 90_000 });
+  await step('settings outline: a page lists its sections under its row, the one on screen marked, a click scrolls to it', () => runSettingsOutlineStep(win));
   await step('settings groups: four headers and the bottom block, ↓ skips headers, Pipelines opens, search keeps the groups in order, a short window scrolls', () => runSettingsGroupsStep(win));
   await step('focus limit', () => runFocusStep(win));
   await step('settings › sessions: archive days, deleting asks first, overview picks a month (nothing deleted)', () => runSessionsSettingsStep(win));
@@ -18983,6 +19180,9 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
+  await step('browser files: open an HTML file by its path, its script beside it runs, a file above its folder is refused', () =>
+    runBrowserFileStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }, app.getPath('userData')),
+  );
   await step('browser scripts: scripts off refused, read in parts and an XML source, evaluate and network on a local page', () =>
     runBrowserScriptsStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
@@ -19003,6 +19203,15 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser link: seshboard://open opens its page in the Browser view, once, and refuses file: and a browser that is off', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));
   await step('settings › notifications: both switches, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
+  await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));
+  const attentionDeps: AttentionSmokeDeps = { preferences: () => preferences.get(), setPreferences: updatePreferences, recorded: recordedNotifications, notifier, shot: shotBoth, shotNow: (name) => shot(win, `${name}.png`), setScheme: (scheme) => setColorScheme(win, scheme), seedWaits: (seed) => engine.send({ type: 'smokeAttentionWaits', seed }) };
+  await step('attention: prefs: old preferences load as Push or Custom, the palette\'s Attention: All writes its table', () => runAttentionPrefsStep(attentionDeps, (mode) => runPaletteCommand(win, `Attention: ${mode === 'all' ? 'All' : mode}`, `attention-${mode}`)));
+  await step('attention: push: Push shows four banners and counts four, Pull none and the Dock at 0, Quiet none and four counted', () => runAttentionPushStep(attentionDeps));
+  await step('attention: list: each waiting state with its word, square and timer, longest wait first with the total, Minimal keeps the timer', () => runAttentionListStep(win, attentionDeps));
+  await step('attention: chip: the title bar chip names the mode and its menu switches it', () => runAttentionChipStep(win, attentionDeps));
+  await step('attention: settings: a cleared colour box makes Pull Custom, the nudge off in Pull', () => runAttentionSettingsStep(win, attentionDeps));
+  await step('attention: wizard: the setup\'s step 4 starts on Push and picking Pull sets the mode', () => runAttentionWizardStep(win, attentionDeps));
+  await step('attention: waiting: Activity › Waiting shows the seeded waits: the longest, a bar per state, the check-ins', () => runAttentionWaitingStep(win, attentionDeps));
   await step('projects', () => runProjectsStep(win), { timeoutMs: 60_000 });
   await step('profiles', () => runProfilesStep(win));
   // After the steps that need New session on no folder: picking the project it adds is remembered.
@@ -19086,12 +19295,13 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
 
 app.whenReady().then(() => {
   protocol.handle(VISUAL_SCHEME, (request) => visualFrameResponse(request, mcpAppDocuments));
-  installWebPreviewGuards({ openExternal: (url) => (scripted ? webPreviewOutside.push(url) : void shell.openExternal(url)), browser: () => preferences.get().browserEnabled, preview: () => preferences.get().webPreview, askFirst: !scripted, downloadsDir: () => (scripted ? smokeDownloads() : app.getPath('downloads')), siteActions: () => preferences.get().siteActions, startFromPage });
+  installWebPreviewGuards({ openExternal: (url) => (scripted ? webPreviewOutside.push(url) : void shell.openExternal(url)), browser: () => preferences.get().browserEnabled, preview: () => preferences.get().webPreview, askFirst: !scripted, downloadsDir: () => (scripted ? smokeDownloads() : app.getPath('downloads')), siteActions: () => preferences.get().siteActions, startFromPage, localFiles: localFilePages });
   // Packaged builds take the icon from the bundle's icon.icns, unless another colourway was chosen; in development the
   // Dock gets Graphite's, which is build/icon.png.
   appIcon.apply(preferences.get().appIcon);
   dockActivity.setMode(preferences.get().dockActivity);
   menuBar.setEnabled(preferences.get().menuBar);
+  updateDockMenu();
   keepAwake.apply(preferences.get().keepAwake);
   // The commit shows in brackets after the version, handy when someone reports a bug from a build.
   app.setAboutPanelOptions({
@@ -19171,7 +19381,7 @@ app.whenReady().then(() => {
     ...(process.platform === 'darwin' ? { working: (working: boolean) => dockActivity.setWorking(working) } : {}),
     // The menu bar's icon follows the same counts as the Dock and the badge.
     counts: (counts) => menuBar.setCounts(counts),
-    ...(smokeOutDir ? { record: (event: RecordedAlert) => void recordedNotifications.push(event), recordRuns: (runs: ScheduleRunEvent[]) => void recordedScheduleRuns.push(...runs) } : {}),
+    ...(smokeOutDir ? { record: (event: RecordedAlert) => void recordedNotifications.push(event), recordSummary: (body: string) => void recordedSummaries.push(body), recordRuns: (runs: ScheduleRunEvent[]) => void recordedScheduleRuns.push(...runs) } : {}),
   });
   notifier.connect();
   // Running pull request checks are read every 30 seconds while a window has focus, else every 5 minutes. A blur

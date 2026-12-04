@@ -1,9 +1,10 @@
-import { Code, Copy, Eye, Folder } from 'lucide-react';
+import { Code, Copy, ExternalLink, Eye, Folder, Globe } from 'lucide-react';
 import { useContext, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { previewKind } from '@seshboard/protocol/client';
+import { opensInBrowser, previewKind } from '@seshboard/protocol/client';
 import { contextMenuPoint, isContextMenuKey, type ContextMenuPoint } from '../../lib/contextMenu.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { clickKeysFor, formatKeys } from '../../lib/shortcuts.ts';
+import { openFileInBrowser, openFileInSystemBrowser } from '../../state/browserActions.ts';
 import { useFilePreview } from '../../state/filePreviewStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -13,7 +14,14 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { clickAction, fileLinkError, fileLinkMenu, fileLinkTarget, fileLinkTooltip, type FileLinkAction, type FileLinkMenuItem } from './fileLinkAction.ts';
 
-const MENU_ICON: Record<FileLinkMenuItem['id'], ReactNode> = { preview: <Eye size={13} />, show: <Folder size={13} />, editor: <Code size={13} />, copy: <Copy size={12} /> };
+const MENU_ICON: Record<FileLinkMenuItem['id'], ReactNode> = {
+  preview: <Eye size={13} />,
+  browser: <Globe size={13} />,
+  'system-browser': <ExternalLink size={13} />,
+  show: <Folder size={13} />,
+  editor: <Code size={13} />,
+  copy: <Copy size={12} />,
+};
 
 /** What a file link in the conversation does, for the element that draws it (`FileLink`, the chip beside a file tool). */
 export interface FileLinkActions {
@@ -43,6 +51,7 @@ export interface FileLinkActions {
  */
 export function useFileLinkActions(path: string, line?: number, endLine?: number): FileLinkActions {
   const setting = usePreferences((s) => s.prefs.fileLinkClick);
+  const browser = usePreferences((s) => s.prefs.browserEnabled);
   const editors = useHosts((s) => s.editors);
   const defaultId = useHosts((s) => s.defaultEditorId);
   const openIn = useOpenIn();
@@ -76,10 +85,16 @@ export function useFileLinkActions(path: string, line?: number, endLine?: number
       () => setError("Couldn't copy the path"),
     );
 
-  const entries: MenuEntry[] = fileLinkMenu(names, { fileManagerAvailable, previewable }).map((item) => ({
+  const select = (id: FileLinkMenuItem['id']) => {
+    if (id === 'copy') return copy();
+    if (id === 'browser') return void openFileInBrowser(path);
+    if (id === 'system-browser') return openFileInSystemBrowser(path);
+    run(id);
+  };
+  const entries: MenuEntry[] = fileLinkMenu(names, { fileManagerAvailable, previewable, page: opensInBrowser(path), browser }).map((item) => ({
     label: item.label,
     icon: MENU_ICON[item.id],
-    onSelect: () => (item.id === 'copy' ? copy() : run(item.id)),
+    onSelect: () => select(item.id),
     data: { 'data-file-link-menu-item': item.id },
   }));
 

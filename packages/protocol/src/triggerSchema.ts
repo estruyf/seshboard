@@ -196,10 +196,19 @@ export type TriggerSave = z.input<typeof TriggerSave>;
 /**
  * What happened to an event. `waiting`: for a slot under `maxAtOnce`. `started`: a session works on it. `queued`: the
  * focus limit or a usage limit held it, so it went to the queue as an item that starts by itself. `skipped`: not
- * started, with the reason (Start anyway). `replaced`: a newer failure of the same workflow took its place.
+ * started, with the reason (Start anyway). `replaced`: a newer failure of the same workflow took its place. `failed`: its
+ * session couldn't start (its worktree couldn't be made, the process didn't start), with git's or Claude Code's reason:
+ * the trigger's next check tries again, up to `TRIGGER_START_TRIES` times in all (`startTries`), then it stays failed
+ * (Start anyway).
  */
-export const TriggerEventStatus = z.enum(['waiting', 'started', 'queued', 'skipped', 'replaced']);
+export const TriggerEventStatus = z.enum(['waiting', 'started', 'queued', 'skipped', 'replaced', 'failed']);
 export type TriggerEventStatus = z.infer<typeof TriggerEventStatus>;
+
+/** How many times a trigger tries to start an event whose start failed, before it stays failed. */
+export const TRIGGER_START_TRIES = 3;
+
+/** How long an event's reason may be. */
+export const TRIGGER_REASON_MAX = 300;
 
 /** What an event is: a failed run, an issue, or a pull request that asks for a review. */
 export const TriggerEventKind = z.enum(['ci', 'issue', 'pr']);
@@ -218,8 +227,10 @@ export const TriggerEvent = z.object({
   /** What `{{event.<field>}}` fills in: `number`, `workflow`, `branch`, `commit`, `run`, `author`, `labels`, … */
   fields: z.record(z.string(), z.string().max(2000)).default({}),
   status: TriggerEventStatus,
-  /** Why it was skipped or held, in a few words. */
-  reason: z.string().max(300).nullable().default(null),
+  /** Why it was skipped, held or failed, in a few words. */
+  reason: z.string().max(TRIGGER_REASON_MAX).nullable().default(null),
+  /** How many of its starts failed (`failed`), also when one worked since; the item matching again counts from 0. */
+  startTries: z.number().int().min(0).default(0),
   sessionId: z.string().max(200).nullable().default(null),
   /** The pipeline run that works on it, for a trigger that starts a pipeline. */
   runId: z.string().max(200).nullable().default(null),

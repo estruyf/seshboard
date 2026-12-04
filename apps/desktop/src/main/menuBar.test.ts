@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WORKING_ROUND_MS } from '@seshboard/protocol/working-panel';
+import { DND_UNTIL_OFF } from '@seshboard/protocol/bridge';
 import { jackLevels, FRAME_COUNT } from './dockActivity.ts';
 import {
   countsLine,
@@ -21,6 +22,7 @@ import {
   nextTrayRefresh,
   sameSwitch,
   trayMenu,
+  dndMenu,
   trayTitle,
   trayTooltip,
   type MenuBarHost,
@@ -135,19 +137,25 @@ describe('closing the last window', () => {
 });
 
 describe('the right-click menu', () => {
-  it('says the counts, then Open, New session, Pause and Quit', () => {
-    const items = trayMenu({ working: 2, needsYou: 1 }, false);
+  it('says the counts, then Open, New session, Do not disturb and Quit', () => {
+    const items = trayMenu({ working: 2, needsYou: 1 }, null);
     expect(items[0]).toEqual({ kind: 'line', label: '2 working · 1 needs you' });
-    expect(items.flatMap((item) => (item.kind === 'action' || item.kind === 'pause' || item.kind === 'triggers' || item.kind === 'schedules' ? [item.label] : []))).toEqual(['Open Seshboard', 'New session…', 'Triggers: on', 'Schedules: on', 'Pause notifications', 'Quit Seshboard']);
-    const pause = (paused: boolean) => trayMenu({ working: 0, needsYou: 0 }, paused).find((item) => item.kind === 'pause');
-    expect(pause(false)?.kind === 'pause' && pause(false)!.choices.map((c) => c.id)).toEqual(['1h', '3h', 'tomorrow']);
-    expect(pause(true)?.kind === 'pause' && pause(true)!.choices.at(-1)?.id).toBe('resume');
+    expect(items.flatMap((item) => (item.kind === 'action' || item.kind === 'pause' || item.kind === 'triggers' || item.kind === 'schedules' ? [item.label] : []))).toEqual(['Open Seshboard', 'New session…', 'Triggers: on', 'Schedules: on', 'Do not disturb', 'Quit Seshboard']);
+    const now = new Date(2026, 11, 1, 11, 0).getTime();
+    const pause = (until: number | null) => trayMenu({ working: 0, needsYou: 0 }, until, undefined, now).find((item) => item.kind === 'pause');
+    expect(pause(null)?.kind === 'pause' && pause(null)!.choices.map((c) => c.id)).toEqual(['30m', '1h', '2h', 'tomorrow', 'off']);
+    // While on: its end in the label, and Turn off first.
+    const on = pause(new Date(2026, 11, 1, 12, 30).getTime());
+    expect(on?.kind === 'pause' && [on.label, on.choices[0]]).toEqual(['Do not disturb: until 12:30', { id: 'resume', label: 'Turn off' }]);
+    // One that ended reads as off.
+    expect(pause(now - 1)?.label).toBe('Do not disturb');
+    expect(dndMenu(DND_UNTIL_OFF, now).label).toBe('Do not disturb: until you turn it off');
   });
 });
 
 describe('the Triggers switch in the right-click menu', () => {
   const NOW = new Date(2026, 11, 1, 11, 0).getTime();
-  const triggers = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, false, { on, offUntil }, NOW).find((item) => item.kind === 'triggers');
+  const triggers = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, null, { on, offUntil }, NOW).find((item) => item.kind === 'triggers');
 
   it('offers the three ways to turn it off while it is on', () => {
     const item = triggers(true);
@@ -172,7 +180,7 @@ describe('the Triggers switch in the right-click menu', () => {
 
 describe('the Schedules switch in the right-click menu', () => {
   const NOW = new Date(2026, 11, 1, 11, 0).getTime();
-  const schedules = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, false, { on: true, offUntil: null }, NOW, { on, offUntil }).find((item) => item.kind === 'schedules');
+  const schedules = (on: boolean, offUntil: number | null = null) => trayMenu({ working: 0, needsYou: 0 }, null, { on: true, offUntil: null }, NOW, { on, offUntil }).find((item) => item.kind === 'schedules');
 
   it('mirrors the Triggers switch: the same ways to turn it off, and Turn on first while it is off', () => {
     const on = schedules(true);
@@ -184,7 +192,7 @@ describe('the Schedules switch in the right-click menu', () => {
   });
 
   it('sits right after the Triggers switch, and leaves it as it is', () => {
-    const items = trayMenu({ working: 0, needsYou: 0 }, false, { on: false, offUntil: null }, NOW, { on: true, offUntil: null });
+    const items = trayMenu({ working: 0, needsYou: 0 }, null, { on: false, offUntil: null }, NOW, { on: true, offUntil: null });
     const at = items.findIndex((item) => item.kind === 'triggers');
     const triggers = items[at];
     expect(triggers?.kind === 'triggers' && triggers.label).toBe('Triggers: off');

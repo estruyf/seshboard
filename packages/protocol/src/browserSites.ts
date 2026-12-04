@@ -31,6 +31,7 @@ export function browserInstructions(scripts: boolean): string {
   return [
     'These tools drive the Browser panel beside this session in Seshboard, which the user watches.',
     'Use them to check your own work in a running app: open the dev server, read the page, click and type as a person would.',
+    'open also takes a file on this computer, as a full path or a file: address, such as an HTML page you wrote: it loads with the files in its folder.',
     'Start with open, then snapshot to find elements by their ref, and act with click and type.',
     'Use read instead of snapshot for the page’s full text as it is, such as a long article, a REST response opened as a page (XML or JSON) or a log: it is paged with offset, never clipped.',
     ...(scripts
@@ -55,11 +56,11 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<{ name: BrowserTool; title: strin
   {
     name: 'open',
     title: 'Open a page',
-    description: 'Opens an address in this session’s Browser panel and waits for it to load. Returns the page’s title and address. With profile, it opens in that browser profile’s own tab, with that profile’s logins.',
+    description: 'Opens an address, or a file on this computer, in this session’s Browser panel and waits for it to load. Returns the page’s title and address. With profile, it opens in that browser profile’s own tab, with that profile’s logins.',
     inputSchema: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: 'The address to open, such as http://localhost:4321/' },
+        url: { type: 'string', description: 'The address to open, such as http://localhost:4321/, or a file’s full path or file: address, such as /Users/me/site/index.html or C:\\site\\index.html' },
         profile: { type: 'string', description: 'The name of a browser profile the user made (another account), such as Admin. Leave it out for the Default profile.' },
       },
       required: ['url'],

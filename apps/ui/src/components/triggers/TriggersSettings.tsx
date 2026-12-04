@@ -38,7 +38,7 @@ function Card({ title, children, hook }: { title: string; children: ReactNode; h
   const id = useId();
   return (
     <section aria-labelledby={id} className="grid gap-2" data-triggers-settings-section={hook}>
-      <h3 id={id} className="text-ui font-semibold text-text">
+      <h3 id={id} className="text-ui font-semibold text-text" data-settings-heading={title}>
         {title}
       </h3>
       <div className="rounded-xl border border-border bg-card px-4 py-3.5">{children}</div>

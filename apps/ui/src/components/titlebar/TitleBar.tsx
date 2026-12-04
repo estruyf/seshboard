@@ -5,9 +5,12 @@ import { ariaKeysFor, formatKeys, keysFor, keysIfAny } from '../../lib/shortcuts
 import { useLayout } from '../../state/layoutStore.ts';
 import { goInHistory, useCanGoInHistory } from '../../state/navHistoryStore.ts';
 import { useNavRailMenu } from '../../state/navRailStore.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useShownSidebar, useSidebar } from '../../state/sidebarStore.ts';
 import { Menu } from '../Menu.tsx';
+import { DoNotDisturbSign } from '../notifications/DoNotDisturbSign.tsx';
+import { AttentionTitleChip } from '../attention/AttentionTitleChip.tsx';
 import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { panelButton } from '../transcript/panelLauncher.ts';
@@ -18,8 +21,8 @@ const ICON = 'no-drag size-7!';
 
 /**
  * The main window's title bar, 40px across the whole window: the traffic lights (macOS, out of full screen), Back and
- * Forward, a search field that opens Go to (⌘P), and the layout's buttons (the panel, the session's tools panel and
- * More). The bar drags the window; its controls don't. Pop-outs and the Quick start have none.
+ * Forward, a search field that opens Go to (⌘P), Do not disturb's sign while it is on, the attention chip, and the
+ * layout's buttons (the panel, the session's tools panel and More). The bar drags the window; its controls don't. Pop-outs and the Quick start have none.
  */
 export function TitleBar({ inert = false }: { inert?: boolean }) {
   const mac = currentPlatform() === 'darwin';
@@ -58,7 +61,10 @@ export function TitleBar({ inert = false }: { inert?: boolean }) {
           {gotoKeys}
         </span>
       </button>
-      <div className="flex w-60 shrink-0 items-center justify-end gap-0.5">
+      <div className="flex min-w-60 shrink-0 items-center justify-end gap-0.5">
+        <DoNotDisturbSign />
+        {/* Settings › Attention: the mode and when you last looked; its menu switches modes, and holds the notifications bell's switches. */}
+        <AttentionTitleChip />
         <Button
           variant="quiet"
           iconOnly

@@ -1,6 +1,7 @@
 import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type NativeImage, type WebContents } from 'electron';
 import { IpcChannel, isScriptTool, SCRIPTS_OFF_TEXT, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
-import { isProfilePartition, browserProfilePartition } from '@seshboard/protocol/client';
+import { isProfilePartition, browserProfilePartition, localFileInput, shortUrl, isLocalFilePage } from '@seshboard/protocol/client';
+import type { LocalFilePages } from './localFilePages.ts';
 import { isBrowserSession } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
@@ -20,6 +21,8 @@ export interface BrowserAgentDeps {
   enabled(): boolean;
   /** Settings › Browser › Allow scripts in pages: evaluate and network (the engine checks it too, and asks per site). */
   scripts(): boolean;
+  /** Files on this computer: `open` takes a path or a `file:` address and loads the file's page (`localFilePages.ts`). */
+  localFiles: Pick<LocalFilePages, 'pageFor'>;
 }
 
 /** How long a page may take to load before `open` answers anyway. */
@@ -149,7 +152,9 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     }
   };
 
-  const describe = (page: WebContents) => `${page.getTitle() || 'Untitled'} (${page.getURL()})`;
+  /** A page's address for the agent: a file page as its file's path, not the scheme main serves it on. */
+  const addressOf = (page: WebContents) => (isLocalFilePage(page.getURL()) ? shortUrl(page.getURL()) : page.getURL());
+  const describe = (page: WebContents) => `${page.getTitle() || 'Untitled'} (${addressOf(page)})`;
 
   /** Resolves with `promise`, or rejects with `timeout` after `ms`. */
   const within = <T>(promise: Promise<T>, ms: number) => {
@@ -203,8 +208,16 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     }
 
     if (tool === 'open') {
-      const url = String(args.url ?? '');
-      if (!siteOf(url)) return fail(`Only http and https addresses open in the browser, not “${url}”.`);
+      let url = String(args.url ?? '').trim();
+      // A file on this computer (a path or a `file:` address) opens as its page on `seshboard-file:`.
+      const file = localFileInput(url);
+      if (file) {
+        const page = await deps.localFiles.pageFor(file);
+        if ('error' in page) return fail(page.error);
+        url = page.url;
+      } else if (!siteOf(url)) {
+        return fail(`Only web addresses (http, https) and files on this computer open in the browser, not “${url}”.`);
+      }
       // The browser profile the engine found for the name the agent gave (null: Default); only ever a profile's own id.
       const profileId = typeof args.profileId === 'string' && isProfilePartition(browserProfilePartition(args.profileId)) ? args.profileId : null;
       const profileName = profileId && typeof args.profileName === 'string' ? args.profileName : null;
@@ -213,7 +226,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       const page = pageOf(win, opened.contentsId);
       if (!page) return fail('The page did not open. Is the browser allowed in Settings › General?');
       await settled(page, null);
-      return { text: `Opened ${describe(page)}${profileName ? ` in the browser profile ${profileName}` : ''}. Use browser_snapshot to read it.`, url: page.getURL() };
+      return { text: `Opened ${describe(page)}${profileName ? ` in the browser profile ${profileName}` : ''}. Use snapshot to read it.`, url: page.getURL() };
     }
 
     // Off since the session started: the engine refuses too, and asks per site; this is the last word.
@@ -222,7 +235,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     const found = await target(win, request.sessionId, null, true, null, tool === 'screenshot');
     if (found.error) return fail(found.error);
     const page = pageOf(win, found.contentsId);
-    if (!page) return fail('No page is open in this session’s browser. Use browser_open first.');
+    if (!page) return fail('No page is open in this session’s browser. Open one with the open tool first: a web address or a file on this computer.');
 
     switch (tool) {
       case 'snapshot': {
@@ -232,7 +245,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       case 'click': {
         const ref = String(args.ref ?? '');
         const spot = (await page.executeJavaScript(locateScript(ref), true)) as { x: number; y: number; name: string; covered: boolean } | null;
-        if (!spot) return fail(`No element ${ref} on the page now. Take a new browser_snapshot.`);
+        if (!spot) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         // Input events are in the page's own pixels, which its zoom scales.
         const zoom = page.getZoomFactor();
@@ -248,7 +261,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       case 'type': {
         const ref = String(args.ref ?? '');
         const text = String(args.text ?? '');
-        if (!(await page.executeJavaScript(focusScript(ref), true))) return fail(`No element ${ref} on the page now. Take a new browser_snapshot.`);
+        if (!(await page.executeJavaScript(focusScript(ref), true))) return fail(`No element ${ref} on the page now. Take a new snapshot.`);
         const before = page.getURL();
         if (text) await page.insertText(text);
         else for (const event of keyEvents('Backspace')!) page.sendInputEvent(event);

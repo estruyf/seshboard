@@ -199,6 +199,18 @@ process.parentPort.on('message', (event) => {
     }
     return;
   }
+  // The smoke run's Activity › Waiting step: made-up waits and check-ins, or null to take them away.
+  if (data?.type === 'smokeAttentionWaits') {
+    const { seed } = data as { seed?: unknown };
+    const valid = (w: unknown): w is { sessionId: string; state: 'question' | 'permission' | 'review' | 'error'; startedAt: number; endedAt: number } => {
+      const r = w as Record<string, unknown> | null;
+      return !!r && typeof r.sessionId === 'string' && ['question', 'permission', 'review', 'error'].includes(r.state as string) && typeof r.startedAt === 'number' && typeof r.endedAt === 'number';
+    };
+    const s = seed as { waits?: unknown; checkIns?: unknown } | null | undefined;
+    if (s === null) engine.smokeAttentionWaits(null);
+    else if (s && Array.isArray(s.waits) && Array.isArray(s.checkIns)) engine.smokeAttentionWaits({ waits: s.waits.filter(valid), checkIns: s.checkIns.filter((at): at is number => typeof at === 'number') });
+    return;
+  }
   // The smoke run's orchestrator step: a stand-in session becomes an orchestrator and calls one of its tools.
   if (data?.type === 'smokeOrchestrator') {
     const { sessionId, projectRoot, tool, args } = data as { sessionId?: unknown; projectRoot?: unknown; tool?: unknown; args?: unknown };
@@ -243,6 +255,12 @@ process.parentPort.on('message', (event) => {
   // Whether someone uses this computer (keyboard or mouse in the last 5 minutes, not locked): pushes wait for away.
   if (data?.type === 'presence') {
     engine.setPresent((data as { present?: unknown }).present === true);
+    return;
+  }
+  // Do not disturb: phone pushes wait until then (null: off).
+  if (data?.type === 'doNotDisturb') {
+    const until = (data as { until?: unknown }).until;
+    engine.setDoNotDisturb(typeof until === 'number' && Number.isFinite(until) ? until : null);
     return;
   }
   // Settings › Mods › Show mods.

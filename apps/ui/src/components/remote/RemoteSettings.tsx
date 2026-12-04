@@ -120,7 +120,7 @@ export function RemoteSettings() {
       <section aria-labelledby={titleId} className="grid gap-5">
         <div className="grid gap-0.5">
           <div className="flex items-center justify-between gap-4">
-            <h2 id={titleId} className="text-body font-semibold">
+            <h2 id={titleId} className="text-body font-semibold" data-settings-heading="Remote">
               Remote
             </h2>
             <Switch checked={settings.enabled} label="Allow access from my phone" onChange={(enabled) => configure({ enabled })} dataAttrs={{ 'data-remote-enabled': true }} />
@@ -164,7 +164,7 @@ export function RemoteSettings() {
 
       <section className="grid gap-4 border-t border-border pt-6" aria-labelledby={`${titleId}-computers`} data-remote-computers>
         <div className="grid gap-0.5">
-          <h3 id={`${titleId}-computers`} className="text-body font-semibold">
+          <h3 id={`${titleId}-computers`} className="text-body font-semibold" data-settings-heading="Other computers">
             Other computers
           </h3>
           <p className="text-ui text-muted">Follow Seshboard on another computer from here. Claude keeps running there.</p>

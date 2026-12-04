@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ContextItem } from '@seshboard/protocol/client';
 import { MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
-import { addChips, chipLabel, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason } from './contextItems.ts';
+import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason } from './contextItems.ts';
 
 const file = (path: string, extra: Partial<Extract<ContextItem, { kind: 'file' }>> = {}): Extract<ContextItem, { kind: 'file' }> => ({ kind: 'file', path, directory: false, ...extra });
 
@@ -192,3 +192,21 @@ describe('lines from the Files panel', () => {
     expect(item.text.split('\n').at(-1)).toBe('… and 10 more');
   });
 });
+
+describe('tags in the text', () => {
+  it('gives files, sessions and issues a tag, pasted text none', () => {
+    expect(chipToken({ kind: 'file', path: '/repo/src/app.ts', directory: false }, '/repo')).toBe('@src/app.ts');
+    expect(chipToken({ kind: 'session', sessionId: 's1', label: 'Fix login' }, '/repo')).toBe('@Fix login');
+    expect(chipToken({ kind: 'github', type: 'issue', repo: 'o/r', number: 32, title: 'T', url: 'https://github.com/o/r/issues/32' }, '/repo')).toBe('#32');
+    expect(chipToken({ kind: 'text', source: 'paste', label: 'Pasted text', text: 'x' }, '/repo')).toBeNull();
+  });
+
+  it('does not mention a file twice when its tag is in the text', () => {
+    const file = { kind: 'file' as const, path: '/repo/src/app.ts', directory: false };
+    expect(promptWithContext('look at @src/app.ts now', [file], '/repo')).toBe('look at @src/app.ts now');
+    expect(promptWithContext('look at this', [file], '/repo')).toBe('look at this\n\n@src/app.ts');
+    // The tag's padding stays in the box.
+    expect(promptWithContext('look at \u2005@\u2005src/app.ts\u2004 now', [file], '/repo')).toBe('look at @src/app.ts now');
+  });
+});
+

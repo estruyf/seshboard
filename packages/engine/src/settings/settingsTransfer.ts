@@ -45,6 +45,8 @@ import {
   type NotificationPrefs,
   type SoundEvent,
   type SoundPrefs,
+  ATTENTION_MODE_LABEL,
+  type AttentionPrefs,
 } from '@seshboard/protocol';
 import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
@@ -109,6 +111,8 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   browserEnabled: 'Allow browser',
   webPreview: 'Allow browser previews',
   browserIntro: 'The browser card in the sidebar',
+  projectTags: 'Pick a project with @',
+  projectTagsIntro: 'The project tags card in New session',
   keepAwake: 'Keep this computer awake',
   autoUpdate: 'Automatic updates',
   updateChannel: 'Update channel',
@@ -127,7 +131,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   quickStartShortcut: 'Quick start shortcut',
   quickStartBackground: 'Start quick starts in the background',
   quickStartNeedsYou: 'Show what needs you in quick start',
-  notificationsPausedUntil: 'Pause notifications',
+  notificationsPausedUntil: 'Do not disturb',
   archiveAfterDays: 'Move finished sessions to Done after',
   deleteArchived: 'Delete Done sessions',
   doneOnMerge: 'Move to Done when its pull request merges',
@@ -173,6 +177,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
   githubStar: 'Star on GitHub',
   notifications: 'Notifications',
   sounds: 'Sounds',
+  attention: 'Attention',
 };
 
 /** The sounds' moments as Settings › Notifications names them. */
@@ -235,6 +240,8 @@ const isNotifications = (value: unknown): value is NotificationPrefs => typeof v
 const isSounds = (value: unknown): value is SoundPrefs => typeof value === 'object' && value !== null && 'byEvent' in value && 'volume' in value;
 const showSounds = (sounds: SoundPrefs) =>
   `${sounds.enabled ? 'on' : 'off'}, ${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
+/** Attention: the mode's name ("Pull", "Custom"). */
+const isAttention = (value: unknown): value is AttentionPrefs => typeof value === 'object' && value !== null && 'byState' in value && 'mode' in value;
 /** Auto model: "off", or "on, picks Haiku, Sonnet and Opus, balanced". */
 const isAutoModel = (value: unknown): value is AutoModelPrefs => typeof value === 'object' && value !== null && 'allowed' in value && 'lean' in value;
 // A focus limit of null is the limit turned off.
@@ -251,6 +258,8 @@ const showValue = (value: unknown) =>
           : 'off'
       : isSounds(value)
         ? showSounds(value)
+      : isAttention(value)
+        ? ATTENTION_MODE_LABEL[value.mode]
       : isDeleting(value)
         ? value.enabled
           ? `after ${value.afterDays} days`

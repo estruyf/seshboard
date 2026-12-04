@@ -25,7 +25,7 @@ const rowKey = (row: SidebarListRow): string =>
           ? `queue-${row.entry.item.id}`
           : row.kind === 'queue-header'
             ? 'queue-header'
-            : row.kind === 'project' || row.kind === 'project-summary' || row.kind === 'queue-label'
+            : row.kind === 'project' || row.kind === 'computer' || row.kind === 'project-summary' || row.kind === 'queue-label'
               ? `${row.kind}-${row.key}`
               : 'archived-header';
 
@@ -87,7 +87,7 @@ export function VirtualRows({
   });
   const sessionId = selectedId && renderedIds.includes(selectedId) ? selectedId : (renderedIds[0] ?? null);
   // With every project folded and no session on screen, the first project's header is the Tab stop.
-  const projectKey = sessionId === null ? ((items.map((item) => rows[item.index]).find((row) => row?.kind === 'project') as Extract<SidebarListRow, { kind: 'project' }> | undefined)?.key ?? null) : null;
+  const projectKey = sessionId === null ? ((items.map((item) => rows[item.index]).find((row) => row?.kind === 'project' || row?.kind === 'computer') as Extract<SidebarListRow, { kind: 'project' | 'computer' }> | undefined)?.key ?? null) : null;
   const tabStops: RowTabStops = { sessionId, projectKey };
 
   return (

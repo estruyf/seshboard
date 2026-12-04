@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tokenAtCaret } from './tokens.ts';
+import { tokenAtCaret, tokenSpan } from './tokens.ts';
 
 const at = (text: string) => tokenAtCaret(text, text.length);
 
@@ -23,5 +23,20 @@ describe('tokenAtCaret', () => {
 
   it('only looks before the caret', () => {
     expect(tokenAtCaret('#32 and more', 3)).toEqual({ kind: 'issue', start: 0, query: '32' });
+  });
+});
+
+describe('tokenSpan', () => {
+  it('reads the token from the caret', () => {
+    expect(tokenSpan('fix @Proj', 9, 0, '@')).toEqual({ start: 4, end: 9 });
+    expect(tokenSpan('look at #41 now', 11, 0, '#')).toEqual({ start: 8, end: 11 });
+  });
+
+  it('falls back to where the list opened, with the word after it', () => {
+    expect(tokenSpan('fix @Proj and more', 18, 4, '@')).toEqual({ start: 4, end: 9 });
+  });
+
+  it('is null when the sign is gone', () => {
+    expect(tokenSpan('fix it', 6, 4, '@')).toBeNull();
   });
 });

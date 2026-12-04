@@ -23,4 +23,20 @@ describe('fuzzyScore', () => {
     expect(ranked[0]).toBe('Session settings');
     expect(fuzzyScore('term', 'Toggle terminal')!).toBeGreaterThan(fuzzyScore('term', 'The early ram')!);
   });
+
+  it('ranks the query found whole above the same letters spread over words', () => {
+    const names = ['moth-in-the-machine', 'intranet', 'e2e-intranet', 'peloton-meilsen-tracking', 'ai-intranet', 'presentation-ai-chaos'];
+    const ranked = [...names].sort((a, b) => fuzzyScore('int', b)! - fuzzyScore('int', a)!);
+    expect(ranked[0]).toBe('intranet');
+    expect(ranked.slice(1, 3).sort()).toEqual(['ai-intranet', 'e2e-intranet']);
+  });
+
+  it('highlights the whole run, at a word start when there is one', () => {
+    expect(fuzzyMatch('int', 'ai-intranet')?.indices).toEqual([3, 4, 5]);
+    expect(fuzzyMatch('int', 'moth-in-the-machine')?.indices).toEqual([5, 6, 8]);
+  });
+
+  it('still ranks initials above a run inside a word', () => {
+    expect(fuzzyScore('ate', 'Add to editor')!).toBeGreaterThan(fuzzyScore('ate', 'Create')!);
+  });
 });

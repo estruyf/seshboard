@@ -1,5 +1,6 @@
 import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
+import { stripTagPads, tagIndex } from './tags.ts';
 
 /** A chip in the context tray: an item to send with the message, and an id to remove it by. */
 export type ContextChip = ContextItem & { id: string };
@@ -121,13 +122,16 @@ export function fenceFor(text: string): string {
 }
 
 /**
- * The message Claude gets: what you typed, then the files as `@` mentions on one line (Claude reads them itself), then
+ * The message Claude gets: what you typed (without the tags' padding), then the files as `@` mentions on one line (Claude reads them itself), then
  * each piece of text in a fenced block under its label, then a stub for each linked session, which the engine turns
  * into a brief about it when the message goes to Claude (docs/session-linking.md), then a stub for each attached issue
  * or pull request, which the engine turns into its title, link, labels and text.
  */
 export function promptWithContext(text: string, chips: readonly ContextItem[], cwd: string | null): string {
-  const files = chips.filter((c): c is Extract<ContextItem, { kind: 'file' }> => c.kind === 'file');
+  // The tags' padding is only for the pills in the box.
+  text = stripTagPads(text);
+  // A file whose tag is in the text already (`@src/app.ts`, picked from the @ list) is mentioned there.
+  const files = chips.filter((c): c is Extract<ContextItem, { kind: 'file' }> => c.kind === 'file' && tagIndex(text, mentionFor(c, cwd)) < 0);
   const texts = chips.filter((c): c is Extract<ContextItem, { kind: 'text' }> => c.kind === 'text');
   const sessions = chips.filter((c): c is Extract<ContextItem, { kind: 'session' }> => c.kind === 'session');
   const parts = [text.trim()];
@@ -224,4 +228,15 @@ export function chipsSummary(chips: readonly ContextItem[]): string {
     prs && say(prs, 'pull request', 'pull requests'),
   ].filter(Boolean) as string[];
   return parts.length > 2 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join(' and ');
+}
+
+/**
+ * The tag a chip has in the message's text, drawn as a pill while it is there: a file's `@` mention, a linked
+ * session's `@label`, an issue's or pull request's `#148`. Pasted text has none.
+ */
+export function chipToken(item: ContextItem, cwd: string | null): string | null {
+  if (item.kind === 'file') return mentionFor(item, cwd);
+  if (item.kind === 'session') return `@${item.label}`;
+  if (item.kind === 'github') return `#${item.number}`;
+  return null;
 }

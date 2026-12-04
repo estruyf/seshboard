@@ -118,6 +118,25 @@ describe('Attention', () => {
     expect(a.badge()).toBe(1);
   });
 
+  it('gives a waiting prompt its state, and counts sessions in the badge by Settings › Attention', () => {
+    const a = new Attention();
+    expect(a.onPermission(request('r1', 'q', 'AskUserQuestion'))[0]!.attention).toBe('question');
+    expect(a.onPermission(request('r2', 'p', 'ExitPlanMode'))[0]!.attention).toBe('permission');
+    a.onHost(host('running', { sessionId: 'r' }));
+    a.onHost(host('idle', { sessionId: 'r' }));
+    a.setSummary({ id: 'r', title: 'Review', unread: true, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
+    a.onHost(host('error', { sessionId: 'e' }));
+    a.onHost(host('running', { sessionId: 'w' }));
+    expect(Object.fromEntries([...a.attentions()].map(([id, w]) => [id, w.state]))).toEqual({ q: 'question', p: 'permission', r: 'review', e: 'error' });
+    const table = (on: (state: string) => boolean) => ({ byState: Object.fromEntries(['question', 'permission', 'review', 'error'].map((s) => [s, { banner: false, sound: false, badge: on(s) }])) as never });
+    expect(a.badgeFor(table(() => true))).toBe(4);
+    expect(a.badgeFor(table(() => false))).toBe(0);
+    expect(a.badgeFor(table((s) => s === 'error' || s === 'permission'))).toBe(2);
+    // Read: no longer waits for a review.
+    a.setSummary({ id: 'r', title: 'Review', unread: false, updatedAt: 5, archivedAt: null, remindAt: null, remindedAt: null });
+    expect(a.attentions().has('r')).toBe(false);
+  });
+
   it('notifies for terminal sessions waiting, but not for Claude desktop or IDE sessions', () => {
     const a = new Attention();
     expect(a.onLive([live('cli', 'needs-you'), live('desk', 'needs-you', 'desktop'), live('ide', 'needs-you', 'ide')])).toMatchObject([

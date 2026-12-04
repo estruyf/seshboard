@@ -72,8 +72,8 @@ export interface SessionToolsDeps {
   catchUp(sessionId: string): CatchUp | null;
   /** A brief of a session, as session linking writes it for `from`. */
   brief(from: string, sessionId: string, label: string): Promise<string>;
-  /** Pushes a line to the paired phones; false when none would get it. */
-  notify(sessionId: string, text: string, needsYou: boolean): boolean;
+  /** Pushes a line to the paired phones; false when none would get it, `held` while Do not disturb is on. */
+  notify(sessionId: string, text: string, needsYou: boolean): boolean | 'held';
   /** Runs a shell action in a terminal you see and waits for it to end. */
   runAction(sessionId: string, projectRoot: string, cwd: string, actionId: string): Promise<{ exitCode: number | null; stopped: boolean; output: string }>;
   /** Starts the next session of a hand-off, in `cwd`, under `parentId`; its id. */
@@ -532,7 +532,9 @@ export class SessionTools {
     const sent = (this.notified.get(sessionId) ?? []).filter((at) => now - at < 3_600_000);
     if (sent.length && now - sent[sent.length - 1]! < NOTIFY_GAP_MS) return fail('A notification went less than a minute ago. Send the next one when there is news.');
     if (sent.length >= NOTIFY_PER_HOUR) return fail(`${NOTIFY_PER_HOUR} notifications went in the last hour, the most there may be. Tell the user in your reply instead.`);
-    if (!this.deps.notify(sessionId, text, args.needs_you === true)) return { text: 'No paired phone gets notifications from this computer, so nothing was sent. Tell the user in your reply.' };
+    const pushed = this.deps.notify(sessionId, text, args.needs_you === true);
+    if (pushed === 'held') return { text: 'The user turned on Do not disturb on this computer, so nothing was sent. Tell the user in your reply.' };
+    if (!pushed) return { text: 'No paired phone gets notifications from this computer, so nothing was sent. Tell the user in your reply.' };
     this.notified.set(sessionId, [...sent, now]);
     return { text: 'Sent to the user’s phone.' };
   }

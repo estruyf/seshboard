@@ -1,6 +1,6 @@
 import { ViewHeader } from '../ViewHeader.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
-import { ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { ChevronDown, Clock, CornerDownRight, Folder, FolderGit2, GitBranch, Info, Link2, ListEnd, MessageCircleQuestion, Play, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_MODEL, notWithYet, PROVIDER_NAMES, remoteOnlyBranches, PROVIDER_SHORT_NAMES, projectOf, type OptionalProvider, type SessionProvider, type ContextItem, type Effort, type GithubIssueDetail, type ProviderFeature, type GithubPrDetail, type ImageAttachment, type LaterDraft, type LaterItem, type PermissionMode, type ProjectInspection, type Schedule, type QueueWaitFor, type SlashCommand, type WorktreeStatus } from '@seshboard/protocol/client';
 import { useProvider, useProviderReadiness, useProviders } from '../../state/providersStore.ts';
@@ -18,7 +18,7 @@ import { AddProjectDialog } from '../projects/AddProjectDialog.tsx';
 import { routeHint } from './route.ts';
 import { filterBranches } from '../worktree/branchMenu.ts';
 import { fastModeFace } from '../../lib/fastMode.ts';
-import { basename } from '../../lib/format.ts';
+import { basename, tildify } from '../../lib/format.ts';
 import { findModelOption } from '../../lib/models.ts';
 import { MODE_LABEL, nextMode, randomWorktreeName } from '../../lib/modes.ts';
 import { thisComputerName } from '../../lib/platform.ts';
@@ -89,6 +89,8 @@ import { useStartUnder } from '../../state/startUnderStore.ts';
 import { currentCheckoutBlocked, forkCaution, linkBanner, NO_AUTOSTART, otherRepository, prBranch, readOnlyFork, startNote, startPrompt, takenWorktreeNames, uniqueWorktreeName, worktreeNameFor } from '../github/githubStart.ts';
 import { chipItem, reasonLine } from '../github/githubText.ts';
 import { activityByProject, latestBranches, orderProjects, tileStatus } from './projectTiles.ts';
+import { tagHints, taggableProjects } from './projectTags.ts';
+import { ProjectTagsIntro } from './ProjectTagsIntro.tsx';
 import { addOrSelect } from './pathInput.ts';
 import { branchLabel, branchNote } from './trayLabels.ts';
 import { baseChoices } from './worktreeBases.ts';
@@ -129,6 +131,9 @@ function LocalNewSession() {
   const archiveAfterDays = usePreferences((s) => s.prefs.archiveAfterDays);
   const autoModel = usePreferences((s) => s.prefs.autoModel);
   const projectOrder = usePreferences((s) => s.prefs.projectOrder);
+  /** Project tags: New session opens on a quick question, and the `@` list picks the project. */
+  const projectTagsOn = usePreferences((s) => s.prefs.projectTags);
+  const projectTagsIntro = usePreferences((s) => s.prefs.projectTagsIntro === 'ask' && !s.prefs.projectTags);
   const newSessionMode = usePreferences((s) => s.prefs.newSessionMode);
   const newSessionModel = usePreferences((s) => s.prefs.newSessionModel);
   const newSessionEffort = usePreferences((s) => s.prefs.newSessionEffort);
@@ -155,6 +160,8 @@ function LocalNewSession() {
   const [suggestedName, setSuggestedName] = useState(randomWorktreeName);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [draftPrompt, setDraftPrompt] = useState('');
+  /** The project picked with `@`: its tag is in the text while New session works in it. */
+  const [taggedRoot, setTaggedRoot] = useState<string | null>(null);
   /** The images in the message box, which go to the queue with the prompt. */
   const [draftAttachments, setDraftAttachments] = useState<ImageAttachment[]>([]);
   /** The context chips in the message box (files, folders, pasted text), which go to the queue as chips. */
@@ -379,7 +386,8 @@ function LocalNewSession() {
         const stored = readGlobals(value);
         setQuestionChoices(readQuestionChoices(questionValue));
         setLastMode(readLastMode(lastModeValue));
-        if (!folderFromLink.current) setCwd((current) => current ?? stored.cwd);
+        // With project tags on, New session opens on a quick question (below), never on the last project.
+        if (!folderFromLink.current && !usePreferences.getState().prefs.projectTags) setCwd((current) => current ?? stored.cwd);
         setLoaded(true);
       },
       // Without the remembered choices, start from the initial ones rather than never getting going.
@@ -428,6 +436,8 @@ function LocalNewSession() {
     // New session asked for plainly (not through Schedule a session, taken below): Start is Start again.
     if (!useSchedules.getState().scheduleFirst) setScheduleFirst(false);
     if ((fromLater && !useLater.getState().request) || (fromSchedule && !useSchedules.getState().request)) leaveQueued();
+    // With project tags on, an empty New session opens without a project again. A folder asked for comes after this.
+    else if (projectTagsOn && questionsDir && !draftPrompt.trim() && !useProjects.getState().newSessionIn) setCwd(questionsDir);
   }, [focusRequest]);
   // Schedule a session: taken once, after the request above, which comes with it.
   useEffect(() => {
@@ -464,10 +474,10 @@ function LocalNewSession() {
     useProjects.getState().startIn(null);
   }, [newSessionIn]);
   useEffect(() => {
-    // Only fills an empty field. A project filtered in the sidebar is the natural default.
-    const preferred = projectFilter && folders.includes(projectFilter) ? projectFilter : folders[0];
+    // Only fills an empty field. A project filtered in the sidebar is the natural default; with project tags on, a quick question.
+    const preferred = projectTagsOn ? questionsDir : projectFilter && folders.includes(projectFilter) ? projectFilter : folders[0];
     if (loaded && !cwd && preferred && !folderFromLink.current) setCwd((c) => c ?? preferred);
-  }, [loaded, folders, cwd, projectFilter]);
+  }, [loaded, folders, cwd, projectFilter, projectTagsOn, questionsDir]);
   // A `seshboard://new-session` link: fill in its folder and prompt. Unless it says `autostart`, nothing
   // is sent; the user reads it and presses Enter.
   useEffect(() => {
@@ -1347,6 +1357,14 @@ function LocalNewSession() {
         : null;
 
   const projectName = cwd ? (project?.name ?? basename(cwd)) : null;
+  /** Project tags are on, with a quick question to fall back to, and this is New session's own prompt (not a queued item). */
+  const tagging = projectTagsOn && questionsDir !== null && !fromLater && !fromSchedule;
+  const tagList = (query: string) =>
+    taggableProjects({ ordered, query, current: question ? null : cwd, nameOf: (root) => projects.get(root)?.name ?? basename(root), home }).map((root) => ({
+      root,
+      name: projects.get(root)?.name ?? basename(root),
+      detail: lastBranches.get(root) ?? tildify(root, home),
+    }));
   const savedPromptCount = useSavedPrompts(cwd && !question ? cwd : null).prompts.length;
   const clearButton = (attr: 'data-clear-link-prompt' | 'data-clear-draft') => (
     <Button variant="quiet" size="sm" onClick={clearPrompt} className="-my-1 shrink-0" {...{ [attr]: true }}>
@@ -1623,6 +1641,19 @@ function LocalNewSession() {
 
           {!fromLater && <PromptChips root={cwd && !question ? cwd : null} draftKey={draftKey} />}
 
+          {projectTagsIntro && !fromLater && !fromSchedule && <ProjectTagsIntro />}
+          {/* Project tags on: what @ and # add here, and, before a project is picked, what a message without one is. */}
+          {tagging && (
+            <p className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-1 text-meta text-muted" data-project-tag-hint>
+              {tagHints(!question).map((hint) => (
+                <span key={hint.text} className="flex items-center gap-1.5" data-project-tag-question={hint.sign ? undefined : true}>
+                  {hint.sign && <span className="rounded bg-text/8 px-1 font-mono text-ui text-text">{hint.sign}</span>}
+                  {hint.text}
+                </span>
+              ))}
+            </p>
+          )}
+
           {/* The message box with its route strip on top: the strip's bottom edge is the card's top border, so the
               card's top corners are square. With a folder picked, the strip and the card take its project's colour. */}
           <div className="flex min-h-0 flex-col [&_[data-composer-card]]:rounded-t-none" data-project-color={projectColor ?? undefined}>
@@ -1668,17 +1699,44 @@ function LocalNewSession() {
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => setPickerRequest((n) => n + 1)}
-                    aria-label={`Project: ${projectName}. Change project`}
-                    data-tooltip={cwd}
-                    data-route-project
-                    className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50"
+                  {/* With project tags on, the project is a pill with its × inside: back to no project, a quick question. */}
+                  <span
+                    className={`flex h-7 min-w-0 shrink items-center rounded-md ${tagging && questionsDir ? (projectColor ? '' : 'bg-text/8') : ''}`}
+                    style={tagging && questionsDir && projectColor ? { backgroundColor: `color-mix(in srgb, ${projectColor} 18%, transparent)` } : undefined}
+                    data-route-project-pill={tagging && questionsDir ? true : undefined}
                   >
-                    <ProjectIcon project={project} root={cwd} size={16} />
-                    <span className="truncate">{projectName}</span>
-                  </button>
+                    {tagging && questionsDir ? (
+                      // A tag, not a menu: the project changes with @ or the list, and the × drops it.
+                      <span className="flex h-7 min-w-0 shrink items-center gap-1.5 pr-1 pl-1.5 text-ui font-semibold text-text" data-tooltip={cwd} data-route-project>
+                        <ProjectIcon project={project} root={cwd} size={16} />
+                        <span className="truncate">{projectName}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPickerRequest((n) => n + 1)}
+                        aria-label={`Project: ${projectName}. Change project`}
+                        data-tooltip={cwd}
+                        data-route-project
+                        className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-md px-1.5 text-ui font-semibold text-text hover:bg-border/50"
+                      >
+                        <ProjectIcon project={project} root={cwd} size={16} />
+                        <span className="truncate">{projectName}</span>
+                      </button>
+                    )}
+                    {tagging && questionsDir && (
+                      <button
+                        type="button"
+                        onClick={() => changeFolder(questionsDir)}
+                        aria-label="Ask without a project"
+                        data-tooltip="Ask without a project"
+                        data-project-tag-clear
+                        className="mr-1 grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-border/60 hover:text-text"
+                      >
+                        <X size={12} strokeWidth={2.25} aria-hidden />
+                      </button>
+                    )}
+                  </span>
                   <span aria-hidden className="text-faint">
                     /
                   </span>
@@ -1833,6 +1891,29 @@ function LocalNewSession() {
               ultrathink={!runWith}
               savedPrompts={{ root: cwd && !question ? cwd : null, projectName: projectName ?? 'This project' }}
               links={{ sessionId: null, root: cwd }}
+              projectTags={
+                tagging
+                  ? {
+                      list: tagList,
+                      onPick: (root) => {
+                        setTaggedRoot(root);
+                        changeFolder(root);
+                      },
+                      // Taking the tag out of the text goes back to no project.
+                      current:
+                        taggedRoot === cwd && cwd && !question && questionsDir
+                          ? {
+                              token: `@${projectName}`,
+                              root: cwd,
+                              onRemove: () => {
+                                setTaggedRoot(null);
+                                changeFolder(questionsDir);
+                              },
+                            }
+                          : undefined,
+                    }
+                  : undefined
+              }
               github={{ root: cwd && !question ? cwd : null }}
               onDraftLoaded={onDraftLoaded}
               restored={restored !== null}

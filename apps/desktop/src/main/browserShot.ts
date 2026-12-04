@@ -47,8 +47,8 @@ export function shotFailure(message: string): ShotFailure {
 /** The sentence the agent gets when no attempt gave a picture. `errors` are the attempts' messages, in order. */
 export function shotFailureText(place: ShotPlace, errors: readonly string[]): string {
   const failures = errors.map(shotFailure);
-  const fallback = 'browser_snapshot and browser_read still read the page.';
-  if (failures.includes('gone')) return 'The page went away while Seshboard took the picture. Use browser_open to load it again.';
+  const fallback = 'snapshot and read still read the page.';
+  if (failures.includes('gone')) return 'The page went away while Seshboard took the picture. Use open to load it again.';
   if (place.windowHidden) return `Seshboard’s window is minimized or hidden, so the page is not drawn. Show the window and try again. ${fallback}`;
   if (place.onScreen === false) return `The Browser panel is not on screen, so there is nothing to capture. Open this session and its Browser panel in Seshboard, then try again. ${fallback}`;
   // A cause the agent may act on, as Electron said it; the compositor's own names never.

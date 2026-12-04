@@ -11,6 +11,7 @@ import {
   type DeleteArchived,
 } from "./retention.ts";
 
+import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, type AutoModelPrefs } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
@@ -26,6 +27,7 @@ export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";
+export * from "./attention.ts";
 
 /**
  * The small API the preload script exposes on `window.seshboard`.
@@ -100,6 +102,8 @@ export const IpcChannel = {
   webPreviewEvent: "seshboard:web-preview-event",
   webPreviewAddressFocus: "seshboard:web-preview-address-focus",
   webPreviewClearData: "seshboard:web-preview-clear-data",
+  browserFilePage: "seshboard:browser-file-page",
+  browserFileExternal: "seshboard:browser-file-external",
   webPreviewShowDownload: "seshboard:web-preview-show-download",
   webPreviewResetPartition: "seshboard:web-preview-reset-partition",
   webPreviewKeysToWindow: "seshboard:web-preview-keys-to-window",
@@ -380,7 +384,7 @@ export type DockActivityMode = (typeof DOCK_ACTIVITY_MODES)[number];
 /** The sidebar's order: by time and state (`recent`), or what takes least to unblock first (`quickest`). */
 export type SidebarSort = "recent" | "quickest";
 /** How the sidebar groups its sessions: by state (Needs you, Working, To review, Open) or by project. */
-export type SidebarGroup = "state" | "project";
+export type SidebarGroup = "state" | "project" | "computer";
 /** The session tools the rail at a session's right edge can show (a mod's panes go under `mods`). */
 export const RAIL_TOOLS = ["files", "changes", "terminal", "web", "ask", "agents", "commands", "note", "mods"] as const;
 export type RailTool = (typeof RAIL_TOOLS)[number];
@@ -415,6 +419,9 @@ export type GithubStar = "ask" | "done";
 
 /** The browser's card in the sidebar after the update (`Preferences.browserIntro`). */
 export type BrowserIntro = "ask" | "done";
+
+/** The card on New session that offers project tags after the update (`Preferences.projectTagsIntro`). */
+export type ProjectTagsIntro = "ask" | "done";
 
 /**
  * The moments that can play a sound: Claude needs you (a permission, a question or a plan), finished a turn,
@@ -649,6 +656,13 @@ export interface Preferences {
   /** The sidebar's card that tells about the browser after the update: shown (`ask`, the browser on) until you open it or say Got it. */
   browserIntro: BrowserIntro;
   /**
+   * Settings › General › New sessions: "Pick a project with @". On, New session opens on a quick question, and the
+   * message box's `@` list offers your projects above sessions and files. Off by default.
+   */
+  projectTags: boolean;
+  /** New session's card that offers project tags after the update: shown (`ask`) until you turn them on or say Not now. */
+  projectTagsIntro: ProjectTagsIntro;
+  /**
    * Settings › General › Menu bar: "Show in the menu bar" ("in the notification area" on Windows). The working light,
    * what needs you and new work, from the menu bar's icon. On by default.
    */
@@ -669,7 +683,10 @@ export interface Preferences {
   quickStartBackground: boolean;
   /** Settings › General › Quick start: "Show what needs you", the waiting sessions at the top of the panel. */
   quickStartNeedsYou: boolean;
-  /** Pause notifications (the menu bar): no notifications or sounds until this time (ms since epoch); null when not paused. */
+  /**
+   * Do not disturb (#416, once Pause notifications): no notifications, sounds, Dock bounce or phone pushes until this
+   * time (ms since epoch; `DND_UNTIL_OFF` until you turn it off); null when it is off. This computer's only.
+   */
   notificationsPausedUntil: number | null;
   /** Finished sessions leave the sidebar's main list after this many days without activity (1–365). */
   archiveAfterDays: number;
@@ -748,7 +765,7 @@ export interface Preferences {
   providerOffersDismissed: string[];
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
-  /** The sidebar's View button: group the sessions by state or by project. */
+  /** The sidebar's View button: group the sessions by state, by project or by computer. */
   sidebarGroup: SidebarGroup;
   /** The View button's Show › Done: Done docked under the list. Off, Done shows only while searching. */
   sidebarShowDone: boolean;
@@ -788,6 +805,11 @@ export interface Preferences {
   notifications: NotificationPrefs;
   /** Settings › Notifications: a sound per moment, with or without the notification. */
   sounds: SoundPrefs;
+  /**
+   * Settings › Attention: the mode, and per state whether a waiting session shows a banner, plays its sound and counts
+   * in the Dock. `notifications.enabled` and `sounds.enabled` stay the switches over every banner and sound.
+   */
+  attention: AttentionPrefs;
   /**
    * When the first launch setup was finished or left (ms since epoch). Null on a fresh install, which opens the setup;
    * 0 for preferences saved before the setup existed, so people who used Seshboard before never see it uninvited.
@@ -845,6 +867,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   browserEnabled: true,
   webPreview: true,
   browserIntro: "ask",
+  projectTags: false,
+  projectTagsIntro: "ask",
   menuBar: true,
   keepRunning: true,
   hideDock: false,
@@ -893,6 +917,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   githubStar: "ask",
   notifications: DEFAULT_NOTIFICATIONS,
   sounds: DEFAULT_SOUNDS,
+  attention: DEFAULT_ATTENTION,
   setupCompletedAt: null,
 };
 
@@ -1084,6 +1109,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.browserEnabled === "boolean") out.browserEnabled = raw.browserEnabled;
   if (typeof raw.webPreview === "boolean") out.webPreview = raw.webPreview;
   if (oneOf(["ask", "done"] as const, raw.browserIntro)) out.browserIntro = raw.browserIntro;
+  if (typeof raw.projectTags === "boolean") out.projectTags = raw.projectTags;
+  if (oneOf(["ask", "done"] as const, raw.projectTagsIntro)) out.projectTagsIntro = raw.projectTagsIntro;
   if (typeof raw.menuBar === "boolean") out.menuBar = raw.menuBar;
   if (typeof raw.keepRunning === "boolean") out.keepRunning = raw.keepRunning;
   if (typeof raw.hideDock === "boolean") out.hideDock = raw.hideDock;
@@ -1130,7 +1157,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.githubHintSeen = [...new Set(raw.githubHintSeen.filter((r): r is string => typeof r === "string" && r.length > 0 && r.length <= 4096))].slice(-500);
   if (oneOf(["recent", "quickest"] as const, raw.sidebarSort))
     out.sidebarSort = raw.sidebarSort;
-  if (oneOf(["state", "project"] as const, raw.sidebarGroup))
+  if (oneOf(["state", "project", "computer"] as const, raw.sidebarGroup))
     out.sidebarGroup = raw.sidebarGroup;
   if (typeof raw.sidebarShowDone === "boolean") out.sidebarShowDone = raw.sidebarShowDone;
   if (Array.isArray(raw.railHidden))
@@ -1181,6 +1208,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   }
   const sounds = sanitizeSounds(raw);
   if (sounds) out.sounds = sounds;
+  if (raw.attention !== undefined) out.attention = sanitizeAttention(raw.attention, out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
   // A time, or null while the first launch setup is not finished; anything else keeps what was there.
   if (raw.setupCompletedAt === null || (typeof raw.setupCompletedAt === "number" && Number.isFinite(raw.setupCompletedAt) && raw.setupCompletedAt >= 0))
     out.setupCompletedAt = raw.setupCompletedAt === null ? null : Math.round(raw.setupCompletedAt);
@@ -1196,6 +1224,8 @@ export function preferencesFromDisk(input: unknown): Partial<Preferences> {
   const out = sanitizePreferences(input);
   const raw = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
   if (out.setupCompletedAt === undefined && Object.keys(raw).some((key) => key !== "setupCompletedAt")) out.setupCompletedAt = 0;
+  // Saved before attention modes: today's behaviour, from the notifications and sounds (a fresh install gets Push).
+  if (raw.attention === undefined && Object.keys(raw).length > 0) out.attention = deriveAttention(out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
   return out;
 }
 
@@ -1646,6 +1676,13 @@ export interface SeshboardBridge {
    * Default one's when left out). Resolves once it is done.
    */
   clearBrowsingData(origin: string | null, partition?: string): Promise<void>;
+  /**
+   * The browser's address of a file on this computer (`seshboard-file:`, docs/browser.md, Files in the browser), for the
+   * address bar and a file link's Open in browser, or why it can't open: no such file, the browser off.
+   */
+  browserFilePage(path: string): Promise<{ url: string } | { error: string }>;
+  /** Opens a page or picture on this computer in the system's browser (a file link's Open in system browser). False when it may not. */
+  openFileInSystemBrowser(path: string): Promise<boolean>;
   /** Shows a file a browser page downloaded this run in Finder (only those, never any other path). */
   showDownload(path: string): void;
   /**

@@ -1,5 +1,9 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { CircleDot, File, Folder, GitPullRequest, MessageSquare } from 'lucide-react';
 import type { MessageMark } from './messageMarks.ts';
+import type { TagLook } from './tags.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon, useProjectColor } from '../ProjectIcon.tsx';
 
 /**
  * The message drawn under its own text box, so the word ultrathink and a slash command at the start can have a
@@ -11,7 +15,7 @@ import type { MessageMark } from './messageMarks.ts';
  * The scroll offset and the scrollbar's width are written straight to the element, not through state, so they are in
  * the same frame as the box's own scroll (state would paint the old offset first).
  */
-export function UltrathinkMirror({ text, parts, textarea, className, disabled }: { text: string; parts: MessageMark[]; textarea: RefObject<HTMLTextAreaElement | null>; className: string; disabled?: boolean }) {
+export function UltrathinkMirror({ text, parts, textarea, className, disabled, tagLooks }: { text: string; parts: MessageMark[]; textarea: RefObject<HTMLTextAreaElement | null>; className: string; disabled?: boolean; tagLooks?: ReadonlyMap<string, TagLook> }) {
   const lines = useRef<HTMLDivElement>(null);
   const sync = () => {
     const el = textarea.current;
@@ -46,6 +50,8 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled }:
             <span key={i} className="ultrathink-word" data-ultrathink-word>
               {part.text}
             </span>
+          ) : part.mark === 'tag' ? (
+            <TagPill key={i} token={part.text} look={tagLooks?.get(part.text)} />
           ) : part.mark === 'command' ? (
             <span key={i} className="text-accent-ink" data-command-mark>
               {part.text}
@@ -58,5 +64,38 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled }:
         {text.endsWith('\n') && '​'}
       </div>
     </div>
+  );
+}
+
+const TAG_ICONS = { file: File, folder: Folder, session: MessageSquare, issue: CircleDot, pr: GitPullRequest } as const;
+
+/**
+ * A tag as a pill, over its padded text (`padTag`): the narrow spaces around the sign and at the end are real
+ * characters, so the pill's padding and the gap after its icon take room the box knows about, and the spaces around
+ * the tag are its margin. The icon sits over the sign (kept, see-through), centred on it. The colour goes by kind: a
+ * project its own icon and colour, a session the link colour, a file or an issue a neutral tint. The pill grows up and
+ * down with padding only: on an inline element that never moves the line.
+ */
+function TagPill({ token, look }: { token: string; look: TagLook | undefined }) {
+  const root = look?.kind === 'project' ? (look.root ?? null) : null;
+  const project = useProjects((s) => (root ? s.projects.get(root) : undefined));
+  const color = useProjectColor(project, root);
+  const tint = root && color ? `color-mix(in srgb, ${color} 22%, transparent)` : look?.kind === 'session' ? 'color-mix(in srgb, var(--color-link) 15%, transparent)' : 'color-mix(in srgb, var(--color-text) 10%, transparent)';
+  const Icon = look && look.kind !== 'project' ? TAG_ICONS[look.kind] : null;
+  const [lead, sign, gap] = [token[0] ?? '', token[1] ?? '', token[2] ?? ''];
+  // A # is narrower than an @: its icon is a size smaller, so the gaps on either side stay even.
+  const size = sign === '#' ? 9 : 11;
+  return (
+    <span className={`rounded-md py-0.5 ${look?.kind === 'session' ? 'text-link' : 'text-text'}`} style={{ backgroundColor: tint }} data-tag-pill={token} data-tag-kind={look?.kind}>
+      {lead}
+      <span className="relative">
+        <span className="text-transparent">{sign}</span>
+        <span className="absolute inset-y-0 left-1/2 flex -translate-x-1/2 items-center">
+          {root ? <ProjectIcon project={project} root={root} size={size} /> : Icon ? <Icon size={size} strokeWidth={2.25} /> : <span>{sign}</span>}
+        </span>
+      </span>
+      {gap}
+      {token.slice(3)}
+    </span>
   );
 }

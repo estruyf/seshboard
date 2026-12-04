@@ -26,6 +26,14 @@
   --sb-error: #d73a49;
   /* Finished with something you haven't read yet. Blue, so yellow only ever means "working". */
   --sb-unread: #005cc5;
+  --sb-state-question-ink: #005cc5;
+  --sb-state-question-tint: #e6eff9;
+  --sb-state-permission-ink: #7a4100;
+  --sb-state-permission-tint: #fff4e5;
+  --sb-state-review-ink: #007b6b;
+  --sb-state-review-tint: #e6f2f1;
+  --sb-state-error-ink: #cc2e40;
+  --sb-state-error-tint: #fbebed;
   /* A level that is getting high (usage bars, the context ring): between ok and error. */
   --sb-caution: #b35900;
   /* Claude Code memory (MEMORY.md in What loads here): a hue of its own, never a status. */
@@ -126,6 +134,14 @@
     --sb-warn: #ed217c;
     --sb-error: #ff6b6b;
     --sb-unread: #74c0fc;
+    --sb-state-question-ink: #74c0fc;
+    --sb-state-question-tint: #22303e;
+    --sb-state-permission-ink: #ffa94d;
+    --sb-state-permission-tint: #362c25;
+    --sb-state-review-ink: #51cf66;
+    --sb-state-review-tint: #1d3229;
+    --sb-state-error-ink: #ff6b6b;
+    --sb-state-error-tint: #36242a;
     --sb-caution: #ffa94d;
     --sb-memory: #b197fc;
     --sb-remote: #b197fc;
@@ -198,6 +214,14 @@
   --sb-warn: #ed217c;
   --sb-error: #ff6b6b;
   --sb-unread: #74c0fc;
+  --sb-state-question-ink: #74c0fc;
+  --sb-state-question-tint: #22303e;
+  --sb-state-permission-ink: #ffa94d;
+  --sb-state-permission-tint: #362c25;
+  --sb-state-review-ink: #51cf66;
+  --sb-state-review-tint: #1d3229;
+  --sb-state-error-ink: #ff6b6b;
+  --sb-state-error-tint: #36242a;
   --sb-caution: #ffa94d;
   --sb-memory: #b197fc;
   --sb-remote: #b197fc;
@@ -366,6 +390,14 @@
   --color-warn: var(--sb-warn);
   --color-error: var(--sb-error);
   --color-unread: var(--sb-unread);
+  --color-state-question-ink: var(--sb-state-question-ink);
+  --color-state-question-tint: var(--sb-state-question-tint);
+  --color-state-permission-ink: var(--sb-state-permission-ink);
+  --color-state-permission-tint: var(--sb-state-permission-tint);
+  --color-state-review-ink: var(--sb-state-review-ink);
+  --color-state-review-tint: var(--sb-state-review-tint);
+  --color-state-error-ink: var(--sb-state-error-ink);
+  --color-state-error-tint: var(--sb-state-error-tint);
   --color-caution: var(--sb-caution);
   --color-memory: var(--sb-memory);
   --color-remote: var(--sb-remote);

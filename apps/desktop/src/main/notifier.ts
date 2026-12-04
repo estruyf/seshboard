@@ -1,9 +1,9 @@
 import { app, MessageChannelMain, nativeImage, Notification, type BrowserWindow, type NativeImage } from 'electron';
-import { resolveSound } from '@seshboard/protocol/bridge';
+import { ATTENTION_LABEL, badgeCount, heldSummary, isPaused, resolveSound, untilTurnedOff, waitedText, type HeldKind, type SessionAttention } from '@seshboard/protocol/bridge';
 import { createRpcClient, promptLabel, type ComputerNotify, type ComputersStatus, type Contract, type LaterItem, type PipelineRunState, type QueueAuto, type QueueStarted, type RemoteSessions, type RpcClient, type ScheduleRunEvent } from '@seshboard/protocol/client';
 import { RemoteAttention } from './remoteAttention.ts';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { alertFor, louder, type Alert, type AlertPrefs } from './alerts.ts';
+import { alertFor, attentionChannels, attentionStateOf, heldKindOf, louder, type Alert, type AlertPrefs } from './alerts.ts';
 import { Attention, type AttentionEvent } from './attention.ts';
 import { CacheReminder, REMIND_BEFORE_MS, type CacheReminderPrefs } from './cacheReminder.ts';
 import type { EngineProcess } from './engineProcess.ts';
@@ -60,6 +60,8 @@ export interface NotifierOptions {
   schedulesSwitch?: (state: { on: boolean; offUntil: number | null }) => void;
   /** Smoke tests record events (whether they'd be suppressed, and what they'd do) instead of showing notifications. */
   record?: (event: RecordedAlert) => void;
+  /** Smoke tests record the summary at the end of Do not disturb instead of showing it. */
+  recordSummary?: (body: string) => void;
   /** Smoke tests record scheduled runs too, to check what a run would be titled (the stubbed run has no session). */
   recordRuns?: (runs: ScheduleRunEvent[]) => void;
 }
@@ -89,6 +91,20 @@ export class Notifier {
   /** The sessions of paired computers, and their names and notifications choice, for their notifications. */
   private remote = new RemoteAttention();
   private computerInfo = new Map<string, { name: string; notify: ComputerNotify; mineHere: readonly string[] }>();
+  /** Whether Do not disturb was on when last looked at, so its end gives the summary once. */
+  private dndOn = false;
+  /** What Do not disturb held since it came on, for the summary when it ends. */
+  private held: Partial<Record<HeldKind, number>> = {};
+  /** Looks again when a timed Do not disturb ends. */
+  private dndTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Looks once a minute for a wait long enough for the nudge (Settings › Attention). */
+  private nudgeTimer: ReturnType<typeof setInterval> | undefined;
+  /** The waits that had their nudge, by session and when the wait began: one nudge per wait. */
+  private readonly nudged = new Set<string>();
+  /** The smoke test's made-up waiting sessions, on top of the real ones. */
+  private smokeWaits = new Map<string, SessionAttention>();
+  /** What the Dock's badge says now. */
+  private badgeNow = 0;
 
   constructor(private readonly options: NotifierOptions) {
     this.attention = new Attention({ external: options.showAllSessions });
@@ -105,13 +121,50 @@ export class Notifier {
           },
         ]),
     });
+    this.dndOn = isPaused(options.alerts().notificationsPausedUntil ?? null, Date.now());
+    this.watchDnd();
+    this.nudgeTimer = setInterval(() => this.checkNudges(), 60_000);
+    this.nudgeTimer.unref?.();
   }
 
   /** Settings changed: the cache reminder may be due sooner or not at all. */
   prefsChanged(): void {
+    this.watchDnd();
     this.cache.prefsChanged();
     // Due reminders may count in the badge now, or not any more.
     this.updateBadge();
+  }
+
+  /**
+   * Do not disturb came on, ended or changed its end: a timer for its end, and the summary of what it held once it is
+   * off (turned off, or its time came). Nothing replays one by one. What it held before a restart isn't known after it.
+   */
+  private watchDnd(): void {
+    clearTimeout(this.dndTimer);
+    this.dndTimer = undefined;
+    const until = this.options.alerts().notificationsPausedUntil ?? null;
+    const now = Date.now();
+    const on = isPaused(until, now);
+    if (!on && this.dndOn) this.summarizeHeld();
+    if (on && !this.dndOn) this.held = {};
+    this.dndOn = on;
+    // A timer can wait at most about 24 days: a longer one looks again then.
+    if (on && !untilTurnedOff(until)) this.dndTimer = setTimeout(() => this.watchDnd(), Math.min(until! - now + 50, 2_147_483_647));
+  }
+
+  /** One notification for what Do not disturb held: "While Do not disturb was on: 3 finished, 1 needs you." */
+  private summarizeHeld(): void {
+    const body = heldSummary(this.held);
+    this.held = {};
+    if (!body) return;
+    if (this.options.recordSummary) return this.options.recordSummary(body);
+    if (!this.options.alerts().notifications.enabled || !Notification.isSupported()) return;
+    const icon = this.options.notificationIcon?.();
+    const notification = new Notification({ title: 'Do not disturb is off', body, silent: true, ...(icon ? { icon } : {}) });
+    notification.on('click', () => this.options.window()?.show());
+    notification.on('close', () => this.shown.delete(notification));
+    this.shown.add(notification);
+    notification.show();
   }
 
   /** (Re)connects; call again after the engine restarts. */
@@ -131,11 +184,14 @@ export class Notifier {
     const on: typeof client.on = (name, listener) => (wanted.add(name), client.on(name, listener));
 
     on('sessions.changed', ({ upserted, removed }) => {
-      upserted.forEach((s) => this.attention.setTitle(s.id, s.title));
-      const before = this.reminded.size;
+      upserted.forEach((s) => this.attention.setSummary(s));
       for (const s of upserted) this.trackReminder(s);
-      for (const id of removed) this.reminded.delete(id);
-      if (this.reminded.size !== before) this.updateBadge();
+      for (const id of removed) {
+        this.reminded.delete(id);
+        this.attention.removeSummary(id);
+      }
+      // A session read (or a new turn unread) changes what waits for a review, and so the badge.
+      this.updateBadge();
     });
     // Remind me later: "Reminder: <title>", with your note; one missed while Seshboard was closed says when it was for.
     on('sessions.remindersDue', ({ reminders }) =>
@@ -240,7 +296,7 @@ export class Notifier {
     void Promise.all([client.call('sessions.list', {}), client.call('hosts.list', {}), client.call('terminal.list', {})])
       .then(([sessions, hosts, terminals]) => {
         sessions.sessions.forEach((s) => {
-          this.attention.setTitle(s.id, s.title);
+          this.attention.setSummary(s);
           this.trackReminder(s);
         });
         hosts.hosts.forEach((h) => {
@@ -290,7 +346,7 @@ export class Notifier {
 
   /** What an event would do now, for the session on screen or not. The smoke test checks recorded events with it. */
   alertFor(event: AttentionEvent, suppressed = false): Alert {
-    return alertFor(event.kind, suppressed, this.options.alerts());
+    return alertFor(event.kind, suppressed, this.options.alerts(), Date.now(), attentionStateOf(event));
   }
 
   /**
@@ -304,13 +360,26 @@ export class Notifier {
   private handle(events: AttentionEvent[], { test = false } = {}): void {
     const win = this.options.window();
     const focused = this.options.focused();
-    const prefs = this.options.alerts();
+    const settings = this.options.alerts();
+    // The test notification shows in Do not disturb too: it is what you asked for.
+    const prefs = test ? { ...settings, notificationsPausedUntil: null } : settings;
+    const dnd = isPaused(prefs.notificationsPausedUntil ?? null, Date.now());
     let sound: Alert['sound'] = null;
     for (const event of events) {
       if (event.kind === 'finished' && this.steps.has(event.sessionId)) continue;
       // Already looking at it: no need to interrupt, with a notification or a sound.
       const suppressed = !test && focused && this.options.focusedSession() === event.sessionId;
-      const alert = alertFor(event.kind, suppressed, prefs);
+      // A session's event goes by its state's row in Settings › Attention; the test is a Needs you as Push shows it.
+      const state = test ? null : attentionStateOf(event);
+      const alert = alertFor(event.kind, suppressed, prefs, Date.now(), state);
+      // Do not disturb held what would have shown or played: the summary at its end counts it.
+      if (dnd && !suppressed) {
+        const without = alertFor(event.kind, false, { ...prefs, notificationsPausedUntil: null }, Date.now(), state);
+        if (without.notify || without.sound) {
+          const kind = heldKindOf(event.kind);
+          this.held[kind] = (this.held[kind] ?? 0) + 1;
+        }
+      }
       if (this.options.record) {
         this.options.record({ ...event, suppressed, ...alert });
         continue;
@@ -323,7 +392,7 @@ export class Notifier {
         // With sounds on, the sound is ours (its volume applies, and it plays with notifications off too), so the
         // system's own notification sound (Windows plays one) would be a second one.
         const icon = this.options.notificationIcon?.();
-        const notification = new Notification({ title: event.title, body: hint ? `${event.body}\n${hint}` : event.body, silent: prefs.sounds.enabled, ...(icon ? { icon } : {}) });
+        const notification = new Notification({ title: event.title, body: hint ? `${event.body}\n${hint}` : event.body, silent: prefs.sounds.enabled || event.kind === 'nudge', ...(icon ? { icon } : {}) });
         // The test has no session to open.
         // A scheduled run that didn't start opens Upcoming on it; the test, and anything else without a session, only
         // bring the window forward.
@@ -339,8 +408,9 @@ export class Notifier {
         notification.show();
       }
       sound = louder(sound, alert.sound);
-      // The Dock and the taskbar stay independent of the notification setting, like the badge.
-      if (event.kind === 'needs-you' && !focused && !test) {
+      // The Dock and the taskbar stay independent of the notification setting, like the badge. Do not disturb holds them,
+      // and so does a mode where a waiting prompt shows no banner (Quiet, Pull): nothing moves there.
+      if (event.kind === 'needs-you' && !focused && !test && !dnd && attentionChannels(state ?? 'permission', prefs).banner) {
         app.dock?.bounce('informational');
         // Windows and Linux have no Dock: the taskbar button flashes until the window is focused.
         if (process.platform !== 'darwin' && win && !win.isDestroyed()) win.flashFrame(true);
@@ -358,6 +428,55 @@ export class Notifier {
     else this.reminded.delete(s.id);
   }
 
+  /** The smoke test: events as the engine's would give them, to see what Do not disturb holds. */
+  smokeHandle(events: AttentionEvent[]): void {
+    this.handle(events);
+  }
+
+  /**
+   * The nudge (Settings › Attention): a session still waiting after the minutes set gets one quiet banner, whatever its
+   * banner setting, once per wait. Never in Pull, nor for the session on screen; Do not disturb holds it.
+   */
+  private checkNudges(now = Date.now()): void {
+    const prefs = this.options.alerts();
+    const minutes = prefs.attention?.nudgeAfterMinutes ?? null;
+    const waits = this.waits();
+    // Forget the waits that ended, so the set stays small.
+    const live = new Set([...waits].map(([id, wait]) => `${id}:${wait.since}`));
+    for (const key of this.nudged) if (!live.has(key)) this.nudged.delete(key);
+    if (minutes === null || prefs.attention?.mode === 'pull') return;
+    const due: AttentionEvent[] = [];
+    for (const [sessionId, wait] of waits) {
+      const key = `${sessionId}:${wait.since}`;
+      if (this.nudged.has(key) || now - wait.since < minutes * 60_000) continue;
+      this.nudged.add(key);
+      due.push({ kind: 'nudge', sessionId, title: `Still waiting: ${this.attention.title(sessionId)}`, body: `${ATTENTION_LABEL[wait.state]}, waiting ${waitedText(now - wait.since)}` });
+    }
+    if (due.length) this.handle(due);
+  }
+
+  /** Every session that waits on you now, with the smoke test's made-up ones. */
+  private waits(): Map<string, SessionAttention> {
+    const waits = this.attention.attentions();
+    for (const [id, wait] of this.smokeWaits) waits.set(id, wait);
+    return waits;
+  }
+
+  /** The smoke test: made-up waiting sessions, for the badge and the nudge. Empty clears them. */
+  smokeSetWaits(waits: Map<string, SessionAttention>): void {
+    this.smokeWaits = waits;
+    this.updateBadge();
+  }
+
+  /** The smoke test: what the Dock's badge says now, and a look for nudges at a given time. */
+  smokeBadge(): number {
+    return this.badgeNow;
+  }
+
+  smokeCheckNudges(now: number): void {
+    this.checkNudges(now);
+  }
+
   /** The Dock came back after it was hidden (Hide from the Dock while no window is open): its badge again. */
   refreshBadge(): void {
     this.updateBadge();
@@ -368,8 +487,12 @@ export class Notifier {
     this.options.working?.(this.attention.working());
     const needsYou = this.attention.badge();
     this.options.counts?.({ working: this.attention.workingCount(), needsYou });
-    // Settings › Notifications: due reminders can count too (off by default: the badge is what needs you).
-    const count = needsYou + (this.options.alerts().notifications.badgeReminders ? this.reminded.size : 0);
+    // Settings › Attention: each waiting session whose state counts in the Dock. Settings › Notifications: due reminders
+    // can count too (off by default).
+    const prefs = this.options.alerts();
+    const waiting = prefs.attention ? badgeCount(this.waits(), prefs.attention) : needsYou;
+    const count = waiting + (prefs.notifications.badgeReminders ? this.reminded.size : 0);
+    this.badgeNow = count;
     app.dock?.setBadge(count > 0 ? String(count) : '');
     // Windows has no badge count: a dot over the taskbar button says it instead.
     const win = this.options.window();

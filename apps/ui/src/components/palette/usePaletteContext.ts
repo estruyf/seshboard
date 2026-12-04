@@ -1,4 +1,5 @@
 import { isAbsolutePath } from '@seshboard/protocol/client';
+import { dndState } from '../notifications/doNotDisturb.ts';
 import { useEffect, useMemo, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename } from '../../lib/format.ts';
@@ -232,6 +233,8 @@ export function usePaletteContext(): PaletteContext {
     paneWays: paneCount > 1 && selectedId ? WAYS.filter((way) => neighbour(layout, selectedId, way) !== null) : [],
     focusLimit: prefs.focusLimit,
     notifications: prefs.notifications.enabled,
+    dnd: dndState(prefs.notificationsPausedUntil, Date.now()),
+    attentionMode: prefs.attention.mode,
     browser: prefs.browserEnabled,
     webPreview: prefs.webPreview,
     browserPage:

@@ -331,6 +331,8 @@ export interface RemoteHubOptions {
   findTool?: (tool: TunnelTool) => string | null;
   tunnelCommand?: (tool: TunnelTool, port: number) => { file: string; args: string[] };
   retryMs?: readonly number[];
+  /** Do not disturb is on (main's, #416): no pushes go out meanwhile, and none go out later. */
+  holding?: () => boolean;
   /** Tests: where pushes go instead of the push services. */
   pushFetch?: typeof fetch;
   catchUpWaitMs?: number;
@@ -918,11 +920,11 @@ export class RemoteHub {
 
   /**
    * Sends a push to every device that wants this kind and doesn't have the app on screen, and holds back the moments a
-   * device wants only while you're away when someone uses this computer. A subscription the push service says is gone
+   * device wants only while you're away when someone uses this computer. Do not disturb holds them all. A subscription the push service says is gone
    * is forgotten.
    */
   private push(payload: PushPayload): void {
-    if (!this.settings.enabled) return;
+    if (!this.settings.enabled || this.options.holding?.()) return;
     const entries = this.pushEntries();
     if (!entries.length) return;
     const known = new Set(this.devices.list().map((d) => d.id));

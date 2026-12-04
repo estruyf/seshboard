@@ -54,6 +54,14 @@ const SAMPLES: Array<[ThemeMode, string, string]> = [
 ];
 
 describe('generating a theme from canvas and accent', () => {
+  it.each(SAMPLES)('keeps the waiting states readable (%s, %s, %s)', (mode, canvas, accent) => {
+    const t = generateTokens(mode, canvas, accent);
+    for (const state of ['question', 'permission', 'review', 'error'] as const) {
+      expect(contrastOf(t[`state-${state}-ink`], t[`state-${state}-tint`]), state).toBeGreaterThanOrEqual(4.5);
+      expect(contrastOf(t[`state-${state}-ink`], t.sidebar), state).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it.each(SAMPLES)('meets the contrast targets (%s, %s, %s)', (mode, canvas, accent) => {
     const t = generateTokens(mode, canvas, accent);
     for (const token of THEME_TOKENS) expect(parseColor(t[token]), token).not.toBeNull();
@@ -129,7 +137,8 @@ describe('generating a theme from canvas and accent', () => {
     // white canvas get a hint of the yellow accent (Demo Time's are cool blue-grey), the diff backgrounds
     // are 14% (12%), and accent-ink and dark warn are solved to just 4.5:1.
     const greys = 0.05;
-    const LIMIT: Partial<Record<keyof ThemeTokens, number>> = { 'on-accent': 0.25, 'terminal-bg': 0.03, warn: 0.03, text: greys, 'paper-text': greys, muted: greys, faint: greys, selected: greys };
+    // Demo Time's light OK is a deeper amber than the generator's, from the attention design.
+    const LIMIT: Partial<Record<keyof ThemeTokens, number>> = { 'state-permission-ink': 0.15, 'state-permission-tint': 0.03, 'on-accent': 0.25, 'terminal-bg': 0.03, warn: 0.03, text: greys, 'paper-text': greys, muted: greys, faint: greys, selected: greys };
     const report: string[] = [];
     for (const mode of THEME_MODES) {
       const demo = DEMO_TIME_TOKENS[mode];
@@ -262,6 +271,20 @@ describe('built-in themes', () => {
       expect(contrastOf(t.text, t.bg), `${mode} text`).toBeGreaterThanOrEqual(AA);
       expect(contrastOf(t.muted, t.bg), `${mode} muted`).toBeGreaterThanOrEqual(AA);
       expect(contrastOf(t['accent-ink'], t.bg), `${mode} accent-ink`).toBeGreaterThanOrEqual(AA);
+    }
+  });
+
+  it.each(BUILT_IN_THEMES.map((b) => [b.id, b.raw] as const))('%s keeps each waiting state readable: its ink at 4.5:1 on its tint, its bar at 3:1 on the sidebar', (id, raw) => {
+    const resolved = resolveTheme(raw as ThemeFile);
+    for (const mode of THEME_MODES) {
+      const t = resolved[mode].tokens;
+      for (const state of ['question', 'permission', 'review', 'error'] as const) {
+        const ink = t[`state-${state}-ink`];
+        expect(contrastOf(ink, t[`state-${state}-tint`]), `${id} ${mode} ${state} ink on its tint`).toBeGreaterThanOrEqual(AA);
+        expect(contrastOf(ink, t.sidebar), `${id} ${mode} ${state} bar on the sidebar`).toBeGreaterThanOrEqual(3);
+        // White on the icon's square (the ink): at least 3:1, as a graphic.
+        if (mode === 'light') expect(contrastOf('#ffffff', ink), `${id} ${mode} ${state} icon`).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 

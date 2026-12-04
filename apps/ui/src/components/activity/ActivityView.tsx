@@ -9,7 +9,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { homeSessions } from '../home/homeModel.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
-import { useActivity, type ActivitySpan } from '../../state/activityStore.ts';
+import { useActivity, type ActivityPage, type ActivitySpan } from '../../state/activityStore.ts';
+import { WaitingView } from './WaitingView.tsx';
 import { useProjects } from '../../state/projectsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -62,6 +63,12 @@ function useScrolledPast(root: RefObject<HTMLElement | null>, target: RefObject<
  * day till a day or today, with a bar per day instead of the strip. Once all that has scrolled away, a bar under the
  * header keeps it in short. Everything is made in the renderer from one list of a session's days (`activity.range`).
  */
+/** A day (`2026-12-04`) as its local midnight, in ms. */
+const startOfDay = (day: string) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y!, m! - 1, d!).getTime();
+};
+
 export function ActivityView() {
   const now = useMinute();
   const today = dayOf(now);
@@ -70,6 +77,7 @@ export function ActivityView() {
   const pickedRange = useActivity((s) => s.range);
   const project = useActivity((s) => s.project);
   const span = useActivity((s) => s.span);
+  const page = useActivity((s) => s.view);
   const day = pickedDay ?? today;
   const thisMonday = mondayOf(today);
   const monday = pickedWeek ?? thisMonday;
@@ -169,6 +177,16 @@ export function ActivityView() {
             )}
             <SegmentedControl
               mode="radio"
+              label="Show"
+              value={page}
+              onChange={(value: ActivityPage) => useActivity.getState().setView(value)}
+              segments={[
+                { value: 'sessions', label: 'Sessions', data: { 'data-activity-page': 'sessions' } },
+                { value: 'waiting', label: 'Waiting', data: { 'data-activity-page': 'waiting' } },
+              ]}
+            />
+            <SegmentedControl
+              mode="radio"
               label="Show a day, a week or a range"
               value={span}
               onChange={(value: ActivitySpan) => useActivity.getState().setSpan(value)}
@@ -178,7 +196,7 @@ export function ActivityView() {
                 { value: 'range', label: 'Range', data: { 'data-activity-span': 'range' } },
               ]}
             />
-            <div className="flex shrink-0 items-center gap-2">
+            <div className={`flex shrink-0 items-center gap-2 ${page === 'waiting' ? 'hidden' : ''}`}>
               <Button icon={<Copy size={13} aria-hidden />} onClick={() => setDialog('copy')} data-activity-copy>
                 Copy for standup
               </Button>
@@ -196,7 +214,7 @@ export function ActivityView() {
             {span === 'range' ? (
               <>
                 <RangePicker range={range} today={today} />
-                <RangeBars days={stripDays} today={today} counts={counts} bars={bars} onDay={showDay} />
+                {page === 'sessions' && <RangeBars days={stripDays} today={today} counts={counts} bars={bars} onDay={showDay} />}
               </>
             ) : (
               <WeekStrip {...strip} />
@@ -206,7 +224,9 @@ export function ActivityView() {
                 Reading your transcripts. The days fill up as it goes.
               </p>
             )}
-            {!loading &&
+            {page === 'waiting' ? (
+              <WaitingView from={startOfDay(spanFrom)} to={startOfDay(addDays(spanTo, 1))} now={now} />
+            ) : !loading &&
               (shown.length === 0 ? (
                 <EmptySpan span={span} title={title} day={day} today={today} counts={counts} project={project?.name ?? null} />
               ) : (
@@ -218,10 +238,10 @@ export function ActivityView() {
               ))}
           </div>
 
-          {!loading && groups.length > 0 && <ProjectsCard groups={groups} />}
-          {!loading && anyoneElse(shown) && <StartersCard rows={shown} />}
-          {!loading && shown.length > 0 && <WhatYouDid rows={shown} known={rows} span={span} today={today} scroller={scroller} />}
-          {loading && (
+          {page === 'sessions' && !loading && groups.length > 0 && <ProjectsCard groups={groups} />}
+          {page === 'sessions' && !loading && anyoneElse(shown) && <StartersCard rows={shown} />}
+          {page === 'sessions' && !loading && shown.length > 0 && <WhatYouDid rows={shown} known={rows} span={span} today={today} scroller={scroller} />}
+          {page === 'sessions' && loading && (
             <p className="flex items-center gap-2 text-ui text-muted" aria-busy data-activity-loading>
               <Loader2 size={13} className="animate-spin" aria-hidden />
               Reading your days…

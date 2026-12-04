@@ -1,4 +1,5 @@
 import { fileManagerName } from '../../lib/platform.ts';
+import type { AttentionMode } from '@seshboard/protocol/client';
 import {
   Activity,
   AppWindow,
@@ -13,6 +14,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  BellDot,
   Blocks,
   Bot,
   Bookmark,
@@ -134,9 +136,9 @@ import {
   Code2, Sparkles } from 'lucide-react';
 import type { BrowserAction } from '../../state/browserActions.ts';
 import type { ColorScheme, ConversationView, PreferencesPatch, SidebarStyle } from '@seshboard/protocol/bridge';
-import type { PromptScope } from '@seshboard/protocol/client';
+import type { NotificationPause, PromptScope } from '@seshboard/protocol/client';
 import { fuzzyMatch } from '../../lib/fuzzy.ts';
-import { keysFor } from '../../lib/shortcuts.ts';
+import { keysFor, keysIfAny } from '../../lib/shortcuts.ts';
 import type { SettingsSection } from '../../state/sessionsStore.ts';
 import { SETTINGS_SECTIONS, settingsPageShown } from '../settingsSections.ts';
 import type { Way } from '../../state/tilingGeometry.ts';
@@ -191,6 +193,10 @@ export interface PaletteApi {
   /** The next (1) or previous (-1) session in the sidebar's order. */
   goToSession(direction: 1 | -1): void;
   goToNextNeedsYou(): void;
+  /** The waiting session that waited longest, other than this one (Settings › Attention). */
+  goToNextWaiting(): void;
+  /** Settings › Attention's mode, with its table. */
+  setAttentionMode(mode: Exclude<AttentionMode, 'custom'>): void;
   /** Opens a session by its id (Go to orchestrator). */
   openSession(sessionId: string): void;
   manageProjects(): void;
@@ -218,6 +224,10 @@ export interface PaletteApi {
   importTheme(): void;
   exportTheme(): void;
   setFocusLimit(on: boolean): void;
+  /** Do not disturb: on with one of its choices, or off with null. */
+  setDoNotDisturb(choice: NotificationPause | null): void;
+  /** Do not disturb: more time, from its end. */
+  addDoNotDisturb(minutes: number): void;
   renameSession(): void;
   /** New session on this session's project, linked to it (session linking). */
   newLinkedSession(): void;
@@ -489,6 +499,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'go-to-session', title: 'Go to session…', group: 'general', shortcut: keysFor('palette.goto'), icon: MessagesSquare, keywords: 'open switch find project quick', when: always, mode: 'goto' },
   { id: 'next-session', title: 'Next session', group: 'general', shortcut: keysFor('session.next'), icon: ChevronsDown, keywords: 'switch cycle down sidebar order', when: always, run: (api) => api.goToSession(1) },
   { id: 'previous-session', title: 'Previous session', group: 'general', shortcut: keysFor('session.previous'), icon: ChevronsUp, keywords: 'switch cycle up sidebar order back', when: always, run: (api) => api.goToSession(-1) },
+  { id: 'next-waiting', title: 'Go to the next waiting session', group: 'general', shortcut: keysIfAny('session.next-waiting'), icon: BellRing, keywords: 'waiting longest wait attention question needs ok review error next', when: always, run: (api) => api.goToNextWaiting() },
   { id: 'next-needs-you', title: 'Go to next session that needs you', group: 'general', shortcut: keysFor('session.next-needs-you'), icon: BellRing, keywords: 'waiting permission question attention', when: always, run: (api) => api.goToNextNeedsYou() },
   { id: 'toggle-sidebar', title: 'Open or close the panel', group: 'general', shortcut: keysFor('sidebar.toggle'), icon: PanelLeft, keywords: 'sidebar toggle hide show collapse list', when: always, run: (api) => api.toggleSidebar() },
   { id: 'sidebar-open', title: 'Open the panel', group: 'general', icon: PanelLeftOpen, keywords: 'sidebar show expand list', when: (ctx) => ctx.sidebar !== 'open', run: (api) => api.setSidebar('open') },
@@ -517,6 +528,7 @@ export const COMMANDS: PaletteCommand[] = [
   ),
   // The sidebar's View button: grouping, and one line per row (the Compact sidebar style).
   { id: 'sidebar-group-project', title: 'Group sessions by project', group: 'general', icon: FolderTree, keywords: 'sidebar view folders projects', when: (ctx) => ctx.sidebarGroup !== 'project', run: (api) => api.setPreferences({ sidebarGroup: 'project' }) },
+  { id: 'sidebar-group-computer', title: 'Group sessions by computer', group: 'general', icon: Monitor, keywords: 'sidebar view computers machines devices remote paired', when: (ctx) => ctx.sidebarGroup !== 'computer', run: (api) => api.setPreferences({ sidebarGroup: 'computer' }) },
   { id: 'sidebar-group-state', title: 'Group sessions by state', group: 'general', icon: ListFilter, keywords: 'sidebar view needs you working review open', when: (ctx) => ctx.sidebarGroup !== 'state', run: (api) => api.setPreferences({ sidebarGroup: 'state' }) },
   {
     id: 'sidebar-compact-rows',
@@ -687,7 +699,15 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'shortcuts', title: 'Keyboard shortcuts', group: 'general', shortcut: keysFor('shortcuts'), icon: Keyboard, keywords: 'help keys hotkeys cheat sheet', when: always, run: (api) => api.showShortcuts() },
   { id: 'focus-on', title: 'Focus limit: turn on', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit === null, run: (api) => api.setFocusLimit(true) },
   { id: 'focus-off', title: 'Focus limit: turn off', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit !== null, run: (api) => api.setFocusLimit(false) },
-  { id: 'notifications-off', title: 'Notifications: turn off', group: 'general', icon: BellOff, keywords: 'alerts quiet do not disturb', when: (ctx) => ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: false } }) },
+  { id: 'attention-all', title: 'Attention: All', group: 'general', icon: BellRing, keywords: 'attention mode everything colours banners sounds dock count all', when: always, run: (api) => api.setAttentionMode('all') },
+  { id: 'attention-push', title: 'Attention: Push', group: 'general', icon: Bell, keywords: 'attention mode banners sounds notifications notify waiting push no colours', when: always, run: (api) => api.setAttentionMode('push') },
+  { id: 'attention-quiet', title: 'Attention: Quiet', group: 'general', icon: BellDot, keywords: 'attention mode dock count badge no banners no sounds quiet', when: always, run: (api) => api.setAttentionMode('quiet') },
+  { id: 'attention-pull', title: 'Attention: Pull', group: 'general', icon: BellOff, keywords: 'attention mode deep work nothing silent pull focus colours', when: always, run: (api) => api.setAttentionMode('pull') },
+  { id: 'dnd-hour', title: 'Do not disturb for 1 hour', group: 'general', icon: Moon, keywords: 'focus quiet mute pause notifications sounds silence dnd', shortcut: keysFor('dnd.toggle'), when: (ctx) => !ctx.dnd, run: (api) => api.setDoNotDisturb('1h') },
+  { id: 'dnd-for', title: (ctx) => (ctx.dnd ? 'Do not disturb: change when it ends…' : 'Do not disturb…'), group: 'general', icon: Moon, keywords: 'focus quiet mute pause notifications sounds silence dnd until minutes hours tomorrow custom time', when: always, next: () => ({ kind: 'pick', list: 'dnd', chip: 'Do not disturb' }) },
+  { id: 'dnd-add', title: 'Do not disturb: add 30 minutes', group: 'general', icon: Moon, keywords: 'focus quiet more time longer extend dnd', when: (ctx) => ctx.dnd === 'timed', run: (api) => api.addDoNotDisturb(30) },
+  { id: 'dnd-off', title: 'Turn off Do not disturb', group: 'general', icon: Bell, keywords: 'focus quiet resume notifications sounds end dnd', shortcut: keysFor('dnd.toggle'), when: (ctx) => !!ctx.dnd, run: (api) => api.setDoNotDisturb(null) },
+  { id: 'notifications-off', title: 'Notifications: turn off', group: 'general', icon: BellOff, keywords: 'alerts quiet', when: (ctx) => ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: false } }) },
   { id: 'notifications-on', title: 'Notifications: turn on', group: 'general', icon: Bell, keywords: 'alerts', when: (ctx) => !ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: true } }) },
   { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: true } }) },
   { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: false } }) },

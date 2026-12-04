@@ -1,7 +1,9 @@
-import { Bell, BellOff, Play, Volume2 } from 'lucide-react';
+import { Bell, BellOff, Moon, Play, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NO_SOUND, resolveSound, type NotificationPermission, type SoundEvent, type SoundList } from '@seshboard/protocol/bridge';
+import { isPaused, NO_SOUND, NOTIFICATION_PAUSES, pauseLabel, resolveSound, type NotificationPause, type NotificationPermission, type SoundEvent, type SoundList } from '@seshboard/protocol/bridge';
 import { currentPlatform } from '../../lib/platform.ts';
+import { useMinute } from '../focus/useMinute.ts';
+import { setDoNotDisturb } from './doNotDisturb.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -27,7 +29,7 @@ function CardHeader({ label, detail, icon, children }: { label: string; detail: 
     <label className="flex cursor-pointer items-center gap-3 px-4 py-3.5" data-setting-row>
       <span className="flex shrink-0 text-muted">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="block text-ui font-semibold text-text">{label}</span>
+        <span className="block text-ui font-semibold text-text" data-settings-heading={label}>{label}</span>
         <span className="block text-meta text-muted">{detail}</span>
       </span>
       {children}
@@ -45,6 +47,33 @@ function Row({ label, detail, off, className = '', children, ...data }: { label:
       </span>
       {children}
     </div>
+  );
+}
+
+/**
+ * Do not disturb (#416): on for an hour with the switch, or for another time with the list; it ends by itself. The
+ * palette, ⌘⌥D, the title bar's sign and the Dock or menu bar menu reach it too.
+ */
+function DoNotDisturbCard() {
+  const until = usePreferences((s) => s.prefs.notificationsPausedUntil);
+  const now = useMinute(until !== null);
+  const on = isPaused(until, now);
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label="Do not disturb" data-dnd-card>
+      <CardHeader label="Do not disturb" detail="Holds notifications, sounds, the Dock bounce and phone pushes for a while. Sessions keep running, and the badge still counts what needs you." icon={<Moon size={16} aria-hidden />}>
+        <Switch checked={on} onChange={(next) => setDoNotDisturb(next ? '1h' : null)} dataAttrs={{ 'data-dnd-toggle': true }} />
+      </CardHeader>
+      <Row label={on ? (pauseLabel(until, now) ?? 'On') : 'Off'} detail={on ? 'When it ends, one notification says what came in meanwhile.' : 'Turn it on for a while.'} off={false}>
+        <Select<NotificationPause | ''>
+          value=""
+          placeholder={on ? 'Change…' : 'Turn on…'}
+          label="Do not disturb"
+          options={NOTIFICATION_PAUSES.map((p) => ({ value: p.id, label: p.label }))}
+          onChange={(choice) => choice && setDoNotDisturb(choice)}
+          dataAttrs={{ 'data-dnd-choice': true }}
+        />
+      </Row>
+    </section>
   );
 }
 
@@ -138,6 +167,8 @@ export function NotificationsSettings() {
           <Switch checked={notifications.badgeReminders} onChange={(badgeReminders) => update({ notifications: { badgeReminders } })} label="Count reminders in the badge" dataAttrs={{ 'data-notifications-badge-reminders': true }} />
         </Row>
       </section>
+
+      <DoNotDisturbCard />
 
       <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label="Sounds" data-sounds-card>
         <CardHeader label="Sounds" detail="A sound per moment. Works with notifications on or off." icon={<Volume2 size={16} aria-hidden />}>

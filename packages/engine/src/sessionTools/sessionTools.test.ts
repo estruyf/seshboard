@@ -401,6 +401,12 @@ describe('the helpers', () => {
     expect(notified).toHaveLength(NOTIFY_PER_HOUR);
   });
 
+  it('says Do not disturb held a notification, without counting it', async () => {
+    const { tools } = setup({ notify: () => 'held' });
+    expect((await tools.run('s1', 'notify_me', { text: 'Tests pass' })).text).toContain('Do not disturb');
+    expect((await tools.run('s1', 'notify_me', { text: 'Again' })).text).toContain('Do not disturb');
+  });
+
   it('finds and reads sessions of this project only', async () => {
     const { tools } = setup();
     expect((await tools.run('s1', 'find_sessions', { query: 'auth' })).text).toContain('old "Old work"');

@@ -6,6 +6,7 @@ import { isSameOrInside, mergeFacts, mergePullRequests, PENDING_FACTS, type Work
 import { programPath } from '../system/program.ts';
 import { baseBranch, git, GitError } from './gitChanges.ts';
 import { defaultGh, ghEnv, type GhCommand } from './pullRequest.ts';
+import { withRepoLock } from './repoLock.ts';
 
 /** One block of `git worktree list --porcelain`. */
 export interface PorcelainWorktree {
@@ -429,8 +430,9 @@ export async function removeWorktreeEntry(
   const refusal = removalRefusal(entry);
   if (refusal) throw refusal;
   const recoveryRef = options.recoveryRef && entry.branch && entry.head ? await saveRecoveryRef(root, entry.branch, entry.head, options.now ?? new Date()) : null;
-  if (entry.missing) await git(root, ['worktree', 'prune']);
-  else await git(root, ['worktree', 'remove', entry.path]);
+  // One git change at a time in a repository (`withRepoLock`): a worktree being made meanwhile must not race this.
+  if (entry.missing) await withRepoLock(root, () => git(root, ['worktree', 'prune']));
+  else await withRepoLock(root, () => git(root, ['worktree', 'remove', entry.path]));
   let branchDeleted = false;
   if (options.deleteBranch && entry.branch) {
     // Never let a branch name be read as an option.

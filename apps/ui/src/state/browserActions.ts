@@ -1,4 +1,4 @@
-import { browserProfilePartition, shortUrl, webPageUrl, type BrowserFavorite } from '@seshboard/protocol/client';
+import { browserProfilePartition, localFilePageAddress, localFilePageParts, shortUrl, webPageUrl, type BrowserFavorite } from '@seshboard/protocol/client';
 import type { PickedElement } from '@seshboard/protocol/bridge';
 import { elementImage, elementItem, quoteHeading } from '../components/webPreview/pageMessage.ts';
 import { useDrafts } from './draftsStore.ts';
@@ -19,14 +19,41 @@ import { browserOn, useWebPreview } from './webPreviewStore.ts';
 
 export function copyAddress(tab: Pick<BrowserTab, 'url'>): void {
   if (!tab.url) return;
-  void navigator.clipboard.writeText(tab.url).then(
+  // A file page copies as its file's `file:` address, never the scheme main serves it on.
+  void navigator.clipboard.writeText(localFilePageAddress(tab.url) ?? tab.url).then(
     () => toast('Address copied'),
     () => toast("Couldn't copy the address", { tone: 'error' }),
   );
 }
 
 export function openInSystemBrowser(tab: Pick<BrowserTab, 'url'>): void {
-  if (tab.url) window.open(tab.url, '_blank');
+  if (!tab.url) return;
+  const file = localFilePageParts(tab.url);
+  if (file) return openFileInSystemBrowser(file.path);
+  window.open(tab.url, '_blank');
+}
+
+/** A page or picture on this computer in the system's browser (main opens only those, `opensInBrowser`). */
+export function openFileInSystemBrowser(path: string): void {
+  void (window.seshboard?.openFileInSystemBrowser(path) ?? Promise.resolve(false)).then(
+    (opened) => !opened && toast("Couldn't open the file in your browser", { tone: 'error' }),
+    () => toast("Couldn't open the file in your browser", { tone: 'error' }),
+  );
+}
+
+/**
+ * A file on this computer in the browser (docs/browser.md, Files in the browser): main makes its page's address, which
+ * opens in `sessionId`'s browser when given, else where Open favourite… puts it. Resolves with why it couldn't, or null.
+ */
+export async function openFileInBrowser(path: string, sessionId: string | null = null): Promise<string | null> {
+  const page = await (window.seshboard?.browserFilePage(path) ?? Promise.resolve({ error: 'The browser isn’t available here.' })).catch((error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+  if ('error' in page) {
+    toast(page.error, { tone: 'error' });
+    return page.error;
+  }
+  if (sessionId) useWebPreview.getState().open(sessionId, page.url);
+  else openFavoriteHere(page.url);
+  return null;
 }
 
 /** Rename tab…: its dialog (`PaletteDialogs`). */

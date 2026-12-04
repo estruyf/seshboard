@@ -1,0 +1,97 @@
+import { withAttentionMode, type AttentionMode, type PermissionRequest, type SessionHostInfo } from '@seshboard/protocol/client';
+import { RENDER_COUNTS } from '../lib/renderCounts.ts';
+import { nextWaiting } from './attention.ts';
+import { useHosts } from './hostsStore.ts';
+import { usePreferences } from './preferencesStore.ts';
+import { currentOrder, useHud } from './sessionNav.ts';
+import { useSessions } from './sessionsStore.ts';
+import { openRow, shownRowId } from './useRemoteRows.ts';
+import { waitingRequestsNow } from './waitRequests.ts';
+
+export { waitingRequestsNow };
+
+/** Settings › Attention's mode, picked from a card, the title bar's chip, the palette or the setup: its table with it. */
+export function setAttentionMode(mode: Exclude<AttentionMode, 'custom'>): void {
+  const { prefs, update } = usePreferences.getState();
+  update({ attention: withAttentionMode(prefs.attention, mode) });
+}
+
+/** Go to the next waiting session: the one that waited longest. With nothing else waiting, the HUD says so. */
+export function goToNextWaiting(): void {
+  const order = currentOrder();
+  const next = nextWaiting(order, waitingRequestsNow(), shownRowId(), Date.now());
+  if (next) openRow(next.row.id);
+  else useHud.getState().show({ kind: 'note', text: 'Nothing else waits for you' });
+}
+
+/**
+ * The smoke test's handle (a smoke build only, `RENDER_COUNTS`): makes listed sessions wait in each state, in this
+ * window only (a question and an OK asked some minutes ago, a failed run, a finished turn not read), and takes it back.
+ * Nothing reaches the engine. A release carries none of it.
+ */
+if (RENDER_COUNTS && typeof window !== 'undefined') {
+  const smoke = ((window as unknown as { __smoke?: Record<string, unknown> }).__smoke ??= {});
+  const seeded: { hosts: string[]; requests: string[]; unread: string[] } = { hosts: [], requests: [], unread: [] };
+  const host = (sessionId: string, state: SessionHostInfo['state'], error: string | null = null): SessionHostInfo => ({
+    sessionId,
+    cwd: '/',
+    state,
+    model: null,
+    permissionMode: 'default',
+    effort: null,
+    costUsd: 0,
+    contextPercent: null,
+    contextTokens: null,
+    contextMax: null,
+    error,
+    startedAt: Date.now() - 60 * 60_000,
+    promptedAt: null,
+    queue: [],
+    queueHold: null,
+    profileId: 'default',
+    backgroundTasks: [],
+  });
+  const request = (sessionId: string, toolName: string, minutesAgo: number, input: PermissionRequest['input']): PermissionRequest => ({
+    requestId: `smoke-attention-${sessionId}`,
+    sessionId,
+    toolName,
+    toolUseId: null,
+    input,
+    title: `Claude wants to use ${toolName}`,
+    description: null,
+    decisionReason: null,
+    blockedPath: null,
+    alwaysLabel: null,
+    agentId: null,
+    createdAt: Date.now() - minutesAgo * 60_000,
+  });
+  smoke.attention = {
+    /** A question (31 minutes ago), an OK (22), an error and a review, on these sessions. */
+    seed: (ids: { question: string; permission: string; review: string; error: string }) => {
+      const hosts = useHosts.getState();
+      hosts.upsertHost(host(ids.question, 'needs-you'));
+      hosts.addPermission(request(ids.question, 'AskUserQuestion', 31, { questions: [{ question: 'Push to #2502, or open a new PR?' }] }));
+      hosts.upsertHost(host(ids.permission, 'needs-you'));
+      hosts.addPermission(request(ids.permission, 'Bash', 22, { command: 'git push origin release/beta' }));
+      hosts.upsertHost(host(ids.error, 'error', 'Tests failed, 3 of 48\nat worklog.test.ts:12'));
+      hosts.upsertHost(host(ids.review, 'idle'));
+      useSessions.getState().patchSummary(ids.review, { unread: true });
+      seeded.hosts.push(ids.question, ids.permission, ids.error, ids.review);
+      seeded.requests.push(`smoke-attention-${ids.question}`, `smoke-attention-${ids.permission}`);
+      seeded.unread.push(ids.review);
+    },
+    clear: () => {
+      const hosts = useHosts.getState();
+      for (const id of seeded.requests) hosts.removePermission(id);
+      useHosts.setState((state) => {
+        const map = new Map(state.hosts);
+        for (const id of seeded.hosts) map.delete(id);
+        return { hosts: map };
+      });
+      for (const id of seeded.unread) useSessions.getState().patchSummary(id, { unread: false });
+      seeded.hosts = [];
+      seeded.requests = [];
+      seeded.unread = [];
+    },
+  };
+}

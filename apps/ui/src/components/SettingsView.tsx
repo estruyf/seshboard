@@ -1,10 +1,13 @@
 import { currentPlatform, fileManagerName } from '../lib/platform.ts';
 import { useSetup } from '../state/setupStore.ts';
 import { X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { PageOutline } from './settingsOutline/PageOutline.tsx';
+import { useSettingsOutlineOf } from './settingsOutline/useSettingsOutline.ts';
 import type { ConversationView, FileLinkClick, NewSessionMode, ProjectOrder, QuickActionsShow, SidebarStyle, ResumeAtLimit, StartupView, ToolActivity, TurnDetails, WhileWorking } from '@seshboard/protocol/bridge';
 import { GLOBAL_MODE_DETAIL, MODE_CHOICES, MODE_LABEL } from '../lib/modes.ts';
 import { BROWSER_CONTROL_DETAIL, BROWSER_DETAIL, BROWSER_SCRIPTS_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from './general/visualsCopy.ts';
+import { PROJECT_TAGS_DETAIL } from './newSession/projectTags.ts';
 import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from './transcript/sidePanelCopy.ts';
 import { useRightPanel } from '../state/rightPanelStore.ts';
 import { ESCAPE_TWICE_DETAIL } from './composer/escapeStop.ts';
@@ -14,6 +17,7 @@ import { usePreferences } from '../state/preferencesStore.ts';
 import { MemorySettings } from './memory/MemorySettings.tsx';
 import { NewPromptButton, SavedPromptsSettings } from './savedPrompts/SavedPromptsSettings.tsx';
 import { NotificationsSettings } from './notifications/NotificationsSettings.tsx';
+import { AttentionSettings } from './attention/AttentionSettings.tsx';
 import { PipelinesSettings } from './pipelines/editor/PipelinesSettings.tsx';
 import { SessionsSettings } from './sessions/SessionsSettings.tsx';
 import { useSessions, type SettingsSection } from '../state/sessionsStore.ts';
@@ -159,7 +163,7 @@ function Section({ title, description, action, children }: { title: string; desc
     <section className="grid grid-cols-[minmax(0,1fr)] gap-3 py-6" aria-labelledby={id}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 id={id} className="text-body font-semibold">
+          <h2 id={id} className="text-body font-semibold" data-settings-heading={title}>
             {title}
           </h2>
           {description && <p className="mt-0.5 text-ui text-muted">{description}</p>}
@@ -467,9 +471,14 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
       );
     case 'notifications':
       return (
-        <Section title="Notifications and sounds" description="How Seshboard gets your attention while you work in another session or app. Nothing for the session you are looking at.">
-          <NotificationsSettings />
-        </Section>
+        <>
+          <Section title="Attention" description="How Seshboard tells you a session is waiting. Agents can wait. You choose when to look.">
+            <AttentionSettings />
+          </Section>
+          <Section title="Notifications and sounds" description="The switches over every banner and sound, the sound for each moment, reminders and Do not disturb. Nothing for the session you are looking at.">
+            <NotificationsSettings />
+          </Section>
+        </>
       );
     case 'focus':
       return (
@@ -597,6 +606,13 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               checked={prefs.webPreview}
               attr="data-web-preview-setting"
               onChange={(webPreview) => update({ webPreview })}
+            />
+            <Toggle
+              label="Pick a project with @"
+              detail={PROJECT_TAGS_DETAIL}
+              checked={prefs.projectTags}
+              attr="data-project-tags-setting"
+              onChange={(projectTags) => update({ projectTags, projectTagsIntro: 'done' })}
             />
           </Section>
           {/* The rest of the browser's settings are on its own page, Settings › Browser, shown while it is on. */}
@@ -760,8 +776,8 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
     const current = !searching && section === id;
     const count = search.counts.get(id) ?? 0;
     return (
+      <Fragment key={id}>
       <button
-        key={id}
         type="button"
         onClick={() => {
           search.setQuery('');
@@ -780,6 +796,9 @@ export function SettingsNav({ search, inPanel = false }: { search: SearchState; 
           </span>
         )}
       </button>
+      {/* The open page's sections, under its row: where you are on it, and a click away from the others. */}
+      {current && <PageOutline page={id} pageLabel={label} />}
+      </Fragment>
     );
   };
   const browser = usePreferences((s) => s.prefs.browserEnabled);
@@ -882,6 +901,7 @@ export function SettingsView() {
   const ordered = useMemo(() => groups.flatMap((group) => group.matches), [groups]);
   const counts = useMemo(() => new Map(groups.map((group) => [group.page, group.matches.length])), [groups]);
   const searching = query.trim() !== '';
+  useSettingsOutlineOf(scroller, shown, searching);
   const changeQuery = (next: string) => {
     setQuery(next);
     setActive(0);

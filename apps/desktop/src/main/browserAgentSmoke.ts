@@ -1,7 +1,10 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { BROWSER_SCRIPTS_ENV, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
+import { isLocalFilePage } from '@seshboard/protocol/client';
 import { waitInPage } from './pageDriver.ts';
 
 // The smoke step for the browser tools: main's side of them, called as the engine would, on a small page served on this
@@ -89,11 +92,62 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
     const logged = await run('console');
     if (!logged.text.includes('[error] smoke: something broke')) return `console: ${logged.text}`;
     const gone = await run('click', { ref: 'e999' });
-    if (!gone.error || !gone.text.includes('new browser_snapshot')) return `a gone ref: ${gone.text}`;
+    if (!gone.error || !gone.text.includes('new snapshot')) return `a gone ref: ${gone.text}`;
     await deps.shot('browser-agent');
     return `ok: opened ${url} in the session's tab, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
   } finally {
     server.close();
+    deps.setPrefs(before);
+  }
+}
+
+/**
+ * Files in the browser: `open` with a path loads an HTML file on this computer in the session's tab, its script beside
+ * it loads (a relative address in its folder) and can use storage, a file above its folder is refused, and a path with
+ * no file says so. `dir` is a throwaway folder (in the smoke profile).
+ */
+export async function runBrowserFileStep(win: BrowserWindow, deps: BrowserAgentSmokeDeps, dir: string): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.prefs();
+  const site = join(dir, 'smoke files', 'site');
+  mkdirSync(site, { recursive: true });
+  writeFileSync(join(dir, 'smoke files', 'secret.txt'), 'secret');
+  writeFileSync(join(site, 'index.html'), '<!doctype html><title>Smoke file</title><h1 id="h">Waiting</h1><p id="p">Outside: ?</p><script src="app.js"></script>');
+  writeFileSync(
+    join(site, 'app.js'),
+    "localStorage.setItem('smoke', 'kept'); document.getElementById('h').textContent = 'Script ran, ' + localStorage.getItem('smoke');" +
+      " fetch('../secret.txt').then((r) => r.status, () => 'refused').then((s) => { document.getElementById('p').textContent = 'Outside: ' + s; });",
+  );
+  try {
+    deps.setPrefs({ browserEnabled: true, browserControl: true });
+    if (!(await js("!!document.querySelector('[data-current-session]')"))) {
+      await js("document.querySelector('[data-go-home]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-session-list] [data-session-id]')", 3_000);
+      await js("document.querySelector('[data-session-list] [data-session-id]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-current-session]')", 5_000);
+    }
+    const sessionId = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+    if (!sessionId) return 'no session on screen';
+    const run = (tool: BrowserToolRequest['tool'], args: Record<string, unknown> = {}) => deps.run({ sessionId, tool, args });
+
+    const file = join(site, 'index.html');
+    const opened = await run('open', { url: file });
+    if (opened.error || !opened.text.includes('Smoke file') || !opened.text.includes(file)) return `open: ${opened.text}`;
+    const where = await run('where');
+    if (!isLocalFilePage(where.url)) return `where: ${where.url}`;
+    let snapshot = await run('snapshot');
+    for (let i = 0; i < 20 && !/Outside: (404|refused)/.test(snapshot.text); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      snapshot = await run('snapshot');
+    }
+    if (!snapshot.text.includes('heading 1: Script ran, kept')) return `the script beside the page:
+${snapshot.text}`;
+    if (!/Outside: (404|refused)/.test(snapshot.text)) return `a file above the folder:
+${snapshot.text}`;
+    const missing = await run('open', { url: join(site, 'missing.html') });
+    if (!missing.error || !missing.text.includes('There is no file')) return `a missing file: ${missing.text}`;
+    return 'ok: opened an HTML file by its path in the session’s tab, its script beside it ran and used storage, a file above its folder was refused, a missing file said so';
+  } finally {
     deps.setPrefs(before);
   }
 }

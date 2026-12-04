@@ -224,6 +224,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘, | Settings |
 | ⌘/ | Keyboard shortcuts |
 | ⌘⇧. | Turn Minimal mode on or off (Shows less at once: one-line sessions, no chips, no counts) |
+| ⌘⌥D | Do not disturb for 1 hour, or turn it off (Holds notifications, sounds, the Dock and phone pushes. Sessions keep running) |
 | ⌘↩ | Start new work in the background (in the menu bar's panel) |
 | ⌘0 | Open Seshboard (in the menu bar's panel) |
 | ⌃⌥Space | Quick start: start a session from any app (in any app; Change it in Settings › General › Quick start) |
@@ -265,6 +266,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌃⇥ | Next session (in the sidebar's order) |
 | ⌃⇧⇥ | Previous session (in the sidebar's order) |
 | ⌘⇧U | Next session that needs you |
+|  | Go to the next waiting session (The one that waited longest; No key by default: use the line under the conversation after you answer, or the command palette) |
 | ⌘⌥O | Open this session in a new window (in a session; Closing that window puts nothing away: the session keeps running) |
 | ↑ or ↓ | Move through sessions (in the sidebar) |
 | ⌘-click or ⇧-click or ⇧↑ or ⇧↓ | Select several sessions (in the sidebar) |

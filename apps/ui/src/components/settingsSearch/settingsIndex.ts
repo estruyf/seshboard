@@ -5,6 +5,7 @@ import { keepAwakeDetail, keepAwakeLabel } from '../general/keepAwake.ts';
 import { BACKGROUND_LABEL, backgroundDetail, NEEDS_YOU_DETAIL, NEEDS_YOU_LABEL, QUICK_START_KEYWORDS, SHORTCUT_DETAIL } from '../general/quickStartCopy.ts';
 import { openAtLoginDetail } from '../general/openAtLogin.ts';
 import { shellCommandDetail } from '../general/shellCommand.ts';
+import { PROJECT_TAGS_DETAIL } from '../newSession/projectTags.ts';
 import { CODE_HIGHLIGHTING_DETAIL, FILE_ICONS_DETAIL, MINIMAL_MODE_DETAIL, PROJECT_COLORS_DETAIL } from '../theme/minimalCopy.ts';
 import { appIconDetail, DOCK_ACTIVITY_DETAIL, DOCK_ACTIVITY_LABEL } from '../theme/appIconCopy.ts';
 import { GLOBAL_EFFORT_DETAIL, GLOBAL_FALLBACK_DETAIL, GLOBAL_MODE_DETAIL, GLOBAL_MODEL_DETAIL } from '../../lib/modes.ts';
@@ -91,6 +92,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: WEB_PREVIEW_DETAIL,
       keywords: 'web preview dev server localhost site page',
       target: '[data-web-preview-setting]',
+    },
+    {
+      id: 'project-tags',
+      page: 'general',
+      label: 'Pick a project with @',
+      detail: PROJECT_TAGS_DETAIL,
+      keywords: 'tag mention at sign project new session quick question start faster',
+      target: '[data-project-tags-setting]',
     },
     {
       id: 'browser',
@@ -409,6 +418,16 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'auto-model-lean', page: 'conversation', label: 'When in doubt', detail: 'Which way to lean on a close call: Cheaper, Balanced or Stronger.', keywords: 'auto model cost', target: '[data-auto-model-lean]' },
     { id: 'auto-model-suggest', page: 'conversation', label: 'Suggest a stronger model later', detail: 'More effort first, then the next model, when a session grows past its first prompt. Never switches by itself.', keywords: 'auto model upgrade', target: '[data-auto-model-suggest]' },
 
+    // Attention: the modes, the table per state, the waiting time and the nudge
+    { id: 'attention', page: 'notifications', label: 'Attention', detail: 'How Seshboard tells you a session is waiting: All, Push, Quiet or Pull.', keywords: 'attention mode waiting interrupt deep work focus banner sound dock count badge', target: '[data-attention-mode-card="push"]' },
+    { id: 'attention-all', page: 'notifications', label: 'All', detail: 'Colours in the list, banners, sounds and the Dock count.', keywords: 'attention mode all everything colours banners sounds dock count', target: '[data-attention-mode-card="all"]' },
+    { id: 'attention-push', page: 'notifications', label: 'Push', detail: 'Banners, sounds and the Dock count the moment a session waits. No colours in the list.', keywords: 'attention mode push banners sounds notify', target: '[data-attention-mode-card="push"]' },
+    { id: 'attention-quiet', page: 'notifications', label: 'Quiet', detail: 'No banners or sounds. Only the Dock count.', keywords: 'attention mode quiet dock count badge silent', target: '[data-attention-mode-card="quiet"]' },
+    { id: 'attention-pull', page: 'notifications', label: 'Pull', detail: 'Nothing moves or makes a sound. Colours in the list. You look when you choose.', keywords: 'attention mode pull deep work nothing silent focus', target: '[data-attention-mode-card="pull"]' },
+    { id: 'attention-per-state', page: 'notifications', label: 'Per state', detail: 'The colour in the list, a banner, a sound and the Dock count for a question, a needed OK, a review and an error.', keywords: 'attention table question permission review error colour color tint banner sound dock count custom', target: '[data-attention-table]' },
+    { id: 'attention-show-waiting', page: 'notifications', label: 'Show how long each session waited', detail: 'A timer on waiting sessions, and the longest wait first in the list.', keywords: 'attention waiting time timer longest wait', target: '[data-attention-show-waiting]' },
+    { id: 'attention-nudge', page: 'notifications', label: 'A gentle nudge after a long wait', detail: 'One quiet banner when a session has waited longer than you set.', keywords: 'attention nudge reminder long wait banner', target: '[data-attention-nudge]' },
+
     // Notifications and sounds
     {
       id: 'notifications',
@@ -419,6 +438,7 @@ export function settingsIndex(): SettingEntry[] {
       target: '[data-notifications-toggle]',
     },
     { id: 'notifications-reminders', page: 'notifications', label: 'Reminders', detail: 'When a session you asked to be reminded about comes back.', keywords: 'reminder remind later snooze notification', target: '[data-notifications-reminders]' },
+    { id: 'notifications-dnd', page: 'notifications', label: 'Do not disturb', detail: 'Holds notifications, sounds, the Dock bounce and phone pushes for a while.', keywords: 'focus quiet mute pause silence dnd snooze notifications sounds', target: '[data-dnd-toggle]' },
     { id: 'notifications-badge-reminders', page: 'notifications', label: 'Count reminders in the badge', detail: "Due reminders count with what needs you, on the app's icon.", keywords: 'badge dock taskbar count reminders', target: '[data-notifications-badge-reminders]' },
     { id: 'notifications-test', page: 'notifications', label: 'Check that they come through.', detail: 'Send a test notification', keywords: 'notification test try', target: '[data-notifications-test]' },
     { id: 'sounds', page: 'notifications', label: 'Sounds', detail: 'A sound per moment. Works with notifications on or off.', keywords: 'sound audio chime alert mute notification', target: '[data-sounds-toggle]' },

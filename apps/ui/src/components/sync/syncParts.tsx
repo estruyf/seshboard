@@ -23,7 +23,7 @@ export function SyncBlock({ title, description, action, children, attr }: { titl
     <section className="grid grid-cols-[minmax(0,1fr)] gap-3 py-5" {...(attr ? { [attr]: true } : {})}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-body font-semibold">{title}</h2>
+          <h2 className="text-body font-semibold" data-settings-heading={title}>{title}</h2>
           {description && <div className="mt-0.5 text-ui text-muted">{description}</div>}
         </div>
         {action}

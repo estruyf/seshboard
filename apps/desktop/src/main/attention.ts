@@ -1,8 +1,10 @@
-import { agentName, PROVIDER_NAMES, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
+import { agentName, badgeCount, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
-  kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas';
+  kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'nudge';
   sessionId: string;
+  /** A waiting prompt's state (a question, or an OK): Settings › Attention decides what it does by it (`attentionStateOf`). */
+  attention?: AttentionState;
   title: string;
   body: string;
   /** Where the session ran (a finished turn): the queue's hint looks for what waits on its project. */
@@ -48,6 +50,10 @@ export class Attention {
   private readonly cliRunning = new Set<string>();
   private readonly terminalExit = new Map<string, number | null>();
   private readonly titles = new Map<string, string>();
+  /** Read, archived and snoozed state and the last activity of each session: a finished turn not read yet waits for a review. */
+  private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
+  /** When each host started, for how long one waits that has nothing else to go by. */
+  private readonly hostStarted = new Map<string, number>();
   /** Another provider's sessions (Codex, Copilot), from their hosts: their news names that provider. */
   private readonly providers = new Map<string, OptionalProvider>();
 
@@ -56,6 +62,20 @@ export class Attention {
 
   setTitle(sessionId: string, title: string): void {
     this.titles.set(sessionId, title);
+  }
+
+  /** A session's summary, as the engine lists it: whether its finished turn is read decides whether it waits for a review. */
+  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>): void {
+    this.titles.set(summary.id, summary.title);
+    this.summaries.set(summary.id, { unread: summary.unread, updatedAt: summary.updatedAt, archivedAt: summary.archivedAt, remindAt: summary.remindAt ?? null, remindedAt: summary.remindedAt ?? null });
+  }
+
+  removeSummary(sessionId: string): void {
+    this.summaries.delete(sessionId);
+  }
+
+  title(sessionId: string): string {
+    return this.titles.get(sessionId) ?? 'New session';
   }
 
   label(sessionId: string, cwd: string | null): string {
@@ -68,6 +88,7 @@ export class Attention {
     const provider = this.providers.get(info.sessionId);
     const previous = this.hostStates.get(info.sessionId);
     this.hostStates.set(info.sessionId, info.state);
+    this.hostStarted.set(info.sessionId, info.startedAt);
     const busy = previous === 'running' || previous === 'needs-you';
     // A usage limit stopped the turn: it didn't finish, and it can't go on until the limit resets.
     if (busy && info.state === 'idle' && info.usageLimit?.sessionIds.includes(info.sessionId)) {
@@ -85,7 +106,7 @@ export class Attention {
   onPermission(request: PermissionRequest): AttentionEvent[] {
     this.pending.set(request.requestId, request);
     const what = askWords(request.toolName, agentName(this.providers.get(request.sessionId)));
-    return [{ kind: 'needs-you', sessionId: request.sessionId, title: what, body: this.titles.get(request.sessionId) ?? 'Waiting for your approval' }];
+    return [{ kind: 'needs-you', sessionId: request.sessionId, attention: requestAttention(request.toolName), title: what, body: this.titles.get(request.sessionId) ?? 'Waiting for your approval' }];
   }
 
   /** A session armed with Resume when it resets was sent its message after the reset. */
@@ -122,7 +143,7 @@ export class Attention {
       if (session.origin !== 'cli' || session.status !== 'needs-you') continue;
       now.add(session.sessionId);
       if (!this.cliWaiting.has(session.sessionId)) {
-        events.push({ kind: 'needs-you', sessionId: session.sessionId, title: 'Claude is waiting for you in Terminal', body: this.label(session.sessionId, session.cwd) });
+        events.push({ kind: 'needs-you', sessionId: session.sessionId, attention: 'permission', title: 'Claude is waiting for you in Terminal', body: this.label(session.sessionId, session.cwd) });
       }
     }
     this.cliWaiting.clear();
@@ -155,6 +176,21 @@ export class Attention {
     const sessions = new Set<string>([...this.pending.values()].map((p) => p.sessionId));
     for (const id of this.cliWaiting) sessions.add(id);
     return sessions.size;
+  }
+
+  /**
+   * Every session that waits on you, why and since when (Settings › Attention): sessions in Seshboard with a question or
+   * an OK open, a failed run or a finished turn not read yet, and Terminal sessions waiting.
+   */
+  attentions(): Map<string, SessionAttention> {
+    const hosts = [...this.hostStates].map(([sessionId, state]) => ({ sessionId, state, startedAt: this.hostStarted.get(sessionId) ?? 0 }));
+    const live = [...this.cliWaiting].map((sessionId) => ({ sessionId, status: 'needs-you' as const, origin: 'cli' as const, updatedAt: null, startedAt: null }));
+    return sessionAttentions({ hosts, permissions: this.pending.values(), sessions: this.summaries, live, external: true });
+  }
+
+  /** The Dock's count with Settings › Attention: the waiting sessions whose state counts in it. */
+  badgeFor(prefs: Pick<AttentionPrefs, 'byState'>): number {
+    return badgeCount(this.attentions(), prefs);
   }
 
   /**

@@ -1,11 +1,11 @@
-import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, MessageCircleQuestion, Paperclip, Scissors, TextSelect } from 'lucide-react';
+import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, MessageCircleQuestion, Paperclip, Scissors, TextSelect, X } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { attachmentsAfterSend, textAfterSend } from './afterSend.ts';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
 import { hasContent } from '../../state/drafts.ts';
@@ -22,17 +22,20 @@ import { MAX_ATTACHMENTS, mergeAttachments } from './images.ts';
 import { screenshotOutcome } from './screenshot.ts';
 import { PromptHistory, recallAnnouncement, routeArrow, type Recall } from './promptHistory.ts';
 import { askFromBox, joinSideToken, SIDE_DESCRIPTION, SIDE_TOKEN, sideKey, splitSideToken, withSideCommand } from './sideToken.ts';
-import { tokenAtCaret } from './tokens.ts';
+import { tokenAtCaret, tokenSpan } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
+import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useHosts } from '../../state/hostsStore.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useAttachments } from './useAttachments.ts';
-import { ariaShortcut, formatKeys, keysFor, matches, type ShortcutId } from '../../lib/shortcuts.ts';
+import { ariaShortcut, formatKeys, keysFor, matches, modKey, type ShortcutId } from '../../lib/shortcuts.ts';
 import { submitKey } from '../newSession/startMenu.ts';
 import { blanksLeft, fillMessage, scopeKey, slashScore, startFill, type FillState } from '../savedPrompts/fillModel.ts';
 import { PromptFiller, type PromptFillerHandle } from '../savedPrompts/PromptFiller.tsx';
@@ -62,7 +65,15 @@ const LARGE_BOX = 'max-h-80 min-h-24 @min-[860px]/new-session:max-h-none @min-[8
  * the box with a prompt Seshboard ships (`/create-canvas`), `session` a session to link, `github` an issue or pull
  * request to attach.
  */
-type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem };
+type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject };
+
+/** A project the `@` list offers on New session (`ComposerProps.projectTags`). */
+export interface TagProject {
+  root: string;
+  name: string;
+  /** Its branch, or its folder. */
+  detail: string;
+}
 interface Palette {
   kind: 'slash' | 'file' | 'issue';
   /** Where the token being completed starts (the `/`, `@` or `#`). */
@@ -185,6 +196,16 @@ export interface ComposerProps {
    */
   links?: { sessionId: string | null; root: string | null };
   /**
+   * New session with project tags on: the `@` list offers these projects above sessions and files. Picking one takes
+   * the `@` and what was typed after it out of the text, and what is in the box goes along to that project's prompt.
+   */
+  projectTags?: {
+    list(query: string): TagProject[];
+    onPick(root: string): void;
+    /** The project picked with `@`: its tag in the text (`@acme-store`), drawn as a pill. Taking the tag out calls `onRemove`. */
+    current?: { token: string; root: string; onRemove(): void };
+  };
+  /**
    * Issues and pull requests: `#` at the start of a word lists the project's (`root`) open ones, and a pasted link to
    * one offers to attach it. Only in a project with a remote on GitHub; without gh, one hint per project.
    */
@@ -292,8 +313,6 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** The word ultrathink, and a known slash command at the start: drawn under the text, in colour. */
   const commandNames = useMemo(() => props.commands.map((c) => c.name), [props.commands]);
   // A side question and the context after a filled prompt don't run commands.
-  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink }), [text, commandNames, props.ultrathink, sideToken, fillState]);
-  const marked = hasMarks(marks);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shooting, setShooting] = useState(false);
@@ -310,6 +329,114 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // A queued item has no draft: its chips live here, and go back to the queue with it.
   const [localChips, setLocalChips] = useState<ContextChip[]>(NO_CHIPS);
   const chips = draftKey !== undefined ? storedChips : localChips;
+
+  // Tags in the text, drawn as pills: the project picked with @ (New session), and each chip whose tag is in the text
+  // (a file's @ mention, a linked session's @label, an issue's #148). A chip with its tag in the text leaves the tray.
+  const tagNow = props.projectTags?.current;
+  // In the text a tag stands with its padding (`padTag`), which makes room for the pill.
+  const tagToken = tagNow ? padTag(tagNow.token) : null;
+  const chipTags = useMemo(
+    () => chips.flatMap((chip) => {
+      const token = chipToken(chip, props.cwd ?? null);
+      return token ? [{ id: chip.id, token: padTag(token) }] : [];
+    }),
+    [chips, props.cwd],
+  );
+  const chipTagsInText = useMemo(() => chipTags.filter((tag) => tagIndex(text, tag.token) >= 0), [chipTags, text]);
+  const trayChips = useMemo(() => (chipTagsInText.length ? chips.filter((chip) => !chipTagsInText.some((tag) => tag.id === chip.id)) : chips), [chips, chipTagsInText]);
+  const tagTokens = useMemo(() => [...(tagToken ? [tagToken] : []), ...chipTagsInText.map((tag) => tag.token)], [tagToken, chipTagsInText]);
+  const tagRoot = tagNow?.root ?? null;
+  const tagLooks = useMemo(() => {
+    const looks = new Map<string, TagLook>();
+    for (const chip of chips) {
+      const token = chipTagsInText.find((tag) => tag.id === chip.id)?.token;
+      if (!token) continue;
+      if (chip.kind === 'file') looks.set(token, { kind: chip.directory ? 'folder' : 'file' });
+      else if (chip.kind === 'session') looks.set(token, { kind: 'session' });
+      else if (chip.kind === 'github') looks.set(token, { kind: chip.type });
+    }
+    if (tagToken) looks.set(tagToken, { kind: 'project', ...(tagRoot ? { root: tagRoot } : {}) });
+    return looks;
+  }, [chips, chipTagsInText, tagToken, tagRoot]);
+  const marks = useMemo(() => splitMarks(text, { commands: sideToken || fillState ? [] : commandNames, ultrathink: !!props.ultrathink, tags: tagTokens }), [text, commandNames, props.ultrathink, sideToken, fillState, tagTokens]);
+  const marked = hasMarks(marks);
+
+  const dropChips = (ids: readonly string[]) => {
+    if (!ids.length) return;
+    if (draftKey !== undefined) useDrafts.getState().removeContext(draftKey, [...ids]);
+    else setLocalChips((current) => current.filter((chip) => !ids.includes(chip.id)));
+  };
+  const onTagRemoved = useRef(tagNow?.onRemove);
+  onTagRemoved.current = tagNow?.onRemove;
+  /** The project's tag was in the text since the project was picked: once it is gone, so is the project. */
+  const tagSeen = useRef(false);
+  /** The chips whose tag has been in the text: once it is gone, so is the chip. */
+  const chipsSeen = useRef(new Set<string>());
+  useEffect(() => {
+    chipsSeen.current = new Set();
+  }, [draftKey]);
+  /** Takes a pill's tag out of the text, and what it added with it: the project, or the chip. */
+  const removePill = (token: string) => {
+    const el = ref.current;
+    const removed = removeTag(text, token);
+    setTagX(null);
+    if (removed) {
+      setText(removed.text);
+      requestAnimationFrame(() => el?.setSelectionRange(removed.caret, removed.caret));
+    }
+    if (token === tagToken) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+      return;
+    }
+    const ids = chipTags.filter((tag) => tag.token === token).map((tag) => tag.id);
+    for (const id of ids) chipsSeen.current.delete(id);
+    dropChips(ids);
+  };
+  useEffect(() => {
+    if (!tagToken) return;
+    if (tagIndex(text, tagToken) >= 0) tagSeen.current = true;
+    else if (tagSeen.current) {
+      tagSeen.current = false;
+      onTagRemoved.current?.();
+    }
+  }, [text, tagToken]);
+  // A chip's tag deleted from the text, any way: the chip goes too.
+  useEffect(() => {
+    const gone: string[] = [];
+    for (const tag of chipTags) {
+      if (tagIndex(text, tag.token) >= 0) chipsSeen.current.add(tag.id);
+      else if (chipsSeen.current.has(tag.id)) {
+        chipsSeen.current.delete(tag.id);
+        gone.push(tag.id);
+      }
+    }
+    dropChips(gone);
+  }, [text, chipTags]);
+  // The project changed another way (the list, the route's ×): the old tag leaves the text.
+  const lastTag = useRef(tagToken);
+  useEffect(() => {
+    const previous = lastTag.current;
+    lastTag.current = tagToken;
+    tagSeen.current = tagToken !== null && tagIndex(text, tagToken) >= 0;
+    if (previous && previous !== tagToken) setText((current) => removeTag(current, previous)?.text ?? current);
+  }, [tagToken]);
+  /** The pill under the pointer, and where its × shows (relative to the box's wrapper). */
+  const [tagX, setTagX] = useState<{ token: string; left: number; top: number } | null>(null);
+  const tagWrap = useRef<HTMLDivElement>(null);
+  const trackTagHover = (event: { clientX: number; clientY: number }) => {
+    const wrap = tagWrap.current;
+    if (!wrap) return;
+    const box = wrap.getBoundingClientRect();
+    for (const pill of wrap.querySelectorAll<HTMLElement>('[data-tag-pill]')) {
+      const rects = [...pill.getClientRects()];
+      const last = rects.at(-1);
+      // A little room around the pill, and up to the × over its corner.
+      const over = rects.some((r) => event.clientX >= r.left - 4 && event.clientX <= r.right + 10 && event.clientY >= r.top - 10 && event.clientY <= r.bottom + 4);
+      if (over && last && pill.dataset.tagPill) return setTagX({ token: pill.dataset.tagPill, left: last.right - box.left - 6, top: last.top - box.top - 9 });
+    }
+    setTagX(null);
+  };
   const addContext =
     draftKey !== undefined
       ? (items: readonly ContextItem[]) => useDrafts.getState().addContext(draftKey, items)
@@ -430,6 +557,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
   }, []);
   const lastKey = useRef(draftKey);
+  /** A project was picked from the `@` list: the next key is its, and the box goes along whatever that key holds. */
+  const carryToPicked = useRef(false);
   useEffect(() => {
     const store = useDrafts.getState();
     if (draftKey === lastKey.current) {
@@ -440,9 +569,18 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     lastKey.current = draftKey;
     const fromPreset = presetApplied.current;
     presetApplied.current = false;
+    const picked = carryToPicked.current;
+    carryToPicked.current = false;
     // The preset's text is written under the new key on the next pass.
     if (fromPreset || draftKey === undefined) return;
     const target = store.drafts[draftKey];
+    if (picked && previous !== undefined) {
+      // What is in the box goes along, over a prompt the project kept from before: the box is what you see and meant.
+      if (store.drafts[previous]) store.moveDraft(previous, draftKey);
+      else store.removeDraft(draftKey);
+      store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState });
+      return;
+    }
     if (target && hasContent(target)) {
       loadText(target.text);
       setAttachments(target.attachments);
@@ -613,14 +751,17 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       const items = [...prompts, ...commands];
       return setPalette(items.length ? { kind: 'slash', start: token.start, items, active: 0 } : null);
     }
-    // Sessions to link come first, at once; files follow when the search answers.
+    // Projects (New session with project tags on), then sessions to link, come first, at once; files follow when the search answers.
+    const projectItems: PaletteItem[] = (props.projectTags?.list(token.query) ?? []).map((project) => ({ value: `project:${project.root}`, label: project.name, detail: project.detail, project }));
     const linked = new Set(chips.flatMap((c) => (c.kind === 'session' ? [c.sessionId] : [])));
-    const sessionItems: PaletteItem[] =
-      props.links && addContext
+    const sessionItems: PaletteItem[] = [
+      ...projectItems,
+      ...(props.links && addContext
         ? linkableSessions(useSessions.getState().sessions.values(), { selfId: props.links.sessionId, root: props.links.root, query: token.query })
             .filter((session) => !linked.has(session.id))
             .map((session) => ({ value: `session:${session.id}`, label: session.title, detail: branchOf(session) ?? '', session }))
-        : [];
+        : []),
+    ];
     setPalette(sessionItems.length ? { kind: 'file', start: token.start, items: sessionItems, active: 0 } : null);
     if (!client || !props.cwd) return;
     client.call('files.search', { cwd: props.cwd, query: token.query, limit: 8 }).then(
@@ -757,13 +898,30 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       startPrompt(prompt);
       return;
     }
-    // An issue or pull request from the # list becomes a chip; the # and what was typed after it go.
-    if (item.github && addContext) {
-      const end = palette.start + 1 + (/^[^\s#]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${text.slice(end).replace(/^ /, '')}`);
+    /**
+     * A tag goes in place of the `@` or `#` and the word typed after it, found in the box's own text now (`tokenSpan`):
+     * the list may have opened a while ago. Without the sign any more, it goes in at the caret.
+     */
+    const putTag = (tag: string, sign: '@' | '#') => {
+      const live = el.value;
+      const span = tokenSpan(live, caret, palette.start, sign) ?? { start: caret, end: caret };
+      setText(`${live.slice(0, span.start)}${tag}${live.slice(span.end).replace(/^ /, '')}`);
       closePalette();
+      const position = span.start + tag.length;
+      requestAnimationFrame(() => el.setSelectionRange(position, position));
+    };
+    // An issue or pull request from the # list: its #148 stays in the text, as a pill, with its chip.
+    if (item.github && addContext) {
+      putTag(`${padTag(`#${item.github.number}`)} `, '#');
       addContext([chipItem(item.github)]);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      return;
+    }
+    // A project from the @ list (New session): its tag goes in the text, and New session moves to it.
+    if (item.project && props.projectTags) {
+      // The tag stays in the text, as a pill: `@acme-store `, in place of the @ and what was typed after it.
+      putTag(`${padTag(`@${item.project.name}`)} `, '@');
+      carryToPicked.current = true;
+      props.projectTags.onPick(item.project.root);
       return;
     }
     // A session from the @ list: its label stays in the text, so the sentence still reads, and it becomes a chip.
@@ -775,23 +933,16 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         return;
       }
       const label = uniqueLabel(linkLabel(item.session.title), linkedNow.map((c) => (c as { label: string }).label));
-      const mention = `@${label} `;
-      // The `@` and what was typed after it go, wherever the caret is by now.
-      const end = palette.start + 1 + (/^[^\s@]*/.exec(text.slice(palette.start + 1))?.[0].length ?? 0);
-      setText(`${text.slice(0, palette.start)}${mention}${text.slice(end).replace(/^ /, '')}`);
-      closePalette();
+      putTag(`${padTag(`@${label}`)} `, '@');
       addContext([{ kind: 'session', sessionId: item.session.id, label }]);
-      const position = palette.start + mention.length;
-      requestAnimationFrame(() => el.setSelectionRange(position, position));
       return;
     }
     // A file from the @ list becomes a chip; the @ and what was typed after it go.
     if (palette.kind === 'file' && addContext && cwd) {
-      const next = `${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`;
-      setText(next);
-      closePalette();
-      addContext([{ kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false }]);
-      requestAnimationFrame(() => el.setSelectionRange(palette.start, palette.start));
+      // Its @ mention stays in the text, as a pill.
+      const file: ContextItem = { kind: 'file', path: joinPath(cwd, item.value.slice(1)), directory: false };
+      putTag(`${padTag(chipToken(file, cwd)!)} `, '@');
+      addContext([file]);
       return;
     }
     const next = `${text.slice(0, palette.start)}${item.value} ${text.slice(caret)}`;
@@ -935,6 +1086,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Backspace right after a tag takes the whole tag out, and what it added with it (the project, the chip).
+    const box = event.currentTarget;
+    const pill = event.key === 'Backspace' && !event.altKey && !modKey(event) && box.selectionStart === box.selectionEnd ? tagTokens.find((token) => tagBeforeCaret(text, box.selectionStart, token)) : undefined;
+    if (pill) {
+      event.preventDefault();
+      removePill(pill);
+      return;
+    }
     if (isContextMenuKey(event)) {
       event.preventDefault();
       setMenuAt(contextMenuPoint(null, event.currentTarget.getBoundingClientRect(), window.innerHeight));
@@ -1224,7 +1383,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           className={`absolute right-0 left-0 z-10 max-h-72 overflow-y-auto rounded-lg border overlay ${paletteSide}`}
           style={room ? { maxHeight: room.height } : undefined}
           role="listbox"
-          aria-label={palette.kind === 'slash' ? (palette.items[0]?.prompt ? 'Saved prompts and commands' : 'Commands') : palette.items[0]?.session ? 'Sessions and files' : 'Files'}
+          aria-label={palette.kind === 'slash' ? (palette.items[0]?.prompt ? 'Saved prompts and commands' : 'Commands') : palette.items[0]?.project ? 'Projects, sessions and files' : palette.items[0]?.session ? 'Sessions and files' : 'Files'}
           data-palette
         >
           {palette.items.map((item, i) => {
@@ -1238,12 +1397,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                       ? 'Commands'
                       : null
                   : null
-                : palette.items[0]?.session
-                  ? i === 0
-                    ? 'Sessions'
-                    : !item.session && palette.items[i - 1]?.session
-                      ? 'Files'
-                      : null
+                : palette.items[0]?.session || palette.items[0]?.project
+                  ? i === 0 || atGroup(palette.items[i - 1]!) !== atGroup(item)
+                    ? atGroup(item)
+                    : null
                   : null;
             return (
               <Fragment key={item.value}>
@@ -1264,8 +1421,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   data-saved-prompt-option={item.prompt ? item.prompt.id : undefined}
                   data-built-in-prompt={item.builtIn ? item.builtIn.id : undefined}
                   data-link-option={item.session ? item.session.id : undefined}
+                  data-project-tag-option={item.project ? item.project.root : undefined}
                 >
-                  {item.session ? (
+                  {item.project ? (
+                    <ProjectTagOption project={item.project} />
+                  ) : item.session ? (
                     <LinkOption session={item.session} />
                   ) : item.prompt ? (
                     <>
@@ -1314,7 +1474,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           </>
         )}
         <ContextTray
-          chips={chips}
+          chips={trayChips}
           cwd={cwd}
           className="mb-2"
           onRemove={(id) => {
@@ -1378,8 +1538,29 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             </span>
           )}
           {/* The wrapper holds the box's place in the row, so the coloured copy of the text can sit over exactly the box. */}
-          <div className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}>
-          {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} />}
+          <div
+            ref={tagWrap}
+            className={`relative min-w-0 ${props.large ? 'flex min-h-0 flex-[0_1_auto] flex-col' : 'flex-1'}`}
+            onMouseMove={tagTokens.length ? trackTagHover : undefined}
+            onMouseLeave={tagTokens.length ? () => setTagX(null) : undefined}
+          >
+          {tagX && tagTokens.includes(tagX.token) && (
+            // Over the pill's corner: a pill can't make room for it without moving every letter after it.
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Remove ${stripTagPads(tagX.token)}`}
+              data-tooltip={`Remove ${stripTagPads(tagX.token)}`}
+              data-tag-remove
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => removePill(tagX.token)}
+              className="absolute z-10 grid size-4 place-items-center rounded-full bg-card text-muted shadow-sm ring-1 ring-edge hover:text-text"
+              style={{ left: tagX.left, top: tagX.top }}
+            >
+              <X size={10} aria-hidden />
+            </button>
+          )}
+          {marked && <UltrathinkMirror text={text} parts={marks} textarea={ref} className={boxType} disabled={disabled} tagLooks={tagLooks} />}
           <textarea
             data-composer
             data-history={props.history?.length ?? 0}
@@ -1542,6 +1723,23 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     </div>
   );
 });
+
+/** The heading of an `@` list row's group: projects, then sessions, then files. */
+const atGroup = (item: PaletteItem) => (item.project ? 'Projects' : item.session ? 'Sessions' : 'Files');
+
+/** A project in New session's `@` list: its icon, name and branch (or folder). */
+function ProjectTagOption({ project }: { project: TagProject }) {
+  const info = useProjects((s) => s.projects.get(project.root));
+  return (
+    <>
+      <span className="shrink-0 self-center">
+        <ProjectIcon project={info} root={project.root} size={14} />
+      </span>
+      <span className="min-w-0 shrink truncate text-ui font-semibold text-text">{project.name}</span>
+      <span className="min-w-0 truncate font-mono text-meta text-muted">{project.detail}</span>
+    </>
+  );
+}
 
 /** A session in the `@` list: its status dot, title, branch and how long ago it was active. */
 function LinkOption({ session }: { session: SessionSummary }) {
