@@ -5,6 +5,7 @@ import {
   agentRefusal,
   capMode,
   type AgentNeed,
+  type AgentPolicy,
   type RemoteAgentOrigin,
   type RemoteAgentPolicy,
   branchOfBase,
@@ -499,7 +500,9 @@ export class RemoteHub {
       tunnel: this.tunnelState,
       tools: { cloudflare: find('cloudflare') !== null, ngrok: find('ngrok') !== null, tailscale: find('tailscale') !== null },
       problem: this.problem,
-      devices: this.devices.list(),
+      // A computer's row says what its agents may do here (#419), with the projects to pick from.
+      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id) } : d)),
+      agentProjects: this.yourProjects().map((p) => ({ id: projectIdOf(p.root), name: p.name })),
       connections: this.server.list(),
       blocked: this.server.blocked(),
       addressChanged: this.addressChanged(),
@@ -1066,6 +1069,16 @@ export class RemoteHub {
     if (!branches.includes(branch) && !remoteOnlyBranches(branches, remoteBranches ?? []).some((b) => b.name === branch)) throw new RpcError('NOT_FOUND', `No branch ${branch} in ${project.name}`);
     if (checkedOutElsewhere.includes(branch)) throw new RpcError('INVALID_PARAMS', `${branch} is checked out in another worktree`);
     return choice;
+  }
+
+  /** Settings › Remote › Paired devices: what agents on a paired computer may do here (#419). */
+  setAgents(deviceId: string, policy: AgentPolicy): void {
+    const device = this.devices.list().find((d) => d.id === deviceId);
+    if (!device) throw new RpcError('NOT_FOUND', 'No such device');
+    if (device.kind !== 'computer') throw new RpcError('INVALID_PARAMS', 'Only a computer has agents');
+    this.agentAccess.set('in', deviceId, policy);
+    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions' : 'start, find and read sessions'} here`);
+    this.statusChanged();
   }
 
   /** The policy for agents on `device` here, with the switch over all computers. */

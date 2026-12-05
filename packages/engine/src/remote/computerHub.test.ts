@@ -265,12 +265,16 @@ describe('Other computers', () => {
     first.hub.update(id, { notify: 'needs-you' });
     expect(first.hub.status().computers[0]).toMatchObject({ notify: 'needs-you', color: 'violet', renamed: false });
     first.hub.update(id, { notify: 'off' });
+    // What agents here may do there (#419): Start until set, kept across a restart.
+    expect(first.hub.status().computers[0]!.agents).toBe('start');
+    first.hub.update(id, { agents: 'read' });
     first.hub.stop();
 
     const again = thisComputer(first.db, first.secret);
     await again.hub.start();
     await again.until((s) => s.computers[0]?.state === 'connected');
     expect(again.hub.status().computers[0]!.notify).toBe('off');
+    expect(again.hub.status().computers[0]!.agents).toBe('read');
     b.answerNext(true);
     await again.hub.add(b.pairLink());
     await again.until((s) => s.pairing === null && s.computers[0]?.state === 'connected');

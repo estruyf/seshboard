@@ -43,14 +43,15 @@ export const DeviceName = z.string().trim().min(1).max(REMOTE_DEVICE_NAME_MAX);
 export const RemoteAgentOrigin = z.object({ sessionId: SessionId, title: z.string().max(200) });
 export type RemoteAgentOrigin = z.infer<typeof RemoteAgentOrigin>;
 
-/** What agents on the calling computer may do on this one (`AgentPolicy`). */
-export const RemoteAgentPolicy = z.object({
-  /** Whether agents across computers are on here at all (Settings › Remote). */
-  enabled: z.boolean(),
+/** What agents on a paired computer may do on this one, as Settings › Remote › Paired devices sets it (`AgentPolicy`). */
+export const AgentPolicySchema = z.object({
   level: z.enum(AGENT_LEVELS),
-  projects: z.union([z.literal('all'), z.array(ProjectId)]),
+  projects: z.union([z.literal('all'), z.array(ProjectId).max(500)]),
   modeCap: z.enum(AGENT_MODE_CAPS),
 });
+
+/** What agents on the calling computer may do on this one, with whether agents across computers are on here at all. */
+export const RemoteAgentPolicy = AgentPolicySchema.extend({ enabled: z.boolean() });
 export type RemoteAgentPolicy = z.infer<typeof RemoteAgentPolicy>;
 
 /** A session `sessions.find` found: its catch-up's first line says what it did. */
@@ -976,7 +977,9 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional() })),
+  /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
+  agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),
   /**
    * Addresses that wait after refused handshakes (a revoked device, a used pairing link), until `until`; `attempts` failed

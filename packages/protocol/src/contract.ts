@@ -72,7 +72,8 @@ import { MAX_CONTEXT_ITEMS } from './companionConstants.ts';
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget } from './companion.ts';
-import { DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AGENT_LEVELS } from './agentPolicy.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus } from './computers.ts';
 import { ClonePlan, CloneProgress, CloneSettings } from './clone.ts';
 import { CONTINUE_EDITORS } from './companionConstants.ts';
@@ -1799,6 +1800,8 @@ export const contract = {
     'remote.rename': { params: z.object({ deviceId: z.string().min(1).max(100), name: DeviceName }), result: z.object({}) },
     /** The theme the app shows now, resolved, for paired phones that look like this computer (`theme.get` there). */
     'remote.setTheme': { params: RemoteTheme, result: z.object({}) },
+    /** What agents on a paired computer may do here (#419): its level, projects and highest mode. */
+    'remote.setAgents': { params: z.object({ deviceId: z.string().min(1).max(100), policy: AgentPolicySchema }), result: z.object({}) },
 
     // --- Other computers: this app paired with Remote on another computer (docs/remote-access.md) -------------------
     'computers.status': { params: z.object({}), result: ComputersStatus },
@@ -1816,7 +1819,7 @@ export const contract = {
      * computer keeps its own name). An empty `name` goes back to what it calls itself; a field left out stays.
      */
     'computers.update': {
-      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional() }),
+      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional() }),
       result: z.object({}),
     },
     /**

@@ -6588,6 +6588,55 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Agents across computers (#419) in Settings › Remote: the switch over all computers, and on a paired computer's row
+ * what agents here may do there. It pairs the demo computer, picks Read in the row's Agents menu, turns the switch
+ * off (the row says Off) and on again, and removes the computer. What that computer's agents may do here is on a
+ * Paired devices row of a computer, which the demo has none of; the hub's tests cover it.
+ */
+async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string> {
+  const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
+  if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  if (!(await until(() => existsSync(linkFile), 20_000))) return 'the second computer wrote no pairing link';
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
+  await click('[data-settings-section="remote"]');
+  if (!(await waitInPage(win, "document.querySelector('[data-remote-agents-switch]')", 5_000))) return 'Other computers has no switch for agents across computers';
+  if ((await js("document.querySelector('[data-remote-agents-switch]').getAttribute('aria-checked')")) !== 'true') return 'agents across computers start off';
+  await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
+  await click('[data-computers-add]');
+  const row = '[data-computer][data-computer-state="connected"]';
+  if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="start"]')`, 20_000))) return `the computer’s row does not say agents may start there: ${await js(`document.querySelector('${row}')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'not connected'`)}`;
+  const result = await (async () => {
+    await click(`${row} [data-computer-agents]`);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
+    const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
+    await shot(win, 'agents-across-computers-menu.png');
+    await click('[role=menu] [data-computer-agents-option="read"]');
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'Read did not stick on the row';
+    await click('[data-remote-agents-switch]');
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="off"]')`, 5_000))) return 'the row does not say Off with agents across computers off';
+    await click('[data-remote-agents-switch]');
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'the row did not go back to Read with the switch on';
+    return `ok: the switch on at first, the row's Agents menu has ${options}, Read stuck, the switch off showed Off and on again Read`;
+  })();
+  // Clean up: back to Start, the computer removed.
+  await click(`${row} [data-computer-agents]`);
+  await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"start\"]')", 3_000);
+  await click('[role=menu] [data-computer-agents-option="start"]');
+  await click(`${row} [data-computer-more]`);
+  await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 3_000);
+  await click('[role=menu] [data-computer-forget]');
+  await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000);
+  await click('[data-confirm-strip] [data-confirm]');
+  const removed = await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
+  pressKey(win, 'Escape');
+  if (!removed) return `${result}; the computer did not go after Remove`;
+  return result.startsWith('ok:') ? `${result}; removed again` : result;
+}
+
+/**
  * Done on another computer: Done in a remote row's menu takes "Upgrade to Node 24" (which no other step uses) out of
  * the list, and it shows under this sidebar's Done with that computer's chip and "Done"; its menu has Reopen, and a
  * click reopens it there and opens it. It pairs the demo computer (All, to list the others' sessions) and removes it.
@@ -19245,6 +19294,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
+  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('computers strip: one line, neutral chips, Mine as a person, the menu from a right-click, "+N" lists the rest', () => runComputersStripStep(win), { timeoutMs: 75_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which
