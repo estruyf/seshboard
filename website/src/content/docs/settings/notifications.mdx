@@ -1,6 +1,6 @@
 ---
-title: Notifications and sounds
-description: Turn notifications and sounds on or off, each on its own, and pick a sound for each moment.
+title: Attention, notifications and sounds
+description: Pick how a waiting session reaches you (All, Push, Quiet or Pull), set it per state, and pick a sound for each moment.
 ---
 
 import Kbd from '../../../components/Kbd.astro';
@@ -10,24 +10,68 @@ import Screenshot from '../../../components/Screenshot.astro';
 import { Aside } from '@astrojs/starlight/components';
 import Related from '../../../components/Related.astro';
 
-**Settings › Notifications** sets how Seshboard gets your attention while you work in another session or app: with a <Os mac="macOS" windows="Windows" /> notification, a sound, or both. Notifications and sounds each have their own card and switch, so you can have one without the other. You never get either for the session you are looking at in a focused window.
+**Settings › Attention** sets how Seshboard tells you that a session waits for you: a colour in the list, a <Os mac="macOS" windows="Windows" /> notification, a sound and the <Os mac="Dock badge" windows="taskbar dot" />. Agents can wait. You choose when to look. You never get a notification or a sound for the session you are looking at in a focused window.
 
-<Screenshot name="settings-notifications" alt="Settings on Notifications and sounds: the Notifications card with its switch and Send a test notification, and the Sounds card with a row for Needs you, Finished, Stopped with an error and Project action ended, each with a sound and a play button, and Volume at the bottom" />
+<Screenshot name="settings-notifications" alt="Settings on Attention: the four mode cards All, Push, Quiet and Pull, the Per state table with a row for each state and a column for the colour, the banner, the sound and the Dock count, and below it the Notifications and Sounds cards" />
 
 ## Open it
 
-- In Settings, choose **Notifications** in the list on the left.
-- Run *Settings: Notifications* in the command palette (<Kbd shortcut="palette.commands" />) while Settings is open.
+- In Settings, choose **Attention** in the list on the left.
+- Click the attention chip in the title bar and choose **Attention settings…**.
+
+## Modes
+
+A mode decides, in one click, how a waiting session reaches you:
+
+| Mode | What you get |
+|---|---|
+| **All** | Colours in the list, banners, sounds and the <Os mac="Dock count" windows="taskbar dot" />. |
+| **Push** | Banners, sounds and the <Os mac="Dock count" windows="taskbar dot" /> the moment a session waits. No colours in the list. The default. |
+| **Quiet** | No banners or sounds. Only the <Os mac="Dock count" windows="taskbar dot" />. |
+| **Pull** | Nothing moves or makes a sound. The list shows who waits and for how long, in their own colour. You look when you choose. |
+
+Pick a mode on its card, from the attention chip in the title bar, in the command palette (*Attention: All*, *Attention: Push*, *Attention: Quiet*, *Attention: Pull*) or in the first launch setup. Picking All or Push turns **Notifications** on when it was off, so the banners can show.
+
+### Per state
+
+Under the cards, the **Per state** table has a row for each reason a session waits:
+
+- **asks a question**;
+- **needs your OK**: a permission or a plan;
+- **is ready to review**: a finished turn you haven't read;
+- **stops with an error**.
+
+Each row has four boxes: **Colour in the list**, **Banner**, **Sound** and **Dock count**.
+
+A mode fills in the table. Tick or clear a box and the mode becomes **Custom**: Settings shows a Custom card under the four modes, and the chip's menu opens on a ticked **Custom** item. Pick a mode again to start over from its table.
+
+Without a colour, a waiting session looks as it always did. With one, it shows in its state's colour, with an icon, a word and how long it waited (see [Session states](/sessions/states/)).
+
+### Waiting time and the nudge
+
+- **Show how long each session waited** (on by default): a timer on each waiting session, and the longest wait first in the list, with the total in the group's header. It shows in every mode.
+- **A gentle nudge after a long wait** (off by default): one quiet banner, without a sound, when a session has waited longer than you set: 15 minutes, 30 minutes, 1 hour or 2 hours. It is off in Pull.
+
+**Activity › Waiting** shows how long agents waited for you and how often you checked in. See [Activity](/sessions/activity/).
+
+### The attention chip
+
+The chip in the title bar shows your mode and when you last looked ("looked 18m ago"). Its bell is crossed out in Pull or while notifications are off. Click it to:
+
+- pick **All**, **Push**, **Quiet** or **Pull**, each with its icon;
+- turn **Notifications** on or off;
+- turn on **Do not disturb** for 1 hour or until tomorrow;
+- open **Attention settings…**.
 
 ## Notifications
 
-On by default. A notification shows when Claude needs you (a permission, a question or a plan), when Claude finishes a turn or stops with an error, and when a [project action](/projects/actions/) ends. Click it to open the session. See [Session states](/sessions/states/#notifications-and-the-badge) for what each one says.
+On by default. This switch is over every banner: the Banner column in Per state picks which states show one. A notification also shows when a [project action](/projects/actions/) ends. Click it to open the session. See [Session states](/sessions/states/#notifications-and-the-badge) for what each one says.
 
-Turn the switch off to stop the notifications. <Os mac="The Dock badge still counts the sessions that wait for you, and the Dock icon still bounces." windows="The dot on the taskbar button still says sessions wait for you, and the button still flashes." />
+Turn the switch off to stop every notification. <Os mac="The Dock badge still counts the sessions that wait for you, and the Dock icon still bounces." windows="The dot on the taskbar button still says sessions wait for you, and the button still flashes." />
 
 **Send a test notification** shows one notification like the ones for a session that needs you, so you can check that they come through. It is off while notifications are off.
 
-The command palette has *Notifications: turn off* and *Notifications: turn on*. To stop them for a while, use **Pause notifications** in the [menu bar icon's menu](/sessions/states/#seshboard-in-the-menu-bar): for 1 hour, 3 hours or until tomorrow.
+The command palette has *Notifications: turn off* and *Notifications: turn on*.
 
 **Reminders** turns off the notification when a [reminder](/sessions/upcoming/#remind-me-later) comes due. **Count reminders in the badge** counts them in the app icon's badge too.
 
@@ -35,7 +79,7 @@ For a [paired computer](/other-computers/#choose-its-notifications), its row in 
 
 ### When the system turns them off
 
-<Os mac="macOS" windows="Windows" /> can turn off notifications for an app on its own. When it has, Settings › Notifications says so at the top of the page, with **<Os mac="Open System Settings" windows="Open Windows settings" />** to go and turn them on. Sounds and <Os mac="the Dock badge" windows="the taskbar dot" /> still work. Seshboard checks again when you come back to its window.
+<Os mac="macOS" windows="Windows" /> can turn off notifications for an app on its own. When it has, Settings says so at the top of the page, with **<Os mac="Open System Settings" windows="Open Windows settings" />** to go and turn them on. Sounds and <Os mac="the Dock badge" windows="the taskbar dot" /> still work. Seshboard checks again when you come back to its window.
 
 Newer versions of macOS don't let Seshboard see that setting. There, the page can't tell you, so next to **Send a test notification** it asks "Nothing showed up?" and has **Open System Settings** to check that Seshboard is allowed.
 
@@ -43,24 +87,31 @@ Newer versions of macOS don't let Seshboard see that setting. There, the page ca
 
 Seshboard's own short messages, such as "Path copied" or what a git command did, show in the bottom-right corner of the window. When a message is too long to show whole, the ⌄ button after it shows all of its text, and clicking it again shows less.
 
+## Do not disturb
+
+Do not disturb holds Seshboard's notifications for a while. Sessions keep running. It holds the banners, the sounds, <Os mac="the Dock bounce" windows="the taskbar flash" /> and pushes to your phone. The badge still counts what needs you.
+
+Turn it on for 30 minutes, 1 hour, 2 hours, until tomorrow morning or until you turn it off. Use the switch in Settings, the attention chip, <Kbd shortcut="dnd.toggle" />, the <Os mac="Dock" windows="taskbar" /> or <Os mac="menu bar" windows="notification area" /> menu, or the command palette, where you can also type a time (14:30, 45m). A moon in the title bar shows the time left: click it to add time or turn it off. When it ends, one notification says what came in meanwhile.
+
 ## Sounds
 
-Off by default. With **Sounds** on, Seshboard plays a sound for each of these moments, with notifications on or off:
+The Sounds card picks the sound for each moment. There is no switch over all of them: the **Sound** column in Per state decides which moments play. A moment that no state plays shows dimmed, with "Off. Tick Sound in Per state to play it." Sounds play with notifications on or off.
 
-| Moment | When | Sound on a new install |
+| Moment | Plays when | Sound on a new install |
 |---|---|---|
-| **Needs you** | Claude asks for a permission, has a question or a plan. | <Os mac="Ping" windows="Windows Notify Messaging" /> |
-| **Finished** | Claude finished a turn. | <Os mac="Glass" windows="Windows Notify System Generic" /> |
-| **Stopped with an error** | Claude stopped because something failed. | <Os mac="Basso" windows="Windows Critical Stop" /> |
-| **Project action ended** | A project action like Dev or Test stopped. | <Os mac="Pop" windows="Windows Ding" /> |
+| **Asks a question** | A session asks a question (the Sound box on "asks a question"). | <Os mac="Ping" windows="Windows Notify Messaging" /> |
+| **Needs your OK** | A session asks for a permission or has a plan (the Sound box on "needs your OK"). | <Os mac="Ping" windows="Windows Notify Messaging" /> |
+| **Finished** | Claude finished a turn (the Sound box on "is ready to review"). | <Os mac="Glass" windows="Windows Notify System Generic" /> |
+| **Stopped with an error** | Claude stopped because something failed (the Sound box on "stops with an error"). | <Os mac="Basso" windows="Windows Critical Stop" /> |
+| **Project action ended** | A project action like Dev or Test stopped. It has its own switch on its row, and no mode changes it. | <Os mac="Pop" windows="Windows Ding" /> |
 
-Each moment has a different sound, so you can tell them apart without looking. Pick another from the system sounds of your computer, or **None** for no sound. Move over a sound in the list to hear it. The play button next to it plays the sound you picked. When several sessions change at the same moment, you hear one sound: Needs you first, then Stopped with an error, Finished and Project action ended.
+A question starts with the same sound as a needed OK. Pick another from the system sounds of your computer, or **None** for no sound. Move over a sound in the list to hear it. The play button next to it plays the sound you picked. When several sessions change at the same moment, you hear one sound: Needs your OK first, then Asks a question, Stopped with an error, Finished and Project action ended.
+
+Events that are not a session's own play their moment's sound while it is on: a pipeline that is done or a reminder plays Finished, and a stopped pipeline plays Stopped with an error.
 
 **Volume** sets how loud every sound plays. Let go of the slider to hear the new volume.
 
-Turning **Sounds** off keeps the sounds you picked: they show dimmed, and come back when you turn it on again.
-
-The command palette has *Sounds: turn on* and *Sounds: turn off*.
+The command palette has *Sounds: turn on* and *Sounds: turn off*: they tick or clear the whole Sound column and the project action's switch.
 
 <OnlyOn os="mac">
 
@@ -70,7 +121,7 @@ The sounds are the classic macOS alert sounds, such as Glass, Ping and Tink.
 
 <OnlyOn os="windows">
 
-The sounds are the ones in Windows' Media folder, such as Windows Notify Messaging. With **Sounds** on, the Windows notification itself is silent, so you don't hear two sounds.
+The sounds are the ones in Windows' Media folder, such as Windows Notify Messaging. The Windows notification itself is always silent, so you never hear two sounds.
 
 </OnlyOn>
 
@@ -80,4 +131,4 @@ Sounds you pick on one computer move with an [exported backup](/settings/backup/
 
 ## Related
 
-<Related pages={['sessions/states', 'remote-access', 'projects/actions', 'settings/backup']} />
+<Related pages={['sessions/states', 'sessions/activity', 'remote-access', 'projects/actions', 'settings/backup']} />

@@ -6023,7 +6023,7 @@
     },
     {
       "id": "feature:title-bar-notifications",
-      "name": "The attention chip in the title bar (in the bell's place): the mode and when you last looked (looked 18m ago); its menu picks All, Push, Quiet or Pull, turns notifications and sounds on or off, turns on Do not disturb, and opens Attention settings…",
+      "name": "The attention chip in the title bar (in the bell's place): the mode and when you last looked (looked 18m ago); its menu picks All, Push, Quiet or Pull (each with its icon, and a ticked Custom item with your own table), turns notifications on or off, turns on Do not disturb, and opens Attention settings…",
       "page": "settings/notifications"
     },
     {
