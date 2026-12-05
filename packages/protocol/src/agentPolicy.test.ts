@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentRefusal, agentStarter, capMode, DEFAULT_AGENT_POLICY, type AgentPolicy } from './agentPolicy.ts';
+import { agentRefusal, agentStarter, capMode, DEFAULT_AGENT_POLICY, lowerLevel, type AgentPolicy } from './agentPolicy.ts';
 
 const policy = (over: Partial<AgentPolicy>): AgentPolicy => ({ ...DEFAULT_AGENT_POLICY, ...over });
 
@@ -24,6 +24,18 @@ describe('agentRefusal', () => {
     expect(agentRefusal(picked, 'read', 'p1', true, 'mystic')).toBeNull();
     expect(agentRefusal(picked, 'read', 'p2', true, 'mystic')).toMatch(/this project/);
     expect(agentRefusal(picked, 'read', null, true, 'mystic')).toBeNull();
+  });
+});
+
+describe('agentRefusal for a call agents here would make', () => {
+  it('points at this computer’s settings', () => {
+    expect(agentRefusal(DEFAULT_AGENT_POLICY, 'read', null, true, 'mystic', 'out')).toMatch(/^Agents here may not find or read sessions on mystic\. .*Other computers/);
+    expect(agentRefusal(DEFAULT_AGENT_POLICY, 'start', null, false, 'mystic', 'out')).toMatch(/off on this computer/);
+  });
+
+  it('takes the lower of two levels', () => {
+    expect(lowerLevel('read', 'start')).toBe('start');
+    expect(lowerLevel('off', 'read')).toBe('off');
   });
 });
 

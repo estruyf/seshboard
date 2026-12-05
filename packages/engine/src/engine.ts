@@ -236,6 +236,7 @@ import { companionSessions, companionStatus } from './companion/companionSession
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { deviceStarter } from './remote/sessionOrigins.ts';
+import { AgentAccess } from './remote/agentAccess.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -1541,6 +1542,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the smoke test's orchestrator sent and started (`stubQueueStarts` only), a JSON line each in the data folder. */
   const smokeOrchestratorLog = join(options.dataDir, 'smoke-orchestrator.jsonl');
+  /** What agents here may do on each paired computer (#419); the remote hub keeps the other direction. */
+  const agentAccess = new AgentAccess(cache.db);
   const orchestrator = new Orchestrator({
     store: orchestratorStore,
     // A session started a moment ago may not be listed yet: its folder's project, from the host that runs it.
@@ -1637,6 +1640,7 @@ export function createEngine(options: EngineOptions): Engine {
           card: { kind: 'clone', allowLabel: 'Start session', lines: lines.map(([text, detail]) => ({ text, detail, depth: 0 })), blocks: [], options: [], editor: null, draft: null },
         })
       ).allowed,
+    agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
   let orchestratorBase: McpStdioServer | null = null;
@@ -1675,6 +1679,8 @@ export function createEngine(options: EngineOptions): Engine {
     ask: (sessionId, ask) => hosts.askApproval(sessionId, ask),
     startChild: (sessionId, args) => orchestrator.startChild(sessionId, args),
     listComputers: (sessionId) => orchestrator.listComputers(sessionId),
+    findOn: (sessionId, computer, query, limit) => orchestrator.findOn(sessionId, computer, query, limit),
+    readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
     queueChild: (parentId, draft, title) => orchestrator.queueChild(parentId, draft, title),
     findSessions,

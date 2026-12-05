@@ -35,6 +35,7 @@ import { CANVAS_GUIDE,
   type SeshboardTool,
   type StartSessionArgs,
 } from '@seshboard/protocol';
+import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
@@ -63,6 +64,9 @@ export interface SessionToolsDeps {
   /** start_session and list_computers, which the orchestrator module answers. */
   startChild(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   listComputers(sessionId: string): Promise<OrchestratorToolResult>;
+  /** find_sessions and read_session on another computer (#419), which the orchestrator module answers. */
+  findOn(sessionId: string, computer: string, query: string | null, limit: number): Promise<OrchestratorToolResult>;
+  readOn(sessionId: string, computer: string, remoteId: string): Promise<OrchestratorToolResult>;
   /** What a start in the project runs with, as start_session plans it; or why it can't. */
   draftFor(sessionId: string, args: StartSessionArgs): { draft: LaterDraft } | { error: string };
   /** Queues a start that waits for the usage limit, under the session; the item's id. */
@@ -505,6 +509,7 @@ export class SessionTools {
     const project = this.project(sessionId, {});
     const query = typeof args.query === 'string' && args.query.trim() ? args.query.trim() : null;
     const limit = typeof args.limit === 'number' ? Math.min(30, Math.max(1, Math.round(args.limit))) : 10;
+    if (typeof args.computer === 'string' && args.computer.trim()) return this.deps.findOn(sessionId, args.computer.trim(), query, limit);
     const found = (await this.deps.findSessions(project.root, query, limit + 1)).filter((s) => s.id !== sessionId).slice(0, limit);
     if (!found.length) return { text: query ? `No other session of ${project.name} mentions "${query}".` : `${project.name} has no other sessions.` };
     const lines = found.map((s) => {
@@ -518,6 +523,10 @@ export class SessionTools {
   private async readSession(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     const id = typeof args.session === 'string' ? args.session.trim() : '';
     if (!id) return fail('read_session needs a session id, from find_sessions.');
+    // A session on another computer: its key from find_sessions or start_session, or its id there with `computer`.
+    const remote = parseRemoteKey(id);
+    if (remote) return this.deps.readOn(sessionId, remote.computerId, remote.sessionId);
+    if (typeof args.computer === 'string' && args.computer.trim()) return this.deps.readOn(sessionId, args.computer.trim(), id);
     const own = this.project(sessionId, {});
     const other = this.deps.session(id);
     // Same project only: a session elsewhere may hold what this one has no business reading.

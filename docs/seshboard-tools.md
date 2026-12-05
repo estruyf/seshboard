@@ -9,10 +9,10 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 | Tool | Card | What it does | Built on |
 |---|---|---|---|
 | `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`) | `createSession`, `computers.call` → `session.create` |
-| `list_computers` | No | The paired computers, whether each is connected and has this project | `computers.status`, `projects.list` there |
+| `list_computers` | No | The paired computers, whether each is connected and has this project, and what agents here may do there (what both computers allow, #419) | `computers.status`, `projects.list` and `agents.policy` there |
 | `usage` | No | What is left of the plan's limits for the session's profile, and whether a limit stops sessions now | `usage.get`, `limits.state` |
 | `start_later` | Yes | A start after the usage limit resets (the queue, by itself) or at a time (a one-time schedule) | `later.add` (`queueHeld`), `schedules.save` |
-| `find_sessions`, `read_session` | No | This project's other sessions by words, and a brief of one. Same project only | search, catch-up, session linking |
+| `find_sessions`, `read_session` | No | This project's other sessions by words, and a brief of one. Same project only. With `computer` (or a `remote:` id), this project's sessions on another paired computer, where both computers let agents read; the brief leaves out the folder | search, catch-up, session linking; `sessions.find` and `session.brief` there |
 | `notify_me` | No | A push to the paired phone. At most one a minute and ten an hour per session | `RemoteHub.pushNote` |
 | `hand_off` | Yes | A fresh session in the same folder, with the agent's brief and a link to this one, under it | `createSession`, session linking |
 | `list_canvases`, `canvas_log`, `canvas_guide` | No | The project's canvases ([canvases.md](canvases.md)), the end of one's log, and how to write one | `CanvasHost.list`, `log`, `CANVAS_GUIDE` |
@@ -33,7 +33,9 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 | `run_action` | The first time | Runs a shell action in a terminal you see, in the session's folder, and returns its exit code and the end of its output. Allowed once, the session runs it again without asking (in memory, per action and command) | `actions.run`, the terminal's exit |
 | `clean_worktrees` | Yes | Removes the project's worktrees whose branches are merged, with nothing uncommitted and no session working, and deletes their branches after a recovery ref | `worktrees.remove` |
 
-An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`.
+An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`, and its `read_session` reads a session it started there.
+
+**Agents across computers** (#419): what agents here may do on a paired computer is checked here first (`agent_access`, direction `out`; `Orchestrator.refusedOut`), then by that computer's own policy for agents from here ([remote-access.md](remote-access.md#the-methods)). Off, Start (the default) or Read. A start or read sends `agent` (this session's id and title), so that computer's "Started by" names this session.
 
 ## The code
 
@@ -71,8 +73,7 @@ An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of i
 
 ## Not yet
 
-- A session on another computer reports no turns to the orchestrator that started it, and `read_session` can't read it from here.
-- The link back on the other computer itself: its session shows who started it (the device), not which session.
+- A session on another computer reports no turns to the orchestrator that started it.
 - Agents outside Seshboard: #377.
 
 ## Tests

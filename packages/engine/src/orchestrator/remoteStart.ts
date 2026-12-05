@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RemoteProject } from '@seshboard/protocol';
+import { RemoteProject, type AgentLevel } from '@seshboard/protocol';
 
 /*
  * start_session on another computer (docs/orchestrator.md): which paired computer, which of its projects is this one,
@@ -18,6 +18,12 @@ export interface PairedComputer {
 
 /** A session on another computer as this one's windows key it: the sidebar's row id (`remoteRowId` in the UI). */
 export const remoteSessionKey = (computerId: string, sessionId: string): string => `remote:${computerId}:${sessionId}`;
+
+/** The computer and session of a key `remoteSessionKey` wrote; null for any other id. */
+export function parseRemoteKey(key: string): { computerId: string; sessionId: string } | null {
+  const match = /^remote:([^:]+):(.+)$/.exec(key.trim());
+  return match ? { computerId: match[1]!, sessionId: match[2]! } : null;
+}
 
 /** What a repository brings that a session there runs without asking, one line each; empty when nothing. */
 export function bringsLines(brings: { hooks: Array<{ event: string; command: string }>; mcpServers: string[]; allow: string[]; plugins: string[]; settings: string[] } | null): Array<[string, string]> {
@@ -79,7 +85,11 @@ export interface ComputerLine {
   name: string;
   connected: boolean;
   project?: string | null;
+  /** What agents here may do there (#419): what both computers allow. */
+  agents?: AgentLevel;
 }
+
+const AGENTS_MAY: Record<AgentLevel, string> = { off: 'agents may do nothing there', start: 'agents may start sessions there', read: 'agents may start, find and read sessions there' };
 
 export const NO_COMPUTERS = 'No other computers are paired with Seshboard. The user pairs one in Settings › Remote › Other computers.';
 
@@ -88,8 +98,9 @@ export function writeComputerList(rows: readonly ComputerLine[]): string {
   if (!rows.length) return NO_COMPUTERS;
   const lines = rows.map((row) => {
     if (!row.connected) return `- ${row.name}: not connected now`;
-    if (row.project) return `- ${row.name}: connected, has this project as "${row.project}"`;
-    return `- ${row.name}: connected, does not have this project`;
+    const may = row.agents ? `; ${AGENTS_MAY[row.agents]}` : '';
+    if (row.project) return `- ${row.name}: connected, has this project as "${row.project}"${may}`;
+    return `- ${row.name}: connected, does not have this project${may}`;
   });
-  return [...lines, 'start_session takes one of these names as its computer. A computer needs this project, and to be connected.'].join('\n');
+  return [...lines, 'start_session, find_sessions and read_session take one of these names as their computer. A computer needs this project, and to be connected.'].join('\n');
 }
