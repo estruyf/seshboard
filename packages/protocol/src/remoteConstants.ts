@@ -118,6 +118,12 @@ export const REMOTE_FEATURE_ORCHESTRATOR = 'session.orchestrator';
 export const REMOTE_FEATURE_AUTOMATION = 'automation';
 
 /**
+ * In `hello`'s `features`: agents across computers (#419). `agents.policy`, `sessions.find` and `session.brief` answer,
+ * and `session.create` takes `agent`, which the computer's policy for agents applies to.
+ */
+export const REMOTE_FEATURE_AGENTS = 'agents';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

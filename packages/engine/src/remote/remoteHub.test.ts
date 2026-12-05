@@ -282,6 +282,8 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
       };
     },
     catchUp: () => card,
+    findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
+    brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     ask: (sessionId, question, threadId) => (calls.push(`ask ${sessionId} ${question} ${threadId ?? 'new'}`), { threadId: threadId ?? 't1', id: `q${calls.length}`, at: 5 }),
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
     changes: async () => listChanges(repo, 'uncommitted'),
@@ -555,6 +557,50 @@ describe('Remote hub', () => {
       { sessionId: SESSION, messageUuid: null, requestId: 'r1', device: 'Phone', deviceId, answer: { toolName: 'Bash', allowed: false } },
       { sessionId: 'new', messageUuid: null, requestId: null, device: 'Phone', deviceId, answer: null },
     ]);
+  });
+
+  it('applies the policy for agents to calls from an agent on another computer (#419)', async () => {
+    const { hub, dir, port, on, created, calls } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const deviceId = hub.status().devices[0]!.id;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    const web = projectIdOf(ROOT);
+
+    // Nothing set: agents start, as before, at most at Accept edits; a person's start isn't checked or capped.
+    expect(await remote.call('agents.policy', {})).toEqual({ enabled: true, level: 'start', projects: 'all', modeCap: 'acceptEdits' });
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto', agent });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('acceptEdits');
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto' });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('auto');
+    await expect(remote.call('sessions.find', { projectId: web, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not find or read/) });
+    await expect(remote.call('session.brief', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    // Read: finds and briefs, in the projects picked only.
+    hub.agentAccess.set('in', deviceId, { level: 'read', projects: [web], modeCap: 'default' });
+    expect(await remote.call('sessions.find', { projectId: web, query: 'line', agent })).toEqual({ sessions: [{ id: SESSION, title: 'Add a line', updatedAt: 5, did: 'Added a line to a.txt' }] });
+    expect(calls.at(-1)).toBe(`find ${ROOT} line 10`);
+    expect(await remote.call('session.brief', { sessionId: SESSION, agent })).toEqual({ brief: expect.stringContaining(SESSION) });
+    await expect(remote.call('session.brief', { sessionId: 'nope', agent })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('sessions.find', { projectId: projectIdOf(FIRST), agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/this project/) });
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'acceptEdits', agent });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('default');
+
+    // Off, or the switch over all computers off: nothing an agent asks goes through.
+    hub.agentAccess.set('in', deviceId, { level: 'off', projects: 'all', modeCap: 'acceptEdits' });
+    const before = created.length;
+    await expect(remote.call('session.create', { projectId: web, prompt: 'x', agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(created).toHaveLength(before);
+    expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toMatch(/refused start for "Windows login fix"/);
+  });
+
+  it('refuses every agent call while agents across computers are off (#419)', async () => {
+    const { hub, port, on } = await setup();
+    await on({ agents: false });
+    const { remote } = await pair(hub, port);
+    hub.agentAccess.set('in', hub.status().devices[0]!.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
+    expect(await remote.call('agents.policy', {})).toMatchObject({ enabled: false, level: 'read' });
+    await expect(remote.call('sessions.find', { projectId: projectIdOf(ROOT), agent: { sessionId: 'a1', title: 'x' } })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/are off on/) });
   });
 
   it('starts and queues sessions with what the phone chose, and the project\'s defaults for the rest', async () => {

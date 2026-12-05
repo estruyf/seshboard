@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   agentName,
+  agentRefusal,
+  capMode,
+  type AgentNeed,
+  type RemoteAgentOrigin,
+  type RemoteAgentPolicy,
   branchOfBase,
   isBranchBase,
   remoteBaseListed,
@@ -93,6 +98,8 @@ import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, type 
 import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
+import { computerName } from './computerName.ts';
+import { AgentAccess } from './agentAccess.ts';
 import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
@@ -301,6 +308,10 @@ export interface RemoteHubOptions {
   /** The cost of the given plan windows for the profile signed in to an account; null when no profile here signs in to it. */
   windowCosts(account: string, windows: ReadonlyArray<{ kind: string; scope: string | null; from: number }>): WindowCost[] | null;
   catchUp(sessionId: string): CatchUp | null;
+  /** A project's sessions, newest first; with `query`, those whose conversation has it (`sessions.find`, #419). */
+  findSessions?(root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>>;
+  /** A session's brief without its folder, as session linking writes it, for an agent on another computer (`session.brief`). */
+  brief?(sessionId: string, label: string): Promise<string>;
   /** Ask about this session, as on the computer: the answer comes through `askEvent`. */
   ask(sessionId: string, question: string, threadId: string | undefined, replaces: string | undefined): { threadId: string; id: string; at: number };
   askThreads(sessionId: string): AskThreadList;
@@ -360,6 +371,8 @@ export class RemoteHub {
   readonly devices: DeviceStore;
   /** Which device started each session from afar, for `startedBy`. */
   private readonly origins: SessionOrigins;
+  /** What agents on paired computers may do here, and agents here there (#419). */
+  readonly agentAccess: AgentAccess;
   private readonly pairing: Pairing;
   private readonly server: RemoteServer;
   private identity: KeyPair | null = null;
@@ -439,6 +452,7 @@ export class RemoteHub {
     };
     this.devices = new DeviceStore(options.db);
     this.origins = new SessionOrigins(options.db);
+    this.agentAccess = new AgentAccess(options.db);
     this.pairing = new Pairing(() => this.statusChanged());
     const saved = RemoteSettings.safeParse(options.appState.get(SETTINGS_KEY));
     this.settings = saved.success ? saved.data : DEFAULT_SETTINGS;
@@ -1054,6 +1068,26 @@ export class RemoteHub {
     return choice;
   }
 
+  /** The policy for agents on `device` here, with the switch over all computers. */
+  private agentPolicy(device: RemoteDevice): RemoteAgentPolicy {
+    return { enabled: this.settings.agents !== false, ...this.agentAccess.get('in', device.id) };
+  }
+
+  /**
+   * An agent's call (#419): refused, with a sentence its tool passes on, unless the policy for agents on that device
+   * allows `need` in `projectId`. A call without `agent` is a person's (or an older Seshboard's) and isn't checked.
+   */
+  private checkAgent(device: RemoteDevice, agent: RemoteAgentOrigin | undefined, need: AgentNeed, projectId: string | null): RemoteAgentPolicy | null {
+    if (!agent) return null;
+    const policy = this.agentPolicy(device);
+    const refused = agentRefusal(policy, need, projectId, policy.enabled, this.options.computerName?.() ?? computerName());
+    if (refused) {
+      this.log('info', `Remote: refused ${need} for "${agent.title}" on ${device.name}: ${refused}`);
+      throw new RpcError('FORBIDDEN', refused);
+    }
+    return policy;
+  }
+
   /** A phone may only touch the sessions it can see in its list. */
   private checkSession(sessionId: string): void {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
@@ -1178,17 +1212,21 @@ export class RemoteHub {
         this.options.onFromDevice?.({ sessionId: prompt.sessionId, messageUuid: null, requestId, device: device.name, deviceId: device.id, answer: { toolName: prompt.toolName, allowed: decision.behavior === 'allow' } });
         return {};
       },
-      'session.create': async ({ projectId, prompt, images, files, orchestrator, title, ...options }) => {
+      'session.create': async ({ projectId, prompt, images, files, orchestrator, title, agent, ...options }) => {
         const project = this.project(projectId);
+        const policy = this.checkAgent(device, agent, 'start', projectId);
         checkAttachments(images, files);
         // A provider profile (GitHub Copilot) runs in its own modes: one it doesn't have is refused, not passed on.
         const provider = options.profileId ? this.options.providerOfProfile?.(options.profileId) : null;
         if (provider && options.permissionMode && !provider.modes.some((m) => m.value === options.permissionMode)) throw new RpcError('INVALID_PARAMS', `${provider.name} has no such mode`);
         const choice = await this.choiceFor(project, options);
+        // An agent's start runs at most at the policy's mode, whatever it or the project asked for.
+        if (policy) choice.permissionMode = capMode(choice.permissionMode, policy.modeCap);
         const created = await this.options.create(project.root, promptWithFiles(prompt, saveRemoteFiles(this.options.filesDir, files)), choice, images, orchestrator === true, title);
-        if (title) this.log('info', `Remote: ${device.name} started "${title}" in ${project.name} for one of its sessions`);
+        if (agent) this.log('info', `Remote: "${agent.title}" on ${device.name} started "${title ?? 'a session'}" in ${project.name}`);
+        else if (title) this.log('info', `Remote: ${device.name} started "${title}" in ${project.name} for one of its sessions`);
         if (orchestrator) this.log('info', `Remote: ${device.name} started an orchestrator in ${project.name}`);
-        this.origins.add(created.sessionId, device);
+        this.origins.add(created.sessionId, device, agent);
         // Its first prompt: the sidebar's last action for the device.
         this.options.onFromDevice?.({ sessionId: created.sessionId, messageUuid: null, requestId: null, device: device.name, deviceId: device.id, answer: null });
         return created;
@@ -1418,6 +1456,24 @@ export class RemoteHub {
       'catchup.get': ({ sessionId }) => {
         this.checkSession(sessionId);
         return { catchUp: remoteCatchUp(this.options.catchUp(sessionId)) };
+      },
+      'agents.policy': () => this.agentPolicy(device),
+      'sessions.find': async ({ projectId, query, limit, agent }) => {
+        const project = this.project(projectId);
+        this.checkAgent(device, agent, 'read', projectId);
+        if (!this.options.findSessions) throw new RpcError('UNSUPPORTED', 'This computer can’t find sessions');
+        const found = await this.options.findSessions(project.root, query || null, limit);
+        this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
+        return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
+      },
+      'session.brief': async ({ sessionId, agent }) => {
+        // Only a session the list shows, in a project the policy allows.
+        const listed = this.list().sessions.find((s) => s.id === sessionId);
+        if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
+        this.checkAgent(device, agent, 'read', listed.projectId);
+        if (!this.options.brief) throw new RpcError('UNSUPPORTED', 'This computer can’t brief a session');
+        this.log('info', `Remote: "${agent.title}" on ${device.name} read "${listed.title}"`);
+        return { brief: await this.options.brief(sessionId, listed.title) };
       },
       'changes.get': async ({ sessionId }) => {
         this.checkSession(sessionId);

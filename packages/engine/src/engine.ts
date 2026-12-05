@@ -1646,6 +1646,18 @@ export function createEngine(options: EngineOptions): Engine {
    * The `seshboard` server's tools (docs/seshboard-tools.md): each wraps one of the engine's own RPCs (`callRpc`, set
    * once the handlers exist), and what saves or starts asks you on an approval card in the session first.
    */
+  /** A project's sessions, newest first; with `query`, those whose conversation has it (find_sessions, and `sessions.find` from another computer). */
+  const findSessions = async (root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>> => {
+    const inProject = sessions
+      .snapshot()
+      .sessions.filter((s) => s.projectRoot === root)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!query) return inProject.slice(0, limit).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
+    const byId = new Map(inProject.map((s) => [s.id, s]));
+    const found: string[] = [];
+    for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
+    return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
+  };
   const sessionTools = new SessionTools({
     session: (id) => {
       const summary = sessions.get(id) ?? null;
@@ -1665,17 +1677,7 @@ export function createEngine(options: EngineOptions): Engine {
     listComputers: (sessionId) => orchestrator.listComputers(sessionId),
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
     queueChild: (parentId, draft, title) => orchestrator.queueChild(parentId, draft, title),
-    findSessions: async (root, query, limit) => {
-      const inProject = sessions
-        .snapshot()
-        .sessions.filter((s) => s.projectRoot === root)
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      if (!query) return inProject.slice(0, limit).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
-      const byId = new Map(inProject.map((s) => [s.id, s]));
-      const found: string[] = [];
-      for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
-      return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
-    },
+    findSessions,
     catchUp: (id) => catchUpStore.get(id),
     canvases: {
       myFolder: () => canvases.ensureMyFolder(),
@@ -3814,6 +3816,8 @@ export function createEngine(options: EngineOptions): Engine {
       ask: (sessionId, question, threadId, replaces) => asker.ask(sessionId, question, threadId, replaces),
       askThreads: (sessionId) => asker.list(sessionId),
       catchUp: (sessionId) => catchUp.get(sessionId),
+      findSessions,
+      brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
       changes: async (sessionId) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) return null;
