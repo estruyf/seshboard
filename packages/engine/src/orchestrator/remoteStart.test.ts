@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findComputer, matchProject, readProjects, writeComputerList } from './remoteStart.ts';
+import { findComputer, matchProject, parseRemoteKey, readProjects, writeComputerList } from './remoteStart.ts';
 
 describe('findComputer', () => {
   const computers = [
@@ -40,6 +40,14 @@ describe('readProjects', () => {
     expect(readProjects({ projects: [{ id, name: 'app', repo: 'me/app' }] })).toEqual([{ id, name: 'app', repo: 'me/app' }]);
     expect(readProjects({ projects: [{ id, name: 'app' }] })[0]!.repo).toBeUndefined();
     expect(readProjects({ nope: true })).toEqual([]);
+  });
+});
+
+describe('parseRemoteKey', () => {
+  it('reads the computer and session of a remote key, and nothing else', () => {
+    expect(parseRemoteKey('remote:c1:abc-1')).toEqual({ computerId: 'c1', sessionId: 'abc-1' });
+    expect(parseRemoteKey('abc-1')).toBeNull();
+    expect(parseRemoteKey('remote:c1:')).toBeNull();
   });
 });
 

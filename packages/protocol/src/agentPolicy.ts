@@ -32,17 +32,21 @@ const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 
 /**
  * Why an agent's call is refused, as a sentence the tool passes on to the agent; null when it may go. `projectId` is
- * the project it is about (null: none, such as `agents.policy`). `enabled` is the switch over all computers.
+ * the project it is about (null: none, such as `agents.policy`). `enabled` is the switch over all computers. `side`:
+ * `in` checks a call that came from `computer`'s agents, on this computer; `out` one that agents here would make there.
  */
-export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string): string | null {
-  if (!enabled) return `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.`;
+export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string, side: 'in' | 'out' = 'in'): string | null {
+  if (!enabled) return side === 'in' ? `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.` : 'Agents across computers are off on this computer. The user turns them on in Settings › Remote.';
   if (rank(policy.level) < rank(need)) {
     const what = need === 'start' ? 'start sessions' : 'find or read sessions';
-    return `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.`;
+    return side === 'in' ? `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.` : `Agents here may not ${what} on ${computer}. The user allows it in Settings › Remote › Other computers.`;
   }
   if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`;
   return null;
 }
+
+/** The lower of two levels: what agents here may do there is what both computers allow. */
+export const lowerLevel = (a: AgentLevel, b: AgentLevel): AgentLevel => (rank(a) <= rank(b) ? a : b);
 
 /** How far each mode lets a session go without you: plan, default and Don't ask never act unasked. */
 const MODE_RANK: Record<PermissionMode, number> = { plan: 0, default: 0, dontAsk: 0, acceptEdits: 1, auto: 2, bypassPermissions: 3 };

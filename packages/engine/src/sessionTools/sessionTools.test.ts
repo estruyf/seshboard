@@ -76,6 +76,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     ask: async (_id, ask) => (asks.push(ask), answer),
     startChild: async () => ({ text: 'child' }),
     listComputers: async () => ({ text: 'computers' }),
+    findOn: async (_s, computer, query, limit) => ({ text: `find on ${computer} ${query ?? '-'} ${limit}` }),
+    readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
     draftFor: (_id, args) => ({ draft: { cwd: ROOT, prompt: args.prompt, workspace: 'worktree', permissionMode: 'acceptEdits', model: args.model } }),
     queueChild: () => 'item-1',
     findSessions: async (_root, query) => (query === 'auth' ? [{ id: 'old', title: 'Old work', updatedAt: now - 86_400_000 }] : []),
@@ -412,6 +414,13 @@ describe('the helpers', () => {
     expect((await tools.run('s1', 'find_sessions', { query: 'auth' })).text).toContain('old "Old work"');
     expect((await tools.run('s1', 'read_session', { session: 'old' })).text).toBe('brief of Old work (old)');
     expect(await tools.run('s1', 'read_session', { session: 'elsewhere' })).toMatchObject({ error: true });
+  });
+
+  it('sends find and read for another computer to the orchestrator module (#419)', async () => {
+    const { tools } = setup();
+    expect((await tools.run('s1', 'find_sessions', { query: 'login', computer: ' mystic ' })).text).toBe('find on mystic login 10');
+    expect((await tools.run('s1', 'read_session', { session: 'remote:c1:abc' })).text).toBe('read abc on c1');
+    expect((await tools.run('s1', 'read_session', { session: 'abc', computer: 'mystic' })).text).toBe('read abc on mystic');
   });
 
   it('starts later: after the reset in the queue, or at a time as a schedule', async () => {

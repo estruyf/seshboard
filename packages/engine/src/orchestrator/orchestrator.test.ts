@@ -303,11 +303,11 @@ describe('Orchestrator: a session that asks to start another', () => {
 
 describe('Orchestrator: a session that asks to start one on another computer', () => {
   const PROJECTS = { projects: [{ id: '0000000000000a01', name: 'site', repo: 'me/site' }, { id: '0000000000000a02', name: 'Work app', repo: 'me/app' }] };
-  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown } = {}) {
+  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown } = {}) {
     const calls: Array<{ computerId: string; method: string; params: unknown }> = [];
     const computers = {
       list: () => [
-        { id: 'c1', name: 'mystic', connected: overrides.connected ?? true, features: ['projects.clone'] },
+        { id: 'c1', name: 'mystic', connected: overrides.connected ?? true, features: overrides.features ?? ['projects.clone'] },
         { id: 'c2', name: 'Windows box', connected: false },
       ],
       // The clone's last progress, as that computer sends it once the clone is done.
@@ -326,6 +326,9 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'session.create') return overrides.created ?? { sessionId: 'remote-1' };
         if (method === 'projects.clonePlan') return overrides.clonePlan ?? { state: 'free', repo: { owner: 'me', name: 'app' }, name: 'app', where: '~/Developer/app' };
         if (method === 'projects.clone') return {};
+        if (method === 'agents.policy') return overrides.policy ?? { enabled: true, level: 'read', projects: 'all', modeCap: 'acceptEdits' };
+        if (method === 'sessions.find') return { sessions: [{ id: 'r9', title: 'Login fix', updatedAt: Date.UTC(2026, 11, 5, 9, 30), did: 'Registered the callback' }] };
+        if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
         throw new Error(`unexpected ${method}`);
       },
     };
@@ -337,7 +340,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { orchestrator, asks, started, parents } = setup({ computers, localProject });
     const result = await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run the smoke.', computer: 'MYSTIC', agent: 'copilot', workspace: 'current', model: 'sonnet' });
     expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app' } }]);
-    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false } });
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false, agent: { sessionId: 'plain', title: 'A session' } } });
     expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote-1, in its project "Work app".') });
     // Nothing starts here, and nothing nests: a parent works within one computer.
     expect(started).toEqual([]);
@@ -350,7 +353,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
     expect(asks[0]!.ask).toMatchObject({ agent: null, workspace: null });
     expect(calls.map((c) => c.method)).toEqual(['projects.list', 'session.create']);
-    expect(calls[1]!.params).toEqual({ projectId: '0000000000000a02', prompt: 'a', title: 'A' });
+    expect(calls[1]!.params).toEqual({ projectId: '0000000000000a02', prompt: 'a', title: 'A', agent: { sessionId: 'plain', title: 'A session' } });
   });
 
   it('refuses before the card: an unknown or offline computer, no such project there, an unknown agent', async () => {
@@ -420,8 +423,44 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { computers, localProject } = remote();
     const { orchestrator } = setup({ computers, localProject });
     const { text } = await orchestrator.listComputers('plain');
-    expect(text.split('\n').slice(0, 2)).toEqual(['- mystic: connected, has this project as "Work app"', '- Windows box: not connected now']);
+    // An older Seshboard there can't say what agents may do: start, as before.
+    expect(text.split('\n').slice(0, 2)).toEqual(['- mystic: connected, has this project as "Work app"; agents may start sessions there', '- Windows box: not connected now']);
     expect((await setup().orchestrator.listComputers('plain')).text).toContain('No other computers are paired');
+  });
+
+  const READ = { enabled: true, level: 'read', projects: 'all', modeCap: 'acceptEdits' } as const;
+
+  it('says what agents may do there: what both computers allow, in this project (#419)', async () => {
+    const both = remote({ features: ['agents'] });
+    expect((await setup({ computers: both.computers, localProject: both.localProject, agentsOut: () => READ }).orchestrator.listComputers('plain')).text).toContain('"Work app"; agents may start, find and read sessions there');
+    expect((await setup({ computers: both.computers, localProject: both.localProject }).orchestrator.listComputers('plain')).text).toContain('"Work app"; agents may start sessions there');
+    const otherProjects = remote({ features: ['agents'], policy: { ...READ, projects: ['0000000000000a01'] } });
+    expect((await setup({ computers: otherProjects.computers, localProject: otherProjects.localProject, agentsOut: () => READ }).orchestrator.listComputers('plain')).text).toContain('"Work app"; agents may do nothing there');
+  });
+
+  it('finds and reads this project’s sessions there, keyed so read_session takes them (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents'] });
+    const { orchestrator } = setup({ computers, localProject, agentsOut: () => READ });
+    const found = await orchestrator.findOn('plain', 'mystic', 'login', 10);
+    expect(found.text).toContain('- remote:c1:r9 "Login fix" (2026-12-05 09:30): Registered the callback');
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'sessions.find', params: { projectId: '0000000000000a02', query: 'login', limit: 10, agent: { sessionId: 'plain', title: 'A session' } } });
+    expect((await orchestrator.readOn('plain', 'c1', 'r9')).text).toMatch(/^Brief of r9\n\nThis is a session on mystic\./);
+    expect(calls.at(-1)!.params).toEqual({ sessionId: 'r9', agent: { sessionId: 'plain', title: 'A session' } });
+    // An orchestrator reads its session there too.
+    await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect((await orchestrator.run('orc', 'read_session', { session: 'remote:c1:remote-1' })).text).toContain('Brief of remote-1');
+  });
+
+  it('refuses what this computer doesn’t allow, and a computer too old to share, before asking it (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents'] });
+    const { orchestrator, asks } = setup({ computers, localProject });
+    expect(await orchestrator.findOn('plain', 'mystic', null, 10)).toMatchObject({ error: true, text: expect.stringMatching(/^Agents here may not find or read sessions on mystic/) });
+    const off = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'off' }) });
+    expect(await off.orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not start sessions on mystic') });
+    expect([...asks, ...off.asks]).toEqual([]);
+    expect(calls).toEqual([]);
+    const old = remote();
+    expect(await setup({ computers: old.computers, localProject: old.localProject, agentsOut: () => READ }).orchestrator.readOn('plain', 'mystic', 'r9')).toMatchObject({ error: true, text: expect.stringContaining('older Seshboard') });
   });
 });
 
