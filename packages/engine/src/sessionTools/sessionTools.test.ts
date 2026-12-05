@@ -78,6 +78,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     listComputers: async () => ({ text: 'computers' }),
     findOn: async (_s, computer, query, limit) => ({ text: `find on ${computer} ${query ?? '-'} ${limit}` }),
     readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
+    messageChild: async (_s, args) => ({ text: `message ${String(args.session)}` }),
+    waitFor: async (_s, args) => ({ text: `wait ${String(args.session)}` }),
     draftFor: (_id, args) => ({ draft: { cwd: ROOT, prompt: args.prompt, workspace: 'worktree', permissionMode: 'acceptEdits', model: args.model } }),
     queueChild: () => 'item-1',
     findSessions: async (_root, query) => (query === 'auth' ? [{ id: 'old', title: 'Old work', updatedAt: now - 86_400_000 }] : []),

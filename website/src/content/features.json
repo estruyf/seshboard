@@ -2202,6 +2202,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:agent-messages",
+      "name": "A session messages a session it started and waits for its reply; the message shows as a row from that agent, not as yours",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:agents-across-computers",
       "name": "Agents across computers: Claude finds, reads and follows sessions on a paired computer, as far as each computer allows (Off, Start or Read)",
       "page": "other-computers"

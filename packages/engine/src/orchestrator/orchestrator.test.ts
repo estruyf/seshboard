@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
@@ -187,6 +187,69 @@ describe('Orchestrator: its sessions', () => {
     orchestrator.turnEnded('worker-1', 'stopped', null);
     orchestrator.turnEnded('worker-2', 'clean', card('finished'));
     expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix login" (worker-1) finished its turn') }]);
+  });
+
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('messages a session it started as an agent, and only one it started (#419)', async () => {
+    const { orchestrator, sent } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    expect((await orchestrator.messageChild('plain', { session: 'worker-1', text: ' Which callback URL? ' })).text).toContain('Sent to "Fix login"');
+    expect(parseAgentMessage(sent[0]!.text)).toEqual({ sessionId: 'plain', title: 'A session', computer: null, text: 'Which callback URL?' });
+    expect(await orchestrator.messageChild('stranger', { session: 'worker-1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only message and wait for a session you started') });
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:r1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('another computer') });
+    expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: ' ' })).toMatchObject({ error: true });
+  });
+
+  it('waits for its turn to end and gives its last reply, without a Session update too (#419)', async () => {
+    const { orchestrator, sent } = setup({ lastReply: async () => 'myapp://auth/callback' });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    const answer = orchestrator.messageChild('plain', { session: 'worker-1', text: 'Which callback URL?', wait: true });
+    await tick();
+    orchestrator.turnEnded('worker-1', 'clean', card('finished'));
+    const { text } = await answer;
+    expect(text).toContain('"Fix login" finished its turn.');
+    expect(text).toContain('Its last reply:\n\nmyapp://auth/callback');
+    expect(sent).toHaveLength(1);
+    // The next turn end reports as asked.
+    orchestrator.turnEnded('worker-1', 'clean', card('finished'));
+    expect(sent.map((m) => m.sessionId)).toEqual(['worker-1', 'plain']);
+  });
+
+  it('stops a wait when the waiting session’s turn ends, and refuses past the limit until the user prompts it (#419)', async () => {
+    const { orchestrator } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    const answer = orchestrator.messageChild('plain', { session: 'worker-1', text: 'q', wait: true });
+    await tick();
+    orchestrator.turnEnded('plain', 'stopped', null);
+    expect((await answer).text).toBe('The wait stopped: your turn ended.');
+    for (let i = 0; i < 7; i++) await orchestrator.messageChild('plain', { session: 'worker-1', text: `q${i}` });
+    expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: 'again' })).toMatchObject({ error: true, text: expect.stringContaining('without a prompt from the user') });
+    orchestrator.prompted('plain');
+    expect((await orchestrator.messageChild('plain', { session: 'worker-1', text: 'again' })).text).toContain('Sent to');
+  });
+
+  it('waits for a session it started, or reads it at once when it isn’t working (#419)', async () => {
+    const { orchestrator, status } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    status.set('worker-1', 'idle');
+    expect((await orchestrator.waitFor('plain', { session: 'worker-1' })).text).toBe('brief of Fix login (worker-1)');
+    status.set('worker-1', 'working');
+    const read = orchestrator.waitFor('plain', { session: 'worker-1' });
+    await tick();
+    orchestrator.turnEnded('worker-1', 'error', null);
+    expect((await read).text).toBe('brief of Fix login (worker-1)');
+  });
+
+  it('lets an orchestrator wait for its session’s reply (#419)', async () => {
+    const { orchestrator, sent } = setup({ lastReply: async () => 'Done.' });
+    await orchestrator.run('orc', 'start_session', { title: 'Fix login', prompt: 'x' });
+    const answer = orchestrator.run('orc', 'message_session', { session: 'worker-1', text: 'Status?', wait: true });
+    await tick();
+    orchestrator.turnEnded('worker-1', 'clean', card('finished'));
+    expect((await answer).text).toContain('Its last reply:\n\nDone.');
+    // It reads its own sessions' messages as it wrote them, and the wait stood in for the update.
+    expect(sent).toEqual([{ sessionId: 'worker-1', text: 'Status?' }]);
   });
 
   it('tells the orchestrator how a session’s turn ended, but not one you stopped or another session’s', async () => {
@@ -528,7 +591,7 @@ describe('OrchestratorBridge', () => {
     expect(server.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('session');
     await expect(bridge.handle({ id: 1, token: token(server), tool: 'start_session', args: { title: 'A', prompt: 'a' } })).resolves.toEqual({ text: 'asked' });
     expect(children).toEqual([{ sessionId: 'plain', args: { title: 'A', prompt: 'a' } }]);
-    await expect(bridge.handle({ id: 2, token: token(server), tool: 'message_session', args: {} })).resolves.toMatchObject({ error: true });
+    await expect(bridge.handle({ id: 2, token: token(server), tool: 'list_sessions', args: {} })).resolves.toMatchObject({ error: true });
     await expect(bridge.handle({ id: 3, token: token(server), tool: 'list_computers', args: {} })).resolves.toEqual({ text: 'list_computers for plain' });
     await expect(bridge.handle({ id: 4, token: token(server), tool: 'save_pipeline', args: {} })).resolves.toEqual({ text: 'save_pipeline for plain' });
     expect(children).toHaveLength(1);

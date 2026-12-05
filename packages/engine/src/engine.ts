@@ -1641,6 +1641,7 @@ export function createEngine(options: EngineOptions): Engine {
           card: { kind: 'clone', allowLabel: 'Start session', lines: lines.map(([text, detail]) => ({ text, detail, depth: 0 })), blocks: [], options: [], editor: null, draft: null },
         })
       ).allowed,
+    lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
@@ -1682,6 +1683,8 @@ export function createEngine(options: EngineOptions): Engine {
     listComputers: (sessionId) => orchestrator.listComputers(sessionId),
     findOn: (sessionId, computer, query, limit) => orchestrator.findOn(sessionId, computer, query, limit),
     readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
+    messageChild: (sessionId, args) => orchestrator.messageChild(sessionId, args),
+    waitFor: (sessionId, args) => orchestrator.waitFor(sessionId, args),
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
     queueChild: (parentId, draft, title) => orchestrator.queueChild(parentId, draft, title),
     findSessions,
@@ -3722,6 +3725,8 @@ export function createEngine(options: EngineOptions): Engine {
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).
         if (mode === 'now') catchUp.interrupt(sessionId);
+        // A person's prompt from a phone or another computer counts as yours (`Orchestrator.prompted`).
+        orchestrator.prompted(sessionId);
         const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
@@ -4664,6 +4669,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
       // Send now stops the turn first: its end is yours, not news.
       if (params.mode === 'now') catchUp.interrupt(params.sessionId);
+      // Your prompt: the messages its agent sends other sessions count from zero again.
+      orchestrator.prompted(params.sessionId);
       const sent = await hosts.send(params);
       if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
       return sent;

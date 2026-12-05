@@ -6,8 +6,9 @@ import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
 import { memo, useId, useMemo, useState, type ReactNode } from 'react';
-import { isAbsolutePath, parseActionResults, parseBriefs, parseGithubBlocks, parseRunBriefs, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { isAbsolutePath, parseActionResults, parseAgentMessage, parseBriefs, parseGithubBlocks, parseRunBriefs, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
+import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -302,7 +303,10 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   }, [item.text, item.subagent]);
   // What Seshboard told an orchestrator about one of its sessions is a note, not something you wrote.
   const update = useMemo(() => (item.subagent ? null : parseSessionUpdate(item.text)), [item.text, item.subagent]);
+  // So is what another session's agent sent it (message_session).
+  const message = useMemo(() => (item.subagent ? null : parseAgentMessage(item.text)), [item.text, item.subagent]);
   if (update) return <SessionUpdateNote update={update} />;
+  if (message) return <AgentMessageNote message={message} />;
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat.
     <div className="flex justify-end">

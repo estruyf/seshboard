@@ -5,10 +5,10 @@ import type { AgentLevel, AgentModeCap } from '@seshboard/protocol/client';
  * computers (what agents here may do there) and Paired devices (what that computer's agents may do here).
  */
 
-export const AGENT_LEVEL_LABEL: Record<AgentLevel, string> = { off: 'Off', start: 'Start', read: 'Read' };
+export const AGENT_LEVEL_LABEL: Record<AgentLevel, string> = { off: 'Off', start: 'Start', read: 'Read', message: 'Message' };
 
 /** What a level lets agents do on `where` ("on mystic", "here"). */
 export const agentLevelHint = (level: AgentLevel, where: string): string =>
-  ({ off: `No agent calls ${where}`, start: `Start sessions ${where}`, read: `Start, find and read sessions ${where}` })[level];
+  ({ off: `No agent calls ${where}`, start: `Start sessions ${where}`, read: `Start, find and read sessions ${where}`, message: `Start, read and message sessions ${where}` })[level];
 
 export const AGENT_MODE_LABEL: Record<AgentModeCap, string> = { default: 'Ask before edits', acceptEdits: 'Accept edits', auto: 'Auto' };

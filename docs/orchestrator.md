@@ -60,7 +60,7 @@ You ──▶ orchestrator session ──(orchestrator MCP server, stdio)──�
 | `start_session` | `title`, `prompt`, and optionally `agent` (a profile's name, or the agent's own name such as "GitHub Copilot"), `model` and `workspace` (`worktree` or `current`). Starts a session, or says it waits in the queue. |
 | `list_sessions` | The orchestrator's sessions by group (Waiting on you, Working, Queued, Ready for review, Idle), each with its id, agent, branch, pull request and one line of what it did or asks, then the agents a new one can run with. |
 | `read_session` | A brief of one of its sessions, as session linking writes it: folder, branch, pull request, what it was asked, what it did, its last reply. |
-| `message_session` | Sends a message to one of its sessions. While that session works, the message waits in Up next until its turn ends. |
+| `message_session` | Sends a message to one of its sessions. While that session works, the message waits in Up next until its turn ends. With `wait`, the call returns that session's last reply when its turn ends (10 minutes by default, 60 at most), and no Session update comes for that turn. |
 
 The specs, the role and every text the agent reads are in `packages/protocol/src/orchestrator.ts`, with the pure rules (`workerState`, `groupWorkers`, `readStartArgs`, `writeWorkerList`, `writeSessionUpdate` and `parseSessionUpdate`).
 
