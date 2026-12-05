@@ -33,6 +33,7 @@ import {
   type HookableComponent,
   type HandlerContext,
   type ComputerEvent,
+  type RemoteSessions,
   SESSION_TOOL_PREFIX,
   type MethodName,
   type ParamsOf,
@@ -3892,6 +3893,8 @@ export function createEngine(options: EngineOptions): Engine {
       onEvent: (event) => {
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
+        // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
+        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
       },
       log,
     });

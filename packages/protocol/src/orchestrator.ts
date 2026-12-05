@@ -134,7 +134,7 @@ export const SESSION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     name: 'start_session',
     title: 'Start a session',
     description:
-      'Asks the user to start a new agent session in this project for one separate task, under this session in the sidebar. The user allows or denies it on a card, and the call waits for that answer. In a git repository the session works in its own worktree. It runs on its own and does not report back to you. With computer, it starts on that paired computer instead, in the same project there.',
+      'Asks the user to start a new agent session in this project for one separate task, under this session in the sidebar. The user allows or denies it on a card, and the call waits for that answer. In a git repository the session works in its own worktree. It runs on its own; with report_back, Seshboard sends you a Session update each time its turn ends, which costs you a turn. With computer, it starts on that paired computer instead, in the same project there.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -144,6 +144,7 @@ export const SESSION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         model: text('A model for this task. Leave out for the project’s default.'),
         workspace: { type: 'string', enum: ['worktree', 'current'], description: 'Its own worktree (the default in a git repository), or the project’s folder as it is' },
         computer: text('Another computer paired with Seshboard, by its name from list_computers. Leave out for this computer.'),
+        report_back: { type: 'boolean', description: 'Get a Session update each time its turn ends (finished, failed or waiting for the user), here or on another computer. Leave out unless you need to follow it.' },
       },
       required: ['title', 'prompt'],
       additionalProperties: false,
@@ -172,22 +173,25 @@ export interface SessionStartAsk {
   computer?: string | null;
   /** The project there, by name, with `computer`. */
   project?: string | null;
+  /** It reports to the asking session when its turns end (`report_back`). */
+  reportBack?: boolean;
 }
 
 /** The card's title and description; `agent` names who asks ("Claude Code", "GitHub Copilot"). */
 export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { title: string; description: string; alwaysLabel: null } {
   const where = ask.workspace === 'worktree' ? ' in its own worktree' : ask.workspace === 'current' ? ' in the project’s folder' : '';
   const who = ask.agent ? ` with ${ask.agent}` : '';
+  const reports = ask.reportBack ? ' It reports to this session when its turns end.' : '';
   if (ask.computer) {
     return {
       title: `${agent} wants to start a session on ${ask.computer}: ${ask.project ?? ask.title}`,
-      description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar. Its prompt is in the details.`,
+      description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar.${reports} Its prompt is in the details.`,
       alwaysLabel: null,
     };
   }
   return {
     title: `${agent} wants to start a session: ${ask.title}`,
-    description: `It runs${who}${where}, under this session in the sidebar. Its prompt is in the details.`,
+    description: `It runs${who}${where}, under this session in the sidebar.${reports} Its prompt is in the details.`,
     alwaysLabel: null,
   };
 }
@@ -288,6 +292,8 @@ export interface StartSessionArgs {
   workspace: 'worktree' | 'current' | null;
   /** Another paired computer, by name (start_session on a session's `seshboard` server); null for this one. */
   computer: string | null;
+  /** A Session update to the asking session when its turns end (`report_back`). An orchestrator's always report. */
+  reportBack?: boolean;
 }
 export function readStartArgs(args: Record<string, unknown>): StartSessionArgs | { error: string } {
   const str = (key: string) => (typeof args[key] === 'string' ? (args[key] as string).trim() : '');
@@ -297,7 +303,7 @@ export function readStartArgs(args: Record<string, unknown>): StartSessionArgs |
   if (!prompt) return { error: 'start_session needs a prompt: everything the session needs to do the task.' };
   const workspace = str('workspace');
   if (workspace && workspace !== 'worktree' && workspace !== 'current') return { error: 'workspace is "worktree" or "current".' };
-  return { title, prompt, agent: str('agent') || null, model: str('model') || null, workspace: (workspace || null) as StartSessionArgs['workspace'], computer: str('computer') || null };
+  return { title, prompt, agent: str('agent') || null, model: str('model') || null, workspace: (workspace || null) as StartSessionArgs['workspace'], computer: str('computer') || null, reportBack: args.report_back === true };
 }
 
 /** The project's own instructions for its orchestrator and the sessions it starts; null when it has none. */
