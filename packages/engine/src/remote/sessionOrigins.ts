@@ -1,4 +1,5 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import { agentStarter } from '@seshboard/protocol';
 
 /** How many sessions' starters it keeps: the most recent, well past what a phone's list shows. */
 export const SESSION_ORIGINS_MAX = 2_000;
@@ -6,7 +7,7 @@ export const SESSION_ORIGINS_MAX = 2_000;
 /**
  * Which paired device started a session, or a pipeline run, from afar (`session.create`, `pipelines.run`), for
  * `RemoteSession.startedBy`: a computer sharing this one names the other people's sessions with it. A session started
- * on this computer itself has none.
+ * on this computer itself has none. An agent's start on another computer (#419) also keeps the session that asked.
  */
 export class SessionOrigins {
   private readonly statements: Record<'all' | 'add' | 'trim', StatementSync>;
@@ -16,25 +17,25 @@ export class SessionOrigins {
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
-      all: db.prepare('SELECT session_id, device_id, device_name FROM remote_session_origins'),
-      add: db.prepare('INSERT OR REPLACE INTO remote_session_origins (session_id, device_id, device_name, started_at) VALUES (?, ?, ?, ?)'),
+      all: db.prepare('SELECT session_id, device_id, device_name, agent_title FROM remote_session_origins'),
+      add: db.prepare('INSERT OR REPLACE INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, ?, ?, ?)'),
       trim: db.prepare('DELETE FROM remote_session_origins WHERE rowid NOT IN (SELECT rowid FROM remote_session_origins ORDER BY started_at DESC, rowid DESC LIMIT ?)'),
     };
   }
 
-  /** A device started this session or run. */
-  add(sessionId: string, device: { id: string; name: string }): void {
-    this.statements.add.run(sessionId, device.id, device.name, this.now());
+  /** A device started this session or run; `agent`: for one of its sessions. */
+  add(sessionId: string, device: { id: string; name: string }, agent?: { sessionId: string; title: string }): void {
+    this.statements.add.run(sessionId, device.id, device.name, this.now(), agent?.sessionId ?? null, agent?.title ?? null);
     this.statements.trim.run(SESSION_ORIGINS_MAX);
   }
 
   /**
    * Who started each session, by session id: the device's name now (`names`, the paired devices by id), else the name
-   * it had then (it was revoked since).
+   * it had then (it was revoked since); with the asking session when an agent there started it.
    */
   starters(names: ReadonlyMap<string, string>): Map<string, string> {
-    const rows = this.statements.all.all() as unknown as Array<{ session_id: string; device_id: string; device_name: string }>;
-    return new Map(rows.map((row) => [row.session_id, names.get(row.device_id) ?? row.device_name]));
+    const rows = this.statements.all.all() as unknown as Array<{ session_id: string; device_id: string; device_name: string; agent_title: string | null }>;
+    return new Map(rows.map((row) => [row.session_id, agentStarter(names.get(row.device_id) ?? row.device_name, row.agent_title)]));
   }
 }
 
@@ -46,12 +47,12 @@ const PARENT_DEPTH = 6;
  * `SessionSummary.startedBy`: its own, else the nearest one of the sessions (or run) it sits under. Null: started here.
  */
 export function deviceStarter(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
-  const one = db.prepare('SELECT COALESCE(d.name, o.device_name) AS name FROM remote_session_origins o LEFT JOIN remote_devices d ON d.id = o.device_id WHERE o.session_id = ?');
+  const one = db.prepare('SELECT COALESCE(d.name, o.device_name) AS name, o.agent_title AS agentTitle FROM remote_session_origins o LEFT JOIN remote_devices d ON d.id = o.device_id WHERE o.session_id = ?');
   return (sessionId) => {
     let id: string | null | undefined = sessionId;
     for (let depth = 0; id && depth <= PARENT_DEPTH; depth++) {
-      const row = one.get(id) as { name: string } | undefined;
-      if (row) return row.name;
+      const row = one.get(id) as { name: string; agentTitle: string | null } | undefined;
+      if (row) return agentStarter(row.name, row.agentTitle);
       id = parentOf(id);
     }
     return null;

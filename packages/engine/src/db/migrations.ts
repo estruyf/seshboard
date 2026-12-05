@@ -1214,4 +1214,20 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX attention_check_ins_at ON attention_check_ins (at);
   `,
+  // v82: Agents across computers (#419). `agent_access`: what agents may do, per paired computer and direction (`in`:
+  // agents on that device here, by its `remote_devices` id; `out`: agents here on that computer, by its
+  // `remote_computers` id); no row is the default (`DEFAULT_AGENT_POLICY`). And which session on the other computer
+  // asked for a session started from afar, for "Started by". Your choices and what nothing else has: keep them.
+  `
+  CREATE TABLE agent_access (
+    direction     TEXT NOT NULL,
+    peer_id       TEXT NOT NULL,
+    level         TEXT NOT NULL,
+    projects_json TEXT NOT NULL,
+    mode_cap      TEXT NOT NULL,
+    PRIMARY KEY (direction, peer_id)
+  );
+  ALTER TABLE remote_session_origins ADD COLUMN agent_session_id TEXT;
+  ALTER TABLE remote_session_origins ADD COLUMN agent_title TEXT;
+  `,
 ];

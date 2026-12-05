@@ -53,6 +53,7 @@ export * from './githubRepo.ts';
 export * from './computerConstants.ts';
 export * from './computerMine.ts';
 export * from './remoteConstants.ts';
+export * from './agentPolicy.ts';
 export * from './remoteNoise.ts';
 export * from './remoteChannel.ts';
 export * from './usageLimit.ts';

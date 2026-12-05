@@ -165,6 +165,14 @@ describe('LinkService', () => {
     expect(store.linksFrom(CHILD)).toMatchObject([{ sessionId: PARENT, label: 'Usage cost toggle' }]);
   });
 
+  it('briefs a session for another computer without its folder, and links nothing (#419)', async () => {
+    const brief = parseBriefs(await service().briefElsewhere('Usage cost toggle', PARENT)).briefs[0]!;
+    expect(brief.fields).toMatchObject({ project: 'switchboard', branch: 'worktree-usage-cost' });
+    expect(brief.fields.folder).toBeUndefined();
+    expect(brief.commits).toHaveLength(1);
+    expect(store.linksFrom(PARENT)).toEqual([]);
+  });
+
   it('writes a brief without waiting, from what it holds', () => {
     const out = service().expand(CHILD, stubbed('Usage cost toggle', PARENT));
     const brief = parseBriefs(out).briefs[0]!;

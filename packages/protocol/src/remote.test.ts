@@ -8,6 +8,7 @@ describe('the remote contracts', () => {
     // reviewed against the threat model in docs/remote-access.md.
     expect(Object.keys(remoteContract.requests).sort()).toEqual([
       'activity.range',
+      'agents.policy',
       'app.update.cancel',
       'app.update.check',
       'app.update.get',
@@ -49,6 +50,7 @@ describe('the remote contracts', () => {
       'runs.write',
       'session.ask',
       'session.askThreads',
+      'session.brief',
       'session.commands',
       'session.create',
       'session.interrupt',
@@ -65,6 +67,7 @@ describe('the remote contracts', () => {
       'session.setPermissionMode',
       'session.stopTask',
       'sessions.archived',
+      'sessions.find',
       'sessions.list',
       'theme.get',
       'transcript.get',

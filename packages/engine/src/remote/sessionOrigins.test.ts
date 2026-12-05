@@ -26,6 +26,14 @@ describe('SessionOrigins', () => {
     expect(origins.starters(new Map([['phone', 'Dmitriy’s iPhone']]))).toEqual(new Map([['s1', 'Dmitriy’s iPhone'], ['s2', 'Old laptop']]));
   });
 
+  it('names the session whose agent on another computer started it (#419)', () => {
+    const db = tempDb();
+    const origins = new SessionOrigins(db);
+    origins.add('s1', { id: 'pc', name: 'DESKTOP-1' }, { sessionId: 'a1', title: 'Windows login fix' });
+    expect(origins.starters(new Map()).get('s1')).toBe('“Windows login fix” on DESKTOP-1');
+    expect(deviceStarter(db, () => null)('s1')).toBe('“Windows login fix” on DESKTOP-1');
+  });
+
   it('keeps only the most recent', () => {
     let now = 0;
     const origins = new SessionOrigins(tempDb(), () => ++now);

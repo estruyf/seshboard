@@ -4,6 +4,7 @@ import type { ContractShape } from './rpc.ts';
 import { CompanionStatus } from './companion.ts';
 import { ActivityDay, RemoteActivityEntry } from './activity.ts';
 import { CatchUp } from './catchUp.ts';
+import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
@@ -34,6 +35,27 @@ const ProjectId = z.string().regex(/^[a-f0-9]{16}$/);
 const ProfileId = z.string().min(1).max(100);
 /** The name a phone gives itself while pairing ("Elio's iPhone"). */
 export const DeviceName = z.string().trim().min(1).max(REMOTE_DEVICE_NAME_MAX);
+
+/**
+ * The session on the calling computer whose agent makes a call (#419): the policy for agents applies, and the session
+ * it starts says it was started by that one. The computer is the calling device itself, so it isn't sent.
+ */
+export const RemoteAgentOrigin = z.object({ sessionId: SessionId, title: z.string().max(200) });
+export type RemoteAgentOrigin = z.infer<typeof RemoteAgentOrigin>;
+
+/** What agents on the calling computer may do on this one (`AgentPolicy`). */
+export const RemoteAgentPolicy = z.object({
+  /** Whether agents across computers are on here at all (Settings › Remote). */
+  enabled: z.boolean(),
+  level: z.enum(AGENT_LEVELS),
+  projects: z.union([z.literal('all'), z.array(ProjectId)]),
+  modeCap: z.enum(AGENT_MODE_CAPS),
+});
+export type RemoteAgentPolicy = z.infer<typeof RemoteAgentPolicy>;
+
+/** A session `sessions.find` found: its catch-up's first line says what it did. */
+export const RemoteFoundSession = z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), did: z.string().nullable() });
+export type RemoteFoundSession = z.infer<typeof RemoteFoundSession>;
 
 /** A Claude profile as a session row shows it: its colour and name. */
 export const RemoteSessionProfile = z.object({ id: z.string(), name: z.string(), color: ProfileColor });
@@ -584,6 +606,8 @@ export const remoteContract = {
            * docs/orchestrator.md). An older Seshboard leaves it out and names it from the prompt.
            */
           title: z.string().trim().min(1).max(80).optional(),
+          /** An agent's start (start_session with `computer`): the policy for agents applies. An older Seshboard leaves it out. */
+          agent: RemoteAgentOrigin.optional(),
         })
         .extend(RemoteSessionOptions.shape),
       result: z.object({ sessionId: z.string() }),
@@ -682,6 +706,21 @@ export const remoteContract = {
     },
     /** The catch-up of a session's last turn, without paths outside its project. */
     'catchup.get': { params: z.object({ sessionId: SessionId }), result: z.object({ catchUp: CatchUp.nullable() }) },
+    /** What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. */
+    'agents.policy': { params: z.object({}), result: RemoteAgentPolicy },
+    /**
+     * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
+     * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.
+     */
+    'sessions.find': {
+      params: z.object({ projectId: ProjectId, query: z.string().trim().max(200).optional(), limit: z.number().int().min(1).max(30).default(10), agent: RemoteAgentOrigin }),
+      result: z.object({ sessions: z.array(RemoteFoundSession) }),
+    },
+    /**
+     * A session's brief, as session linking writes it, without its folder, for an agent on the calling computer. Needs
+     * the Read level for its project. Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
+     */
+    'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
     /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),
@@ -907,6 +946,8 @@ export const RemoteSettings = z.object({
   /** `ngrok`: your ngrok domain, for an address that doesn't change (`name.ngrok-free.app`). */
   ngrokDomain: z.string().max(253).regex(/^[A-Za-z0-9.-]+$/).nullable(),
   port: z.number().int().min(1024).max(65535),
+  /** Agents across computers (#419): false turns agents' calls off both ways, for every paired computer. Left out: on. */
+  agents: z.boolean().optional(),
 });
 export type RemoteSettings = z.infer<typeof RemoteSettings>;
 
