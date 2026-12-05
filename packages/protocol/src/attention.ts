@@ -1,4 +1,4 @@
-import type { NotificationPrefs, SoundPrefs } from "./bridge.ts";
+import type { NotificationPrefs, SoundEvent, SoundPrefs } from "./bridge.ts";
 import type { HostState, PermissionRequest } from "./host.ts";
 import type { LiveSession, SessionSummary } from "./sessions.ts";
 import { isSnoozed } from "./retention.ts";
@@ -70,6 +70,43 @@ export function presetOf(table: Record<AttentionState, AttentionChannels>): Atte
 /** A mode picked (a card, the chip, the palette, the setup): its table, and no nudge in Pull. */
 export function withAttentionMode(prefs: AttentionPrefs, mode: Exclude<AttentionMode, "custom">): AttentionPrefs {
   return { ...prefs, mode, byState: copyTable(ATTENTION_PRESETS[mode]), nudgeAfterMinutes: mode === "pull" ? null : prefs.nudgeAfterMinutes };
+}
+
+/**
+ * Whether a mode needs Settings › Notifications' switch on: a mode with banners does, or picking All would show none.
+ * A mode without banners leaves the switch as it is.
+ */
+export function attentionModeNeedsNotifications(mode: Exclude<AttentionMode, "custom">): boolean {
+  return ATTENTION_STATES.some((state) => ATTENTION_PRESETS[mode][state].banner);
+}
+
+/**
+ * Which states play each sound. The Sound column is the only switch over a session's sounds: a sound plays when one of
+ * its states has Sound ticked. A project action that ended is no session's state: its own switch decides
+ * (`SoundPrefs.projectActions`), and no mode changes it.
+ */
+export const SOUND_STATES: Record<Exclude<SoundEvent, "actionEnded">, readonly AttentionState[]> = {
+  question: ["question"],
+  needsYou: ["permission"],
+  finished: ["review"],
+  error: ["error"],
+};
+
+/** Whether a sound can play: one of its states has Sound ticked, or, for a project action, its own switch is on. */
+export function soundEventOn(event: SoundEvent, attention: Pick<AttentionPrefs, "byState">, sounds: Pick<SoundPrefs, "projectActions">): boolean {
+  if (event === "actionEnded") return sounds.projectActions;
+  return SOUND_STATES[event].some((state) => attention.byState[state].sound);
+}
+
+/** Whether any state plays a sound: the title bar chip's and the palette's Sounds. */
+export const soundsOn = (prefs: Pick<AttentionPrefs, "byState">): boolean => ATTENTION_STATES.some((state) => prefs.byState[state].sound);
+
+/** The whole Sound column ticked or cleared (the chip's and the palette's Sounds): the mode is the preset it now matches, else Custom. */
+export function withSoundColumn(prefs: AttentionPrefs, on: boolean): AttentionPrefs {
+  const byState = copyTable(prefs.byState);
+  for (const state of ATTENTION_STATES) byState[state].sound = on;
+  const mode = presetOf(byState);
+  return { ...prefs, mode, byState, nudgeAfterMinutes: mode === "pull" ? null : prefs.nudgeAfterMinutes };
 }
 
 /** One box in the table ticked or cleared: the mode is Custom from then on. */

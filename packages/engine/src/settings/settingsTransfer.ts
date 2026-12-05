@@ -181,7 +181,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
 };
 
 /** The sounds' moments as Settings › Notifications names them. */
-const SOUND_LABELS: Record<SoundEvent, string> = { needsYou: 'Needs you', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
+const SOUND_LABELS: Record<SoundEvent, string> = { question: 'Asks a question', needsYou: 'Needs your OK', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
 
 /** What the settings file is read from and written to. */
 export interface SettingsStores {
@@ -236,10 +236,10 @@ const listOf = (parts: Array<string | false>) => {
 const isDeleting = (value: unknown): value is { enabled: boolean; afterDays: number } => typeof value === 'object' && value !== null && 'enabled' in value && 'afterDays' in value;
 /** Notifications: only the switch. */
 const isNotifications = (value: unknown): value is NotificationPrefs => typeof value === 'object' && value !== null && Object.keys(value).length === 1 && 'enabled' in value;
-/** Sounds: "off, Needs you Ping, Finished Glass, …, 50%" (off keeps the sounds, so they show either way). */
+/** Sounds: "Needs you Ping, Finished Glass, …, 50%" (Settings › Attention's Sound column says which play). */
 const isSounds = (value: unknown): value is SoundPrefs => typeof value === 'object' && value !== null && 'byEvent' in value && 'volume' in value;
 const showSounds = (sounds: SoundPrefs) =>
-  `${sounds.enabled ? 'on' : 'off'}, ${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
+  `${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
 /** Attention: the mode's name ("Pull", "Custom"). */
 const isAttention = (value: unknown): value is AttentionPrefs => typeof value === 'object' && value !== null && 'byState' in value && 'mode' in value;
 /** Auto model: "off", or "on, picks Haiku, Sonnet and Opus, balanced". */

@@ -197,6 +197,8 @@ export interface PaletteApi {
   goToNextWaiting(): void;
   /** Settings › Attention's mode, with its table. */
   setAttentionMode(mode: Exclude<AttentionMode, 'custom'>): void;
+  /** Ticks or clears the whole Sound column in Settings › Attention. */
+  setSounds(on: boolean): void;
   /** Opens a session by its id (Go to orchestrator). */
   openSession(sessionId: string): void;
   manageProjects(): void;
@@ -709,8 +711,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'dnd-off', title: 'Turn off Do not disturb', group: 'general', icon: Bell, keywords: 'focus quiet resume notifications sounds end dnd', shortcut: keysFor('dnd.toggle'), when: (ctx) => !!ctx.dnd, run: (api) => api.setDoNotDisturb(null) },
   { id: 'notifications-off', title: 'Notifications: turn off', group: 'general', icon: BellOff, keywords: 'alerts quiet', when: (ctx) => ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: false } }) },
   { id: 'notifications-on', title: 'Notifications: turn on', group: 'general', icon: Bell, keywords: 'alerts', when: (ctx) => !ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: true } }) },
-  { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: true } }) },
-  { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: false } }) },
+  { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setSounds(true) },
+  { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setSounds(false) },
   { id: 'catch-up-folded-on', title: 'Catch-ups: show folded', group: 'general', icon: FoldVertical, keywords: 'catch-up strip collapse closed briefing summary banner', when: (ctx) => ctx.catchUpFolded === false, run: (api) => api.setPreferences({ catchUpFolded: true }) },
   { id: 'catch-up-folded-off', title: 'Catch-ups: show in full', group: 'general', icon: UnfoldVertical, keywords: 'catch-up banner expand open briefing summary', when: (ctx) => ctx.catchUpFolded === true, run: (api) => api.setPreferences({ catchUpFolded: false }) },
   { id: 'focus-set', title: 'Focus limit: set limit…', group: 'general', icon: Target, keywords: 'limit sessions number', when: always, next: () => ({ kind: 'pick', list: 'focus-limit', chip: 'Focus limit' }) },

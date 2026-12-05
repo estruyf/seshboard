@@ -119,7 +119,7 @@ export async function runTitleBarStep(win: BrowserWindow, deps: NavRailSmoke): P
   const bellSel = "document.querySelector('[data-title-bar] [data-title-notifications]')";
   if ((await js(win, `${bellSel}?.dataset.titleNotifications`)) !== 'on') return 'the bell does not show notifications on';
   await js(win, `${bellSel}.click()`);
-  if (!(await waitInPage(win, "document.querySelector('[data-title-notifications-toggle]') && document.querySelector('[data-title-sounds-toggle]')", 3_000))) return 'the bell did not open its menu';
+  if (!(await waitInPage(win, "document.querySelector('[data-title-notifications-toggle]') && !document.querySelector('[data-title-sounds-toggle]')", 3_000))) return 'the bell did not open its menu';
   await js(win, "document.querySelector('[data-title-notifications-toggle]').click()");
   if (!(await waitInPage(win, `${bellSel}.dataset.titleNotifications === 'off'`, 3_000)) || !(await saved(false))) return 'turning notifications off from the bell did not turn them off';
   await js(win, "document.querySelector('[data-title-notifications-toggle]').click()");

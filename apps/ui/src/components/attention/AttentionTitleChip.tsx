@@ -8,7 +8,8 @@ import { setAttentionMode } from '../../state/attentionNav.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useMinute } from '../focus/useMinute.ts';
-import { Menu } from '../Menu.tsx';
+import { Menu, type MenuEntry } from '../Menu.tsx';
+import { CUSTOM_ICON, MODE_CARDS } from './AttentionSettings.tsx';
 import { setDoNotDisturb } from '../notifications/doNotDisturb.ts';
 import { Button } from '../ui/Button.tsx';
 
@@ -44,13 +45,12 @@ export function lookedText(lastCheckIn: number | null, now: number): string | nu
 
 /**
  * The title bar's attention chip (Settings › Attention): the mode, and when you last looked. A click opens its menu:
- * the four modes, the switches over notifications and sounds, Do not disturb, and Attention settings…. It takes the
+ * the four modes (which set the sounds), the switch over notifications, Do not disturb, and Attention settings…. It takes the
  * notifications bell's place, so it keeps its hooks.
  */
 export function AttentionTitleChip() {
   const mode = usePreferences((s) => s.prefs.attention.mode);
   const notifications = usePreferences((s) => s.prefs.notifications.enabled);
-  const sounds = usePreferences((s) => s.prefs.sounds.enabled);
   const dnd = usePreferences((s) => isPaused(s.prefs.notificationsPausedUntil, Date.now()));
   const now = useMinute();
   const looked = lookedText(useLastCheckIn(), now);
@@ -60,6 +60,12 @@ export function AttentionTitleChip() {
   const quiet = mode === 'pull' || !notifications;
   const label = `Attention: ${ATTENTION_MODE_LABEL[mode]}${looked ? `, ${looked}` : ''}. Change mode`;
   const pick = (next: Exclude<AttentionMode, 'custom'>) => setAttentionMode(next);
+  const openSettings = () => useSessions.getState().openSettings('notifications');
+  // Custom has no mode to pick: it shows first, ticked, so the menu opens on it rather than on All, and opens the table.
+  const custom: MenuEntry[] =
+    mode === 'custom'
+      ? [{ label: 'Custom', detail: 'Your own choice per state', icon: <CUSTOM_ICON size={14} aria-hidden />, checked: true, data: { 'data-title-attention-mode': 'custom' }, onSelect: openSettings }, 'separator']
+      : [];
   return (
     <>
       <Button
@@ -91,17 +97,20 @@ export function AttentionTitleChip() {
           anchor={ref}
           onClose={() => setMenu(null)}
           entries={[
-            ...ATTENTION_MODES.map((m) => ({ label: ATTENTION_MODE_LABEL[m], checked: mode === m, data: { 'data-title-attention-mode': m }, onSelect: () => pick(m) })),
+            ...custom,
+            ...ATTENTION_MODES.map((m) => {
+              const Icon = MODE_CARDS[m].icon;
+              return { label: ATTENTION_MODE_LABEL[m], icon: <Icon size={14} aria-hidden />, checked: mode === m, data: { 'data-title-attention-mode': m }, onSelect: () => pick(m) };
+            }),
             'separator' as const,
             { label: 'Notifications', checkbox: true, checked: notifications, keepOpen: true, data: { 'data-title-notifications-toggle': true }, onSelect: () => usePreferences.getState().update({ notifications: { enabled: !notifications } }) },
-            { label: 'Sounds', checkbox: true, checked: sounds, keepOpen: true, data: { 'data-title-sounds-toggle': true }, onSelect: () => usePreferences.getState().update({ sounds: { enabled: !sounds } }) },
             'separator' as const,
             dnd
               ? { label: 'Turn off Do not disturb', hint: formatKeys(keysFor('dnd.toggle')), data: { 'data-title-dnd': 'off' }, onSelect: () => setDoNotDisturb(null) }
               : { label: 'Do not disturb for 1 hour', hint: formatKeys(keysFor('dnd.toggle')), data: { 'data-title-dnd': '1h' }, onSelect: () => setDoNotDisturb('1h') },
             ...(dnd ? [] : [{ label: 'Do not disturb until tomorrow', data: { 'data-title-dnd': 'tomorrow' }, onSelect: () => setDoNotDisturb('tomorrow') }]),
             'separator' as const,
-            { label: 'Attention settings…', data: { 'data-title-notification-settings': true, 'data-title-attention-settings': true }, onSelect: () => useSessions.getState().openSettings('notifications') },
+            { label: 'Attention settings…', data: { 'data-title-notification-settings': true, 'data-title-attention-settings': true }, onSelect: openSettings },
           ]}
         />
       )}

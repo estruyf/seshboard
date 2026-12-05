@@ -1,4 +1,4 @@
-import { Bell, BellDot, BellOff, BellRing, type LucideIcon } from 'lucide-react';
+import { Bell, BellDot, BellOff, BellRing, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { ATTENTION_CHANNELS, ATTENTION_LABEL, ATTENTION_MODE_LABEL, ATTENTION_MODES, ATTENTION_STATES, NUDGE_MINUTES, withAttentionChannel, type AttentionChannel, type AttentionMode, type AttentionState, type NudgeMinutes } from '@seshboard/protocol/client';
 import { setAttentionMode } from '../../state/attentionNav.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -15,6 +15,9 @@ export const MODE_CARDS: Record<Exclude<AttentionMode, 'custom'>, { icon: Lucide
   quiet: { icon: BellDot, line: 'No banners or sounds. Only the Dock count.' },
   pull: { icon: BellOff, line: 'Nothing moves or makes a sound. Colours in the list. You look when you choose.' },
 };
+
+/** Custom's icon: no card of its own, but the line under the cards and the title bar's menu show it. */
+export const CUSTOM_ICON: LucideIcon = SlidersHorizontal;
 
 /** The line beside "Per state", by mode. */
 const HELP: Record<AttentionMode, string> = {
@@ -39,11 +42,10 @@ const DEFAULT_NUDGE: NudgeMinutes = 60;
 export function AttentionSettings() {
   const attention = usePreferences((s) => s.prefs.attention);
   const notificationsOn = usePreferences((s) => s.prefs.notifications.enabled);
-  const soundsOn = usePreferences((s) => s.prefs.sounds.enabled);
   const update = usePreferences((s) => s.update);
   const pull = attention.mode === 'pull';
   const setChannel = (state: AttentionState, channel: AttentionChannel, on: boolean) => update({ attention: withAttentionChannel(attention, state, channel, on) });
-  const off = [!notificationsOn && 'Notifications are off below, so no banner shows.', !soundsOn && 'Sounds are off below, so no sound plays.'].filter(Boolean);
+  const off = [!notificationsOn && 'Notifications are off below, so no banner shows.'].filter(Boolean);
 
   return (
     <div className="@container grid gap-6" data-attention-settings={attention.mode}>
@@ -72,6 +74,18 @@ export function AttentionSettings() {
             );
           })}
         </RadioGroup>
+        {/* Custom is not a card to pick: it shows as the chosen one, under the four, only while the table is your own. */}
+        {attention.mode === 'custom' && (
+          <div className="flex items-start gap-3 rounded-xl border border-text bg-card px-4 py-3.5 ring-1 ring-text ring-inset" role="status" data-attention-custom>
+            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-text/8">
+              <CUSTOM_ICON size={15} aria-hidden />
+            </span>
+            <span className="grid min-w-0 gap-0.5">
+              <span className="text-title font-semibold text-text">{ATTENTION_MODE_LABEL.custom}</span>
+              <span className="text-ui leading-relaxed text-muted">Your own choice per state, in the table below. Pick a mode above to start again from it.</span>
+            </span>
+          </div>
+        )}
         <p className="text-ui text-muted">Without colours, a waiting session looks as it always did. The waiting time shows in every mode.</p>
       </div>
 

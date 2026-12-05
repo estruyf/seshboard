@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
+import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -3810,26 +3810,28 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const checked = (selector: string) => `document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-checked')`;
-  const rowsDisabled = "[...document.querySelectorAll('[data-sound-event] button')].every((b) => b.disabled) && document.querySelector('[data-sound-volume]').disabled";
-  const rowsEnabled = "document.querySelectorAll('[data-sound-event]').length === 4 && [...document.querySelectorAll('[data-sound-picker]')].every((b) => !b.disabled) && !document.querySelector('[data-sound-volume]').disabled";
+  // The Sound column cleared in Settings › Attention: the three moments with a state dim; a project action keeps its own switch.
+  const rowsDimmed = "['question', 'needsYou', 'finished', 'error'].every((e) => document.querySelector(`[data-sound-event=\"${e}\"]`)?.dataset.soundOff === 'true' && document.querySelector(`[data-sound-picker=\"${e}\"]`).disabled) && !document.querySelector('[data-sound-event=\"actionEnded\"]').dataset.soundOff && !document.querySelector('[data-sound-volume]').disabled";
+  const rowsEnabled = "document.querySelectorAll('[data-sound-event]').length === 5 && [...document.querySelectorAll('[data-sound-picker]')].every((b) => !b.disabled) && !document.querySelector('[data-sound-volume]').disabled";
   const lastSound = () => recordedSounds.at(-1);
+  const attentionBefore = preferences.get().attention;
   const restore = async () => {
     forcedNotificationPermission = null;
-    updatePreferences({ notifications: DEFAULT_PREFERENCES.notifications, sounds: DEFAULT_PREFERENCES.sounds });
+    updatePreferences({ notifications: DEFAULT_PREFERENCES.notifications, sounds: DEFAULT_PREFERENCES.sounds, attention: attentionBefore });
     await click('[data-close-settings]').catch(() => {});
   };
 
   await click('[data-open-settings]');
   await click('[data-settings-section="notifications"]');
-  if (!(await waitInPage(win, `document.querySelector('[data-settings-page="notifications"]') && ${checked('[data-notifications-toggle]')} === 'true' && ${checked('[data-sounds-toggle]')} === 'false' && document.querySelector('[data-sound-event]')`, 3_000))) {
+  // The Sounds card has no switch of its own: Settings › Attention's Sound column decides (Push, the default, plays them all).
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-page="notifications"]') && ${checked('[data-notifications-toggle]')} === 'true' && !document.querySelector('[data-sounds-toggle]') && document.querySelector('[data-sound-event]')`, 3_000))) {
     await restore();
-    return 'Notifications did not open with notifications on and sounds off';
+    return 'Notifications did not open with notifications on and a Sounds card without a switch';
   }
-  if (!(await waitInPage(win, rowsDisabled, 2_000))) return (await restore(), 'with sounds off, the sound rows could still be used');
   if (await js("!!document.querySelector('[data-notifications-blocked]')")) return (await restore(), 'the blocked notice showed while notifications are allowed');
-  // What the events recorded so far did with those defaults: a notification (unless it was for the session on screen), no sound.
+  // What the events recorded so far did with those defaults: a notification and a sound, unless it was for the session on screen.
   const recorded = recordedNotifications.findLast((n) => n.kind === 'action-done') ?? recordedNotifications.at(-1);
-  if (recorded && (recorded.notify !== !recorded.suppressed || recorded.sound !== null)) return (await restore(), `a recorded ${recorded.kind} event did ${JSON.stringify({ notify: recorded.notify, sound: recorded.sound })} with the defaults`);
+  if (recorded && (recorded.notify !== !recorded.suppressed || (recorded.suppressed && recorded.sound !== null))) return (await restore(), `a recorded ${recorded.kind} event did ${JSON.stringify({ notify: recorded.notify, sound: recorded.sound })} with the defaults`);
 
   // Blocked in the system's settings: the notice, checked again when the window is focused.
   forcedNotificationPermission = 'blocked';
@@ -3848,16 +3850,14 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   await click('[data-notifications-test]');
   if (!(await until(() => recordedNotifications.slice(notified).some((n) => n.kind === 'needs-you' && n.title === 'Claude needs you' && n.notify && !n.suppressed)))) return (await restore(), 'Send a test notification did not send a Needs you notification');
 
-  // Sounds on: the rows can be used.
-  await click('[data-sounds-toggle]');
-  if (!(await until(() => preferences.get().sounds.enabled))) return (await restore(), 'turning sounds on was not saved');
+  // The rows can be used.
   const list = sounds.list();
   if (list.sounds.length === 0) {
     const said = await waitInPage(win, "document.querySelector('[data-sounds-card]')?.innerText.includes('no system sounds')", 2_000);
     await restore();
     return said ? 'ok: no system sounds on this computer, and Settings says so' : 'with no system sounds, Settings did not say so';
   }
-  if (!(await waitInPage(win, rowsEnabled, 2_000))) return (await restore(), 'turning sounds on did not enable the sound rows');
+  if (!(await waitInPage(win, rowsEnabled, 2_000))) return (await restore(), 'with Push, the sound rows could not be used');
   await shot(win, 'settings-notifications.png');
 
   // Changing the Finished sound saves that one only.
@@ -3866,7 +3866,7 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   if (!(await chooseOption(win, '[data-sound-picker="finished"]', finished))) return (await restore(), 'could not choose a Finished sound');
   if (!(await until(() => preferences.get().sounds.byEvent.finished === finished))) return (await restore(), `choosing ${finished} for Finished was not saved`);
   const after = preferences.get().sounds.byEvent;
-  if (after.needsYou !== before.needsYou || after.error !== before.error || after.actionEnded !== before.actionEnded) return (await restore(), `changing Finished changed another moment: ${JSON.stringify(after)}`);
+  if (after.question !== before.question || after.needsYou !== before.needsYou || after.error !== before.error || after.actionEnded !== before.actionEnded) return (await restore(), `changing Finished changed another moment: ${JSON.stringify(after)}`);
   // ▶ plays the sound shown, at the volume set; a moment set to None has nothing to play.
   const played = recordedSounds.length;
   await click('[data-sound-preview="finished"]');
@@ -3909,22 +3909,28 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   const quiet = alerts();
   const saved = JSON.parse(readFileSync(join(app.getPath('userData'), 'preferences.json'), 'utf8')) as Preferences;
 
-  // Sounds off dims the rows and keeps the sounds; on again brings them back.
-  await click('[data-sounds-toggle]');
-  const offKept = (await until(() => !preferences.get().sounds.enabled)) && (await waitInPage(win, rowsDisabled, 2_000)) && preferences.get().sounds.byEvent.finished === finished;
-  await click('[data-sounds-toggle]');
+  // The Sound column cleared dims the moments with a state and keeps their sounds; ticked again brings them back.
+  updatePreferences({ attention: withSoundColumn(preferences.get().attention, false) });
+  const offKept = (await waitInPage(win, rowsDimmed, 2_000)) && preferences.get().sounds.byEvent.finished === finished;
+  // The project action's switch: off dims its picker and stops its sound, whatever the mode; on brings it back.
+  await click('[data-sound-project-actions]');
+  const actionOff = (await until(() => !preferences.get().sounds.projectActions)) && (await waitInPage(win, "document.querySelector('[data-sound-picker=\"actionEnded\"]').disabled", 2_000)) && notifier.alertFor({ ...sample, kind: 'action-done' }).sound === null;
+  await click('[data-sound-project-actions]');
+  const actionOn = (await until(() => preferences.get().sounds.projectActions)) && (await waitInPage(win, "!document.querySelector('[data-sound-picker=\"actionEnded\"]').disabled", 2_000));
+  updatePreferences({ attention: withSoundColumn(preferences.get().attention, true) });
   const backOn = await waitInPage(win, `${rowsEnabled} && document.querySelector('[data-sound-picker="finished"]').dataset.value === ${JSON.stringify(finished)}`, 2_000);
 
   await restore();
-  const restored = await until(() => preferences.get().notifications.enabled && !preferences.get().sounds.enabled && preferences.get().sounds.byEvent.finished === DEFAULT_PREFERENCES.sounds.byEvent.finished);
+  const restored = await until(() => preferences.get().notifications.enabled && preferences.get().sounds.enabled && preferences.get().sounds.byEvent.finished === DEFAULT_PREFERENCES.sounds.byEvent.finished);
 
   if (saved.notifications?.enabled !== false || saved.sounds?.enabled !== true || saved.sounds.byEvent.finished !== finished || saved.sounds.volume !== 0.45) return `not saved: ${JSON.stringify({ notifications: saved.notifications, sounds: saved.sounds })}`;
   if (!on.finished.notify || on.finished.sound !== 'finished' || on.failed.sound !== (saved.sounds.byEvent.error === 'none' ? null : 'error')) return `with both on, events would ${JSON.stringify(on)}`;
   if (on.action.sound !== (saved.sounds.byEvent.actionEnded === 'none' ? null : 'actionEnded')) return `a project action that ended would play ${on.action.sound} with its sound set to ${saved.sounds.byEvent.actionEnded}`;
   if (quiet.finished.notify || quiet.finished.sound !== 'finished') return `with notifications off, a finished turn would ${JSON.stringify(quiet.finished)}, not only its sound`;
   if (on.looking.notify || on.looking.sound !== null) return 'the session on screen would still get a sound';
-  if (!offKept) return 'turning sounds off did not disable the rows, or lost the sounds';
-  if (!backOn) return 'turning sounds on again did not bring back the Finished sound';
+  if (!offKept) return 'clearing the Sound column did not dim the rows with a state (and only those), or lost the sounds';
+  if (!actionOff || !actionOn) return 'the project action sound switch did not turn its sound off and on';
+  if (!backOn) return 'ticking the Sound column again did not bring back the Finished sound';
   if (!restored) return 'could not put the defaults back';
   return `ok: ${recorded ? `checked against a recorded ${recorded.kind} event` : 'no event recorded yet'}, ${list.sounds.length} sounds`;
 }
@@ -19210,7 +19216,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
   await step('browser link: seshboard://open opens its page in the Browser view, once, and refuses file: and a browser that is off', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));
-  await step('settings › notifications: both switches, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
+  await step('settings › notifications: the switch, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
   await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));
   const attentionDeps: AttentionSmokeDeps = { preferences: () => preferences.get(), setPreferences: updatePreferences, recorded: recordedNotifications, notifier, shot: shotBoth, shotNow: (name) => shot(win, `${name}.png`), setScheme: (scheme) => setColorScheme(win, scheme), seedWaits: (seed) => engine.send({ type: 'smokeAttentionWaits', seed }) };
   await step('attention: prefs: old preferences load as Push or Custom, the palette\'s Attention: All writes its table', () => runAttentionPrefsStep(attentionDeps, (mode) => runPaletteCommand(win, `Attention: ${mode === 'all' ? 'All' : mode}`, `attention-${mode}`)));

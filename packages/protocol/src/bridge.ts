@@ -11,7 +11,7 @@ import {
   type DeleteArchived,
 } from "./retention.ts";
 
-import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, type AttentionPrefs } from "./attention.ts";
+import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, type AutoModelPrefs } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
 import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
@@ -427,8 +427,9 @@ export type ProjectTagsIntro = "ask" | "done";
  * The moments that can play a sound: Claude needs you (a permission, a question or a plan), finished a turn,
  * stopped with an error, and a project action that ended.
  */
-export type SoundEvent = "needsYou" | "finished" | "error" | "actionEnded";
-export const SOUND_EVENTS: readonly SoundEvent[] = ["needsYou", "finished", "error", "actionEnded"];
+/** A moment with its own sound. `needsYou` is a needed OK (a permission or a plan); a question has its own. */
+export type SoundEvent = "question" | "needsYou" | "finished" | "error" | "actionEnded";
+export const SOUND_EVENTS: readonly SoundEvent[] = ["question", "needsYou", "finished", "error", "actionEnded"];
 /** What a moment set to no sound saves. */
 export const NO_SOUND = "none";
 /** A system sound's name, or `none`. */
@@ -444,12 +445,17 @@ export interface NotificationPrefs {
 }
 
 export interface SoundPrefs {
-  /** Off keeps the choices below, so turning sounds on again brings them back. */
+  /**
+   * The old switch over every sound, retired: Settings › Attention's Sound column decides now. Always true once
+   * loaded; false only in a file saved before, which loads with the Sound column cleared (`retireSoundsSwitch`).
+   */
   enabled: boolean;
   /** Each moment's sound: a system sound's name, or `none`. */
   byEvent: Record<SoundEvent, SoundChoice>;
   /** 0 to 1, for every sound. */
   volume: number;
+  /** A sound when a project action ends (and checks pass, a canvas or sync says something): its own switch, as no state covers it. */
+  projectActions: boolean;
   /** The defaults these sounds were last brought up to (`SOUNDS_REVISION`). Not shown in Settings. */
   revision: number;
 }
@@ -487,12 +493,14 @@ function sanitizeContextWarning(raw: unknown): ContextWarningPrefs | null {
 /** Bumped when the default sounds change, so sounds nobody picked move to the new defaults once (`sanitizeSounds`). */
 export const SOUNDS_REVISION = 2;
 export const DEFAULT_SOUNDS: SoundPrefs = {
-  enabled: false,
+  enabled: true,
   // A different sound per moment: Ping calls you over, Glass says done, Basso is a low thud for a failure and Pop
   // a short, light one for an action that ended. macOS names; another computer that lacks them plays its own
   // fallback (`resolveSound`).
-  byEvent: { needsYou: "Ping", finished: "Glass", error: "Basso", actionEnded: "Pop" },
+  // A question plays the same as a needed OK until you pick another.
+  byEvent: { question: "Ping", needsYou: "Ping", finished: "Glass", error: "Basso", actionEnded: "Pop" },
   volume: 0.5,
+  projectActions: true,
   revision: SOUNDS_REVISION,
 };
 
@@ -500,7 +508,7 @@ export const DEFAULT_SOUNDS: SoundPrefs = {
  * Sounds that were never picked, as earlier versions saved them: the move from one Session complete sound (Glass for
  * Finished, Stopped with an error and Project action ended), and the first defaults (no sound for an action).
  */
-const UNPICKED_SOUNDS: ReadonlyArray<SoundPrefs["byEvent"]> = [
+const UNPICKED_SOUNDS: ReadonlyArray<Omit<SoundPrefs["byEvent"], "question">> = [
   { needsYou: "Ping", finished: "Glass", error: "Glass", actionEnded: "Glass" },
   { needsYou: "Ping", finished: "Glass", error: "Basso", actionEnded: NO_SOUND },
 ];
@@ -807,7 +815,7 @@ export interface Preferences {
   sounds: SoundPrefs;
   /**
    * Settings › Attention: the mode, and per state whether a waiting session shows a banner, plays its sound and counts
-   * in the Dock. `notifications.enabled` and `sounds.enabled` stay the switches over every banner and sound.
+   * in the Dock. `notifications.enabled` stays the switch over every banner; the Sound column is the only one over a sound.
    */
   attention: AttentionPrefs;
   /**
@@ -966,14 +974,17 @@ function sanitizeSounds(raw: Record<string, unknown>): SoundPrefs | undefined {
     const needsInput = soundChoice(raw.soundNeedsInput) ?? "Ping";
     const picked = (sound: SoundChoice, oldDefault: string, event: SoundEvent) => (sound === oldDefault ? DEFAULT_SOUNDS.byEvent[event] : sound);
     return {
-      enabled: typeof raw.sounds === "boolean" ? raw.sounds : DEFAULT_SOUNDS.enabled,
+      // Not saved: the old switch's default, off.
+      enabled: typeof raw.sounds === "boolean" ? raw.sounds : false,
       byEvent: {
+        question: picked(needsInput, "Ping", "question"),
         needsYou: picked(needsInput, "Ping", "needsYou"),
         finished: picked(complete, "Glass", "finished"),
         error: picked(complete, "Glass", "error"),
         actionEnded: picked(complete, "Glass", "actionEnded"),
       },
       volume: clampVolume(raw.soundVolume) ?? DEFAULT_SOUNDS.volume,
+      projectActions: DEFAULT_SOUNDS.projectActions,
       revision: SOUNDS_REVISION,
     };
   }
@@ -982,11 +993,14 @@ function sanitizeSounds(raw: Record<string, unknown>): SoundPrefs | undefined {
   const saved = (typeof sounds.byEvent === "object" && sounds.byEvent !== null ? sounds.byEvent : {}) as Record<string, unknown>;
   // A field that is missing or wrong keeps its default; the rest stay as saved.
   const byEvent = Object.fromEntries(SOUND_EVENTS.map((event) => [event, soundChoice(saved[event]) ?? DEFAULT_SOUNDS.byEvent[event]])) as SoundPrefs["byEvent"];
-  const outdated = sounds.revision !== SOUNDS_REVISION && UNPICKED_SOUNDS.some((old) => SOUND_EVENTS.every((event) => old[event] === byEvent[event]));
+  // Saved before a question had its own sound: it keeps the one it played, Needs you's.
+  if (soundChoice(saved.question) === undefined && soundChoice(saved.needsYou) !== undefined) byEvent.question = byEvent.needsYou;
+  const outdated = sounds.revision !== SOUNDS_REVISION && UNPICKED_SOUNDS.some((old) => (Object.keys(old) as (keyof typeof old)[]).every((event) => old[event] === byEvent[event]));
   return {
-    enabled: typeof sounds.enabled === "boolean" ? sounds.enabled : DEFAULT_SOUNDS.enabled,
+    enabled: typeof sounds.enabled === "boolean" ? sounds.enabled : false,
     byEvent: outdated ? { ...DEFAULT_SOUNDS.byEvent } : byEvent,
     volume: clampVolume(sounds.volume) ?? DEFAULT_SOUNDS.volume,
+    projectActions: typeof sounds.projectActions === "boolean" ? sounds.projectActions : DEFAULT_SOUNDS.projectActions,
     revision: SOUNDS_REVISION,
   };
 }
@@ -1000,7 +1014,7 @@ export type PreferencesPatch = Partial<Omit<Preferences, "notifications" | "soun
 
 /**
  * Applies a change to the preferences (unvalidated; sanitize the result). The notification, sound and large context
- * settings merge field by field, so `{ sounds: { enabled: false } }` keeps every sound.
+ * settings merge field by field, so `{ sounds: { volume: 0.3 } }` keeps every sound.
  */
 export function mergePreferences(current: Preferences, patch: unknown): Record<string, unknown> {
   const raw = (patch ?? {}) as Record<string, unknown>;
@@ -1224,9 +1238,23 @@ export function preferencesFromDisk(input: unknown): Partial<Preferences> {
   const out = sanitizePreferences(input);
   const raw = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
   if (out.setupCompletedAt === undefined && Object.keys(raw).some((key) => key !== "setupCompletedAt")) out.setupCompletedAt = 0;
+  const saved = Object.keys(raw).length > 0;
+  // Saved before sounds were: they were off.
+  if (saved && !out.sounds) out.sounds = { ...DEFAULT_SOUNDS, enabled: false };
   // Saved before attention modes: today's behaviour, from the notifications and sounds (a fresh install gets Push).
-  if (raw.attention === undefined && Object.keys(raw).length > 0) out.attention = deriveAttention(out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
+  if (raw.attention === undefined && saved) out.attention = deriveAttention(out.notifications ?? DEFAULT_NOTIFICATIONS, out.sounds ?? DEFAULT_SOUNDS);
+  retireSoundsSwitch(out);
   return out;
+}
+
+/**
+ * Sounds turned off with the old switch stay off: the Sound column cleared and the project actions' switch off. The
+ * old switch is then on for good, so this happens once.
+ */
+function retireSoundsSwitch(out: Partial<Preferences>): void {
+  if (!out.sounds || out.sounds.enabled) return;
+  out.sounds = { ...out.sounds, enabled: true, projectActions: false };
+  if (out.attention) out.attention = withSoundColumn(out.attention, false);
 }
 
 /** The running build, for Settings → About and bug reports. */

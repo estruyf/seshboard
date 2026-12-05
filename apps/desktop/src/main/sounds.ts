@@ -8,21 +8,21 @@ import { SOUND_EVENTS, type SoundEvent, type SoundList } from '@seshboard/protoc
  * different one for each moment, like the defaults.
  */
 const SYSTEM_SOUNDS: Record<string, { dir: () => string; extension: string; fallback: Record<SoundEvent, string> }> = {
-  darwin: { dir: () => '/System/Library/Sounds', extension: '.aiff', fallback: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' } },
+  darwin: { dir: () => '/System/Library/Sounds', extension: '.aiff', fallback: { question: 'Ping', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' } },
   win32: {
     dir: () => join(process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows', 'Media'),
     extension: '.wav',
-    fallback: { needsYou: 'Windows Notify Messaging', finished: 'Windows Notify System Generic', error: 'Windows Critical Stop', actionEnded: 'Windows Ding' },
+    fallback: { question: 'Windows Notify Messaging', needsYou: 'Windows Notify Messaging', finished: 'Windows Notify System Generic', error: 'Windows Critical Stop', actionEnded: 'Windows Ding' },
   },
   // The freedesktop sound theme, which GNOME, KDE and most distributions install.
   linux: {
     dir: () => '/usr/share/sounds/freedesktop/stereo',
     extension: '.oga',
-    fallback: { needsYou: 'message-new-instant', finished: 'complete', error: 'dialog-error', actionEnded: 'bell' },
+    fallback: { question: 'message-new-instant', needsYou: 'message-new-instant', finished: 'complete', error: 'dialog-error', actionEnded: 'bell' },
   },
 };
 
-const NO_FALLBACK: SoundList['fallback'] = { needsYou: null, finished: null, error: null, actionEnded: null };
+const NO_FALLBACK: SoundList['fallback'] = { question: null, needsYou: null, finished: null, error: null, actionEnded: null };
 
 /**
  * The sounds in a system sounds folder (its file names), by name and sorted. A fallback this computer lacks

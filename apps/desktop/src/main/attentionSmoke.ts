@@ -1,4 +1,4 @@
-import { ATTENTION_PRESETS, preferencesFromDisk, withAttentionMode, type AttentionPrefs, type AttentionState, type Preferences, type PreferencesPatch, type SessionAttention } from '@seshboard/protocol/bridge';
+import { ATTENTION_PRESETS, preferencesFromDisk, withAttentionChannel, withAttentionMode, type AttentionPrefs, type AttentionState, type Preferences, type PreferencesPatch, type SessionAttention } from '@seshboard/protocol/bridge';
 import type { BrowserWindow } from 'electron';
 import type { RecordedAlert } from './notifier.ts';
 import { settle, waitInPage } from './pageDriver.ts';
@@ -40,7 +40,16 @@ export async function runAttentionChipStep(win: BrowserWindow, deps: AttentionSm
     if (!(await waitInPage(win, `${chip}?.dataset.titleAttention === 'pull' && ${chip}.textContent.includes('Pull')`, 3_000))) return 'picking Pull in the menu did not switch the chip';
     const saved = deps.preferences().attention;
     if (saved.mode !== 'pull' || JSON.stringify(saved.byState) !== JSON.stringify(ATTENTION_PRESETS.pull)) return `picking Pull saved ${JSON.stringify(saved)}`;
-    return 'ok: the chip says All, its menu lists the four modes and Attention settings…, Pull switches it';
+    // Custom: a ticked Custom item comes first and takes the focus, so no mode looks picked; each mode has its icon.
+    deps.setPreferences({ attention: withAttentionChannel(saved, 'question', 'sound', true) });
+    if (!(await waitInPage(win, `${chip}?.dataset.titleAttention === 'custom'`, 3_000))) return 'a changed box did not make the chip Custom';
+    await js(win, `${chip}.click()`);
+    const customMenu = "(() => { const items = [...document.querySelectorAll('[data-title-attention-mode]')]; const custom = document.querySelector('[data-title-attention-mode=\"custom\"]'); return items.length === 5 && items[0] === custom && custom.getAttribute('aria-checked') === 'true' && document.activeElement === custom && items.slice(1).every((i) => i.getAttribute('aria-checked') !== 'true' && i.querySelector('svg')); })()";
+    if (!(await waitInPage(win, customMenu, 3_000))) return 'in Custom, the menu did not open on a ticked Custom item, or a mode had no icon or looked picked';
+    await js(win, "document.querySelector('[data-title-attention-mode=\"custom\"]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-attention-settings=\"custom\"] [data-attention-custom]') && !document.querySelector('[data-attention-mode-card][aria-checked=\"true\"]')", 3_000))) return 'Custom in the menu did not open Settings › Attention saying it is custom, with no mode card picked';
+    await js(win, "document.querySelector('[data-close-settings]')?.click()");
+    return 'ok: the chip says All, its menu lists the four modes with icons and Attention settings…, Pull switches it, Custom opens on its own item and Settings says so';
   } finally {
     deps.setPreferences({ attention: before });
   }
