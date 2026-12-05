@@ -6027,6 +6027,10 @@ export function createEngine(options: EngineOptions): Engine {
       requireRemote().rename(deviceId, name);
       return {};
     },
+    'remote.setAgents': ({ deviceId, policy }) => {
+      requireRemote().setAgents(deviceId, policy);
+      return {};
+    },
     'remote.setTheme': (theme) => {
       remote?.setTheme(theme);
       return {};
@@ -6044,8 +6048,8 @@ export function createEngine(options: EngineOptions): Engine {
       requireComputers().forget(id);
       return {};
     },
-    'computers.update': ({ id, name, color, notify }) => {
-      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}) });
+    'computers.update': ({ id, name, color, notify, agents }) => {
+      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
       return {};
     },
     'computers.setMine': ({ id, sessionId, mine }) => {

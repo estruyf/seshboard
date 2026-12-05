@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link2 } from 'lucide-react';
-import type { ComputerColor, ComputerNotify } from '@seshboard/protocol/client';
+import type { AgentLevel, ComputerColor, ComputerNotify } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { useRemote } from '../../state/remoteStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ComputerRow } from './ComputerRow.tsx';
@@ -22,13 +23,14 @@ export function ComputersSettings() {
   const lists = useComputers((s) => s.lists);
   // Notifications in a computer's chip menu opens here at it: its row opens the choice.
   const notifyFor = useComputers((s) => s.notifyFor);
+  const agentsOff = useRemote((s) => s.status?.settings.agents === false);
   const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
   if (!status || !client) return <p className="text-ui text-muted">Checking…</p>;
   if (!status.available) return <Notice>Other computers aren't available in this build of Seshboard.</Notice>;
   const { pairing, computers } = status;
 
-  const update = (id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify }) => {
+  const update = (id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }) => {
     setError(null);
     void client.call('computers.update', { id, ...changes }).catch((e: Error) => setError(e.message));
   };
@@ -54,6 +56,7 @@ export function ComputersSettings() {
               notifyOpen={notifyFor === computer.id}
               onNotifyShown={() => useComputers.getState().clearNotifyFor()}
               onChange={(changes) => update(computer.id, changes)}
+              agentsOff={agentsOff}
               onError={setError}
             />
           ))}

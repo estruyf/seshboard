@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, ExternalLink, Globe, Laptop, Pencil, ShieldCheck, Smartphone } from 'lucide-react';
+import { Bot, Check, ChevronRight, Copy, ExternalLink, Globe, Laptop, Pencil, ShieldCheck, Smartphone } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { RemoteSettings as Settings, RemoteStatus, RemoteTunnel } from '@seshboard/protocol/client';
 import { REMOTE_LOG_FILE } from '@seshboard/protocol/bridge';
@@ -14,6 +14,8 @@ import { useRemote } from '../../state/remoteStore.ts';
 import { useFlash } from '../ui/useFlash.ts';
 import { LinkDialog, PairDialog } from './PairDialog.tsx';
 import { ConfirmStrip, ConnectedNow, ListRow, RenameField } from './RemoteRows.tsx';
+import { AgentsStrip } from './AgentsStrip.tsx';
+import { AGENT_LEVEL_LABEL } from './agentsText.ts';
 import { addressCanChange, connectionLine, remoteStatusView, type StatusAction, type StatusTone, type StatusView } from './remoteStatusView.ts';
 import { remoteAge, TUNNELS } from './remoteText.ts';
 
@@ -169,6 +171,13 @@ export function RemoteSettings() {
           </h3>
           <p className="text-ui text-muted">Follow Seshboard on another computer from here. Claude keeps running there.</p>
         </div>
+        <Toggle
+          label="Let agents work across computers"
+          detail='Claude in a session here can start, find and read sessions on a paired computer, and agents there can here, as far as each computer allows. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.'
+          checked={settings.agents !== false}
+          attr="data-remote-agents-switch"
+          onChange={(agents) => configure({ agents })}
+        />
         <ComputersSettings />
       </section>
 
@@ -260,6 +269,7 @@ const DEVICE_ICON = { phone: Smartphone, browser: Laptop, computer: Laptop } as 
 function Devices({ status, client, onPair, onError }: { status: RemoteStatus; client: Client | null; onPair(): void; onError(message: string): void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [agentsOf, setAgentsOf] = useState<string | null>(null);
   const revokeButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const connected = new Set(status.connections.map((c) => c.deviceId));
   const { devices } = status;
@@ -311,6 +321,20 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                 }
                 actions={
                   <>
+                    {device.agents && (
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        icon={<Bot size={13} aria-hidden />}
+                        aria-expanded={agentsOf === device.id}
+                        aria-label={`What agents on ${device.name} may do here: ${status.settings.agents === false ? 'off for every computer' : AGENT_LEVEL_LABEL[device.agents.level]}`}
+                        data-tooltip="What its agents may do here"
+                        onClick={() => setAgentsOf(agentsOf === device.id ? null : device.id)}
+                        data-remote-agents={status.settings.agents === false ? 'off' : device.agents.level}
+                      >
+                        {status.settings.agents === false ? 'Off' : AGENT_LEVEL_LABEL[device.agents.level]}
+                      </Button>
+                    )}
                     <Button size="sm" variant="quiet" icon={<Pencil size={12} aria-hidden />} onClick={() => setRenaming(device.id)} data-remote-rename>
                       Rename
                     </Button>
@@ -327,7 +351,7 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                   </>
                 }
                 confirm={
-                  revoking === device.id && (
+                  revoking === device.id ? (
                     <ConfirmStrip
                       question={`Revoke ${device.name}? It disconnects now and has to pair again.`}
                       action="Revoke"
@@ -338,7 +362,16 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                         void client?.call('remote.revoke', { deviceId: device.id }).catch((e: Error) => onError(e.message));
                       }}
                     />
-                  )
+                  ) : agentsOf === device.id && device.agents ? (
+                    <AgentsStrip
+                      name={device.name}
+                      policy={device.agents}
+                      projects={status.agentProjects ?? []}
+                      enabled={status.settings.agents !== false}
+                      onChange={(policy) => void client?.call('remote.setAgents', { deviceId: device.id, policy }).catch((e: Error) => onError(e.message))}
+                      onClose={() => setAgentsOf(null)}
+                    />
+                  ) : null
                 }
               />
             );

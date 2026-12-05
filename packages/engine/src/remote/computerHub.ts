@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  type AgentLevel,
   keyPairFromSecret,
   parseRemoteLink,
   REMOTE_DESKTOP_ORIGIN,
@@ -22,6 +23,7 @@ import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
+import { AgentAccess } from './agentAccess.ts';
 import { CLOSE } from './remoteServer.ts';
 
 export interface ComputerHubOptions {
@@ -47,6 +49,8 @@ export interface ComputerHubOptions {
  */
 export class ComputerHub {
   private readonly store: ComputerStore;
+  /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
+  private readonly agentAccess: AgentAccess;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
   private pairing: ComputerPairing = null;
@@ -56,6 +60,7 @@ export class ComputerHub {
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
+    this.agentAccess = new AgentAccess(options.db);
     this.dial = options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
   }
 
@@ -155,12 +160,13 @@ export class ComputerHub {
   }
 
   /** Names or colours a computer here only, or picks which of its notifications show; an empty name goes back to its own. */
-  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify }): void {
+  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void {
     const computer = this.store.list().find((c) => c.id === id);
     if (!computer) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (changes.name !== undefined) this.store.setLabel(id, changes.name.trim() === computer.name ? '' : changes.name);
     if (changes.color !== undefined) this.store.setColor(id, changes.color);
     if (changes.notify !== undefined) this.store.setNotify(id, changes.notify);
+    if (changes.agents !== undefined) this.agentAccess.set('out', id, { ...this.agentAccess.get('out', id), level: changes.agents });
     this.changed();
   }
 
@@ -269,7 +275,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null };

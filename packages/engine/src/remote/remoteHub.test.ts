@@ -594,6 +594,22 @@ describe('Remote hub', () => {
     expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toMatch(/refused start for "Windows login fix"/);
   });
 
+  it('sets what a computer’s agents may do here, and shows it on its row (#419)', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    await pair(hub, port);
+    const phone = hub.status().devices[0]!;
+    // A phone has no agents: no level on its row, and none to set.
+    expect(phone.agents).toBeUndefined();
+    expect(() => hub.setAgents(phone.id, { level: 'read', projects: 'all', modeCap: 'auto' })).toThrow(/Only a computer/);
+    expect(() => hub.setAgents('nope', { level: 'read', projects: 'all', modeCap: 'auto' })).toThrow(/No such device/);
+    expect(hub.status().agentProjects).toEqual([{ id: projectIdOf(FIRST), name: 'Api' }, { id: projectIdOf(ROOT), name: 'Web' }]);
+    const mac = hub.devices.add('Studio Mac', new Uint8Array(32).fill(7), 'computer');
+    expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'start', projects: 'all', modeCap: 'acceptEdits' });
+    hub.setAgents(mac.id, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+    expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+  });
+
   it('refuses every agent call while agents across computers are off (#419)', async () => {
     const { hub, port, on } = await setup();
     await on({ agents: false });

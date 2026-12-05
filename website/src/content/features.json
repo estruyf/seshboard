@@ -2202,6 +2202,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:agents-across-computers",
+      "name": "Agents across computers: Claude finds, reads and follows sessions on a paired computer, as far as each computer allows (Off, Start or Read)",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:computer-name-colour",
       "name": "Rename a paired computer and give it a colour, for its chips, badges and the line over its sessions",
       "page": "other-computers"
