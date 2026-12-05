@@ -67,6 +67,9 @@ export interface SessionToolsDeps {
   /** find_sessions and read_session on another computer (#419), which the orchestrator module answers. */
   findOn(sessionId: string, computer: string, query: string | null, limit: number): Promise<OrchestratorToolResult>;
   readOn(sessionId: string, computer: string, remoteId: string): Promise<OrchestratorToolResult>;
+  /** message_session and wait_for_session (#419), for the sessions it started. */
+  messageChild(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+  waitFor(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   /** What a start in the project runs with, as start_session plans it; or why it can't. */
   draftFor(sessionId: string, args: StartSessionArgs): { draft: LaterDraft } | { error: string };
   /** Queues a start that waits for the usage limit, under the session; the item's id. */
@@ -184,6 +187,10 @@ export class SessionTools {
         return this.startLater(sessionId, args);
       case 'find_sessions':
         return this.findSessions(sessionId, args);
+      case 'message_session':
+        return this.deps.messageChild(sessionId, args);
+      case 'wait_for_session':
+        return this.deps.waitFor(sessionId, args);
       case 'read_session':
         return this.readSession(sessionId, args);
       case 'notify_me':

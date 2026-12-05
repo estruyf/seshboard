@@ -89,7 +89,7 @@ export interface ComputerLine {
   agents?: AgentLevel;
 }
 
-const AGENTS_MAY: Record<AgentLevel, string> = { off: 'agents may do nothing there', start: 'agents may start sessions there', read: 'agents may start, find and read sessions there' };
+const AGENTS_MAY: Record<AgentLevel, string> = { off: 'agents may do nothing there', start: 'agents may start sessions there', read: 'agents may start, find and read sessions there', message: 'agents may start, find, read and message sessions there' };
 
 export const NO_COMPUTERS = 'No other computers are paired with Seshboard. The user pairs one in Settings › Remote › Other computers.';
 

@@ -72,6 +72,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'accountKey.ts',
   'actionIcons.ts',
   'activityConstants.ts',
+  'agentMessage.ts',
   'agentPolicy.ts',
   'apiRetry.ts',
   'appIcons.ts',

@@ -101,8 +101,8 @@ export const ORCHESTRATOR_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
   {
     name: 'message_session',
     title: 'Message a session',
-    description: 'Sends a message to one of this orchestrator’s sessions, to steer it or give it a follow-up. While it works, the message waits until its turn ends.',
-    inputSchema: { type: 'object', properties: { session: SESSION_ARG, text: text('The message') }, required: ['session', 'text'], additionalProperties: false },
+    description: 'Sends a message to one of this orchestrator’s sessions, to steer it or give it a follow-up. While it works, the message waits until its turn ends. With wait, the call returns its last reply once that turn ends.',
+    inputSchema: { type: 'object', properties: { session: SESSION_ARG, text: text('The message'), wait: { type: 'boolean', description: 'Wait until its turn ends and get its last reply (10 minutes by default). Leave out to send and go on.' }, timeout_minutes: { type: 'integer', minimum: 1, maximum: 60, description: 'With wait, how long to wait at most (10 by default)' } }, required: ['session', 'text'], additionalProperties: false },
     annotations: { title: 'Message a session' },
   },
 ];

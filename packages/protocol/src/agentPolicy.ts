@@ -7,8 +7,11 @@ import type { PermissionMode } from './host.ts';
  * says itself that a call comes from an agent. Plain TypeScript, so the engine, the windows and tests share it.
  */
 
-/** Each level includes the one before: no agent calls, starting sessions (as before #419), finding and reading them. */
-export const AGENT_LEVELS = ['off', 'start', 'read'] as const;
+/**
+ * Each level includes the one before: no agent calls, starting sessions (as before #419), finding and reading them,
+ * and messaging the sessions they started and waiting for their replies.
+ */
+export const AGENT_LEVELS = ['off', 'start', 'read', 'message'] as const;
 export type AgentLevel = (typeof AGENT_LEVELS)[number];
 /** What an agent's call needs. */
 export type AgentNeed = Exclude<AgentLevel, 'off'>;
@@ -38,7 +41,7 @@ const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string, side: 'in' | 'out' = 'in'): string | null {
   if (!enabled) return side === 'in' ? `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.` : 'Agents across computers are off on this computer. The user turns them on in Settings › Remote.';
   if (rank(policy.level) < rank(need)) {
-    const what = need === 'start' ? 'start sessions' : 'find or read sessions';
+    const what = need === 'start' ? 'start sessions' : need === 'read' ? 'find or read sessions' : 'message sessions';
     return side === 'in' ? `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.` : `Agents here may not ${what} on ${computer}. The user allows it in Settings › Remote › Other computers.`;
   }
   if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`;
