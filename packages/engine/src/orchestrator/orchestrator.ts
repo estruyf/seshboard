@@ -19,6 +19,7 @@ import {
   writeWorkerList,
   REMOTE_FEATURE_CLONE,
   type CatchUp,
+  type CompanionStatus,
   type ComputerMethod,
   type LaterDraft,
   type OrchestratorInfo,
@@ -37,6 +38,7 @@ import {
   type WorktreePullRequest,
 } from '@seshboard/protocol';
 import type { OrchestratorStore, StoredWorker } from './orchestratorStore.ts';
+import { RemoteTurns } from './remoteTurns.ts';
 import { bringsLines, findComputer, matchProject, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
 
 /** A profile a started session can run with: Claude Code's or another provider's (Copilot, Codex). */
@@ -103,6 +105,14 @@ export interface OrchestratorDeps {
 }
 
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
+/** What a start says back about `report_back`. */
+const reportsText = (reportBack: boolean | undefined) => (reportBack ? ' Seshboard sends you a Session update each time its turn ends.' : ' It does not report back to you.');
+/** A session another one started: under which, its title, and whether it reports back (`report_back`). */
+interface Child {
+  parentId: string;
+  title: string;
+  reportBack?: boolean;
+}
 /** A session on another computer, as `remoteSessionKey` writes it. */
 const isRemoteKey = (sessionId: string) => sessionId.startsWith('remote:');
 const prWord = (pr: Pick<WorktreePullRequest, 'number' | 'state' | 'url'>) => `#${pr.number} ${pr.state}, ${pr.url}`;
@@ -116,13 +126,16 @@ export class Orchestrator {
    * Starts other sessions asked for that wait in the queue: which session asked, and the title. In memory: after a
    * restart such a session still starts, but not under the one that asked.
    */
-  private readonly childItems = new Map<string, { parentId: string; title: string }>();
+  private readonly childItems = new Map<string, Child>();
   /**
    * Sessions other sessions started, by id: under which and with what title. Sent with the orchestrators, so a window
    * nests one under its session while it starts, before its transcript (and so its summary's parent) exists. In memory:
-   * after a restart the summary says it.
+   * after a restart the summary says it (and a session that reported back stops reporting: shortcut, persist it when
+   * someone misses it).
    */
-  private readonly started = new Map<string, { parentId: string; title: string }>();
+  private readonly started = new Map<string, Child>();
+  /** The turns that end on paired computers, for the sessions there that report back. */
+  private readonly remoteTurns = new RemoteTurns();
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -301,12 +314,12 @@ export class Orchestrator {
     if ('error' in plan) return fail(plan.error);
     const { draft, agent, workspace } = plan;
     const several = this.deps.agents(parent.projectRoot).length > 1;
-    const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: several && agent ? agent.name : null, workspace });
+    const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: several && agent ? agent.name : null, workspace, ...(args.reportBack ? { reportBack: true } : {}) });
     if (!allowed) return { text: `The user did not start "${args.title}". Do not ask again for it; go on with your own task.` };
     const hold = this.deps.hold(draft);
     if (hold) {
       const itemId = this.deps.queue(draft);
-      this.childItems.set(itemId, { parentId, title: args.title });
+      this.childItems.set(itemId, { parentId, title: args.title, reportBack: args.reportBack === true });
       return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself, under this session.` };
     }
     let sessionId: string;
@@ -315,8 +328,8 @@ export class Orchestrator {
     } catch (error) {
       return fail(`The user allowed it, but "${args.title}" could not start: ${(error as Error).message}`);
     }
-    this.child(sessionId, parentId, args.title);
-    return { text: `The user allowed it. ${this.startedText(args.title, sessionId, args, workspace, agent)} It runs on its own, under this session in the sidebar.` };
+    this.child(sessionId, parentId, args.title, args.reportBack === true);
+    return { text: `The user allowed it. ${this.startedText(args.title, sessionId, args, workspace, agent)} It runs on its own, under this session in the sidebar.${reportsText(args.reportBack)}` };
   }
 
   /** list_computers: the paired computers, and which of them has the asking session's project. */
@@ -455,7 +468,7 @@ export class Orchestrator {
     }
     if (!asOrchestrator) {
       const project = match ? match.project.name : `${clone!.name}, cloned there first${clone!.where ? ` into ${clone!.where}` : ''}`;
-      const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project });
+      const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}) });
       if (!allowed) return { text: `The user did not start "${args.title}" on ${computer.name}. Do not ask again for it; go on with your own task.` };
     }
     let projectId = match?.project.id ?? null;
@@ -491,11 +504,11 @@ export class Orchestrator {
       // One of its sessions, listed with the rest; it nests under it here. Its turns end on that computer, so no update comes.
       this.deps.store.addWorker(parentId, { sessionId: key, itemId: null, title: args.title });
       this.deps.changed();
-      return { text: `Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs with that computer’s limits. Seshboard does not report its turns from another computer: check on it with read_session (where that computer lets agents read) or ask the user.` };
+      return { text: `Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs with that computer’s limits. Seshboard tells you when it finishes, fails or waits for the user.` };
     }
-    this.started.set(key, { parentId, title: args.title });
+    this.started.set(key, { parentId, title: args.title, reportBack: args.reportBack === true });
     this.deps.changed();
-    return { text: `The user allowed it. Started "${args.title}" on ${computer.name} as session ${sessionId}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here, and does not report back to you.` };
+    return { text: `The user allowed it. Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here.${reportsText(args.reportBack)}` };
   }
 
   /** Clones a project on another computer and waits for it; asks again when the repository brings hooks or servers. */
@@ -535,8 +548,8 @@ export class Orchestrator {
   }
 
   /** A session another one started: under it in the sidebar, and in what the windows hear, so it shows there now. */
-  child(sessionId: string, parentId: string, title: string): void {
-    this.started.set(sessionId, { parentId, title });
+  child(sessionId: string, parentId: string, title: string, reportBack = false): void {
+    this.started.set(sessionId, { parentId, title, reportBack });
     this.deps.setParent(sessionId, parentId);
     this.deps.changed();
   }
@@ -553,7 +566,7 @@ export class Orchestrator {
     const child = this.childItems.get(itemId);
     if (child) {
       this.childItems.delete(itemId);
-      this.child(sessionId, child.parentId, child.title);
+      this.child(sessionId, child.parentId, child.title, child.reportBack);
       return child.title;
     }
     const started = this.deps.store.itemStarted(itemId, sessionId);
@@ -583,7 +596,7 @@ export class Orchestrator {
     const lines = await Promise.all(
       workers.map(async (worker): Promise<WorkerLine> => {
         if (!worker.sessionId) return { sessionId: null, title: worker.title, state: 'queued', agent: null, branch: null, pr: null, note: 'waits in the queue for a free slot or the usage limit' };
-        if (isRemoteKey(worker.sessionId)) return { sessionId: worker.sessionId, title: worker.title, state: 'idle', agent: null, branch: null, pr: null, note: 'runs on another computer; Seshboard does not follow it from here' };
+        if (isRemoteKey(worker.sessionId)) return { sessionId: worker.sessionId, title: worker.title, state: 'idle', agent: null, branch: null, pr: null, note: 'runs on another computer; read_session reads it' };
         const [info, card] = [await this.deps.info(worker.sessionId).catch(() => ({ gone: false, branch: null, pr: null })), this.deps.catchUp(worker.sessionId)];
         const status = this.deps.status(worker.sessionId);
         const state = workerState({ sessionId: worker.sessionId, pr: info.pr ? { number: info.pr.number, url: info.pr.url, state: info.pr.state } : null }, status);
@@ -598,19 +611,47 @@ export class Orchestrator {
     );
   }
 
+  /** Who gets a Session update when a session's turn ends: the orchestrator that started it, or the session that asked with `report_back`. */
+  private reportsTo(sessionId: string): { parentId: string; title: string } | null {
+    const orchestratorId = this.deps.store.orchestratorOf(sessionId);
+    if (orchestratorId) return { parentId: orchestratorId, title: this.deps.store.workersOf(orchestratorId).find((w) => w.sessionId === sessionId)?.title ?? 'A session' };
+    const child = this.started.get(sessionId);
+    return child?.reportBack ? { parentId: child.parentId, title: child.title } : null;
+  }
+
   /**
    * A turn of a session ended: when an orchestrator started it, the orchestrator gets an update, as a message of its
-   * own. A turn you stopped says nothing: you were there.
+   * own; so does a session that started it with `report_back`. A turn you stopped says nothing: you were there.
    */
   turnEnded(sessionId: string, ended: 'clean' | 'error' | 'stopped', card: CatchUp | null): void {
-    const orchestratorId = this.deps.store.orchestratorOf(sessionId);
-    if (!orchestratorId) return;
+    const to = this.reportsTo(sessionId);
+    if (!to) return;
     this.deps.changed();
     if (ended === 'stopped') return;
-    const worker = this.deps.store.workersOf(orchestratorId).find((w) => w.sessionId === sessionId)!;
     const end: WorkerEnd = ended === 'error' || card?.state === 'error' ? 'failed' : card?.state === 'waiting' ? 'waiting' : 'finished';
     const pr = this.deps.pr(sessionId);
-    const update = writeSessionUpdate({ sessionId, title: worker.title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr: pr ? prWord(pr) : null });
-    void this.deps.send(orchestratorId, update).catch((error: Error) => this.deps.log('warn', `Orchestrator ${orchestratorId}: the update about ${sessionId} did not go: ${error.message}`));
+    this.report(to.parentId, sessionId, to.title, end, card, pr ? prWord(pr) : null);
+  }
+
+  /**
+   * A paired computer's session list changed (`sessions.changed`): a session there that reports to one here (an
+   * orchestrator's, or one started with `report_back`) ended a turn, so it gets an update, with that computer's
+   * catch-up of the turn.
+   */
+  async remoteListed(computerId: string, sessions: ReadonlyArray<{ id: string; status: CompanionStatus }>): Promise<void> {
+    const ends = this.remoteTurns.onList(computerId, sessions, (id) => this.reportsTo(remoteSessionKey(computerId, id)) !== null);
+    for (const { sessionId, ended } of ends) {
+      const key = remoteSessionKey(computerId, sessionId);
+      const to = this.reportsTo(key)!;
+      const read = (await this.deps.computers?.call(computerId, 'catchup.get', { sessionId }).catch(() => null)) as { catchUp?: CatchUp | null } | null;
+      const card = read?.catchUp ?? null;
+      const end: WorkerEnd = ended === 'error' || card?.state === 'error' ? 'failed' : ended === 'waiting' || card?.state === 'waiting' ? 'waiting' : 'finished';
+      this.report(to.parentId, key, to.title, end, card, null);
+    }
+  }
+
+  private report(parentId: string, sessionId: string, title: string, end: WorkerEnd, card: CatchUp | null, pr: string | null): void {
+    const update = writeSessionUpdate({ sessionId, title, end, did: card?.did ?? [], need: end === 'waiting' ? (card?.need.text || card?.need.title || null) : null, pr });
+    void this.deps.send(parentId, update).catch((error: Error) => this.deps.log('warn', `Orchestrator ${parentId}: the update about ${sessionId} did not go: ${error.message}`));
   }
 }

@@ -178,6 +178,17 @@ describe('Orchestrator: its sessions', () => {
     expect(await orchestrator.run('not-an-orchestrator', 'list_sessions', {})).toMatchObject({ error: true });
   });
 
+  it('reports a started session’s turns to the session that asked with report_back, and only then (#419)', async () => {
+    const { orchestrator, sent, asks } = setup();
+    expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true })).text).toContain('sends you a Session update each time its turn ends');
+    expect(asks[0]!.ask.reportBack).toBe(true);
+    expect((await orchestrator.startChild('plain', { title: 'Quiet', prompt: 'y' })).text).toContain('does not report back to you');
+    orchestrator.turnEnded('worker-1', 'clean', card('finished', ['Changed 2 files']));
+    orchestrator.turnEnded('worker-1', 'stopped', null);
+    orchestrator.turnEnded('worker-2', 'clean', card('finished'));
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix login" (worker-1) finished its turn') }]);
+  });
+
   it('tells the orchestrator how a session’s turn ended, but not one you stopped or another session’s', async () => {
     const { orchestrator, sent } = setup();
     await orchestrator.run('orc', 'start_session', { title: 'Fix login', prompt: 'x' });
@@ -328,6 +339,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'projects.clone') return {};
         if (method === 'agents.policy') return overrides.policy ?? { enabled: true, level: 'read', projects: 'all', modeCap: 'acceptEdits' };
         if (method === 'sessions.find') return { sessions: [{ id: 'r9', title: 'Login fix', updatedAt: Date.UTC(2026, 11, 5, 9, 30), did: 'Registered the callback' }] };
+        if (method === 'catchup.get') return { catchUp: card('finished', ['Registered the callback']) };
         if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
         throw new Error(`unexpected ${method}`);
       },
@@ -341,7 +353,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const result = await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run the smoke.', computer: 'MYSTIC', agent: 'copilot', workspace: 'current', model: 'sonnet' });
     expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app' } }]);
     expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false, agent: { sessionId: 'plain', title: 'A session' } } });
-    expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote-1, in its project "Work app".') });
+    expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote:c1:remote-1, in its project "Work app".') });
     // Nothing starts here, and nothing nests: a parent works within one computer.
     expect(started).toEqual([]);
     expect(parents.size).toBe(0);
@@ -449,6 +461,26 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     // An orchestrator reads its session there too.
     await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
     expect((await orchestrator.run('orc', 'read_session', { session: 'remote:c1:remote-1' })).text).toContain('Brief of remote-1');
+  });
+
+  it('reports a turn there to the session that asked with report_back, from that computer’s list and catch-up (#419)', async () => {
+    const { computers, calls, localProject } = remote();
+    const { orchestrator, asks, sent } = setup({ computers, localProject });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic', report_back: true });
+    expect(asks[0]!.ask.reportBack).toBe(true);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'unread' }]);
+    expect(calls.at(-1)).toMatchObject({ method: 'catchup.get', params: { sessionId: 'remote-1' } });
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringMatching(/^Session update .*"Windows smoke" \(remote:c1:remote-1\) finished its turn\.\n- Registered the callback/) }]);
+  });
+
+  it('reports an orchestrator’s session there without asking (#419)', async () => {
+    const { computers, localProject } = remote();
+    const { orchestrator, sent } = setup({ computers, localProject });
+    await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'error' }]);
+    expect(sent).toEqual([{ sessionId: 'orc', text: expect.stringContaining('"Windows smoke" (remote:c1:remote-1) failed.') }]);
   });
 
   it('refuses what this computer doesn’t allow, and a computer too old to share, before asking it (#419)', async () => {
