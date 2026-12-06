@@ -906,6 +906,8 @@ export const remoteContract = {
         onlyWhenAway: z.object({ needsYou: z.boolean().optional(), finished: z.boolean().optional(), reminders: z.boolean().optional() }).optional(),
         vapid: RemoteVapidKeys.optional(),
         label: z.string().trim().min(1).max(60).optional(),
+        /** The companions (#424) whose pushes this device doesn't want, by id: its Settings' switch per companion. */
+        mutedCompanions: z.array(z.string().max(100)).max(50).optional(),
       }),
       result: z.object({}),
     },

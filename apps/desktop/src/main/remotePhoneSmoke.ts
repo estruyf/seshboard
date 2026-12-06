@@ -271,7 +271,11 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     if (!(await waitInPage(win, `document.querySelector('[data-remote-started-by-companion="Nova"] button')`, 5_000))) return 'the session Nova started does not say Started by Nova';
     await js(`document.querySelector('[data-remote-started-by-companion="Nova"] button').click()`);
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] h1')?.innerText === 'Nova'", 5_000))) return 'Started by Nova did not open its chat';
-    return 'ok: the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its ⋯ had Rename, Pause and Notes, Notes read, and Started by Nova led back';
+    // Settings has a switch for each companion's notifications on this phone.
+    await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
+    if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
+    await js("document.querySelector('[data-remote-settings-back]')?.click()");
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its ⋯ had Rename, Pause and Notes, Notes read, and Started by Nova led back';
   });
 }
 

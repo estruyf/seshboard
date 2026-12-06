@@ -6097,6 +6097,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:remote-companion-notifications",
+      "name": "Remote: a switch per companion in the phone's Settings; off, that companion's notifications don't come to that phone",
+      "page": "remote-access"
+    },
+    {
       "id": "palette:new-companion",
       "name": "New companion…",
       "page": "sessions/orchestrator"

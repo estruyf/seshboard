@@ -1498,6 +1498,19 @@ describe('Remote hub', () => {
     expect(appState.get('remote.push')).toEqual([]);
   });
 
+  it('sends a companion’s pushes only to the devices that didn’t turn it off (#424)', async () => {
+    const { hub, port, on, pushes } = await setup({ companionChat: SESSION });
+    await on();
+    const { remote } = await pair(hub, port);
+    await remote.call('push.subscribe', { subscription: PUSH, needsYou: true, finished: true, mutedCompanions: ['c1'] });
+    expect(hub.pushNote(SESSION, 'Nova: the build passes', false)).toBe(true);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(pushes).toHaveLength(0);
+    await remote.call('push.subscribe', { subscription: PUSH, needsYou: true, finished: true });
+    hub.pushNote(SESSION, 'Nova: the build passes', false);
+    await until(() => pushes.length === 1);
+  });
+
   it('sends no push while Do not disturb is on, and none of what it held after', async () => {
     const dnd = { on: true };
     const { hub, port, on, pushes, permissions } = await setup({ dnd });

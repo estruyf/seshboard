@@ -75,9 +75,11 @@ export interface PushPrefs {
   finished: boolean;
   /** The moments that come only while nobody uses the computer that sends them (keyboard or mouse for 5 minutes, locked or asleep). */
   onlyWhenAway: { needsYou: boolean; finished: boolean };
+  /** Companions (#424) whose pushes this phone doesn't want, by their key in the list (`<computer>:<id>`). */
+  mutedCompanions: string[];
 }
 
-export const DEFAULT_PREFS: PushPrefs = { on: false, needsYou: true, finished: true, onlyWhenAway: { needsYou: true, finished: true } };
+export const DEFAULT_PREFS: PushPrefs = { on: false, needsYou: true, finished: true, onlyWhenAway: { needsYou: true, finished: true }, mutedCompanions: [] };
 
 export function parsePrefs(raw: string | null): PushPrefs {
   try {
@@ -85,7 +87,8 @@ export function parsePrefs(raw: string | null): PushPrefs {
     if (!value || typeof value !== 'object') return DEFAULT_PREFS;
     // Saved before the away choice: away is the default, since a phone that pings while you sit at the computer is noise.
     const away = value.onlyWhenAway && typeof value.onlyWhenAway === 'object' ? value.onlyWhenAway : {};
-    return { on: value.on === true, needsYou: value.needsYou !== false, finished: value.finished !== false, onlyWhenAway: { needsYou: away.needsYou !== false, finished: away.finished !== false } };
+    const muted = Array.isArray(value.mutedCompanions) ? value.mutedCompanions.filter((k): k is string => typeof k === 'string').slice(0, 200) : [];
+    return { on: value.on === true, needsYou: value.needsYou !== false, finished: value.finished !== false, onlyWhenAway: { needsYou: away.needsYou !== false, finished: away.finished !== false }, mutedCompanions: muted };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -104,4 +107,16 @@ export function momentMode(prefs: PushPrefs, moment: Moment): MomentMode {
 export function modeChange(prefs: PushPrefs, moment: Moment, mode: MomentMode): Partial<PushPrefs> {
   if (mode === 'off') return { [moment]: false };
   return { [moment]: true, onlyWhenAway: { ...prefs.onlyWhenAway, [moment]: mode === 'away' } };
+}
+
+/** The companions one computer should leave out of its pushes: the muted keys of that computer, as its own ids. */
+export function mutedOn(prefs: Pick<PushPrefs, 'mutedCompanions'>, computerId: string): string[] {
+  const prefix = `${computerId}:`;
+  return prefs.mutedCompanions.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+}
+
+/** Turns a companion's pushes on or off on this phone, by its key in the list. */
+export function toggleCompanion(prefs: Pick<PushPrefs, 'mutedCompanions'>, key: string, on: boolean): string[] {
+  const rest = prefs.mutedCompanions.filter((k) => k !== key);
+  return on ? rest : [...rest, key];
 }

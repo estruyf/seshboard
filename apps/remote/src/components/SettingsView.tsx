@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type } from 'lucide-react';
+import { Bell, Check, ChevronLeft, ChevronRight, Laptop, Moon, Plug, PlugZap, Plus, Type, Bot } from 'lucide-react';
 import { nameOf, type Computer } from '../lib/computers.ts';
 import { computerRowLine, pairedAgo } from '../lib/computer.ts';
 import { currentSupport, outdated, update, type PushComputers } from '../lib/push.ts';
@@ -7,6 +7,7 @@ import type { PushPrefs } from '../lib/pushSupport.ts';
 import { TEXT_SIZES } from '../lib/textSize.ts';
 import { chooseTextSize, subscribeTextSize, textSizeChoice } from '../lib/themeApply.ts';
 import { TONE_DOT } from './ConnectionStatus.tsx';
+import { toggleCompanion } from '../lib/pushSupport.ts';
 import { AWAY_NOTE, awayNote, MomentChoices, pushNote, switchPush, SwitchLook } from './Notifications.tsx';
 import { ColourChoices, ModeChoices } from './ThemeSheet.tsx';
 import { toast } from './Toasts.tsx';
@@ -36,6 +37,7 @@ export function SettingsView({
   onForget,
   onBack,
   banner,
+  companions = [],
 }: {
   computers: readonly Computer[];
   /** The computer on screen: what Disconnect and Forget are about. */
@@ -52,6 +54,8 @@ export function SettingsView({
   onForget: () => void;
   onBack: () => void;
   banner: ReactNode;
+  /** The companions (#424), each with a switch for its notifications on this phone; `computer` with more than one. */
+  companions?: ReadonlyArray<{ key: string; name: string; computer?: string }>;
 }) {
   const textSize = useSyncExternalStore(subscribeTextSize, textSizeChoice);
   const [busy, setBusy] = useState(false);
@@ -126,6 +130,23 @@ export function SettingsView({
                 <p className="border-t border-border px-3 py-2 text-meta text-muted">{AWAY_NOTE}</p>
               </div>
             )}
+            {/* A switch per companion: off, that companion's pushes don't come to this phone. */}
+            {companions.map((c) => {
+                const on = !prefs.mutedCompanions.includes(c.key);
+                return (
+                  <SwitchRow
+                    key={c.key}
+                    icon={<Bot />}
+                    label={c.name}
+                    detail={`Its notifications${c.computer ? ` from ${c.computer}` : ''}`}
+                    checked={pushOn && on}
+                    disabled={!canChange || !pushOn}
+                    onToggle={() => void change(() => update(push, { mutedCompanions: toggleCompanion(prefs, c.key, !on) }))}
+                    border
+                    hook={`companion:${c.name}`}
+                  />
+                );
+              })}
             {away && (
               <p className="border-t border-border px-3 py-2 text-ui text-text" data-remote-push-away-outdated>
                 {away}

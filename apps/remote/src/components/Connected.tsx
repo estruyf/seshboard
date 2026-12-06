@@ -688,6 +688,7 @@ export function Connected({
         onForget={() => forget(current)}
         onBack={wide ? () => root('home') : back}
         banner={wide ? null : banner}
+        companions={companions.map((c) => ({ key: c.key, name: c.name, ...(multi ? { computer: computerOf(c.computer).name || 'Your computer' } : {}) }))}
       />
     ) : route.kind === 'automation' ? (
       <AutomationView computers={automationComputers} labels={multi} onBack={wide ? () => root('home') : back} banner={wide ? null : listTopBanner} />

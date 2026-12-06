@@ -96,6 +96,14 @@ export type OnlyWhenAway = {
  * Which devices get a push: subscribed to that kind, without the app open on screen right now, and, for a moment the
  * device holds back while you're here (`onlyWhenAway`), only while this computer is unused (`present` false).
  */
+/**
+ * The devices that still want a push about a companion's chat (#424), whose own Settings switch can turn that companion
+ * off. Any other push goes to all of them.
+ */
+export function withoutMuted<T extends { mutedCompanions?: readonly string[] }>(targets: readonly T[], companionId: string | null): T[] {
+  return companionId ? targets.filter((t) => !t.mutedCompanions?.includes(companionId)) : [...targets];
+}
+
 export function pushTargets<T extends { deviceId: string; needsYou: boolean; finished: boolean; reminders?: boolean; onlyWhenAway?: OnlyWhenAway }>(
   subscriptions: readonly T[],
   kind: PushPayload['kind'],
