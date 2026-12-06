@@ -418,6 +418,14 @@ describe('Companions: on another agent', () => {
     expect(companions.ofSession('own-2')?.id).toBe(id);
   });
 
+  it('keeps a look whose agent reported no tokens as unknown, not 0', async () => {
+    const { companions } = setup({ runLook: async () => ({ tokens: null, error: null }) });
+    const { id } = await companions.create(DRAFT);
+    expect(await companions.lookNow(id)).toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(companions.infos()[0]!.looks).toMatchObject([{ tokens: null, suggestions: 0, error: null }]);
+  });
+
   it('never turns on a look its agent cannot run, turns one off when the agent changes, and never falls back to Claude Code', async () => {
     const { companions, looks } = setup({ agentOf });
     const { id } = await companions.create(DRAFT);

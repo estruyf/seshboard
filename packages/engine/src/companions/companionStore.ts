@@ -63,8 +63,8 @@ export class CompanionStore {
       addSuggestion: db.prepare('INSERT INTO companion_suggestions (id, companion_id, project_root, text, state, created_at) VALUES (?, ?, ?, ?, \'new\', ?)'),
       answerSuggestion: db.prepare('UPDATE companion_suggestions SET state = ?, answered_at = ? WHERE id = ?'),
       removeSuggestions: db.prepare('DELETE FROM companion_suggestions WHERE companion_id = ?'),
-      addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, suggestions, error) VALUES (?, ?, ?, ?, ?)'),
-      looks: db.prepare('SELECT at, tokens, suggestions, error FROM companion_looks WHERE companion_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
+      addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, tokens_unknown, suggestions, error) VALUES (?, ?, ?, ?, ?, ?)'),
+      looks: db.prepare('SELECT at, tokens, tokens_unknown, suggestions, error FROM companion_looks WHERE companion_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
       rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM companions WHERE id = ?'),
@@ -169,16 +169,17 @@ export class CompanionStore {
     this.cache = null;
   }
 
-  /** A look ran: when, its tokens, how many suggestions, and why it failed. */
-  looked(id: string, look: { tokens: number; suggestions: number; error: string | null }): void {
+  /** A look ran: when, its tokens (null: its agent reported none), how many suggestions, and why it failed. */
+  looked(id: string, look: { tokens: number | null; suggestions: number; error: string | null }): void {
     const at = this.now();
     this.statements.looked.run(at, id);
-    this.statements.addLook.run(id, at, look.tokens, look.suggestions, look.error);
+    this.statements.addLook.run(id, at, look.tokens ?? 0, look.tokens === null ? 1 : 0, look.suggestions, look.error);
     this.cache = null;
   }
 
-  looksOf(id: string, limit = 5): Array<{ at: number; tokens: number; suggestions: number; error: string | null }> {
-    return this.statements.looks.all(id, limit) as unknown as Array<{ at: number; tokens: number; suggestions: number; error: string | null }>;
+  looksOf(id: string, limit = 5): Array<{ at: number; tokens: number | null; suggestions: number; error: string | null }> {
+    const rows = this.statements.looks.all(id, limit) as unknown as Array<{ at: number; tokens: number; tokens_unknown: number; suggestions: number; error: string | null }>;
+    return rows.map(({ tokens_unknown, tokens, ...look }) => ({ ...look, tokens: tokens_unknown ? null : tokens }));
   }
 
   suggestionsOf(id: string): CompanionSuggestion[] {

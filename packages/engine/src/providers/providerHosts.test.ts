@@ -133,15 +133,21 @@ describe('ProviderHosts companions (#424)', () => {
     ]);
   });
 
-  it("looks around only where the driver can, in a fork with the look's server, and records no tokens", async () => {
+  it("looks around only where the driver can, in a fork with the look's server, with the tokens it reports", async () => {
     const { hosts, driver } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova' });
     expect(hosts.canLook('work-copilot')).toBe(false);
     await expect(hosts.lookAround(ID, 'Look around.', { command: 'node', args: [], env: {} }, ['suggest'])).rejects.toThrow('not available');
     const looks: unknown[] = [];
-    driver.look = async (params) => (looks.push({ cwd: params.cwd, server: params.server.name, tools: params.tools }), params.onFork('fork-1'), { answer: 'Left one suggestion.', spent: 0 });
+    const usage = [{ model: 'mistral-large-latest', tokens: { input: 900, output: 120, cacheRead: 3_000, cacheWrite: 0 } }];
+    let reported: typeof usage | null = usage;
+    driver.look = async (params) => (looks.push({ cwd: params.cwd, server: params.server.name, tools: params.tools }), params.onFork('fork-1'), { answer: 'Left one suggestion.', spent: 0, usage: reported });
     expect(hosts.canLook('work-copilot')).toBe(true);
-    expect(await hosts.lookAround(ID, 'Look around.', { command: 'node', args: [], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'look' } }, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage: [] });
+    const server = { command: 'node', args: [], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'look' } };
+    expect(await hosts.lookAround(ID, 'Look around.', server, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage });
     expect(looks).toEqual([{ cwd: '/home/.seshboard/companions/nova', server: 'seshboard', tools: ['suggest'] }]);
+    // A provider that reports nothing: unknown, not 0.
+    reported = null;
+    expect(await hosts.lookAround(ID, 'Look around.', server, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage: [], usageUnknown: true });
   });
 });
 

@@ -62,8 +62,8 @@ export interface NamedCompanion {
   nextLookAt: number | null;
   /** A look runs now. */
   looking: boolean;
-  /** Its last looks, newest first: when, their tokens and suggestions, and why one failed. */
-  looks: Array<{ at: number; tokens: number; suggestions: number; error: string | null }>;
+  /** Its last looks, newest first: when, their tokens (null: its agent reported none) and suggestions, and why one failed. */
+  looks: Array<{ at: number; tokens: number | null; suggestions: number; error: string | null }>;
   /** The suggestions waiting for your answer, oldest first. */
   suggestions: CompanionSuggestion[];
 }

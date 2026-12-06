@@ -1970,12 +1970,14 @@ export function createEngine(options: EngineOptions): Engine {
       if (!orchestratorBase) return { tokens: 0, error: 'The look’s tools are not ready yet.' };
       const server = await orchestratorBridge.serverFor(orchestratorBase, () => sessionId, 'look', 'all', companion.id);
       const result = await hosts.lookAround(sessionId, prompt, server);
-      // Under the companion's chat, as Ask about this session's are: Usage counts them under it.
+      // Under the companion's chat, as Ask about this session's are: Usage counts them under it, on its own agent's
+      // profile (a provider's counts on its folder, as its sessions' files do).
       const profileId = sessionProfile(sessionId);
-      askStore.recordUsage(scopeOf(profiles.runtime(profileId).configDir), sessionId, `look-${randomUUID()}`, Date.now(), result.usage);
+      const provider = profiles.providerProfiles().find((p) => p.id === profileId);
+      askStore.recordUsage(scopeOf(provider?.home ?? profiles.runtime(profileId).configDir), sessionId, `look-${randomUUID()}`, Date.now(), result.usage);
       broadcast('usage.tokens', { profileIds: [profileId], scan: null });
       const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
-      return { tokens, error: result.error ?? null };
+      return { tokens: result.usageUnknown ? null : tokens, error: result.error ?? null };
     },
     // What it starts is a link row of #419's, so its messages and waits go where any session's go.
     links: {

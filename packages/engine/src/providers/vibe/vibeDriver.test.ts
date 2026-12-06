@@ -345,6 +345,7 @@ describe('vibeDriver', () => {
     it('looks around in a fork with the look\'s server: its tools and what only reads are allowed, the rest declined', async () => {
       const discarded: string[] = [];
       const { server, driver } = askSetup(discarded);
+      forkState.state.session.tokenUsage = { inputTokens: 1_000, outputTokens: 100, totalTokens: 1_100, cachedInputTokens: 200 } as never;
       const look = { name: 'seshboard', config: { command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } } };
       const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: look, tools: ['suggest', 'write_notes'], onFork: () => {} });
       await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
@@ -357,9 +358,20 @@ describe('vibeDriver', () => {
       const decisions = server.calls.filter((c) => c.method === 'callback/result').map((c) => { const r = (c.params as { result: { callbackId: string; output: { decision: { type: string } } } }).result; return [r.callbackId, r.output.decision.type]; });
       expect(decisions).toEqual([['cb-suggest', 'approve'], ['cb-start', 'deny'], ['cb-bash', 'deny']]);
       server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: reply('Two suggestions left.') } });
+      // Its totals in the stats, less those it was forked with (forkState's are 1,000 in, 200 cached, 100 out).
+      server.notify({ method: 'session/statsUpdated', params: { sessionId: 'fork-1', contextWindow: 128_000, stats: { contextTokens: 5_000, sessionPromptTokens: 4_000, sessionCompletionTokens: 400, sessionCachedTokens: 2_200 } } });
       server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
-      expect(await pending).toEqual({ answer: 'Two suggestions left.', spent: 0 });
+      expect(await pending).toEqual({ answer: 'Two suggestions left.', spent: 0, usage: [{ model: 'mistral-large-latest', tokens: { input: 1_000, output: 300, cacheRead: 2_000, cacheWrite: 0 } }] });
       expect(discarded).toEqual(['fork-1']);
+    });
+
+    it('says a look spent unknown tokens when Vibe reports none', async () => {
+      forkState.state.session.tokenUsage = null;
+      const { server, driver } = askSetup();
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: [], env: {} } }, tools: ['suggest'], onFork: () => {} });
+      await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      expect((await pending).usage).toBeNull();
     });
 
     it('interrupts a fork that takes too long, and says so', async () => {

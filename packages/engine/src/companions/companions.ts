@@ -123,7 +123,7 @@ export interface CompanionsDeps {
    * Runs one background look: a read-only fork of the companion's session, with the `look` role's tools, that answers
    * `prompt`. Its tokens (recorded under the companion's session), or why it failed.
    */
-  runLook?(companion: StoredCompanion, sessionId: string, prompt: string): Promise<{ tokens: number; error: string | null }>;
+  runLook?(companion: StoredCompanion, sessionId: string, prompt: string): Promise<{ tokens: number | null; error: string | null }>;
   /**
    * The agent a profile runs (#424: a companion runs on any agent that can start sessions): its name, and whether it
    * can have a background look (Claude Code's, and a provider's whose driver has `look`). Left out (tests): Claude Code.
@@ -626,7 +626,7 @@ export class Companions {
     const prompt = lookPrompt({ name: companion.name, projects: this.projectsOf(companion).map((p) => p.name), never: all.filter((s) => s.state === 'never').map((s) => s.text), recent: all.filter((s) => s.state === 'new').map((s) => s.text) });
     this.looking.set(id, 0);
     this.deps.changed();
-    let result: { tokens: number; error: string | null };
+    let result: { tokens: number | null; error: string | null };
     try {
       result = await this.deps.runLook(companion, companion.sessionId!, prompt);
     } catch (error) {
@@ -635,7 +635,7 @@ export class Companions {
     const made = this.looking.get(id) ?? 0;
     this.looking.delete(id);
     if (this.deps.store.get(id)) this.deps.store.looked(id, { tokens: result.tokens, suggestions: made, error: result.error });
-    this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: a look ${result.error ? `failed: ${result.error}` : `made ${made} suggestions with ${result.tokens} tokens`}`);
+    this.deps.log(result.error ? 'warn' : 'info', `Companion ${companion.name}: a look ${result.error ? `failed: ${result.error}` : `made ${made} suggestions with ${result.tokens ?? 'unknown'} tokens`}`);
     this.deps.changed();
     return null;
   }

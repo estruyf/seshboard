@@ -1328,4 +1328,9 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX companion_looks_companion ON companion_looks (companion_id, at);
   `,
+  // v86: a companion's look on another agent (#424) whose agent reported no tokens: `tokens_unknown`, so Activity says
+  // so instead of 0.
+  `
+  ALTER TABLE companion_looks ADD COLUMN tokens_unknown INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

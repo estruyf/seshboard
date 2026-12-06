@@ -286,8 +286,8 @@ export class ProviderHosts {
 
   /**
    * A companion's background look on this provider (#424): one turn in a throwaway fork of its session with the look's
-   * server (`server`, as `seshboard`) and only reading and `tools` allowed. The fork is ephemeral; the provider says
-   * no tokens, so none are recorded (`usage` is empty).
+   * server (`server`, as `seshboard`) and only reading and `tools` allowed. The fork is ephemeral. Its tokens, when the
+   * provider reports them, go to Usage under the companion's chat; otherwise `usageUnknown`.
    */
   async lookAround(sessionId: string, prompt: string, server: McpStdioServer, tools: readonly string[]): Promise<AskResult> {
     const adapter = this.adapterOf(this.deps.profileOf(sessionId));
@@ -295,7 +295,7 @@ export class ProviderHosts {
     const cwd = this.deps.sessionCwd(sessionId) ?? this.hosts.get(sessionId)?.info.cwd ?? null;
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const result = await adapter.driver.look({ sessionId, cwd, prompt, server: { name: SESSIONS_SERVER, config: server }, tools, onFork: (id) => this.deps.ephemeral?.add(id) });
-    return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: [] };
+    return { answer: result.answer, ...(result.error ? { error: result.error } : {}), usage: result.usage ?? [], ...(result.usage ? {} : { usageUnknown: true }) };
   }
 
   /** The personal memory for a session of this provider, as a start's config. */

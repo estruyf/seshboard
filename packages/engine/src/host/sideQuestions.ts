@@ -253,6 +253,8 @@ export interface AskResult {
   /** Why there is no answer. */
   error?: string;
   usage: AskUsage[];
+  /** The agent reported no tokens (another provider's look): `usage` is empty because they are unknown, not none. */
+  usageUnknown?: boolean;
 }
 
 /** Steps (model calls) a question gets: enough to read a few files and the git history, not to wander off. */

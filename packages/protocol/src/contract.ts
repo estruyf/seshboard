@@ -212,7 +212,7 @@ const NamedCompanionSchema = z.object({
   lastLookAt: z.number().nullable(),
   nextLookAt: z.number().nullable(),
   looking: z.boolean(),
-  looks: z.array(z.object({ at: z.number(), tokens: z.number(), suggestions: z.number(), error: z.string().nullable() })),
+  looks: z.array(z.object({ at: z.number(), tokens: z.number().nullable(), suggestions: z.number(), error: z.string().nullable() })),
   suggestions: z.array(CompanionSuggestionSchema),
 });
 /** What New companion and Edit save; the engine checks the name against the others. */

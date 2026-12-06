@@ -148,7 +148,7 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
   const last = companion.looks[0];
   const lookLine = [
     `Looks: ${lookScheduleLine(companion.look)}`,
-    last ? `last ${shortAge(last.at) === 'now' ? 'just now' : `${shortAge(last.at)} ago`}, ${last.error ? 'failed' : `${formatTokens(last.tokens)} tokens, ${last.suggestions} ${last.suggestions === 1 ? 'suggestion' : 'suggestions'}`}` : null,
+    last ? `last ${shortAge(last.at) === 'now' ? 'just now' : `${shortAge(last.at)} ago`}, ${last.error ? 'failed' : `${last.tokens === null ? 'tokens unknown' : `${formatTokens(last.tokens)} tokens`}, ${last.suggestions} ${last.suggestions === 1 ? 'suggestion' : 'suggestions'}`}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
