@@ -361,12 +361,15 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                         variant="quiet"
                         icon={<Bot size={13} aria-hidden />}
                         aria-expanded={agentsOf === device.id}
-                        aria-label={`What agents on ${device.name} may do here: ${status.settings.agents === false ? 'off for every computer' : AGENT_LEVEL_LABEL[device.agents.level]}`}
-                        data-tooltip="What its agents may do here"
+                        aria-label={`What agents on ${device.name} may do here: ${AGENT_LEVEL_LABEL[device.agents.level]}${status.settings.agents === false ? ', but agents across computers are off' : ''}`}
+                        data-tooltip={status.settings.agents === false ? 'Agents across computers are off. Turn them on above.' : 'What its agents may do here'}
                         onClick={() => setAgentsOf(agentsOf === device.id ? null : device.id)}
-                        data-remote-agents={status.settings.agents === false ? 'off' : device.agents.level}
+                        // The level you set, greyed while the switch over all computers is off.
+                        className={status.settings.agents === false ? 'opacity-55' : undefined}
+                        data-remote-agents={device.agents.level}
+                        data-agents-off={status.settings.agents === false || undefined}
                       >
-                        {status.settings.agents === false ? 'Off' : AGENT_LEVEL_LABEL[device.agents.level]}
+                        {AGENT_LEVEL_LABEL[device.agents.level]}
                       </Button>
                     )}
                     <Button size="sm" variant="quiet" icon={<Pencil size={12} aria-hidden />} onClick={() => setRenaming(device.id)} data-remote-rename>

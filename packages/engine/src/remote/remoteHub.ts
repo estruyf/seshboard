@@ -391,6 +391,9 @@ interface Watch {
  * phone may ask (see docs/remote-access.md). Nothing listens until Remote is on and main handed over the identity
  * key; then the server listens on `127.0.0.1` and the tunnel makes it reachable at an `https://` address.
  */
+/** Settings only the policy for agents reads (#419): a change to them leaves the server and the tunnel running. */
+const POLICY_SETTINGS: ReadonlySet<string> = new Set(['agents', 'agentMessagesPerHour', 'agentMessagesWithoutYou']);
+
 export class RemoteHub {
   readonly devices: DeviceStore;
   /** Which device started each session from afar, for `startedBy`. */
@@ -481,9 +484,11 @@ export class RemoteHub {
     const saved = RemoteSettings.safeParse(options.appState.get(SETTINGS_KEY));
     this.settings = saved.success ? saved.data : DEFAULT_SETTINGS;
     // Agents across computers came with #419: off for someone who had already paired computers, until they turn it on
-    // (the question after the update asks); on for everyone else, who has to pair a computer first anyway.
-    if (this.settings.agents === undefined && (this.devices.list().some((d) => d.kind === 'computer') || options.db.prepare('SELECT 1 FROM remote_computers LIMIT 1').get())) {
-      this.settings = { ...this.settings, agents: false };
+    // (the question after the update asks); on for everyone else, who has to pair a computer first anyway. Decided once,
+    // on the first start of this version, and saved: a computer paired later never turns it off at a restart.
+    if (this.settings.agents === undefined) {
+      const paired = this.devices.list().some((d) => d.kind === 'computer') || !!options.db.prepare('SELECT 1 FROM remote_computers LIMIT 1').get();
+      this.settings = { ...this.settings, agents: !paired };
       options.appState.set(SETTINGS_KEY, this.settings);
     }
     const theme = RemoteTheme.safeParse(options.appState.get(THEME_KEY));
@@ -560,7 +565,11 @@ export class RemoteHub {
   async configure(change: Partial<RemoteSettings>): Promise<RemoteStatus> {
     this.settings = RemoteSettings.parse({ ...this.settings, ...change });
     this.options.appState.set(SETTINGS_KEY, this.settings);
-    await this.apply();
+    // The agents switch and the message limits are read on each call: restarting the server for them would give a quick
+    // tunnel a new address, and every paired computer would lose this one until it is reconnected by hand.
+    const keys = Object.keys(change);
+    if (keys.length && keys.every((key) => POLICY_SETTINGS.has(key))) this.statusChanged();
+    else await this.apply();
     return this.status();
   }
 
@@ -1112,7 +1121,7 @@ export class RemoteHub {
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
     if (device.kind !== 'computer') throw new RpcError('INVALID_PARAMS', 'Only a computer has agents');
     this.agentAccess.set('in', deviceId, policy);
-    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions' : 'start, find and read sessions'} here`);
+    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions' : policy.level === 'message' ? 'start, find, read and message sessions' : 'start, find and read sessions'} here`);
     this.statusChanged();
   }
 

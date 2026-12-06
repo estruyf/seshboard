@@ -251,12 +251,15 @@ export function ComputerRow({
             icon={<Bot size={13} aria-hidden />}
             aria-haspopup="menu"
             aria-expanded={!!agentsMenu.at}
-            aria-label={`What agents here may do on ${name}: ${agentsOff ? 'off for every computer' : AGENT_LEVEL_LABEL[agents]}`}
-            data-tooltip="What agents here may do there"
+            aria-label={`What agents here may do on ${name}: ${AGENT_LEVEL_LABEL[agents]}${agentsOff ? ', but agents across computers are off' : ''}`}
+            data-tooltip={agentsOff ? 'Agents across computers are off. Turn them on above.' : 'What agents here may do there'}
             onClick={(event) => (agentsMenu.at ? agentsMenu.close() : agentsMenu.openBelow(event.currentTarget))}
-            data-computer-agents={agentsOff ? 'off' : agents}
+            // The level you set, greyed while the switch over all computers is off (it is kept for when it is on).
+            className={agentsOff ? 'opacity-55' : undefined}
+            data-computer-agents={agents}
+            data-agents-off={agentsOff || undefined}
           >
-            {agentsOff ? 'Off' : AGENT_LEVEL_LABEL[agents]}
+            {AGENT_LEVEL_LABEL[agents]}
             <ChevronDown size={11} aria-hidden className="text-faint" />
           </Button>
           <Button size="sm" variant="quiet" onClick={() => useComputers.getState().openPage(computer.id)} data-computer-open>

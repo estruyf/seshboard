@@ -6617,10 +6617,11 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     await click('[role=menu] [data-computer-agents-option="read"]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'Read did not stick on the row';
     await click('[data-remote-agents-switch]');
-    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="off"]')`, 5_000))) return 'the row does not say Off with agents across computers off';
+    // The row keeps the level you set, greyed while the switch is off.
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
     await click('[data-remote-agents-switch]');
-    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'the row did not go back to Read with the switch on';
-    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off showed Off and on again Read`;
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);

@@ -713,7 +713,26 @@ describe('Remote hub', () => {
 
   it('turns agents across computers off for someone who had already paired a computer, and leaves it on otherwise (#419)', async () => {
     expect((await setup({ pairedComputer: true })).hub.status().settings.agents).toBe(false);
-    expect((await setup()).hub.status().settings.agents).toBeUndefined();
+    // Decided once and saved, so a computer paired later doesn't turn it off at the next start.
+    const fresh = await setup();
+    expect(fresh.hub.status().settings.agents).toBe(true);
+    expect((fresh.appState.get('remote.settings') as { agents?: boolean }).agents).toBe(true);
+  });
+
+  it('keeps the server and its address when only the agents switch or a message limit changes (#419)', async () => {
+    const { hub, on } = await setup();
+    await on();
+    const address = hub.status().address;
+    const applied: string[] = [];
+    const apply = (hub as unknown as { apply: () => Promise<void> }).apply.bind(hub);
+    (hub as unknown as { apply: () => Promise<void> }).apply = async () => (applied.push('apply'), apply());
+    await hub.configure({ agents: false });
+    await hub.configure({ agentMessagesWithoutYou: 3, agentMessagesPerHour: 10 });
+    expect(applied).toEqual([]);
+    expect(hub.status()).toMatchObject({ address, settings: { agents: false, agentMessagesWithoutYou: 3 } });
+    // A setting the server uses still restarts it.
+    await hub.configure({ port: hub.status().settings.port });
+    expect(applied).toEqual(['apply']);
   });
 
   it('refuses every agent call while agents across computers are off (#419)', async () => {
