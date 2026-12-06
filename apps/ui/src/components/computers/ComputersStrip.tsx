@@ -1,9 +1,11 @@
-import { Bell, ChevronDown, ChevronRight, Monitor, User, Users } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, Link2, Monitor, User, Users } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { Computer, ComputerNotify, RemoteSessions } from '@seshboard/protocol/client';
 import { contextMenuPoint, isContextMenuKey } from '../../lib/contextMenu.ts';
 import { thisComputerName } from '../../lib/platform.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { linksWith } from '../../state/orchestrator.ts';
+import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { offlineLine, scopeOf, showsOnly, shownList, THIS_COMPUTER, toggleOnly, type ComputerScope } from '../../state/remoteRows.ts';
 import { useRemoteRowSplit, useSources } from '../../state/useRemoteRows.ts';
 import { Menu } from '../Menu.tsx';
@@ -39,6 +41,8 @@ interface StripComputer {
   scope: ComputerScope;
   /** What needs you among what it shows, so the number matches the list. */
   waiting: number;
+  /** Sessions here linked with sessions there (#419). */
+  linked: number;
   dot: string;
   /** Nothing to filter to: its page says why, and offers to pair again or start there. */
   page: boolean;
@@ -49,7 +53,7 @@ interface StripComputer {
  * colour (`text-remote`, under its tint), or `faint` while it isn't connected; This Mac's has a monitor for a dot and its
  * full name. The person after the count says Mine is on; All shows nothing, since nothing is hidden.
  */
-function ChipFace({ name, dot, waiting, scope, offline = false }: { name: string; dot?: string; waiting: number; scope?: ComputerScope; offline?: boolean }) {
+function ChipFace({ name, dot, waiting, linked = 0, scope, offline = false }: { name: string; dot?: string; waiting: number; linked?: number; scope?: ComputerScope; offline?: boolean }) {
   return (
     <>
       {dot ? <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot}`} /> : <Monitor size={12} aria-hidden className="shrink-0" />}
@@ -57,6 +61,12 @@ function ChipFace({ name, dot, waiting, scope, offline = false }: { name: string
         {name}
       </span>
       {waiting > 0 && <span className="shrink-0 text-meta font-semibold text-warn tabular-nums">{waiting}</span>}
+      {linked > 0 && (
+        <span className="flex shrink-0 items-center gap-0.5 text-meta text-muted tabular-nums" data-computer-links={linked}>
+          <Link2 size={11} aria-hidden />
+          {linked}
+        </span>
+      )}
       {scope === 'mine' && <User size={12} aria-hidden className="shrink-0 text-muted" data-computer-scope-icon />}
     </>
   );
@@ -77,6 +87,7 @@ export function ComputersStrip({ localWaiting, joined = false }: { localWaiting:
   const lists = useComputers((s) => s.lists);
   const hidden = useComputers((s) => s.hidden);
   const scopes = useComputers((s) => s.scopes);
+  const links = useOrchestrators((s) => s.links);
   const sources = useSources();
   const others = useRemoteRowSplit().hidden;
   const [menu, setMenu] = useState<{ computerId: string; x: number; y: number; above: boolean; anchor: HTMLElement | null } | null>(null);
@@ -120,6 +131,7 @@ export function ComputersStrip({ localWaiting, joined = false }: { localWaiting:
       list,
       scope,
       waiting: waitingCount(list && shownList(list, computer, scope)),
+      linked: linksWith(links, computer.id).length,
       dot: computer.state === 'connected' && computer.problem ? 'bg-caution' : DOT[computer.state],
       page: computer.state === 'unpaired' || !list || list.sessions.length === 0,
     };
@@ -137,7 +149,7 @@ export function ComputersStrip({ localWaiting, joined = false }: { localWaiting:
 
   /** `last`: the last chip that shows, which may cut its name further to stay on the line (`fitComputerChips`). */
   const remoteChip = (item: StripComputer, last: boolean) => {
-    const { computer, scope, waiting } = item;
+    const { computer, scope, waiting, linked } = item;
     const source = computer.id;
     const only = showsOnly(sources, hidden, source);
     const off = hidden.has(source);
@@ -150,7 +162,7 @@ export function ComputersStrip({ localWaiting, joined = false }: { localWaiting:
           : item.page
             ? `${computer.name}: ${computer.message ?? STATE[computer.state]}`
             : `${computer.name}: ${SCOPE_LINE[scope]}. Click to show ${only ? 'every computer' : `only ${computer.name}`}, ▾ for more.`;
-    const label = [computer.name, STATE[computer.state].toLowerCase(), waiting > 0 ? `${waiting} need you` : null, SCOPE_LINE[scope]].filter(Boolean).join(', ');
+    const label = [computer.name, STATE[computer.state].toLowerCase(), waiting > 0 ? `${waiting} need you` : null, linked > 0 ? `${linked} linked` : null, SCOPE_LINE[scope]].filter(Boolean).join(', ');
     return (
       <span
         key={source}
@@ -179,7 +191,7 @@ export function ComputersStrip({ localWaiting, joined = false }: { localWaiting:
           data-hidden={off || undefined}
           className={FACE}
         >
-          <ChipFace name={computer.name} dot={item.dot} waiting={waiting} scope={scope} offline={offline} />
+          <ChipFace name={computer.name} dot={item.dot} waiting={waiting} linked={linked} scope={scope} offline={offline} />
         </button>
         {/* Out of sight at rest but in the tab order after its chip; it shows on hover, on focus and while its menu is open. */}
         <button
@@ -249,7 +261,7 @@ export function ComputersStrip({ localWaiting, joined = false }: { localWaiting:
           </span>
           {items.map((item) => (
             <span key={item.computer.id} className={`${CHIP} ${FACE}`}>
-              <ChipFace name={item.computer.name} dot={item.dot} waiting={item.waiting} scope={item.scope} />
+              <ChipFace name={item.computer.name} dot={item.dot} waiting={item.waiting} linked={item.linked} scope={item.scope} />
             </span>
           ))}
           <span className={`${CHIP} ${FACE}`}>

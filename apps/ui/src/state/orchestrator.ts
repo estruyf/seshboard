@@ -112,3 +112,8 @@ export function linkCandidates<T extends { id: string; title: string; projectRoo
   const words = query.trim().toLowerCase();
   return [...sessions].filter((s) => s.id !== sessionId && s.projectRoot === projectRoot && !linked.has(s.id) && (!words || s.title.toLowerCase().includes(words))).sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+/** The agent links with sessions on a paired computer (#419): the count on its chip and the list on its page. */
+export function linksWith(links: readonly AgentLinkInfo[], computerId: string): AgentLinkInfo[] {
+  return links.filter((l) => l.kind === 'link' && l.peerComputerId === computerId);
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp, OrchestratorInfo } from '@seshboard/protocol/client';
-import { goToOrchestrator, linkCandidates, linksOf, orchestratorOfWorker, startedBy, workerTitle, orchestratorRowLine, overviewGroups, projectOrchestrator, workerNote, workerStatus } from './orchestrator.ts';
+import { goToOrchestrator, linkCandidates, linksOf, linksWith, orchestratorOfWorker, startedBy, workerTitle, orchestratorRowLine, overviewGroups, projectOrchestrator, workerNote, workerStatus } from './orchestrator.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 
 const row = (id: string, over: Partial<SessionRowData> = {}): SessionRowData => ({
@@ -123,6 +123,11 @@ describe('agent links (#419)', () => {
     expect(linksOf([link], 'a')).toEqual([{ link, otherId: 'b', otherTitle: 'Mac side' }]);
     expect(linksOf([link], 'b')).toEqual([{ link, otherId: 'a', otherTitle: null }]);
     expect(linksOf([link], 'c')).toEqual([]);
+  });
+
+  it('finds the links with a paired computer', () => {
+    const there = { ...link, id: 2, peerSessionId: 'remote:c1:r9', peerComputerId: 'c1' };
+    expect(linksWith([link, there, { ...there, id: 3, peerComputerId: 'c2' }], 'c1')).toEqual([there]);
   });
 
   it('offers this project’s other sessions, not linked yet, newest first, by words in the title', () => {
