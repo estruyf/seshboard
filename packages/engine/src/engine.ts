@@ -3773,7 +3773,7 @@ export function createEngine(options: EngineOptions): Engine {
         read: async () => {
           const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
           const names = new Map(listProjects().map((p) => [p.root, p.name]));
-          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir() });
+          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir(), now: Date.now() });
         },
         trigger: async (id) => {
           const trigger = triggers.get(id);
@@ -5436,7 +5436,8 @@ export function createEngine(options: EngineOptions): Engine {
       // Its fields come back, through the same checks as a save. Its folder, its switch, its priority and its copy link
       // stay as they are now: a restore never moves a trigger to another folder unseen, nor resumes a paused one. A
       // version keeps no priority, but one from a backup or an older build may carry one.
-      return saveTrigger({ ...version.trigger, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
+      // A version without active hours had none (they are only kept when set).
+      return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------

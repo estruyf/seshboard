@@ -1,6 +1,6 @@
 import { AlertTriangle, CircleDot, CircleX, Folder, GitBranch, GitPullRequest, ListTree, MessageSquareDiff, Pencil, SquareTerminal, Zap } from 'lucide-react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BUILT_IN_PIPELINES, notWithYet, pipelineProblem, stateLabelKeys, TRIGGER_LIMITS, type ProviderFeature, type StateLabelKey, type TriggerRepoInfo } from '@seshboard/protocol/client';
+import { BUILT_IN_PIPELINES, describeHours, notWithYet, pipelineProblem, stateLabelKeys, TRIGGER_LIMITS, type ProviderFeature, type StateLabelKey, type TriggerRepoInfo } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_CHOICES, MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
@@ -18,6 +18,8 @@ import {
   formProblem,
   formFromDraft,
   formToSave,
+  hoursLine,
+  hoursStatus,
   initialFolds,
   keptFolds,
   limitsLine,
@@ -52,6 +54,8 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
+import { useMinute } from '../focus/useMinute.ts';
+import { ActiveHoursPicker, WORK_HOURS } from './ActiveHoursPicker.tsx';
 import { TriggerPromptField } from './TriggerPromptField.tsx';
 
 const FIELD = 'field h-8 px-2.5 text-ui outline-none';
@@ -202,6 +206,9 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   const waiting = waitingChoice(form.waiting, form.maxWaiting);
   // What Use the default means now, from Triggers settings.
   const whenOnAgain = useTriggers((s) => s.settings.whenOnAgain);
+  const settingsHours = useTriggers((s) => s.settings.activeHours);
+  // The status line under the hours keeps up with the clock while it shows.
+  const now = useMinute(form.activeHours !== null);
   const [folded, setFolded] = useState(() => initialFolds(form));
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -672,6 +679,32 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
           </Checkbox>
         </Section>
 
+        <Section section="hours" number={number('hours')} title="When may it run?" aside="optional" folded={folds.has('hours') ? hoursLine(settingsHours) : null} onOpen={() => open('hours')}>
+          <RadioGroup label="When may it run?" className="grid gap-2.5">
+            <Radio checked={form.activeHours === null} onSelect={() => update({ activeHours: null })} dataAttrs={{ 'data-trigger-hours-choice': 'any' }}>
+              <span className="grid gap-0.5">
+                <span className="text-ui text-text">{settingsHours ? 'Same as Triggers settings' : 'Any time'}</span>
+                <span className="text-meta text-muted">{settingsHours ? `${describeHours(settingsHours)}.` : `Checks every ${form.intervalMinutes === 1 ? 'minute' : `${form.intervalMinutes} minutes`}, day and night.`}</span>
+              </span>
+            </Radio>
+            <Radio checked={form.activeHours !== null} onSelect={() => form.activeHours === null && update({ activeHours: WORK_HOURS })} dataAttrs={{ 'data-trigger-hours-choice': 'own' }}>
+              <span className="grid gap-0.5">
+                <span className="text-ui text-text">Only during set hours</span>
+                <span className="text-meta text-muted">Outside them it checks nothing and starts nothing. Sessions that already work keep going.{settingsHours ? ' Triggers settings\' hours don\'t apply to it.' : ''}</span>
+              </span>
+            </Radio>
+          </RadioGroup>
+          {form.activeHours && (
+            <div className="grid gap-2 pl-5.5" data-trigger-hours>
+              <ActiveHoursPicker hours={form.activeHours} onChange={(activeHours) => update({ activeHours })} hook="trigger-hours" />
+              <span className="text-meta text-muted">A window that ends before it starts runs past midnight, such as 22:00 to 06:00.</span>
+              <span className="text-meta text-text" aria-live="polite" data-trigger-hours-status>
+                {hoursStatus(form.activeHours, now)}
+              </span>
+            </div>
+          )}
+        </Section>
+
         <Section section="limits" number={number('limits')} title="Limits" folded={folds.has('limits') ? limitsLine(form) : null} onOpen={() => open('limits')}>
           <div className="grid gap-1" data-trigger-priority-field>
             <span className="text-ui font-medium text-text">Priority</span>
@@ -740,9 +773,9 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
             </RadioGroup>
           </fieldset>
           <fieldset className="grid gap-2 border-0 p-0" data-trigger-after-pause>
-            <legend className="mb-1 text-ui font-medium text-text">After a pause or time off</legend>
-            <p className="text-meta text-muted">What came in while it was paused, or while its project's or all triggers were off.</p>
-            <RadioGroup label="After a pause or time off" className="grid gap-2.5">
+            <legend className="mb-1 text-ui font-medium text-text">After a pause, time off or quiet hours</legend>
+            <p className="text-meta text-muted">What came in while it was paused, while its project's or all triggers were off, or outside its active hours.</p>
+            <RadioGroup label="After a pause, time off or quiet hours" className="grid gap-2.5">
               {AFTER_PAUSE_CHOICES.map((choice) => (
                 <Radio key={choice.value} checked={form.afterPause === choice.value} onSelect={() => update({ afterPause: choice.value })} dataAttrs={{ 'data-trigger-after-pause-choice': choice.value }}>
                   <span className="grid gap-0.5">

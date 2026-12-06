@@ -156,7 +156,7 @@ export function seshboardToolSpecs(): readonly OrchestratorToolSpec[] {
       `Asks the user to run a pipeline with a task: under this session (its steps go under it, in its folder), or as a run row of its own. ${ASKS} Returns the run’s id; get_run follows it.`,
       args({ pipeline: text('The pipeline’s id or name, from list_pipelines'), task: text('The task, for {{task}} in the steps’ prompts'), under_this_session: flag('Run it under this session, in its folder (the default). False: a run row in the project, in its own worktree.') }, ['pipeline']),
     ),
-    read('list_triggers', 'List triggers', 'Lists this project’s triggers: each with its id, source and filter, what it starts, its priority and choice after a pause, the trigger it was copied from, whether it is paused, and its last events.', args({ project: PROJECT_ARG })),
+    read('list_triggers', 'List triggers', 'Lists this project’s triggers: each with its id, source and filter, what it starts, its priority and choice after a pause, its own activeHours and, when it is outside its active hours, quietUntil (when it checks again), the trigger it was copied from, whether it is paused, and its last events.', args({ project: PROJECT_ARG })),
     read('list_schedules', 'List schedules', 'Lists this project’s schedules: each with its id, rule, next run, prompt and whether it is paused.', args({ project: PROJECT_ARG })),
     read('list_actions', 'List project actions', 'Lists this project’s actions (name, id, command, where it runs), for a pipeline step’s actionsFirst and for run_action.', args({ project: PROJECT_ARG })),
     read('repo_info', 'Repository info', 'What a trigger needs to know about this project’s GitHub repository: the gh account, the default branch, the workflows, the labels and the collaborators.', args({ project: PROJECT_ARG })),
@@ -195,6 +195,7 @@ const CANVAS_INSTRUCTIONS = 'Canvases are the project’s own web apps in the se
 export const SESHBOARD_INSTRUCTIONS = [
   SESSION_INSTRUCTIONS,
   'The other tools read and set up Seshboard’s automation for this project: pipelines (list_pipelines, check_pipeline, save_pipeline, run_pipeline, get_run), triggers (repo_info, check_trigger, save_trigger, list_triggers), schedules (save_schedule, list_schedules), project actions (list_actions, save_action, run_action), and pause, resume and delete.',
+  'A trigger can check and start only during set hours of the week (its activeHours).',
   'Check a draft first (check_pipeline, check_trigger). Everything that saves or starts something asks the user on a card; when the user denies it, do not ask again for the same thing.',
   'usage says what is left of the plan’s limits; start_later starts a session after a reset or at a time; find_sessions and read_session read this project’s other sessions; hand_off goes on in a fresh session; notify_me tells the user’s phone.',
   CANVAS_INSTRUCTIONS,

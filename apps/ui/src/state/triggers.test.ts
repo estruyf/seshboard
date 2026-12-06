@@ -8,6 +8,8 @@ import {
   DEFAULT_TASKS,
   eventDetail,
   foldable,
+  hoursLine,
+  hoursStatus,
   formPipeline,
   formProblem,
   formSource,
@@ -145,13 +147,13 @@ describe('the summary sentence', () => {
 
 describe('the editor’s sections', () => {
   it('numbers them by their place', () => {
-    expect(triggerSections('issues')).toEqual(['when', 'which', 'github', 'start', 'limits']);
-    expect(['when', 'which', 'start', 'limits'].map((s) => sectionNumber('ci', s as TriggerSection))).toEqual([1, 2, 3, 4]);
+    expect(triggerSections('issues')).toEqual(['when', 'which', 'github', 'start', 'hours', 'limits']);
+    expect(['when', 'which', 'start', 'hours', 'limits'].map((s) => sectionNumber('ci', s as TriggerSection))).toEqual([1, 2, 3, 4, 5]);
     expect(sectionNumber('issues', 'start')).toBe(4);
   });
 
   it('folds GitHub with nothing to do, and Limits at their defaults', () => {
-    expect([...initialFolds(form())]).toEqual(['github', 'limits']);
+    expect([...initialFolds(form())]).toEqual(['github', 'hours', 'limits']);
     expect(foldable(form({ stateLabels: { ...form().stateLabels, on: true } }), 'github')).toBe(false);
     expect(foldable(form({ which: 'label', assignOnPickUp: true }), 'github')).toBe(false);
     // Assign to me only counts with a label alone.
@@ -162,7 +164,7 @@ describe('the editor’s sections', () => {
     expect(limitsLine(form({ waiting: 'list' }))).toBe('3 sessions at once, up to 10 events waiting');
     expect(limitsLine(form({ start: 'pipeline', waiting: 'list', maxWaiting: 1 }))).toBe('3 runs at once, up to 1 event waiting');
     expect(limitsLine(form({ waiting: 'list', maxWaiting: 0 }))).toBe("3 sessions at once, skips what doesn't fit");
-    expect([...initialFolds(updateForm(form(), { kind: 'ci' }))]).toEqual(['limits']);
+    expect([...initialFolds(updateForm(form(), { kind: 'ci' }))]).toEqual(['hours', 'limits']);
   });
 
   it('opens Limits for a priority that is not Normal, and says it in the folded line', () => {
@@ -180,8 +182,8 @@ describe('the editor’s sections', () => {
     // One stored before the choice existed is on the default.
     expect(triggerForm({ ...(formToSave(form()) as unknown as Trigger), id: 't1', afterPause: undefined } as unknown as Trigger).afterPause).toBe('default');
     expect(foldable(form({ afterPause: 'skip' }), 'limits')).toBe(false);
-    expect([...initialFolds(form({ afterPause: 'start' }))]).toEqual(['github']);
-    expect([...keptFolds(initialFolds(form()), form({ afterPause: 'skip' }), null)]).toEqual(['github']);
+    expect([...initialFolds(form({ afterPause: 'start' }))]).toEqual(['github', 'hours']);
+    expect([...keptFolds(initialFolds(form()), form({ afterPause: 'skip' }), null)]).toEqual(['github', 'hours']);
     expect(limitsLine(form({ afterPause: 'skip' }))).toBe('3 sessions at once, no waiting list, skips what came in after a pause');
     expect(limitsLine(form({ afterPause: 'start' }))).toBe('3 sessions at once, no waiting list, starts what came in after a pause');
   });
@@ -189,10 +191,26 @@ describe('the editor’s sections', () => {
   it('opens a section for good once it holds more, or has the problem', () => {
     const folds = initialFolds(form());
     expect(keptFolds(folds, form(), null)).toBe(folds);
-    expect([...keptFolds(folds, form({ maxAtOnce: 5 }), null)]).toEqual(['github']);
-    expect([...keptFolds(folds, form(), 'github')]).toEqual(['limits']);
+    expect([...keptFolds(folds, form({ maxAtOnce: 5 }), null)]).toEqual(['github', 'hours']);
+    expect([...keptFolds(folds, form(), 'github')]).toEqual(['hours', 'limits']);
+    // Own hours open When may it run? for good.
+    expect([...keptFolds(folds, form({ activeHours: { days: [1], from: '09:00', to: '18:00' } }), null)]).toEqual(['github', 'limits']);
     // GitHub keeps its fold while a CI trigger doesn't show it.
     expect(keptFolds(folds, updateForm(form(), { kind: 'ci' }), null)).toBe(folds);
+  });
+
+  it('saves a trigger\'s own hours, reads them back, and says when they change', () => {
+    const work = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    expect(formToSave(form()).activeHours).toBeNull();
+    expect(formToSave(form({ activeHours: work })).activeHours).toEqual(work);
+    expect(triggerForm({ ...(formToSave(form()) as unknown as Trigger), id: 't1', activeHours: work }).activeHours).toEqual(work);
+    // Local times: 2026-10-20 is a Tuesday.
+    const at = (text: string) => new Date(`2026-10-${text}:00`).getTime();
+    expect(hoursStatus(work, at('20T10:30'))).toBe('Active now, quiet from today 18:00.');
+    expect(hoursStatus(work, at('23T19:00'))).toBe('Quiet now, active from Mon 09:00.');
+    expect(hoursStatus({ days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' }, at('20T10:30'))).toBe('Active now, all the time.');
+    expect(hoursLine(null)).toBe('Any time');
+    expect(hoursLine(work)).toBe('Same as Triggers settings: Mon to Fri, 09:00 to 18:00');
   });
 
   it('says which section has the problem', () => {
@@ -202,6 +220,14 @@ describe('the editor’s sections', () => {
     expect(problemSection(form({ prompt: ' ' }))).toBe('start');
     expect(problemSection(form({ start: 'pipeline', pipelineId: null, name: '' }))).toBe('start');
     expect(problemSection(form({ name: '' }))).toBe('name');
+  });
+
+  it('asks for a different from and to, unless it is All day', () => {
+    expect(formProblem(form({ activeHours: { days: [1], from: '09:00', to: '09:00' } }))).toBe('Pick a different from and to, or All day.');
+    expect(problemSection(form({ activeHours: { days: [1], from: '09:00', to: '09:00' } }))).toBe('hours');
+    expect(formProblem(form({ activeHours: { days: [1], from: '00:00', to: '00:00' } }))).toBeNull();
+    // A problem earlier in the form comes first.
+    expect(problemSection(form({ name: '', activeHours: { days: [1], from: '09:00', to: '09:00' } }))).toBe('name');
   });
 });
 
@@ -340,7 +366,7 @@ describe('a reviews trigger in the editor', () => {
 
   it('keeps state labels, with reviewed in place of pull request open, and never assigns', () => {
     const f = updateForm(form({ stateLabels: { ...form().stateLabels, on: true }, assignOnPickUp: true }), { kind: 'reviews', which: 'label' });
-    expect(triggerSections('reviews')).toEqual(['when', 'which', 'github', 'start', 'limits']);
+    expect(triggerSections('reviews')).toEqual(['when', 'which', 'github', 'start', 'hours', 'limits']);
     expect(formToSave(f)).toMatchObject({ source: { kind: 'reviews', label: 'seshboard', reviewer: null }, stateLabels: { on: true, reviewed: 'seshboard: reviewed' }, assignOnPickUp: false });
     // Only the labels a pull request gets need a name.
     expect(formProblem(updateForm(f, { stateLabels: { ...f.stateLabels, prOpen: '' } }))).toBeNull();

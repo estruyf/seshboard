@@ -30,6 +30,7 @@ import {
   placesTitle,
   afterPauseDefaultWords,
   afterPauseDetail,
+  hoursDetail,
   DEFAULT_TRIGGER_SETTINGS,
   effectiveAfterPause,
   ownAfterPause,
@@ -381,6 +382,8 @@ describe("a trigger's own choice after a pause", () => {
     expect(afterPauseDetail(own('skip'))).toBe('After a pause: skips');
     expect(afterPauseDetail(own('start'))).toBe('After a pause: starts what came in');
     expect(afterPauseDetail(own('default'))).toBeNull();
+    expect(hoursDetail({ activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' } })).toBe('Active Mon to Fri, 09:00 to 18:00');
+    expect(hoursDetail({ activeHours: null })).toBeNull();
   });
 
   it('starts new settings on Start oldest first', () => {

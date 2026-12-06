@@ -18,6 +18,7 @@ import { CANVAS_GUIDE,
   Trigger,
   TriggerSave,
   triggerProblem,
+  quietUntil,
   writeStub,
   writeRunBrief,
   type ApprovalAnswer,
@@ -162,6 +163,8 @@ export function canvasTryCommand(runner: { command: string; args: string[]; env:
   ].join('\n');
 }
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+/** When a quiet trigger checks again, as the windows say it ("Mon 09:00"); null while it runs. */
+const quietWords = (at: number | null, now: number) => (at === null ? null : formatNext(at, now));
 /** A value as JSON carries it, for a card's draft. */
 const plain = <T>(value: T): ApprovalCard['draft'] => JSON.parse(JSON.stringify(value)) as ApprovalCard['draft'];
 const TOOL = (name: string) => `mcp__seshboard__${name}`;
@@ -746,6 +749,8 @@ export class SessionTools {
     const state = await this.deps.call('triggers.list', {});
     const triggers = state.triggers.filter((t) => t.projectRoot === project.root);
     if (!triggers.length) return { text: `${project.name} has no triggers. save_trigger saves one; repo_info first.` };
+    // Paused, or a switch above it off: it doesn't check when its hours open either.
+    const runs = (t: Trigger) => !t.paused && state.settings.switch.on && (state.projectSwitches.find((p) => p.root === t.projectRoot)?.switch.on ?? true);
     const out = triggers.map((t) => ({
       id: t.id,
       name: t.name,
@@ -755,6 +760,9 @@ export class SessionTools {
       prompt: t.prompt,
       priority: t.priority,
       afterPause: t.afterPause,
+      // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
+      activeHours: t.activeHours,
+      quietUntil: runs(t) ? quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()) : null,
       // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
       copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,

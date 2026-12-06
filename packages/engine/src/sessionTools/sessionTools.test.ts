@@ -29,6 +29,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   const triggers: Trigger[] = [];
   /** Triggers settings' choice for what came in while triggers were off. */
   const whenOnAgain: { value: 'ask' | 'start' | 'skip' } = { value: 'ask' };
+  /** The switches above the triggers: all of them, and each project's. */
+  const switches: { allOn: boolean; projectsOff: string[] } = { allOn: true, projectsOff: [] };
   const schedules: Schedule[] = [];
   const notified: string[] = [];
   const runs: string[] = [];
@@ -42,7 +44,13 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
-    'triggers.list': () => ({ triggers, events: [], sessions: [], settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value }) }),
+    'triggers.list': () => ({
+      triggers,
+      events: [],
+      sessions: [],
+      projectSwitches: switches.projectsOff.map((root) => ({ root, switch: { on: false, offSince: 1, offUntil: null } })),
+      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: null } }),
+    }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
       triggers.push(saved);
@@ -127,7 +135,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -246,6 +254,7 @@ describe('save_trigger', () => {
     expect(await tools.run('s1', 'save_trigger', { trigger: { ...TRIGGER, draft: { permissionMode: 'bypassPermissions' } } })).toMatchObject({ error: true });
     expect((await tools.run('s1', 'check_trigger', { trigger: { ...TRIGGER, source: { kind: 'issues' } } })).text).toContain('Pick a label, an assignee, or both');
     expect((await tools.run('s1', 'check_trigger', { trigger: TRIGGER })).text).toContain('fine');
+    expect((await tools.run('s1', 'check_trigger', { trigger: { ...TRIGGER, activeHours: { days: [1], from: '09:00', to: '09:00' } } })).text).toContain('Pick a different from and to, or All day');
     expect(asks).toEqual([]);
   });
 });
@@ -310,6 +319,7 @@ describe('the other saves', () => {
       prompt: 'Fix {{event.title}}',
       waiting: 'none',
       afterPause: 'skip',
+      activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' },
       maxAtOnce: 5,
       maxWaiting: 4,
       intervalMinutes: 15,
@@ -323,7 +333,7 @@ describe('the other saves', () => {
     });
     triggers.push(saved);
     await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
-    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }, maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
     expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
     expect(asks[0]!.card.options).toEqual([]);
     expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });
@@ -338,6 +348,19 @@ describe('the other saves', () => {
     await save({ afterPause: 'skip' });
     await save({});
     expect([afterPause(0), afterPause(1), afterPause(2)]).toEqual(['does what the turn-on or Triggers settings say', null, null]);
+  });
+
+  it('shows a trigger’s own active hours on the save card, and a change of them, also back to none', async () => {
+    const { tools, asks, triggers } = setup();
+    const active = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'Active')?.detail ?? null;
+    const work = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    await tools.run('s1', 'save_trigger', { trigger: { name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', activeHours: work } });
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, activeHours: work } as unknown as Trigger);
+    const save = (extra: Record<string, unknown>) => tools.run('s1', 'save_trigger', { trigger: { id: 't1', ...extra } });
+    await save({});
+    await save({ activeHours: { ...work, days: [5, 4, 3, 2, 1] } });
+    await save({ activeHours: null });
+    expect([active(0), active(1), active(2), active(3)]).toEqual(['Mon to Fri, 09:00 to 18:00', null, null, 'any time, or as Triggers settings say']);
   });
 
   it('shows the priority of a new trigger that isn’t Normal, and a change of a saved one’s, also back to Normal', async () => {
@@ -358,6 +381,29 @@ describe('the other saves', () => {
     triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
     const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
     expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
+  });
+
+  it('lists its own hours, and when it checks again only for one that runs', async () => {
+    const { tools, triggers, switches } = setup();
+    // The whole of the day after tomorrow: quiet now.
+    const hours = { days: [(new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay() + 2) % 7], from: '00:00', to: '00:00' };
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', activeHours: hours };
+    triggers.push({ ...base, id: 'on', name: 'On', paused: false } as unknown as Trigger, { ...base, id: 'off', name: 'Paused', paused: true } as unknown as Trigger);
+    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    expect(listed.map((t) => [t.id, t.activeHours, typeof t.quietUntil])).toEqual([
+      ['on', hours, 'string'],
+      ['off', hours, 'object'],
+    ]);
+    expect(listed[1]!.quietUntil).toBeNull();
+    // Its project's switch off, or all triggers off: it doesn't check when its hours open either.
+    const quiet = async () => (JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>)[0]!.quietUntil;
+    switches.projectsOff = [ROOT];
+    expect(await quiet()).toBeNull();
+    switches.projectsOff = [];
+    switches.allOn = false;
+    expect(await quiet()).toBeNull();
+    switches.allOn = true;
+    expect(typeof (await quiet())).toBe('string');
   });
 
   it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {

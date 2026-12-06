@@ -25,9 +25,9 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 | `check_pipeline`, `check_trigger` | No | The editor's checks on a draft, without saving | `PipelineSave`, `TriggerSave`, `triggerProblem`, `pipelineProblem` |
 | `save_pipeline` | Yes | A new pipeline or a change to one of yours. Built-ins are only copied | `pipelines.save` |
 | `run_pipeline` | Yes | A run with a task, under this session or as a run row | `pipelines.run` |
-| `list_triggers`, `list_schedules`, `list_actions` | No | The project's triggers (with their last events), schedules (with the next run) and actions | `triggers.list`, `schedules.list`, `actions.list` |
+| `list_triggers`, `list_schedules`, `list_actions` | No | The project's triggers (with their last events, their own `activeHours` and `quietUntil` while outside them), schedules (with the next run) and actions | `triggers.list`, `schedules.list`, `actions.list` |
 | `repo_info` | No | What a trigger needs: the gh login, default branch, workflows, collaborators and labels | `triggers.repoInfo`, `gh label list` |
-| `save_trigger` | Yes | A trigger, saved paused unless you tick Start watching now | `triggers.save` |
+| `save_trigger` | Yes | A trigger, saved paused unless you tick Start watching now. `activeHours` (`{ days, from, to }`, or null) sets its own window of the week; left out of a change, the trigger keeps its own | `triggers.save` |
 | `save_schedule` | Yes | A schedule | `schedules.save` |
 | `save_action` | Yes | A project action, its command in full; `shared` puts it in `.seshboard.json` and approves it for you | `actions.save` |
 | `set_paused` | Yes | Pauses or resumes a trigger or schedule | `triggers.setPaused`, `schedules.setPaused` |
