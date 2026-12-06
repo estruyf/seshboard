@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Bot, Plus, X } from 'lucide-react';
-import { BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -27,6 +27,8 @@ const appliedLine = (at: number | null) => {
   const age = shortAge(at);
   return age === 'now' ? 'Applied just now' : /^\d+[mhd]$/.test(age) ? `Applied ${age} ago` : `Applied on ${age}`;
 };
+/** The choices a rule for `tool` offers: no Allow for deleting automation and cleaning up worktrees, which always ask. */
+const choicesFor = (tool: RuleTool) => CHOICES.filter((c) => ruleChoicesFor(tool).includes(c.value));
 /** "All projects" in the rule's project picker. */
 const ALL = '*';
 
@@ -261,7 +263,9 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
     <div className="flex flex-col gap-2" data-companion-rules>
       <div>
         <h4 className="text-ui font-semibold text-text">Rules</h4>
-        <p className="text-meta text-muted">Each start, message and automation change asks you on a card, unless a rule here allows or blocks it. {companion.name} never starts a session that bypasses permission prompts (Auto at most), whatever the rules say.</p>
+        <p className="text-meta text-muted">
+          Each start, message and automation change asks you on a card, unless a rule here allows or blocks it. Whatever the rules say, {companion.name} never starts a session that bypasses permission prompts (Auto at most), and deleting automation and cleaning up worktrees always ask.
+        </p>
       </div>
       {companion.rules.length > 0 && (
         <ul role="list" className="flex flex-col">
@@ -273,17 +277,28 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
               <span className="shrink-0 text-meta text-faint" data-companion-rule-applied>
                 {appliedLine(rule.lastAppliedAt)}
               </span>
-              <Select label={ruleLine(rule, nameOf)} value={rule.choice} options={CHOICES} onChange={(c) => set(rule.projectRoot, rule.tool, c)} dataAttrs={{ 'data-companion-rule-choice': rule.choice }} />
+              <Select label={ruleLine(rule, nameOf)} value={rule.choice} options={choicesFor(rule.tool)} onChange={(c) => set(rule.projectRoot, rule.tool, c)} dataAttrs={{ 'data-companion-rule-choice': rule.choice }} />
               <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} aria-label={`Remove: ${ruleLine(rule, nameOf)}`} data-tooltip="Remove: it asks again" onClick={() => set(rule.projectRoot, rule.tool, null)} data-companion-rule-remove />
             </li>
           ))}
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-2" data-companion-rule-new>
-        <Select label="Tool" value={tool} options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t] }))} onChange={(v) => setTool(v as RuleTool)} menuWidth={240} dataAttrs={{ 'data-companion-rule-tool': true }} />
+        <Select
+          label="Tool"
+          value={tool}
+          options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t], ...(ALWAYS_ASK.includes(t) ? { hint: 'Always asks' } : {}) }))}
+          onChange={(v) => {
+            setTool(v as RuleTool);
+            // No Allow for what always asks: Block is the rule left to set.
+            if (!ruleChoicesFor(v as RuleTool).includes(choice)) setChoice('block');
+          }}
+          menuWidth={260}
+          dataAttrs={{ 'data-companion-rule-tool': tool }}
+        />
         <span className="text-meta text-muted">in</span>
         <Select label="Project" value={project} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
-        <Select label="Choice" value={choice} options={CHOICES} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': true }} />
+        <Select label="Choice" value={choice} options={choicesFor(tool)} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': choice }} />
         <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => set(project === ALL ? null : project, tool, choice)} data-companion-rule-add>
           Add rule
         </Button>

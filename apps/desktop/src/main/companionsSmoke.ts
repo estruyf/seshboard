@@ -154,6 +154,16 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!second.startsWith('The user allowed it. Started')) return `start_session under the rule said: ${second}`;
     if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-rule="start_session:all"] [data-companion-rule-applied]')?.innerText.startsWith('Applied')`, 3_000))) return 'the rule does not say when it applied';
     await deps.shot('companion-settings.png');
+    // Deleting automation always asks: picking it leaves Block as the rule to set, with no Allow.
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-tool]').click()`);
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.startsWith('Delete automation'))`, 3_000))) return 'the rule’s tool list has no Delete automation';
+    await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].find((o) => o.innerText.startsWith('Delete automation')).click()`);
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-rule-new-choice]')?.dataset.companionRuleNewChoice === 'block'`, 3_000))) return 'picking Delete automation did not set the rule to Block';
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-new-choice]').click()`);
+    if (!(await waitInPage(win, `document.querySelectorAll('[role=listbox] [role=option]').length === 2`, 3_000))) return 'the choices for Delete automation are not Ask and Block only';
+    if (await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.trim() === 'Allow')`)) return 'Delete automation offers Allow';
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await waitInPage(win, `!document.querySelector('[role=listbox]')`, 2_000);
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
 
@@ -164,7 +174,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
     await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
-    return 'ok: New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete took it away';
+    return 'ok: New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away';
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');

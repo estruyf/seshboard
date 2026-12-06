@@ -327,6 +327,20 @@ describe('Companions: rules, orchestrators, automation and activity', () => {
     expect(toolCalls[1]!.args).toEqual({ pipeline: 'Build', task: 'x', under_this_session: false });
   });
 
+  it('always asks before delete and clean_worktrees: an Allow can’t be set, and one stored anyway still asks', async () => {
+    const { companions, toolCalls, store } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect(() => companions.setRule(id, null, 'delete', 'allow')).toThrow('always asks');
+    expect(() => companions.setRule(id, null, 'clean_worktrees', 'allow')).toThrow('always asks');
+    store.setRule(id, null, 'delete', 'allow');
+    store.setRule(id, null, 'clean_worktrees', 'allow');
+    await companions.run(id, 'own-1', 'delete', { project: 'app', kind: 'pipeline', id: 'p' });
+    await companions.run(id, 'own-1', 'clean_worktrees', { project: 'app' });
+    expect(toolCalls.map((c) => [c.tool, c.acting?.allowed])).toEqual([['delete', false], ['clean_worktrees', false]]);
+    companions.setRule(id, APP.root, 'delete', 'block');
+    expect(await companions.run(id, 'own-1', 'delete', { project: 'app', kind: 'pipeline', id: 'p' })).toMatchObject({ error: true });
+  });
+
   it('counts the tokens of its own sessions and of those it started', async () => {
     const { companions } = setup();
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });

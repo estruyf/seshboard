@@ -38,6 +38,7 @@ import {
   COMPANION_AUTOMATION_READS,
   COMPANION_AUTOMATION_WRITES,
   isRuleTool,
+  ruleChoicesFor,
   resolveRule,
   type ImageAttachment,
   type NamedCompanion,
@@ -480,6 +481,7 @@ export class Companions {
   setRule(id: string, projectRoot: string | null, tool: string, choice: RuleChoice | null): void {
     if (!this.deps.store.get(id)) throw new Error('No such companion.');
     if (!isRuleTool(tool)) throw new Error(`No rule for ${tool}.`);
+    if (choice && !ruleChoicesFor(tool).includes(choice)) throw new Error(`${tool} always asks on its card: a rule can only block it.`);
     this.deps.store.setRule(id, projectRoot, tool, choice);
     this.deps.changed();
   }

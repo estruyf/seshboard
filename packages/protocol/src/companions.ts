@@ -336,6 +336,14 @@ export const RULE_TOOL_LABELS: Record<RuleTool, string> = {
   clean_worktrees: 'Clean up merged worktrees',
 };
 
+/**
+ * Tools that always ask on their card, whatever a rule says: what they do can't be undone from Seshboard. A rule may
+ * still Block them.
+ */
+export const ALWAYS_ASK: readonly RuleTool[] = ['delete', 'clean_worktrees'];
+/** The choices a rule for `tool` may have: no Allow for the ones that always ask. */
+export const ruleChoicesFor = (tool: RuleTool): readonly RuleChoice[] => (ALWAYS_ASK.includes(tool) ? ['ask', 'block'] : RULE_CHOICES);
+
 /** A rule as stored: for one project (its folder) or all of them (`null`). */
 export interface CompanionRule {
   companionId: string;
@@ -353,7 +361,9 @@ export interface CompanionRule {
 export function resolveRule<R extends Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>>(rules: readonly R[], tool: RuleTool, projectRoot: string | null): { choice: RuleChoice; rule: R | null } {
   const forTool = rules.filter((r) => r.tool === tool);
   const rule = (projectRoot !== null ? forTool.find((r) => r.projectRoot === projectRoot) : undefined) ?? forTool.find((r) => r.projectRoot === null) ?? null;
-  return { choice: rule?.choice ?? 'ask', rule };
+  // An Allow for a tool that always asks (one stored before, or by hand) asks all the same.
+  const choice = rule?.choice ?? 'ask';
+  return { choice: choice === 'allow' && ALWAYS_ASK.includes(tool) ? 'ask' : choice, rule };
 }
 
 /** "Allow · Start sessions in app", as a line in Settings and in what a tool says back. */

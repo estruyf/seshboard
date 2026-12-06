@@ -6068,7 +6068,7 @@
     },
     {
       "id": "feature:companion-rules",
-      "name": "Companion rules: Ask, Allow or Block starting sessions, starting orchestrators, messaging its sessions and each automation change, per project or for all, with when each rule last applied",
+      "name": "Companion rules: Ask, Allow or Block starting sessions, starting orchestrators, messaging its sessions and each automation change, per project or for all, with when each rule last applied; deleting automation and cleaning up worktrees always ask (Block only)",
       "page": "sessions/orchestrator"
     },
     {
