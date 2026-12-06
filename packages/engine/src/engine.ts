@@ -1847,7 +1847,7 @@ export function createEngine(options: EngineOptions): Engine {
       // The smoke test never sends a prompt to an agent: the companion's session is a stand-in.
       if (options.stubQueueStarts) {
         const sessionId = `smoke-companion-${randomUUID()}`;
-        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'companion', sessionId, cwd: folder, prompt, appendSystem, profileId: companion.profileId })}\n`);
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'companion', sessionId, cwd: folder, prompt, appendSystem, profileId: companion.profileId, title: companion.name })}\n`);
         standInHost({ sessionId, cwd: folder, state: 'idle' });
         return sessionId;
       }
@@ -1864,11 +1864,29 @@ export function createEngine(options: EngineOptions): Engine {
           profileId: companion.profileId && profiles.has(companion.profileId) ? companion.profileId : null,
           checkoutBranch: null,
         },
-        { appendSystem },
+        // Its name as the title from the start: set by a rename after it, Claude Code's own title from the greeting turn
+        // came later and won.
+        { appendSystem, title: companion.name },
       );
-      pendingTitles.set(sessionId, companion.name);
-      applyTitles([sessionId]);
+      // Another agent takes its title the way Rename does, once its transcript is there.
+      if (profiles.providerProfiles().some((p) => p.id === companion.profileId)) {
+        pendingTitles.set(sessionId, companion.name);
+        applyTitles([sessionId]);
+      }
       return sessionId;
+    },
+    // Renamed: its chat follows, unless you gave the chat a title of your own.
+    retitle: (sessionId, from, to) => {
+      const summary = sessions.get(sessionId);
+      const current = summary?.customTitle ?? null;
+      if (current !== null && current !== from) return;
+      if (!summary) {
+        pendingTitles.set(sessionId, to);
+        return;
+      }
+      void renameSession(sessionId, to)
+        .then(() => sessions.reread(sessionId))
+        .catch((error: Error) => log('warn', `Companions: could not retitle ${sessionId}: ${error.message}`));
     },
     pr: (id) => orchestratorPr(id) ?? null,
     catchUp: (id) => catchUpStore.get(id),
@@ -3814,7 +3832,7 @@ export function createEngine(options: EngineOptions): Engine {
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
-  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null } = {}) => {
+  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null } = {}) => {
     // Another device's new settings, skills and memory, before Claude Code reads them (a few seconds at most).
     await sync.service.beforeSession().catch(() => {});
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
@@ -3959,7 +3977,7 @@ export function createEngine(options: EngineOptions): Engine {
         return { model: route.ok ? route.model : null, effort, autoPick: autoPickOf(route.ok ? { ...route, effort } : { ...route, model: null, effort: null }) };
       };
       const prepare = prepared ? prepared.then((done) => ({ cwd: done.path })) : undefined;
-      sessionId = await hosts.create({ ...create, ...own, cwd, worktree, profileId, ...(prepare ? { prepare } : {}), ...(routes ? { pickModel } : {}), ...(setup ? { beforeFirstMessage: setup } : {}) });
+      sessionId = await hosts.create({ ...create, ...own, ...(extra.title ? { title: extra.title } : {}), cwd, worktree, profileId, ...(prepare ? { prepare } : {}), ...(routes ? { pickModel } : {}), ...(setup ? { beforeFirstMessage: setup } : {}) });
     }
     if (origin) {
       // Where it works on the pull request (the checkout's top folder, as git status reports it), and on which branch.

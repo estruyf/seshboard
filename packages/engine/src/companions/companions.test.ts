@@ -418,6 +418,19 @@ describe('Companions: on another agent', () => {
     expect(companions.ofSession('own-2')?.id).toBe(id);
   });
 
+  it('has its chat follow a new name, from Edit and from a rename', async () => {
+    const retitled: Array<[string, string, string]> = [];
+    const { companions } = setup({ retitle: (sessionId, from, to) => void retitled.push([sessionId, from, to]) });
+    const { id } = await companions.create(DRAFT);
+    companions.update(id, { ...DRAFT, name: 'Vega' });
+    companions.rename(id, 'Lyra');
+    companions.update(id, { ...DRAFT, name: 'Lyra', instructions: 'Same name.' });
+    expect(retitled).toEqual([
+      ['own-1', 'Nova', 'Vega'],
+      ['own-1', 'Vega', 'Lyra'],
+    ]);
+  });
+
   it('keeps a look whose agent reported no tokens as unknown, not 0', async () => {
     const { companions } = setup({ runLook: async () => ({ tokens: null, error: null }) });
     const { id } = await companions.create(DRAFT);

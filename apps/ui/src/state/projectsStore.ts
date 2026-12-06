@@ -3,18 +3,21 @@ import { create } from 'zustand';
 import type { ProjectInfo, SessionSummary } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { withQuestions } from '../lib/questions.ts';
+import { companionEntries } from './companions.ts';
 import { useSessions } from './sessionsStore.ts';
 import { secondaryWindow } from './popoutsStore.ts';
 
 const FILTER_KEY = 'ui.projectFilter';
 
 interface ProjectsState {
-  /** By folder: the engine's list, plus the quick questions folder (named Questions, never a project). */
+  /** By folder: the engine's list, plus the quick questions folder (named Questions) and each companion's (named after it), never projects. */
   projects: Map<string, ProjectInfo>;
   /** The list as the engine sent it. */
   listed: ProjectInfo[];
   /** The scratch folder quick questions run in; null until the engine has said. */
   questionsDir: string | null;
+  /** The companions' folders and names (`companionsStore` keeps them here). */
+  companionFolders: Array<{ folder: string; name: string }>;
   /** The first list has arrived. */
   loaded: boolean;
   /** Show only this project's sessions; null = all projects. */
@@ -34,6 +37,7 @@ interface ProjectsState {
   newSessionProfile: string | null;
   setProjects(projects: ProjectInfo[]): void;
   setQuestionsDir(dir: string): void;
+  setCompanionFolders(companions: Array<{ folder: string; name: string }>): void;
   setFilter(root: string | null): void;
   toggleArchived(): void;
   reload(): void;
@@ -42,10 +46,20 @@ interface ProjectsState {
   startWith(profileId: string | null): void;
 }
 
+/** The projects map: the engine's list, the quick questions folder, and the companions' folders. */
+function projectsMap(listed: readonly ProjectInfo[], questionsDir: string | null, companions: ReadonlyArray<{ folder: string; name: string }>): Map<string, ProjectInfo> {
+  const map = withQuestions(listed, questionsDir);
+  for (const entry of companionEntries(companions)) map.set(entry.root, entry);
+  return map;
+}
+
+const sameFolders = (a: ReadonlyArray<{ folder: string; name: string }>, b: ReadonlyArray<{ folder: string; name: string }>) => a.length === b.length && a.every((c, i) => c.folder === b[i]!.folder && c.name === b[i]!.name);
+
 export const useProjects = create<ProjectsState>()((set) => ({
   projects: new Map(),
   listed: [],
   questionsDir: null,
+  companionFolders: [],
   loaded: false,
   filter: null,
   archivedOpen: false,
@@ -55,8 +69,10 @@ export const useProjects = create<ProjectsState>()((set) => ({
   newSessionWorktree: false,
   newSessionPrompt: null,
   newSessionProfile: null,
-  setProjects: (listed) => set((s) => ({ listed, projects: withQuestions(listed, s.questionsDir), loaded: true })),
-  setQuestionsDir: (questionsDir) => set((s) => ({ questionsDir, projects: withQuestions(s.listed, questionsDir) })),
+  setProjects: (listed) => set((s) => ({ listed, projects: projectsMap(listed, s.questionsDir, s.companionFolders), loaded: true })),
+  setQuestionsDir: (questionsDir) => set((s) => ({ questionsDir, projects: projectsMap(s.listed, questionsDir, s.companionFolders) })),
+  setCompanionFolders: (companionFolders) =>
+    set((s) => (sameFolders(s.companionFolders, companionFolders) ? {} : { companionFolders, projects: projectsMap(s.listed, s.questionsDir, companionFolders) })),
   setFilter: (filter) => set({ filter }),
   toggleArchived: () => set((s) => ({ archivedOpen: !s.archivedOpen })),
   reload: () => set((s) => ({ version: s.version + 1 })),

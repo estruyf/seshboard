@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
-import { companionActivity, companionAddressIn, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, companionAddressIn, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
 
 describe('companions in the UI', () => {
   it('tells a companion’s sessions from the others by their folder', () => {
@@ -59,5 +59,16 @@ describe('companions in the UI', () => {
     const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const }] };
     expect(startedBy([nova], 's1')?.name).toBe('Nova');
     expect(startedBy([nova], 's2')).toBeNull();
+  });
+});
+
+describe('companionOfFolder and companionEntries', () => {
+  const companions = [{ id: 'c1', name: 'Nova', folder: '/home/.seshboard/companions/83c78fba' }];
+  it('says whose folder a session works in, and names that folder after the companion', () => {
+    expect(companionOfFolder('/home/.seshboard/companions/83c78fba', companions)?.name).toBe('Nova');
+    expect(companionOfFolder('/home/.seshboard/companions/83c78fba/notes', companions)?.name).toBe('Nova');
+    expect(companionOfFolder('/work/app', companions)).toBeNull();
+    expect(companionOfFolder(null, companions)).toBeNull();
+    expect(companionEntries(companions)).toEqual([expect.objectContaining({ root: '/home/.seshboard/companions/83c78fba', name: 'Nova', added: false, sessionCount: 0 })]);
   });
 });

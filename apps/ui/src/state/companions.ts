@@ -1,13 +1,44 @@
-import { isSameOrInside, parseCompanionAddress, type NamedCompanion } from '@seshboard/protocol/client';
+import { isSameOrInside, parseCompanionAddress, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 
 /*
  * Companions (#424): the rules the sidebar section, the session header and the palette share. Pure, so tests import it.
  */
 
+/**
+ * Whose folder `path` is: the companion a session there belongs to (its own chat, or an older one of it), or null. The
+ * one test every view goes through, by way of the projects map (`companionEntries`) and `ProjectIcon`.
+ */
+export function companionOfFolder<C extends Pick<NamedCompanion, 'folder'>>(path: string | null | undefined, companions: readonly C[]): C | null {
+  if (!path) return null;
+  return companions.find((c) => isSameOrInside(path, c.folder)) ?? null;
+}
+
 /** A session in a companion's folder (its own, or an older one of it): the Companions section shows it, not the list. */
 export function isCompanionSession(cwd: string, companions: readonly Pick<NamedCompanion, 'folder'>[]): boolean {
-  return companions.some((c) => isSameOrInside(cwd, c.folder));
+  return companionOfFolder(cwd, companions) !== null;
+}
+
+/**
+ * Each companion's folder as an entry in the projects map, named after the companion: every place that names a
+ * session's project (the header, pop-outs, panes, Go to, Home, tabs) then says "Nova", never its folder's id. Like the
+ * quick questions folder's, it is never `added` and counts no sessions, so no list of projects shows it.
+ */
+export function companionEntries(companions: readonly Pick<NamedCompanion, 'folder' | 'name'>[]): ProjectInfo[] {
+  return companions.map((c) => ({
+    root: c.folder,
+    name: c.name,
+    nameSource: 'custom',
+    icon: null,
+    iconSource: null,
+    added: false,
+    exists: true,
+    order: null,
+    defaults: { model: null, effort: null, permissionMode: null, workspace: null, baseRef: null, branch: null, defaultBranch: null },
+    profileId: null,
+    sessionCount: 0,
+    lastActivity: null,
+  }));
 }
 
 /** How a companion's row says it is: its own session's state, and what the sessions it started need of you. */

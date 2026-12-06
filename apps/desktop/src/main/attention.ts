@@ -1,4 +1,4 @@
-import { agentName, badgeCount, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
+import { agentName, badgeCount, isSameOrInside, PROVIDER_NAMES, requestAttention, sessionAttentions, type AttentionPrefs, type AttentionState, type SessionAttention, type SessionSummary, type ChecksFinished, type HostState, type LiveSession, type OptionalProvider, type PermissionRequest, type SessionHostInfo, type TerminalInfo } from '@seshboard/protocol/client';
 
 export interface AttentionEvent {
   kind: 'sync-issue' | 'needs-you' | 'finished' | 'failed' | 'action-done' | 'resumed' | 'checks-failed' | 'checks-passed' | 'cache-expiring' | 'queue-started' | 'queue-skipped' | 'schedule-started' | 'schedule-queued' | 'schedule-skipped' | 'trigger-started' | 'trigger-paused' | 'pipeline-stopped' | 'pipeline-done' | 'reminder' | 'canvas' | 'nudge';
@@ -57,8 +57,12 @@ export class Attention {
   /** Another provider's sessions (Codex, Copilot), from their hosts: their news names that provider. */
   private readonly providers = new Map<string, OptionalProvider>();
 
-  /** `external`: whether sessions from other apps are shown (Settings); off, Terminal sessions are left alone. */
-  constructor(private readonly options: { external?: () => boolean } = {}) {}
+  /**
+   * `external`: whether sessions from other apps are shown (Settings); off, Terminal sessions are left alone.
+   * `companionsFolder`: where companions keep their folders; a session there is a companion's chat, named by its title
+   * (the companion's name) alone, never by its folder's id.
+   */
+  constructor(private readonly options: { external?: () => boolean; companionsFolder?: () => string | null } = {}) {}
 
   setTitle(sessionId: string, title: string): void {
     this.titles.set(sessionId, title);
@@ -80,6 +84,8 @@ export class Attention {
 
   label(sessionId: string, cwd: string | null): string {
     const title = this.titles.get(sessionId) ?? 'New session';
+    const companions = this.options.companionsFolder?.() ?? null;
+    if (cwd && companions && isSameOrInside(cwd, companions)) return title;
     return cwd ? `${title} · ${basename(cwd)}` : title;
   }
 

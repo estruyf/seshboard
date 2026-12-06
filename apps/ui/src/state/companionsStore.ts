@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type { NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { engineConnection } from '../engine/connection.ts';
+import { useProjects } from './projectsStore.ts';
 import { useRows } from './rowsStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { toast } from './toastStore.ts';
@@ -33,7 +34,11 @@ export const useCompanions = create<CompanionsState>()((set) => ({
   starting: new Set(),
   focus: null,
   setFocus: (focus) => set({ focus }),
-  set: (companions) => set({ companions, loaded: true }),
+  set: (companions) => {
+    set({ companions, loaded: true });
+    // Their folders name themselves after them wherever a session's project shows (`companionEntries`).
+    useProjects.getState().setCompanionFolders(companions.map((c) => ({ folder: c.folder, name: c.name })));
+  },
   edit: (editing) => set({ editing }),
   setStarting: (id, on) =>
     set((s) => {

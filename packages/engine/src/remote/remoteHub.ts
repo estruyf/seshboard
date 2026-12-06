@@ -1031,8 +1031,18 @@ export class RemoteHub {
 
   // --- What a phone may do --------------------------------------------------------------------------------------
 
+  /**
+   * Projects' names by folder, for what a phone shows: a companion's folder is named after the companion, so its chat
+   * says "Nova" and never its folder's id.
+   */
+  private projectNames(): Map<string, string> {
+    const names = new Map(this.options.projects().map((p) => [p.root, p.name]));
+    for (const companion of this.options.companions?.list() ?? []) names.set(companion.folder, companion.name);
+    return names;
+  }
+
   private list(): RemoteSessions {
-    const projectNames = new Map(this.options.projects().map((p) => [p.root, p.name]));
+    const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
     const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
     const triggers = this.options.triggerSessions?.();
@@ -1045,7 +1055,7 @@ export class RemoteHub {
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
   private archived(): RemoteArchivedSession[] {
-    const projectNames = new Map(this.options.projects().map((p) => [p.root, p.name]));
+    const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
     return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}) });
   }

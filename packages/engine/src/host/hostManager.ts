@@ -274,6 +274,8 @@ export interface CreateParams {
   orchestrator?: boolean;
   /** Text for after Claude Code's prompt: an orchestrator's role, a project's instructions for a session one starts. */
   appendSystem?: string | null;
+  /** Its title from the start (a companion's own session: the companion's name), instead of one Claude Code makes. */
+  title?: string | null;
   /**
    * Auto picks the model after the session has opened: it starts on `model`, shows your message and that Auto is
    * choosing, and the message goes once the pick is in (and setup has finished). Null model: the default model.
@@ -361,7 +363,7 @@ export class HostManager {
     await this.deps.links?.warm(params.prompt);
     // A warm process started without the read-only hook, the orchestrator's tools and any text after the prompt, and
     // in another folder than a worktree still being made.
-    const warm = params.readOnly || params.orchestrator || params.appendSystem || params.prepare ? undefined : this.takeWarm(params);
+    const warm = params.readOnly || params.orchestrator || params.appendSystem || params.title || params.prepare ? undefined : this.takeWarm(params);
     const sessionId = warm?.sessionId ?? randomUUID();
     const host = await this.spawn(
       {
@@ -377,6 +379,7 @@ export class HostManager {
         ...(params.readOnly ? { readOnly: true } : {}),
         ...(params.orchestrator ? { orchestrate: true } : {}),
         ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}),
+        ...(params.title ? { title: params.title } : {}),
       },
       warm,
     );

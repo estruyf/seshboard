@@ -129,6 +129,8 @@ export interface CompanionsDeps {
    * can have a background look (Claude Code's, and a provider's whose driver has `look`). Left out (tests): Claude Code.
    */
   agentOf?(profileId: string | null): { name: string; look: boolean };
+  /** Its own chat's title follows a new name (`from` → `to`), unless the chat was given a title of its own. */
+  retitle?(sessionId: string, from: string, to: string): void;
   /** Do not disturb holds, or a usage limit stops this profile (the look waits then). */
   lookBlocked?(profileId: string | null): { dnd: boolean; limited: boolean };
   /**
@@ -294,6 +296,7 @@ export class Companions {
     const checked = readCompanionDraft(draft, this.names(id));
     if ('error' in checked) throw new Error(checked.error);
     this.deps.store.update(id, checked);
+    if (checked.name !== companion.name && companion.sessionId) this.deps.retitle?.(companion.sessionId, companion.name, checked.name);
     if (checked.profileId !== companion.profileId) {
       if (companion.sessionId) this.deps.store.setSession(id, null);
       if (!this.agent(checked.profileId).look && companion.look.kind !== 'off') this.deps.store.setLook(id, { kind: 'off' });
@@ -312,6 +315,7 @@ export class Companions {
     const checked = readCompanionDraft({ ...companion, name }, this.names(id));
     if ('error' in checked) throw new Error(checked.error);
     this.deps.store.rename(id, checked.name);
+    if (checked.name !== companion.name && companion.sessionId) this.deps.retitle?.(companion.sessionId, companion.name, checked.name);
     this.deps.changed();
   }
 

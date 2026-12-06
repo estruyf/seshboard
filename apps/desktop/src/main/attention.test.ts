@@ -205,3 +205,13 @@ describe('Attention.workingCount', () => {
     expect(attention.working()).toBe(true);
   });
 });
+
+describe('Attention: a companion’s chat', () => {
+  it('is named by its title alone, never by its folder’s id', () => {
+    const a = new Attention({ companionsFolder: () => '/home/.seshboard/companions' });
+    a.setTitle('s1', 'Nova');
+    expect(a.label('s1', '/home/.seshboard/companions/83c78fba')).toBe('Nova');
+    a.setTitle('s2', 'Fix login');
+    expect(a.label('s2', '/work/app')).toBe('Fix login · app');
+  });
+});
