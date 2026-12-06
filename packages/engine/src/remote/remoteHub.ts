@@ -565,9 +565,9 @@ export class RemoteHub {
   }
 
   /** Pair a device: the link for the QR code, with the engine's address and a secret for one use. */
-  startPairing(): { url: string; expiresAt: number } {
+  startPairing(back = false): { url: string; expiresAt: number } {
     const { identity, address } = this.reachable();
-    const { secret, expiresAt } = this.pairing.start();
+    const { secret, expiresAt } = this.pairing.start(back);
     return { url: `${this.appUrl}#${remoteLinkFragment({ kind: 'pair', enginePublicKey: identity.publicKey, secret, address })}`, expiresAt };
   }
 

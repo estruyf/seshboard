@@ -1053,7 +1053,8 @@ export const RemoteStatus = z.object({
   addressChanged: z.boolean().default(false),
   pairing: z.object({
     offer: z.object({ expiresAt: z.number() }).nullable(),
-    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number() }).nullable(),
+    /** `back`: a computer this one just paired with pairs back (#419); the app asks with its own card. */
+    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number(), back: z.literal(true).optional() }).nullable(),
     locked: z.boolean(),
   }),
 });

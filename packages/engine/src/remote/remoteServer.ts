@@ -447,7 +447,10 @@ export class RemoteServer {
         if (!claimed || asked || pairing.generation !== generation) throw new RpcError('DENIED', 'Pairing is closed');
         asked = true;
         const allowed = await pairing.ask(name, pairingCode(session.handshakeHash));
-        if (!allowed) throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
+        if (!allowed) {
+          this.options.log('info', `Remote: pairing ${name} was not allowed (denied, timed out or cancelled)`);
+          throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
+        }
         const device = this.options.devices.add(name, phoneKey, kind);
         this.options.log('info', `Remote: paired ${name}`);
         return { deviceId: device.id };

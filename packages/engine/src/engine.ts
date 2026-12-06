@@ -635,7 +635,7 @@ export function createEngine(options: EngineOptions): Engine {
     try {
       if (!features.includes(REMOTE_FEATURE_PAIR_BACK)) throw new Error('it runs an older Seshboard');
       if (!remote || !computers) throw new Error('Remote is off here');
-      const { url } = remote.startPairing();
+      const { url } = remote.startPairing(true);
       const { started } = (await computers.call(computerId, 'pair.back', { link: url })) as { started: boolean };
       log('info', `Other computers: asked ${name} to pair back${started ? '' : ', which it is already'}`);
     } catch (error) {
