@@ -278,11 +278,11 @@ describe('Companions: rules, orchestrators, automation and activity', () => {
     expect(() => companions.setRule(id, null, 'notify_me', 'allow')).toThrow();
   });
 
-  it('never starts a session in a mode that skips permission prompts', async () => {
+  it('never starts a session that bypasses permission prompts: Auto at most, as #419 decided', async () => {
     const { companions, started } = setup({ plan: (_p, root, args) => ({ draft: { cwd: root, prompt: args.prompt, permissionMode: 'bypassPermissions', workspace: 'worktree' } as LaterDraft, agent: null, workspace: 'worktree' }) });
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' });
-    expect(started[0]!.draft.permissionMode).toBe('acceptEdits');
+    expect(started[0]!.draft.permissionMode).toBe('auto');
   });
 
   it('asks once per session before messaging one it started, unless a rule says otherwise', async () => {

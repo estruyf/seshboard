@@ -261,7 +261,7 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
     <div className="flex flex-col gap-2" data-companion-rules>
       <div>
         <h4 className="text-ui font-semibold text-text">Rules</h4>
-        <p className="text-meta text-muted">Each start, message and automation change asks you on a card, unless a rule here allows or blocks it. {companion.name} never starts a session in a mode that skips permission prompts, whatever the rules say.</p>
+        <p className="text-meta text-muted">Each start, message and automation change asks you on a card, unless a rule here allows or blocks it. {companion.name} never starts a session that bypasses permission prompts (Auto at most), whatever the rules say.</p>
       </div>
       {companion.rules.length > 0 && (
         <ul role="list" className="flex flex-col">

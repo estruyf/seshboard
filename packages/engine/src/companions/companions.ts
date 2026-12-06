@@ -17,6 +17,7 @@ import {
   writeAgentMessage,
   writeSessionUpdate,
   type CatchUp,
+  capMode,
   type CompanionDraft,
   type CompanionRule,
   type CompanionSuggestion,
@@ -47,7 +48,7 @@ import {
   type WorkerEnd,
   type WorkerStatus,
 } from '@seshboard/protocol';
-import { AgentWaits, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
+import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion } from './companionStore.ts';
 
@@ -124,6 +125,8 @@ export interface CompanionsDeps {
     read(sessionId: string, computer: string, remoteId: string): Promise<OrchestratorToolResult>;
     computers(sessionId: string, projectRoot: string | undefined): Promise<OrchestratorToolResult>;
   };
+  /** The message limits of Settings › Remote (#419), which messages to a companion count against too. */
+  messageLimits?(): { perHour: number; withoutYou: number };
   /** Tokens of these sessions, today and over the last 7 days (Usage's by-session rows). */
   tokens?(sessionIds: readonly string[], profileId: string | null): { today: number; week: number };
   /** Something the windows show changed. */
@@ -134,8 +137,11 @@ export interface CompanionsDeps {
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
 /** What a Block rule says back. */
 const blockedText = (companion: { name: string }, what: string, project: string) => `The user’s rules don’t let ${companion.name} ${what} in ${project}. Do not try again; tell the user if it matters.`;
-/** Built in, whatever the project says: a companion never starts a session in a mode that skips permission prompts. */
-const withoutBypass = (draft: LaterDraft): LaterDraft => (draft.permissionMode === 'bypassPermissions' ? { ...draft, permissionMode: 'acceptEdits' } : draft);
+/**
+ * Built in, whatever the project says: a companion never starts a session that bypasses permission prompts. As an
+ * agent's start on another computer (#419's decision), the closest that runs without you is Auto.
+ */
+const withoutBypass = (draft: LaterDraft): LaterDraft => ({ ...draft, permissionMode: capMode(draft.permissionMode ?? 'default', 'none') });
 const waitMs = (args: Record<string, unknown>) => Math.min(60, Math.max(1, typeof args.timeout_minutes === 'number' ? Math.round(args.timeout_minutes) : 10)) * 60_000;
 const waitedText = (title: string, end: WaitEnd, args: Record<string, unknown>) =>
   end.end === 'timeout' ? `"${title}" is still working after ${waitMs(args) / 60_000} minutes. wait_for_session waits again.` : 'The wait stopped: your turn ended.';
@@ -162,7 +168,7 @@ export class Companions {
   /** Sessions a companion started with `report_back`: a Session update goes to it when their turns end. */
   private readonly reporting = new Set<string>();
   private readonly waits = new AgentWaits();
-  private readonly limits = new MessageLimits();
+  private readonly limits = new MessageLimits(Date.now, () => this.deps.messageLimits?.() ?? { perHour: MESSAGES_PER_HOUR, withoutYou: MESSAGES_WITHOUT_YOU });
   /** `<companion session>\n<target>`: sessions you allowed a companion to message, until a restart (its rule's Ask). */
   private readonly allowedTargets = new Set<string>();
   /** `<session>\n<companion>`: sessions you allowed to message a companion, until a restart. */

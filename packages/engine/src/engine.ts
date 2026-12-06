@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
+  capMode,
   ORCHESTRATOR_TOKEN_ENV,
   COMPANION_GREETING,
   COMPANIONS_FOLDER,
@@ -1888,6 +1889,10 @@ export function createEngine(options: EngineOptions): Engine {
         })
       ).allowed,
     lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+    messageLimits: () => {
+      const settings = remote?.status().settings;
+      return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
+    },
     sessionTool: (sessionId, tool, args, acting) => sessionTools.run(sessionId, tool as SeshboardTool, args, false, acting),
     askCard: async (sessionId, card) =>
       (
@@ -1912,7 +1917,7 @@ export function createEngine(options: EngineOptions): Engine {
         orchestrator.mark(sessionId, resolver.resolve(root).root);
         return { sessionId };
       }
-      const mode = planned.draft.permissionMode === 'bypassPermissions' ? 'acceptEdits' : (planned.draft.permissionMode ?? 'default');
+      const mode = capMode(planned.draft.permissionMode ?? 'default', 'none');
       const { sessionId } = await createSession({ cwd: root, prompt: goal, attachments: [], model: planned.draft.model ?? null, permissionMode: mode, effort: planned.draft.effort ?? null, worktree: null, profileId: planned.draft.profileId ?? null, checkoutBranch: null, orchestrator: true });
       return { sessionId };
     },
