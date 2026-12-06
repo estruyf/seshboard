@@ -112,8 +112,8 @@ export function seshboardToolSpecs(): readonly OrchestratorToolSpec[] {
     write(
       'hand_off',
       'Hand off',
-      `Asks the user to go on in a fresh session when this one’s context is nearly full: a new session in the same folder, with your brief and a link to this session, under this one in the sidebar. ${ASKS}`,
-      args({ brief: text('What the next session needs: the goal, what is done, what is left, decisions made, files that matter'), title: text('Its title. Leave out for this session’s.', MAX_WORKER_TITLE) }, ['brief']),
+      `Asks the user to go on in a fresh session when this one’s context is nearly full: a new session in the same folder, with your brief and a link to this session, under this one in the sidebar. With computer, the fresh session starts on that paired computer instead, in this project there, as start_session with computer does. ${ASKS}`,
+      args({ brief: text('What the next session needs: the goal, what is done, what is left, decisions made, files that matter'), title: text('Its title. Leave out for this session’s.', MAX_WORKER_TITLE), computer: text('A paired computer’s name, from list_computers, when the user asks to go on there. Leave out for this computer.') }, ['brief']),
     ),
     read('list_canvases', 'List canvases', 'Lists this project’s canvases: web apps from .seshboard/canvases that show in the session’s side panel, such as a content dashboard or an editor. Each with its id, what it is for, whether the user trusted it, and, once it is open, the actions it gives you.'),
     write('open_canvas', 'Open a canvas', 'Shows one of the project’s canvases in the session’s side panel, and starts it when it is not running. The user must have trusted it: if not, the panel asks them, and you try again after they did. Returns its actions.', args({ canvas: text('The canvas’s id, from list_canvases'), project: text('One of the user’s canvases that works on other projects: the project to show it on, by name or folder. Left out: this session’s project'), input: { description: 'What to show, when the canvas takes one (its description says)' } }, ['canvas'])),

@@ -573,6 +573,14 @@ export class SessionTools {
     const brief = typeof args.brief === 'string' ? args.brief.trim() : '';
     if (!brief) return fail('hand_off needs a brief: the goal, what is done, what is left.');
     const title = (typeof args.title === 'string' && args.title.trim()) || session.title;
+    const computer = typeof args.computer === 'string' ? args.computer.trim() : '';
+    if (computer) {
+      // On another computer it is a start there, on start_session's card that names the computer and its project. Its
+      // transcript isn't there to link, so the brief says where it came from.
+      const prompt = `${brief}\n\nThis continues the session "${session.title}" (${sessionId}) on another computer, which handed its work to this one.`;
+      const started = await this.deps.startChild(sessionId, { title, prompt, computer, workspace: 'current' });
+      return started.error || !started.text.startsWith('The user allowed it.') ? started : { text: `${started.text} Stop here: tell the user in one line that the session on ${computer} has it.` };
+    }
     const cwd = session.cwd ?? session.projectRoot!;
     const answer = await this.ask(sessionId, 'hand_off', args, {
       title: `wants to go on in a fresh session: ${title}`,

@@ -62,6 +62,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     'worktrees.remove': ({ items }) => ({ results: items.map((i: { path: string }) => ({ path: i.path, ok: true, code: null, error: null })) }),
   };
   const linked: Array<{ id: number; sessionId: string; peerSessionId: string; peerTitle: string }> = [];
+  const started: Array<Record<string, unknown>> = [];
   const tools = new SessionTools({
     session: (id) => (id === 'elsewhere' ? { projectRoot: OTHER, cwd: OTHER, profileId: null, title: 'Elsewhere' } : { projectRoot: ROOT, cwd: `${ROOT}/.claude/worktrees/w1`, profileId: 'default', title: id === 'old' ? 'Old work' : 'This one' }),
     projects: () => [
@@ -75,7 +76,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return handler(params);
     }) as SessionToolsDeps['call'],
     ask: async (_id, ask) => (asks.push(ask), answer),
-    startChild: async () => ({ text: 'child' }),
+    startChild: async (_s, args) => (started.push(args), { text: args.computer === 'mystic' ? 'The user allowed it. Started "x" on mystic.' : 'The user did not start it.' }),
     listComputers: async () => ({ text: 'computers' }),
     findOn: async (_s, computer, query, limit) => ({ text: `find on ${computer} ${query ?? '-'} ${limit}` }),
     readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
@@ -124,7 +125,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -439,6 +440,16 @@ describe('the helpers', () => {
     expect(schedules[0]).toMatchObject({ name: 'Nightly', rule: { kind: 'once', date: '2026-11-27', time: '09:00' } });
     expect(asks.map((a) => a.card.kind)).toEqual(['later', 'later']);
     expect(await tools.run('s1', 'start_later', { prompt: 'x', when: 'at', at: '2020-01-01T09:00' })).toMatchObject({ error: true });
+  });
+
+  it('hands off to a session on another computer through start_session’s card there (#419)', async () => {
+    const { tools, started, asks } = setup();
+    const result = await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'mystic' });
+    expect(started).toEqual([{ title: 'This one', prompt: expect.stringContaining('Goal: X.\n\nThis continues the session "This one" (s1) on another computer'), computer: 'mystic', workspace: 'current' }]);
+    expect(result.text).toContain('Stop here: tell the user in one line that the session on mystic has it.');
+    // Its own card is start_session's, there: none here.
+    expect(asks).toEqual([]);
+    expect((await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'elsewhere' })).text).toBe('The user did not start it.');
   });
 
   it('says the limits, hands off and cleans up merged worktrees after a card', async () => {
