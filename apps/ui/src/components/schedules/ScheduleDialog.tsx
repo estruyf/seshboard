@@ -193,7 +193,7 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ui text-muted">Every</span>
                 <Select<string> label="Every" className={CHIP} value={String(form.every)} onChange={(v) => update({ every: Number(v) })} options={EVERY_WEEKS} dataAttrs={{ 'data-schedule-every': true }} />
-                {form.every > 1 && (
+                {(form.every > 1 || form.keepFrom) && (
                   <>
                     <label htmlFor={`${id}-from`} className="text-ui text-muted">
                       from

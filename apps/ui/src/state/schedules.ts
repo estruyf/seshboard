@@ -86,6 +86,8 @@ export interface ScheduleForm {
   /** Every week: every 1 to 4 weeks, from a local date (`YYYY-MM-DD`). */
   every: number;
   from: string;
+  /** The saved rule has a start date: kept (and shown) at every week too, so an edit doesn't move its first run. */
+  keepFrom: boolean;
   /** Every month: on a day, on the nth weekday, or on the last day. */
   monthMode: 'day' | 'nth' | 'last';
   /** Every month's day, as typed. */
@@ -116,7 +118,7 @@ export function inOneHour(now: number): Pick<ScheduleForm, 'date' | 'time'> {
 export function newForm(name: string, now: number): ScheduleForm {
   const today = new Date(now);
   const inAMonth = new Date(today.getFullYear(), today.getMonth() + 1, today.getDate());
-  return { name, repeat: 'weekdays', days: [today.getDay()], every: 1, from: dateOf(today), monthMode: 'day', monthDay: String(today.getDate()), nth: 1, weekday: 'workday', date: inOneHour(now).date, time: '08:00', ends: 'never', endDate: dateOf(inAMonth), endRuns: 10, missed: 'run' };
+  return { name, repeat: 'weekdays', days: [today.getDay()], every: 1, from: dateOf(today), keepFrom: false, monthMode: 'day', monthDay: String(today.getDate()), nth: 1, weekday: 'workday', date: inOneHour(now).date, time: '08:00', ends: 'never', endDate: dateOf(inAMonth), endRuns: 10, missed: 'run' };
 }
 
 /** A schedule's fields, to change it. */
@@ -129,6 +131,7 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
     days: rule.kind === 'weekly' ? [...rule.days] : base.days,
     every: rule.kind === 'weekly' ? (rule.every ?? 1) : base.every,
     from: rule.kind === 'weekly' && rule.from ? rule.from : base.from,
+    keepFrom: rule.kind === 'weekly' && !!rule.from,
     monthMode: rule.kind === 'monthlyNth' ? 'nth' : rule.kind === 'monthly' && rule.day === -1 ? 'last' : 'day',
     monthDay: rule.kind === 'monthly' && rule.day !== -1 ? String(rule.day) : base.monthDay,
     nth: rule.kind === 'monthlyNth' ? rule.nth : base.nth,
@@ -152,8 +155,8 @@ export function ruleOf(form: ScheduleForm): ScheduleRule {
     case 'weekdays':
       return { kind: 'weekdays', time: form.time, ...ends };
     case 'weekly':
-      // Every week from today needs no start date: it is left out, as before.
-      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), ...(form.every > 1 ? { every: form.every, from: form.from } : {}), time: form.time, ...ends };
+      // Every week from today needs no start date: it is left out, as before, unless the saved rule had one.
+      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), ...(form.every > 1 ? { every: form.every } : {}), ...(form.every > 1 || form.keepFrom ? { from: form.from } : {}), time: form.time, ...ends };
     case 'monthly':
       if (form.monthMode === 'nth') return { kind: 'monthlyNth', nth: form.nth, weekday: form.weekday, time: form.time, ...ends };
       if (form.monthMode === 'last') return { kind: 'monthly', day: -1, time: form.time, ...ends };
