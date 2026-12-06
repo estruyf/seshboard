@@ -237,6 +237,33 @@ describe('settings export and import', () => {
     expect(planImport(after.stores, file, { ...ALL, mode: 'replace' }).preview.changes).toContainEqual({ section: 'schedules', label: 'Extra', change: 'remove', detail: null });
   });
 
+  it('keeps an end\'s count of runs on this computer: not exported, and an import never changes it', () => {
+    const { stores } = mac();
+    const web = tempDir();
+    const saved = stores.schedules!.save({ name: 'Six', draft: { cwd: web, prompt: 'a' }, rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6 } }, missed: 'run', paused: false });
+    stores.schedules!.addDone(saved.id);
+    stores.schedules!.addDone(saved.id);
+    const file = roundTrip(stores);
+    expect(file.schedules![0]).toMatchObject({ rule: { ends: { kind: 'after', runs: 6 } } });
+    expect(JSON.stringify(file.schedules)).not.toContain('"done"');
+    // An incoming count, higher or none, is no change, in Merge and Replace, and the count here stays.
+    const other = { ...file, schedules: [{ ...file.schedules![0], rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6, done: 5 } } }] } as typeof file;
+    for (const f of [file, other]) {
+      for (const mode of ['merge', 'replace'] as const) {
+        const plan = planImport(stores, f, { ...ALL, sections: ['schedules'], mode });
+        expect(plan.preview.changes.filter((c) => c.section === 'schedules')).toEqual([]);
+        plan.apply();
+      }
+    }
+    expect(stores.schedules!.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 6, done: 2 });
+    // A change to the rule keeps it too; a schedule new here starts at 0.
+    planImport(stores, { ...other, schedules: [{ ...(other.schedules![0] as object), rule: { kind: 'daily', time: '09:00', ends: { kind: 'after', runs: 6, done: 5 } } }] }, { ...ALL, sections: ['schedules'], mode: 'replace' }).apply();
+    expect(stores.schedules!.get(saved.id)!.rule).toEqual({ kind: 'daily', time: '09:00', ends: { kind: 'after', runs: 6, done: 2 } });
+    const fresh = mac();
+    planImport(fresh.stores, other, { ...ALL, sections: ['schedules'] }).apply();
+    expect(fresh.stores.schedules!.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 6 });
+  });
+
   it('credits an imported trigger\'s version to the import, and one from device sync to sync', () => {
     const before = mac();
     const web = tempDir();
