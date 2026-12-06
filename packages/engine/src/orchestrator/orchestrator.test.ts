@@ -7,6 +7,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestratorStore.ts';
+import { AgentOutbox } from './agentOutbox.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -562,6 +563,46 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(text).toContain('Its last reply:\n\nmyapp://auth/callback');
     // The wait stood in for the Session update report_back would send.
     expect(sent).toEqual([]);
+  });
+
+  /** The demo computer, which goes away and comes back as the test says. */
+  function flaky(fail?: string) {
+    const fx = remote({ features: ['agents', 'agents.messages'], ...(fail ? { fail } : {}) });
+    let online = true;
+    const computers = { ...fx.computers, list: () => [{ id: 'c1', name: 'mystic', connected: online, features: online ? ['agents', 'agents.messages'] : [] }] };
+    const outbox = new AgentOutbox(tempStore().cache.db);
+    return { ...fx, computers, outbox, go: (on: boolean) => void (online = on) };
+  }
+
+  it('keeps a message for a computer that is away, and sends it when it connects (#419)', async () => {
+    const { computers, calls, localProject, outbox, go } = flaky();
+    const { orchestrator, sent } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    go(false);
+    const queued = await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Which callback URL?', wait: true });
+    expect(queued.text).toContain('mystic is not connected now. The message to "Windows smoke" waits and goes when it connects');
+    expect(queued.text).toContain('nothing to wait for yet');
+    expect(calls.map((c) => c.method)).not.toContain('session.message');
+    // Still away: nothing goes.
+    await orchestrator.flushOutbox('c1');
+    expect(outbox.pending('c1')).toHaveLength(1);
+    go(true);
+    await orchestrator.flushOutbox('c1');
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' } } });
+    expect(outbox.pending('c1')).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('tells the sender when the computer refuses a message that waited (#419)', async () => {
+    const { computers, localProject, outbox, go } = flaky('session.message');
+    const { orchestrator, sent } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    go(false);
+    await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'q' });
+    go(true);
+    await orchestrator.flushOutbox('c1');
+    expect(outbox.pending('c1')).toEqual([]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: 'Seshboard (not the user): your message to "Windows smoke" on mystic could not be delivered: UNAVAILABLE' }]);
   });
 
   it('refuses a message there below the Message level, or to a computer too old to take it (#419)', async () => {

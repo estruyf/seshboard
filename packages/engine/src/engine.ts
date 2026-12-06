@@ -238,6 +238,7 @@ import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
 import { deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
+import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -1642,6 +1643,7 @@ export function createEngine(options: EngineOptions): Engine {
         })
       ).allowed,
     lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+    outbox: new AgentOutbox(cache.db),
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
@@ -3900,7 +3902,11 @@ export function createEngine(options: EngineOptions): Engine {
     computers = new ComputerHub({
       db: cache.db,
       deviceKey: options.remote.deviceKey,
-      onStatus: (status) => broadcast('computers.changed', status),
+      onStatus: (status) => {
+        broadcast('computers.changed', status);
+        // A computer that connected gets the agents' messages that waited for it (#419).
+        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+      },
       onEvent: (event) => {
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);

@@ -1230,4 +1230,16 @@ export const migrations: readonly string[] = [
   ALTER TABLE remote_session_origins ADD COLUMN agent_session_id TEXT;
   ALTER TABLE remote_session_origins ADD COLUMN agent_title TEXT;
   `,
+  // v83: Agents across computers (#419): agents' messages to sessions on a paired computer that isn't connected, sent
+  // in order when it connects and dropped after a day (`AgentOutbox`). What nothing else has: keep it.
+  `
+  CREATE TABLE agent_outbox (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    computer_id TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    params_json TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX agent_outbox_computer ON agent_outbox (computer_id, id);
+  `,
 ];
