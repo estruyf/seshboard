@@ -148,3 +148,44 @@ export function sameBodyHint(body: CompanionBody, others: ReadonlyArray<{ name: 
 export function lookDraft(look: { appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor }, voice: CompanionVoice): { appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor; voice: CompanionVoice } {
   return { appearance: look.appearance, body: look.body, color: look.color, voice };
 }
+
+/** A question a companion waits on you with: in its own chat or a session it started. */
+export interface PeekQuestion {
+  companionId: string;
+  /** The session the question is in, opened by the peek. */
+  sessionId: string;
+  requestId: string;
+  /** Its first line. */
+  text: string;
+  at: number;
+}
+
+/** The questions companions wait on you with, oldest first, from the permission cards open now. */
+export function companionQuestions(companions: ReadonlyArray<Pick<NamedCompanion, 'id' | 'sessionId' | 'started'>>, requests: Iterable<{ requestId: string; sessionId: string; toolName: string; title?: string | null; input: unknown; createdAt: number }>): PeekQuestion[] {
+  const owner = new Map<string, string>();
+  for (const c of companions) {
+    if (c.sessionId) owner.set(c.sessionId, c.id);
+    for (const s of c.started) owner.set(s.sessionId, c.id);
+  }
+  const found: PeekQuestion[] = [];
+  for (const r of requests) {
+    const companionId = owner.get(r.sessionId);
+    if (!companionId) continue;
+    const asked = (r.input as { questions?: Array<{ question?: unknown }> } | null)?.questions?.[0]?.question;
+    const text = (typeof asked === 'string' && asked.trim() ? asked : (r.title ?? `It asks to use ${r.toolName}`)).split('\n')[0]!.trim();
+    found.push({ companionId, sessionId: r.sessionId, requestId: r.requestId, text, at: r.createdAt });
+  }
+  return found.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The corner peek's rules (#424): one at a time, the oldest question of a companion whose page isn't open, with how many
+ * more wait. None when the window isn't focused, when it should be quiet (Do not disturb, or questions set to no banner),
+ * or once you dismissed that question (until the next one).
+ */
+export function peekOf(questions: readonly PeekQuestion[], options: { openSessionId: string | null; companions: ReadonlyArray<Pick<NamedCompanion, 'id' | 'sessionId'>>; quiet: boolean; focused: boolean; dismissed: ReadonlySet<string> }): { question: PeekQuestion; more: number } | null {
+  if (options.quiet || !options.focused) return null;
+  const open = options.companions.find((c) => c.sessionId !== null && c.sessionId === options.openSessionId)?.id ?? null;
+  const shown = questions.filter((q) => q.companionId !== open && !options.dismissed.has(q.requestId));
+  return shown.length ? { question: shown[0]!, more: shown.length - 1 } : null;
+}

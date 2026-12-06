@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, companionAddressIn, companionAvatarState, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
 
 describe('companions in the UI', () => {
   it('tells a companion’s sessions from the others by their folder', () => {
@@ -106,5 +106,41 @@ describe('the look fields', () => {
 
   it('saves the look and the voice with the other fields', () => {
     expect(lookDraft({ appearance: 'initial', body: 'cup', color: 'amber' }, 'terse')).toEqual({ appearance: 'initial', body: 'cup', color: 'amber', voice: 'terse' });
+  });
+});
+
+describe('the corner peek', () => {
+  const companions = [
+    { id: 'nova', sessionId: 'own-n', started: [{ sessionId: 'w1' }] },
+    { id: 'atlas', sessionId: 'own-a', started: [] },
+  ] as never;
+  const requests = [
+    { requestId: 'r2', sessionId: 'own-a', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which branch?\nMore here' }] }, createdAt: 20 },
+    { requestId: 'r1', sessionId: 'w1', toolName: 'Bash', title: 'Claude wants to run npm test', input: {}, createdAt: 10 },
+    { requestId: 'r0', sessionId: 'other', toolName: 'Bash', input: {}, createdAt: 1 },
+  ];
+  const questions = companionQuestions(companions, requests);
+  const base = { openSessionId: null, companions, quiet: false, focused: true, dismissed: new Set<string>() };
+
+  it('finds the questions its companions wait with, oldest first, by their first line', () => {
+    expect(questions).toEqual([
+      { companionId: 'nova', sessionId: 'w1', requestId: 'r1', text: 'Claude wants to run npm test', at: 10 },
+      { companionId: 'atlas', sessionId: 'own-a', requestId: 'r2', text: 'Which branch?', at: 20 },
+    ]);
+  });
+
+  it('shows one at a time, the oldest, with how many more wait', () => {
+    expect(peekOf(questions, base)).toEqual({ question: questions[0], more: 1 });
+  });
+
+  it('stays away while the window is not focused, in quiet mode, and for a companion whose page is open', () => {
+    expect(peekOf(questions, { ...base, focused: false })).toBeNull();
+    expect(peekOf(questions, { ...base, quiet: true })).toBeNull();
+    expect(peekOf(questions, { ...base, openSessionId: 'own-n' })).toEqual({ question: questions[1], more: 0 });
+  });
+
+  it('hides a dismissed question until the next one', () => {
+    expect(peekOf(questions, { ...base, dismissed: new Set(['r1']) })).toEqual({ question: questions[1], more: 0 });
+    expect(peekOf(questions, { ...base, dismissed: new Set(['r1', 'r2']) })).toBeNull();
   });
 });

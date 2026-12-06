@@ -6057,6 +6057,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-faces",
+      "name": "Companion faces: a playful face with one of five bodies in the companion's colour, showing its state (asleep, working, has a question, done, a problem, looking around), or the plain initial with a status dot; in the sidebar, its page, Activity, Started by, its messages and the phone's strip; a question peeks from the window's corner, never under Do not disturb; a voice for how it writes",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-address",
       "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions, and a toast opens its chat",
       "page": "sessions/orchestrator"

@@ -1,12 +1,12 @@
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { useMemo, useState, type MouseEvent } from 'react';
+import { useState, type MouseEvent } from 'react';
 import { companionProjectsLine, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { companionAvatarState, companionRowState } from '../../state/companions.ts';
 import { editCompanion, openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
-import { useRows } from '../../state/rowsStore.ts';
-import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
+import type { RowStatus } from '../../state/sidebarRows.ts';
+import { useStatusOf } from './useCompanionFace.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
@@ -22,12 +22,8 @@ import { CompanionAvatar } from './CompanionAvatar.tsx';
  */
 export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
-  const rows = useRows((s) => s.rows);
-  const statusOf = useMemo(() => {
-    const map = new Map<string, RowStatus>();
-    for (const row of rows) map.set(row.id, rowStatus(row));
-    return map;
-  }, [rows]);
+  // Its own chat is not in the list: its status comes from its host and cards (`useStatusOf`).
+  const statusOf = useStatusOf();
   if (!companions.length) return null;
   return (
     <section aria-label="Companions" className="shrink-0 px-2 pb-1.5" data-sidebar-companions>
@@ -45,7 +41,7 @@ export function CompanionsSection() {
   );
 }
 
-function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; statusOf: ReadonlyMap<string, RowStatus> }) {
+function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined }) {
   const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const projects = useProjects((s) => s.projects);
@@ -54,10 +50,10 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   const openIn = useOpenIn();
   const menu = useMenu();
   const [confirm, setConfirm] = useState(false);
-  const state = companionRowState(companion.sessionId ? statusOf.get(companion.sessionId) : undefined, companion.sessionId !== null, companion.started.map((s) => statusOf.get(s.sessionId)));
+  const state = companionRowState(companion.sessionId ? statusOf(companion.sessionId) : undefined, companion.sessionId !== null, companion.started.map((s) => statusOf(s.sessionId)));
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
   const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
-  const face = companionAvatarState(companion, (id) => statusOf.get(id), starting);
+  const face = companionAvatarState(companion, statusOf, starting);
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();

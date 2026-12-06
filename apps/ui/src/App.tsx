@@ -5,6 +5,7 @@ import { NewSessionView } from './components/newSession/NewSessionView.tsx';
 import { HomeView } from './components/home/HomeView.tsx';
 import { TooltipLayer } from './components/ui/Tooltip.tsx';
 import { ToastLayer } from './components/ui/Toast.tsx';
+import { CompanionPeek } from './components/companions/CompanionPeek.tsx';
 import { RepoTrustDialog } from './components/clone/CloneTrustDialog.tsx';
 import { FocusGateDialog } from './components/focus/FocusGateDialog.tsx';
 import { toggleDoNotDisturb } from './components/notifications/doNotDisturb.ts';
@@ -393,6 +394,7 @@ export function App() {
       <ClaudeInstallDialog />
       <SessionHud />
       <EngineStalledNotice />
+      <CompanionPeek />
       <ToastLayer />
       <TooltipLayer />
     </div>

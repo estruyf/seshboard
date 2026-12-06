@@ -19146,6 +19146,18 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
       note: (text) => console.log(`[smoke] ${text}`),
       setPrefs: (patch) => updatePreferences(patch),
+      shotBoth: async (name) => {
+        const scheme = preferences.get().colorScheme;
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await setColorScheme(win, colorScheme);
+          await shot(win, `${name}-${colorScheme}.png`);
+        }
+        updatePreferences({ colorScheme: scheme });
+      },
+      reducedMotion: async (on) => {
+        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : '' }] });
+        await waitInPage(win, `matchMedia('(prefers-reduced-motion: reduce)').matches === ${on}`, 2_000);
+      },
       vibeProfile: () => {
         // Only the demo's made-up Vibe answers for a profile: elsewhere the step never adds one.
         if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return null;

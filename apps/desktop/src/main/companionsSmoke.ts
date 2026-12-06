@@ -22,8 +22,12 @@ export interface CompanionsSmoke {
   host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
   /** The session the next steps work in, opened again at the end. */
   home(): Promise<void>;
-  /** Sets preferences (the companions card in the sidebar). */
-  setPrefs(patch: { companionsIntro?: 'ask' | 'done' }): void;
+  /** Sets preferences (the companions card in the sidebar, Do not disturb). */
+  setPrefs(patch: { companionsIntro?: 'ask' | 'done'; notificationsPausedUntil?: number | null }): void;
+  /** A picture in light and in dark (`<name>-light.png`, `<name>-dark.png`). */
+  shotBoth(name: string): Promise<void>;
+  /** Emulates the system's Reduce motion, or stops. */
+  reducedMotion(on: boolean): Promise<void>;
   /** A line for the run's log (what a step had to work around). */
   note?(text: string): void;
   /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
@@ -116,11 +120,36 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-avatar]') && ${header}?.innerText.includes(${JSON.stringify(name)})`, 5_000))) return `its session's header has no companion mark or name (${JSON.stringify(await js(win, `${header}?.innerText`))})`;
     if (await js(win, `document.querySelector('[data-current-session="${ownId}"]').innerText.includes(${JSON.stringify(folderId)})`)) return 'its session shows its folder’s id';
     await deps.shot('companion-row.png');
+    // Its face in the sidebar: a playful face by default, asleep while nothing runs; on its page the 96px one.
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-companion-avatar="face"]') && ${row}.dataset.companionFace === 'idle'`, 3_000))) return `its sidebar row has no face asleep (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    if (!(await js(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-page-avatar] [data-avatar-size="96"]')`))) return 'its page has no 96px face';
+    await deps.shotBoth('companion-faces');
 
-    // Its agent asks to start a session in the project: a card in its session, Allow starts it.
+    // Its agent asks to start a session in the project: a card in its session, and its face asks. With reduced motion
+    // the change plays no hop; the peek shows from another session, stays away under Do not disturb, and opens it.
+    await deps.reducedMotion(true);
+    await js(win, `window.__companionHops = 0; window.__companionHopWatch?.disconnect(); window.__companionHopWatch = new MutationObserver(() => { if (document.querySelector('.companion-hop, .companion-blink, .companion-stretch, .companion-away')) window.__companionHops++; }); window.__companionHopWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true })`);
     deps.tool(ownId, 'start_session', { project: project.path, title: 'Fix the smoke redirect', prompt: 'Fix it and run the tests.' });
     const card = `document.querySelector('[data-current-session="${ownId}"] [data-permission-request]')`;
     if (!(await waitInPage(win, `${card}?.innerText.includes('Fix the smoke redirect')`, 8_000))) return 'start_session raised no card in the companion’s session';
+    if (!(await waitInPage(win, `${row}?.dataset.companionFace === 'question' && !!${row}.querySelector('[data-avatar-badge]')`, 3_000))) return `its face does not ask with the badge (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    const hopsReduced = (await js(win, `window.__companionHops`)) as number;
+    await deps.reducedMotion(false);
+    if (hopsReduced > 0) return 'with reduced motion its face still got an animation class';
+    await deps.home();
+    const peek = `document.querySelector('[data-companion-peek="${name}"]')`;
+    if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;
+    await deps.shotBoth('companion-peek');
+    deps.setPrefs({ notificationsPausedUntil: Date.now() + 10 * 60_000 });
+    if (!(await waitInPage(win, `!${peek}`, 3_000))) {
+      deps.setPrefs({ notificationsPausedUntil: null });
+      return 'the peek stayed under Do not disturb';
+    }
+    deps.setPrefs({ notificationsPausedUntil: null });
+    if (!(await waitInPage(win, `!!${peek}`, 3_000))) return 'the peek did not come back after Do not disturb';
+    await js(win, `${peek}.querySelector('[data-companion-peek-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]') && !${peek}`, 5_000))) return 'Show the question did not open its session';
+    await js(win, `window.__companionHops = 0`);
     await js(win, `${card}.querySelector('[data-permission-allow]').click()`);
     const answered = await until(() => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).some((a) => a.sessionId === ownId && a.tool === 'start_session'), 8_000);
     if (!answered) return 'start_session did not answer after Allow';
@@ -184,6 +213,11 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const settingsCard = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
     if (!(await waitInPage(win, `!!${settingsCard}`, 5_000))) return 'Edit… did not open Settings › Companions';
     if (!(await js(win, `${settingsCard}.querySelector('[data-companion-look] [data-companion-look-kind]')?.dataset.companionLookKind === 'off'`))) return 'its background look is not off by default in Settings';
+    // Look: Plain initial and back, its header avatar following.
+    await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="initial"]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="initial"]') && !${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Plain initial did not show the initial or still offers a body';
+    await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="face"]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="face"]') && !!${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Playful face did not come back with its body';
     await js(win, `${settingsCard}.querySelector('[data-companion-rule-add]').click()`);
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule="start_session:all"]')`, 3_000))) return 'Add rule did not add Allow · Start sessions in all projects';
     const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length;
@@ -217,7 +251,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it with its mark; the project picker searched and picked; New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it with its mark; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
