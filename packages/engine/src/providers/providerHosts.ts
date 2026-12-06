@@ -54,6 +54,8 @@ export interface ProviderHostsDeps {
   sessionsServer?(sessionId: () => string | null, cwd: string | null): Promise<McpStdioServer | null>;
   isOrchestrator?(sessionId: string): boolean;
   appendSystemFor?(sessionId: string): string | null;
+  /** Who asks on a session's own cards in place of its agent's name: a companion's own chat asks as the companion. */
+  askerFor?(sessionId: string): string | null;
   /** The provider profile a session belongs to (to resume it with that profile's login). */
   profileOf(sessionId: string): string | undefined;
   /** The folder a session ran in. */
@@ -384,7 +386,7 @@ export class ProviderHosts {
   askBrowser(sessionId: string, ask: BrowserAsk): Promise<BrowserAnswer> {
     const host = this.hosts.get(sessionId);
     if (!host) return Promise.resolve('deny');
-    const agent = PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
+    const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
     return this.askOwn(host, sessionId, `mcp__browser__${ask.tool}`, JSON.parse(JSON.stringify(ask.input)) as PermissionRequest['input'], { ...browserPromptText(agent, ask), sessionAllow: true });
   }
 
@@ -392,7 +394,7 @@ export class ProviderHosts {
   async askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
     const host = this.hosts.get(sessionId);
     if (!host) return false;
-    const agent = PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
+    const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
     return (await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(agent, ask), sessionAllow: false })) !== 'deny';
   }
 
@@ -400,7 +402,7 @@ export class ProviderHosts {
   async askApproval(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer> {
     const host = this.hosts.get(sessionId);
     if (!host) return { allowed: false, message: null, reply: {} };
-    const agent = PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
+    const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
     const decision = await this.askOwnDecision(host, sessionId, ask.tool, JSON.parse(JSON.stringify(ask.input)) as PermissionRequest['input'], { title: `${agent} ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
     return decision.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(decision.updatedInput) } : { allowed: false, message: decision.message ?? null, reply: {} };
   }

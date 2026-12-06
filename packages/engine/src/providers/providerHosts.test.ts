@@ -179,6 +179,14 @@ describe('ProviderHosts: a session asks to start another', () => {
     await expect(denied).resolves.toBe(false);
     await expect(hosts.askStart('not-running', ask)).resolves.toBe(false);
   });
+
+  it("asks as the companion on a companion's own chat, naming the project", async () => {
+    const asked: PermissionRequest[] = [];
+    const { hosts } = setup([], { onPermission: (request) => void asked.push(request), askerFor: (id) => (id === ID ? 'Smokey' : null) });
+    await send(hosts, 'hello');
+    void hosts.askStart(ID, { title: 'Fix the login', prompt: 'Fix it.', agent: null, workspace: 'worktree', project: 'acme-store' });
+    expect(asked[0]!.title).toBe('Smokey wants to start a session in acme-store: Fix the login');
+  });
 });
 
 describe('ProviderHosts MCP Apps', () => {

@@ -139,6 +139,19 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await deps.home();
     const peek = `document.querySelector('[data-companion-peek="${name}"]')`;
     if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;
+    // It never covers the message box, its send button or its tray; it names the companion and the project, and shows
+    // the top two thirds of its body.
+    await new Promise((r) => setTimeout(r, 500)); // the peek follows the box's place every 400ms: let it settle.
+    const overlap = (await js(win, `(() => {
+      const parts = [...${peek}.querySelectorAll('[role=status], [data-companion-peek-body]')].map((e) => e.getBoundingClientRect());
+      const others = [...document.querySelectorAll('[data-composer-area], [data-composer-root], [data-composer-chips], [data-composer-root] button')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      return parts.some((p) => others.some((o) => hit(p, o)));
+    })()`)) as boolean;
+    if (overlap) return 'the peek covers the message box or its tray';
+    const peekText = (await js(win, `${peek}.querySelector('[data-companion-peek-text]').innerText`)) as string;
+    if (!peekText.startsWith(`${name} wants to start a session in `)) return `the peek's question reads ${JSON.stringify(peekText)}, not as ${name}`;
+    if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return body.top - face.top <= 1 && body.height >= 40; })()`))) return 'the peek does not show the top two thirds of the body';
     await deps.shotBoth('companion-peek');
     deps.setPrefs({ notificationsPausedUntil: Date.now() + 10 * 60_000 });
     if (!(await waitInPage(win, `!${peek}`, 3_000))) {

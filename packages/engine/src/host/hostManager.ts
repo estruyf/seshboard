@@ -187,6 +187,8 @@ export interface HostManagerDeps {
   sessionsServer?: (sessionId: () => string | null, cwd: string | null) => Promise<McpStdioServer | null>;
   isOrchestrator?: (sessionId: string) => boolean;
   appendSystemFor?: (sessionId: string) => string | null;
+  /** Who asks on a session's own cards when it is not "Claude Code": a companion's own chat asks as the companion ("Nova"). */
+  askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
   planModeInstructionsFor?: (cwd: string) => string | null;
 }
@@ -1497,7 +1499,7 @@ export class HostManager {
    */
   async askBrowser(sessionId: string, ask: BrowserAsk): Promise<BrowserAnswer> {
     let answer: BrowserAnswer = 'deny';
-    const allowed = await this.askOwn(sessionId, `mcp__browser__${ask.tool}`, ask.input, { ...browserPromptText('Claude Code', ask), sessionAllow: true, answer: (picked) => (answer = picked) });
+    const allowed = await this.askOwn(sessionId, `mcp__browser__${ask.tool}`, ask.input, { ...browserPromptText(this.asker(sessionId), ask), sessionAllow: true, answer: (picked) => (answer = picked) });
     return allowed ? answer : 'deny';
   }
 
@@ -1506,7 +1508,7 @@ export class HostManager {
    * Allow and Deny only. True when you allowed it.
    */
   askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
-    return this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText('Claude Code', ask), sessionAllow: false });
+    return this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(this.asker(sessionId), ask), sessionAllow: false });
   }
 
   /**
@@ -1514,8 +1516,13 @@ export class HostManager {
    * approval card, in every permission mode. Your answer, with what you ticked or saved in the editor.
    */
   async askApproval(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer> {
-    const result = await this.askOwnResult(sessionId, ask.tool, ask.input, { title: `Claude Code ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
+    const result = await this.askOwnResult(sessionId, ask.tool, ask.input, { title: `${this.asker(sessionId)} ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
     return result.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(result.updatedInput) } : { allowed: false, message: result.message || null, reply: {} };
+  }
+
+  /** Who its own cards say asks: Claude Code, or the companion whose chat this is. */
+  private asker(sessionId: string): string {
+    return this.deps.askerFor?.(sessionId) ?? 'Claude Code';
   }
 
   /** A card Seshboard raises itself, not Claude Code: the session waits on you while it is open. */
