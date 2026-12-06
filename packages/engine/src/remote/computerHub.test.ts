@@ -322,8 +322,11 @@ describe('Other computers', () => {
     const again = thisComputer(first.db, first.secret);
     await again.hub.start();
     expect(again.hub.status().computers[0]!.mineHere).toEqual(['started-1', 'started-2']);
+    again.hub.update(id, { agents: 'message' });
     again.hub.forget(id);
     expect(new ComputerStore(first.db).mineOn(id)).toEqual([]);
+    // What agents here could do there goes with it (#419): a new pairing starts from the default.
+    expect(first.db.prepare('SELECT COUNT(*) AS n FROM agent_access WHERE peer_id = ?').get(id)).toEqual({ n: 0 });
   });
 
   it('makes a session mine when this computer acts on it there: a message, an answer, a resume', async () => {

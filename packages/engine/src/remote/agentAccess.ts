@@ -9,12 +9,13 @@ export type AgentDirection = 'in' | 'out';
  * a row gets `DEFAULT_AGENT_POLICY`, which is what agents could do before: start sessions.
  */
 export class AgentAccess {
-  private readonly statements: Record<'get' | 'set', StatementSync>;
+  private readonly statements: Record<'get' | 'set' | 'remove', StatementSync>;
 
   constructor(db: DatabaseSync) {
     this.statements = {
       get: db.prepare('SELECT level, projects_json, mode_cap FROM agent_access WHERE direction = ? AND peer_id = ?'),
       set: db.prepare('INSERT OR REPLACE INTO agent_access (direction, peer_id, level, projects_json, mode_cap) VALUES (?, ?, ?, ?, ?)'),
+      remove: db.prepare('DELETE FROM agent_access WHERE direction = ? AND peer_id = ?'),
     };
   }
 
@@ -26,6 +27,11 @@ export class AgentAccess {
 
   set(direction: AgentDirection, peerId: string, policy: AgentPolicy): void {
     this.statements.set.run(direction, peerId, policy.level, JSON.stringify(policy.projects), policy.modeCap);
+  }
+
+  /** The computer was forgotten or the device removed: its row goes, so a new pairing starts from the default. */
+  remove(direction: AgentDirection, peerId: string): void {
+    this.statements.remove.run(direction, peerId);
   }
 }
 

@@ -788,6 +788,17 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w3', title: 'No' }, inAllowed: false, createdBy: 'you' })).toBeNull();
     });
 
+    it('drops the links with a computer that was forgotten, or a device that was removed', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator, links } = setup({ computers, localProject, agentsOut: () => MESSAGE });
+      await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      orchestrator.linkFromAfar({ sessionId: 'there', deviceId: 'dev1', peer: { sessionId: 'w1', title: 'W' }, inAllowed: true, createdBy: 'you' });
+      orchestrator.link('plain', 'other', 'Here', 'you');
+      orchestrator.peerGone({ computerId: 'c1' });
+      orchestrator.peerGone({ deviceId: 'dev1' });
+      expect(links.all().map((l) => l.peerSessionId)).toEqual(['other']);
+    });
+
     it('says which sessions are linked across computers, for keeping this computer awake while they work', async () => {
       const { computers, localProject } = remote({ features: LINKS });
       const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });

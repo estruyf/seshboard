@@ -6121,6 +6121,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'remote.revoke': ({ deviceId }) => {
       requireRemote().revoke(deviceId);
+      orchestrator.peerGone({ deviceId });
       return {};
     },
     'remote.unblock': () => {
@@ -6150,6 +6151,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'computers.forget': ({ id }) => {
       requireComputers().forget(id);
+      orchestrator.peerGone({ computerId: id });
       return {};
     },
     'computers.update': ({ id, name, color, notify, agents }) => {

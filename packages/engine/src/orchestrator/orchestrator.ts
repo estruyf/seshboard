@@ -246,6 +246,13 @@ export class Orchestrator {
     return this.deps.links.all().some((l) => l.kind === 'link' && !l.paused && l.sessionId === sessionId && (l.peerComputerId !== null || l.peerDeviceId !== null));
   }
 
+  /** A paired computer was forgotten, or a device removed: the links and starts with sessions there go. */
+  peerGone(peer: { computerId: string } | { deviceId: string }): void {
+    const gone = this.deps.links.all().filter((l) => ('computerId' in peer ? l.peerComputerId === peer.computerId : l.peerDeviceId === peer.deviceId));
+    for (const link of gone) this.deps.links.remove(link.id);
+    if (gone.length) this.deps.changed();
+  }
+
   /** Pauses or resumes a link: while paused, neither side may message the other. The other computer's row too. */
   pauseLink(id: number, paused: boolean): void {
     const link = this.deps.links.all().find((l) => l.id === id);

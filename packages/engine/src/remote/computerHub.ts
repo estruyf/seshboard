@@ -179,6 +179,7 @@ export class ComputerHub {
   forget(id: string): void {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
+    this.agentAccess.remove('out', id);
     if (this.store.remove(id)) this.changed();
   }
 

@@ -619,6 +619,7 @@ export class RemoteHub {
 
   revoke(deviceId: string): void {
     this.devices.revoke(deviceId);
+    this.agentAccess.remove('in', deviceId);
     this.setPush(deviceId, null);
     this.server.disconnect(deviceId);
     this.statusChanged();

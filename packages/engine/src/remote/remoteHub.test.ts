@@ -637,6 +637,9 @@ describe('Remote hub', () => {
     expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'start', projects: 'all', modeCap: 'none' });
     hub.setAgents(mac.id, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
     expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+    // Removing the device takes its row along, so pairing it again starts from the default.
+    hub.revoke(mac.id);
+    expect(hub.agentAccess.get('in', mac.id)).toEqual({ level: 'start', projects: 'all', modeCap: 'none' });
   });
 
   it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {
