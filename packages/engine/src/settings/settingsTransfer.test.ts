@@ -247,7 +247,7 @@ describe('settings export and import', () => {
     expect(file.schedules![0]).toMatchObject({ rule: { ends: { kind: 'after', runs: 6 } } });
     expect(JSON.stringify(file.schedules)).not.toContain('"done"');
     // An incoming count, higher or none, is no change, in Merge and Replace, and the count here stays.
-    const other = { ...file, schedules: [{ ...file.schedules![0], rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6, done: 5 } } }] } as typeof file;
+    const other = { ...file, schedules: [{ ...(file.schedules![0] as object), rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6, done: 5 } } }] } as typeof file;
     for (const f of [file, other]) {
       for (const mode of ['merge', 'replace'] as const) {
         const plan = planImport(stores, f, { ...ALL, sections: ['schedules'], mode });
