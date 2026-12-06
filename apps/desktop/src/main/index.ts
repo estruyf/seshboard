@@ -21,6 +21,7 @@ import { trackWindowActivity, windowIsActive, windowIsShown } from './windowActi
 import { MenuBar, nextTrayRefresh, PANEL_WIDTH, panelHeight, panelPosition, quitsWhenAllClosed, sameSwitch, trayMenu, dndMenu, type MenuBarCounts, type TraySwitch } from './menuBar.ts';
 import { EngineProcess } from './engineProcess.ts';
 import { QuickStart, quickStartBounds } from './quickStart.ts';
+import { frontFinderFolder } from './finderFolder.ts';
 import { SCREEN_RECORDING_SETTINGS, SCREENCAPTURE, screencaptureArgs, takeScreenshot } from './quickStartScreenshot.ts';
 import { linuxPicker, NO_LINUX_PICKER, SNIP_URI, snipRunning, waitForSnip, type PickerCommand } from './screenshotPickers.ts';
 import { remoteIdentity, throwawayRemoteKey } from './remoteIdentity.ts';
@@ -70,6 +71,7 @@ import { acceptsPreviewRemote, updatesDisabledReason } from './updateState.ts';
 import { guarded } from './guarded.ts';
 import { IdlePanel, PANEL_IDLE_MS } from './idlePanel.ts';
 import { QuickStartPress } from './quickStartPress.ts';
+import { QuickStartActions } from './quickStartActions.ts';
 import { QuickStartUse, shouldPrewarm } from './quickStartUse.ts';
 import { fitsWhereSaved, placePopout, placeWindow, POPOUT_MIN, POPOUT_SIZE, WindowStateStore } from './windowState.ts';
 import { MOD_KEY_PROPERTY, MOD_MODIFIER, platformModifiers } from './smokeKeys.ts';
@@ -1192,6 +1194,8 @@ const quickStartUse = new QuickStartUse(
   scripted ? null : join(app.getPath('userData'), 'quick-start-use.json'),
   scripted ? Number(process.env.SESHBOARD_QUICK_START_USED) || null : undefined,
 );
+/** How often and how recently each of Actions was used, for their order. Scripted runs keep it in memory. */
+const quickStartActions = new QuickStartActions(scripted ? null : join(app.getPath('userData'), 'quick-start-actions.json'));
 /** The quick start pages that said their field is mounted (`IpcChannel.quickStartReady`), by webContents id. */
 const quickStartPageReady = new Set<number>();
 /**
@@ -1261,7 +1265,19 @@ const quickStart = new QuickStart({
   },
 });
 
+/** The folder the smoke test's "Finder" shows (scripted runs only). */
+let smokeFinderFolder: string | null = null;
+/** The folder Finder showed at the last press (macOS), read while the panel comes up; the panel asks for it. */
+let finderFolderAtPress: Promise<string | null> = Promise.resolve(null);
+
+/** Runs a command for the Finder lookup: its output, or null when it fails or takes longer than 3 s. */
+const runForFinder = (file: string, args: readonly string[]) =>
+  new Promise<string | null>((done) => execFile(file, [...args], { timeout: 3_000, maxBuffer: 1024 * 1024 }, (error, stdout) => done(error ? null : String(stdout))));
+
 function showQuickStartPanel(keepDraft: boolean): BrowserWindow {
+  // At the press, before the panel is in front: only then is the app in front the one the shortcut was pressed over.
+  // A scripted run never asks the real Finder: the smoke step says which folder it "shows".
+  if (process.platform === 'darwin' && !keepDraft) finderFolderAtPress = scripted ? Promise.resolve(smokeFinderFolder) : frontFinderFolder(runForFinder).catch(() => null);
   const panel = quickStartPanel && !quickStartPanel.isDestroyed() ? quickStartPanel : createQuickStartPanel();
   // On the screen with the cursor now, whichever app is in front, and not where it has moved to by the time the page is up.
   const bounds = quickStartBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea);
@@ -1340,6 +1356,11 @@ ipcMain.on(IpcChannel.quickStartPassClicks, (event, pass: unknown) => {
   quickStartPanel.setIgnoreMouseEvents(pass, { forward: true });
 });
 ipcMain.handle(IpcChannel.getQuickStartStatus, () => quickStart.status);
+ipcMain.on(IpcChannel.quickStartActionUsed, (event, id: unknown) => {
+  if (quickStartPanel && event.sender.id === quickStartPanel.webContents.id) quickStartActions.used(id, Date.now());
+});
+ipcMain.handle(IpcChannel.quickStartActionScores, (event) => (quickStartPanel && event.sender.id === quickStartPanel.webContents.id ? quickStartActions.scores(Date.now()) : {}));
+ipcMain.handle(IpcChannel.quickStartFinderFolder, (event) => (quickStartPanel && event.sender.id === quickStartPanel.webContents.id ? finderFolderAtPress : null));
 
 /** A picture the smoke test's picker "takes": a 2×2 PNG, so no real picker opens and nothing touches the clipboard. */
 const SMOKE_SCREENSHOT = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8Dwn4GBgYGBgQEAHfgD/WtBxrUAAAAASUVORK5CYII=';
@@ -13505,6 +13526,61 @@ async function runQuickStartListsStep(): Promise<string> {
   }
 }
 
+/**
+ * Pressed over Finder (macOS), Actions starts with Open Finder folder, on the row ↩ picks, and it opens New session in
+ * that folder in the main window. The smoke's "Finder" shows the throwaway project; the real Finder is never asked.
+ */
+async function runQuickStartFinderStep(win: BrowserWindow): Promise<string> {
+  if (process.platform !== 'darwin') return 'ok: skipped, Finder is only on macOS';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-finder-')));
+  // Read at the press, which `withQuickStart` makes.
+  smokeFinderFolder = folder;
+  try {
+    return await withQuickStart(async (panel, js) => {
+      const row = `document.querySelector('[data-quick-start-action-row="finder"]')`;
+      if (!(await waitInPage(panel, `!!${row}`, 3_000))) return `failed: Actions has no Open Finder folder row (${await js("document.querySelector('[data-quick-start]').innerText")})`;
+      if (!(await js(`${row}.getAttribute('aria-selected') === 'true' && document.querySelector('[data-quick-start-action-row]') === ${row}`))) return 'failed: Open Finder folder is not the first row, the one Enter picks';
+      if (!((await js(`${row}.innerText`)) as string).includes(basename(folder))) return 'failed: the row does not show the folder';
+      pressKey(panel, 'Enter');
+      if (!(await waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)}`, 8_000))) return 'failed: New session did not open in the folder';
+      if (!(await until(() => !panel.isVisible(), 3_000))) return 'failed: the panel stayed open';
+      return 'ok: Open Finder folder is first, and Enter opens New session in that folder';
+    });
+  } finally {
+    smokeFinderFolder = null;
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/**
+ * Actions follow your use (frecency): using Open Seshboard records it, and at the next opening the actions are in the
+ * order of their scores. Scripted runs keep the scores in memory, so the real file is never touched. Earlier steps use
+ * other actions too, so the step compares with the scores rather than expecting one action on top.
+ */
+async function runQuickStartActionOrderStep(): Promise<string> {
+  return withQuickStart(async (panel, js) => {
+    const ids = "[...document.querySelectorAll('[data-quick-start-action-row]')].map((row) => row.dataset.quickStartActionRow)";
+    const row = `document.querySelector('[data-quick-start-action-row="open-app"]')`;
+    if (!(await waitInPage(panel, `!!${row}`, 3_000))) return 'failed: Actions has no Open Seshboard row';
+    const before = quickStartActions.scores(Date.now())['open-app'] ?? 0;
+    await js(`${row}.click()`);
+    if (!(await until(() => (quickStartActions.scores(Date.now())['open-app'] ?? 0) > before, 3_000))) return 'failed: using Open Seshboard did not raise its score';
+    if (!(await until(() => !panel.isVisible(), 3_000))) return 'failed: Open Seshboard did not close the panel';
+    const scores = quickStartActions.scores(Date.now());
+    showQuickStartPanel(false);
+    if (!(await waitInPage(panel, `!!${row}`, 5_000))) return 'failed: the panel did not show its actions again';
+    const shown = (await js(ids)) as string[];
+    const expected = [...shown].sort((x, y) => (scores[y] ?? 0) - (scores[x] ?? 0));
+    if (shown.join() !== expected.join()) return `failed: the actions are ${shown.join(', ')}, their scores say ${expected.join(', ')}`;
+    if (!(await js("document.querySelector('[data-quick-start-action-row]')?.getAttribute('aria-selected') === 'true'"))) return 'failed: the first action is not the one Enter picks';
+    return `ok: using Open Seshboard raised its score, and the next opening lists the actions by use (${shown.join(', ')})`;
+  });
+}
+
 /** Settings › General › Menu bar › Show in the menu bar: off takes the icon away, on brings it back. */
 async function runMenuBarSettingStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code) as Promise<unknown>;
@@ -19327,6 +19403,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('quick start: Cmd+K Add to Later instead puts the task in the queue', () => runQuickStartLaterStep(win));
   await step('quick start: Actions › Take a screenshot attaches it, then the list is on the projects', () => runQuickStartScreenshotStep());
   await step('quick start: Actions › Working sessions lists them, Esc goes back', () => runQuickStartListsStep());
+  await step('quick start: pressed over Finder, Open Finder folder opens New session there', () => runQuickStartFinderStep(win));
+  await step('quick start: Actions follow your use (frecency)', () => runQuickStartActionOrderStep());
   await step('message box: the camera takes a screenshot and attaches it', () => runComposerScreenshotStep(win));
   await step('keep awake until done: the ⋯ menu, the pill, and it goes once the session is done', () => runKeepAwakeSessionStep(win));
   // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.

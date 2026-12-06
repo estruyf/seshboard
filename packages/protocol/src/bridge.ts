@@ -157,6 +157,12 @@ export const IpcChannel = {
   quickStartStatus: "seshboard:quick-start-status",
   /** From the quick start panel: hide it, let the person pick an area of the screen, and show it again. */
   quickStartScreenshot: "seshboard:quick-start-screenshot",
+  /** From the quick start panel: the folder Finder showed when the shortcut was pressed over it (macOS), or null. */
+  quickStartFinderFolder: "seshboard:quick-start-finder-folder",
+  /** From the quick start panel: an action on its first screen was used, so it moves up (frecency). */
+  quickStartActionUsed: "seshboard:quick-start-action-used",
+  /** From the quick start panel: each action's frecency score, for their order. */
+  quickStartActionScores: "seshboard:quick-start-action-scores",
   openScreenRecordingSettings: "seshboard:open-screen-recording-settings",
   /** From a message box: hide Seshboard, let the person pick an area of the screen, and bring the window back. */
   takeScreenshot: "seshboard:take-screenshot",
@@ -1686,6 +1692,15 @@ export interface SeshboardBridge {
    * back. The picture is also put on the clipboard.
    */
   takeScreenshot(): Promise<QuickStartScreenshot>;
+  /**
+   * From the quick start panel: the folder Finder showed when the shortcut was pressed with Finder in front (macOS), or
+   * null (another app was in front, or Finder refused). Read at the press; this waits for that answer.
+   */
+  quickStartFinderFolder?(): Promise<string | null>;
+  /** From the quick start panel: an action on its first screen was used (its id), so it moves up next time. */
+  quickStartActionUsed(id: string): void;
+  /** From the quick start panel: each action's frecency score (how often and how recently it was used), by id. */
+  quickStartActionScores(): Promise<Record<string, number>>;
   /** Opens System Settings › Privacy & Security › Screen Recording (macOS). */
   openScreenRecordingSettings(): void;
   /** How quick start's global shortcut stands (Settings › General says when another app has it). */

@@ -2172,6 +2172,16 @@
       "page": "new-session/form"
     },
     {
+      "id": "feature:quick-start-finder",
+      "name": "Quick start: pressed over Finder (macOS), Actions starts with Open Finder folder, which opens New session in the folder Finder shows (a single selected folder wins), as seshboard . does in a terminal",
+      "page": "new-session/form"
+    },
+    {
+      "id": "feature:quick-start-action-order",
+      "name": "Quick start: Actions follow your use, the ones you use most and most recently first (a use counts half after a week), so Enter picks the one you reach for; Open Finder folder stays first while Finder is in front",
+      "page": "new-session/form"
+    },
+    {
       "id": "feature:quick-start-settings",
       "name": "Settings: General: Quick start (Shortcut, with Reset and a message when another app has it; Start in the background; Show what needs you)",
       "page": "settings"

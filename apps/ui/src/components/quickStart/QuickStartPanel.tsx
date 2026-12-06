@@ -1,14 +1,16 @@
-import { AppWindow, ArrowLeft, Camera, GitBranch, History, Inbox, LoaderCircle, Search, Trash2, type LucideIcon } from 'lucide-react';
+import { AppWindow, ArrowLeft, Camera, FolderOpen, GitBranch, History, Inbox, LoaderCircle, Search, Trash2, type LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { PROVIDER_NAMES } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { effectiveModel, modelChoices, modelLabel } from '../../lib/autoModel.ts';
 import { fuzzyScore } from '../../lib/fuzzy.ts';
 import { nextMode } from '../../lib/modes.ts';
+import { tildify } from '../../lib/format.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { QUESTION_LABEL } from '../../lib/questions.ts';
 import { matches, type ShortcutId } from '../../lib/shortcuts.ts';
 import { useHosts } from '../../state/hostsStore.ts';
+import { useHomeFolder } from '../../state/homeStore.ts';
 import { addToQueue } from '../../state/laterStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
@@ -134,6 +136,11 @@ export function QuickStartPanel() {
   const rootQuery = useRef('');
   // Every system has an area picker (on Linux, a screenshot tool); main says when none is installed.
   const canShoot = typeof bridge()?.quickStartScreenshot === 'function';
+  /** The folder Finder showed when the shortcut was pressed over it (macOS): Open Finder folder opens it. */
+  const [finderFolder, setFinderFolder] = useState<string | null>(null);
+  /** How often and how recently each action was used (frecency), read at every opening: Actions follows it. */
+  const [actionScores, setActionScores] = useState<Record<string, number> | undefined>(undefined);
+  const home = useHomeFolder();
 
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -160,8 +167,17 @@ export function QuickStartPanel() {
   const attachedCount = attach.attachments.length;
   const attached = attachedCount > 0;
   const actions = useMemo(
-    () => quickActions({ canShoot, attached: attachedCount, last: last && { id: last.id, title: last.title, project: projectName(last.projectRoot) }, working: working.length, review: review.length }),
-    [canShoot, attachedCount, last, projectName, working.length, review.length],
+    () =>
+      quickActions({
+        canShoot,
+        attached: attachedCount,
+        last: last && { id: last.id, title: last.title, project: projectName(last.projectRoot) },
+        working: working.length,
+        review: review.length,
+        finder: finderFolder ? { path: finderFolder, shown: tildify(finderFolder, home) } : null,
+        scores: actionScores,
+      }),
+    [canShoot, attachedCount, last, projectName, working.length, review.length, finderFolder, home, actionScores],
   );
   const sections = useMemo(
     () =>
@@ -195,12 +211,28 @@ export function QuickStartPanel() {
   };
   const focusField = () => requestAnimationFrame(() => (field.project ? taskRef.current : inputRef.current)?.focus());
 
+  /** The actions' scores, read again at every opening; the order stays put while the panel is open. */
+  const loadActionScores = () =>
+    void bridge()
+      ?.quickStartActionScores?.()
+      .then(setActionScores)
+      .catch(() => setActionScores(undefined));
   useEffect(() => {
     focusField();
+    loadActionScores();
     const off = bridge()?.onQuickStartShown((keepDraft) => {
       // Projects added or changed in the main window since the panel last showed.
       useProjects.getState().reload();
-      if (!keepDraft) reset();
+      if (!keepDraft) {
+        reset();
+        loadActionScores();
+        // Main read it at the press; a press over another app gives null, so the action goes away.
+        setFinderFolder(null);
+        void bridge()
+          ?.quickStartFinderFolder?.()
+          .then((folder) => setFinderFolder(folder))
+          .catch(() => setFinderFolder(null));
+      }
       requestAnimationFrame(() => (document.querySelector<HTMLElement>('[data-quick-start-task]') ?? inputRef.current)?.focus());
     });
     // The field is there and the listener is set: a press that made this panel can show the window now. The engine's own
@@ -278,9 +310,16 @@ export function QuickStartPanel() {
 
   /** An action on the first screen. */
   const runQuickAction = (action: QuickAction) => {
+    // Every use moves the action up next time (frecency), Open Finder folder too, though it stays first while Finder is in front.
+    bridge()?.quickStartActionUsed?.(action.id);
     if (action.id === 'screenshot') return void shoot();
     if (action.id === 'clear-images') return clearImages();
     if (action.id === 'last-session' && action.sessionId) return openSession(action.sessionId);
+    if (action.id === 'finder' && action.folder) {
+      // As `seshboard .` in a terminal: New session in that folder, in the main window.
+      bridge()?.showInMain({ kind: 'new-session', cwd: action.folder, worktree: false });
+      return close();
+    }
     if (action.id === 'working' || action.id === 'review') {
       rootQuery.current = field.query;
       setList(action.id);
@@ -748,7 +787,7 @@ export function QuickStartPanel() {
   );
 }
 
-const ACTION_ICONS: Record<QuickAction['id'], LucideIcon> = { screenshot: Camera, 'clear-images': Trash2, 'open-app': AppWindow, 'last-session': History, working: LoaderCircle, review: Inbox };
+const ACTION_ICONS: Record<QuickAction['id'], LucideIcon> = { finder: FolderOpen, screenshot: Camera, 'clear-images': Trash2, 'open-app': AppWindow, 'last-session': History, working: LoaderCircle, review: Inbox };
 
 /** What the footer's button says for an action. */
 function actionVerb(action: QuickAction, shooting: boolean): string {

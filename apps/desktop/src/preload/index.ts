@@ -200,6 +200,9 @@ const bridge: SeshboardBridge = {
   },
   quickStartScreenshot: () => ipcRenderer.invoke(IpcChannel.quickStartScreenshot) as Promise<QuickStartScreenshot>,
   openScreenRecordingSettings: () => ipcRenderer.send(IpcChannel.openScreenRecordingSettings),
+  ...(process.platform === 'darwin' ? { quickStartFinderFolder: () => ipcRenderer.invoke(IpcChannel.quickStartFinderFolder) as Promise<string | null> } : {}),
+  quickStartActionUsed: (id) => ipcRenderer.send(IpcChannel.quickStartActionUsed, id),
+  quickStartActionScores: () => ipcRenderer.invoke(IpcChannel.quickStartActionScores) as Promise<Record<string, number>>,
   takeScreenshot: () => ipcRenderer.invoke(IpcChannel.takeScreenshot) as Promise<QuickStartScreenshot>,
   quickStartStatus: () => ipcRenderer.invoke(IpcChannel.getQuickStartStatus) as Promise<QuickStartStatus>,
   onQuickStartStatus(listener) {

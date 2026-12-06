@@ -140,6 +140,29 @@ describe('the sections', () => {
     expect(quickActions({ canShoot: false, attached: 0 }).map((a) => a.id)).toEqual(['open-app']);
   });
 
+  it('orders the actions by use, with a tie in the usual order', () => {
+    const order = (scores: Record<string, number>) => quickActions({ canShoot: true, attached: 0, working: 1, review: 1, scores }).map((a) => a.id);
+    expect(order({})).toEqual(['screenshot', 'open-app', 'working', 'review']);
+    expect(order({ review: 3, working: 0.5 })).toEqual(['review', 'working', 'screenshot', 'open-app']);
+    // An action not on screen now (no last session) doesn't take a place.
+    expect(order({ 'last-session': 9, 'open-app': 1 })).toEqual(['open-app', 'screenshot', 'working', 'review']);
+  });
+
+  it('keeps Open Finder folder first whatever is used most, and the image actions as they are', () => {
+    const finder = { path: '/Users/me/app', shown: '~/app' };
+    expect(quickActions({ canShoot: true, attached: 0, finder, scores: { 'open-app': 5 } }).map((a) => a.id)).toEqual(['finder', 'open-app', 'screenshot']);
+    expect(quickActions({ canShoot: true, attached: 1, scores: { 'clear-images': 5 } }).map((a) => a.id)).toEqual(['screenshot', 'clear-images']);
+  });
+
+  it('puts Open Finder folder first when the shortcut was pressed over Finder', () => {
+    const finder = { path: '/Users/me/app', shown: '~/app' };
+    const actions = quickActions({ canShoot: true, attached: 0, finder });
+    expect(actions.map((a) => a.id)).toEqual(['finder', 'screenshot', 'open-app']);
+    expect(actions[0]).toMatchObject({ label: 'Open Finder folder', detail: '~/app', folder: '/Users/me/app' });
+    // With images attached, the actions are only about them.
+    expect(quickActions({ canShoot: true, attached: 1, finder }).map((a) => a.id)).not.toContain('finder');
+  });
+
   it('puts Actions first while nothing is typed', () => {
     const QUICK_ACTIONS = quickActions({ canShoot: true, attached: 0 });
     const all = quickStartSections({ actions: QUICK_ACTIONS, needsYou: [waiting], showNeedsYou: true, projects: projectsShown, filter: '', questions: true });

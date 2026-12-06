@@ -60,11 +60,13 @@ export const QUESTION_ROW = { label: 'Quick question', detail: 'Ask without a pr
 
 /** Something the first screen does before a project is picked. Its result waits in the draft for the project. */
 export interface QuickAction {
-  id: 'screenshot' | 'clear-images' | 'open-app' | 'last-session' | 'working' | 'review';
+  id: 'finder' | 'screenshot' | 'clear-images' | 'open-app' | 'last-session' | 'working' | 'review';
   label: string;
   detail: string;
   /** Open the last session: the session it opens. */
   sessionId?: string;
+  /** Open Finder folder: the folder New session opens in. */
+  folder?: string;
 }
 
 /** The sessions an action lists in the panel: the ones that work, or the finished ones not read yet. */
@@ -90,8 +92,9 @@ export function lastSession<T extends QuickSessionRow>(rows: readonly T[]): T | 
 const sessionsLabel = (count: number, what: string) => `${count} ${what}`;
 
 /**
- * The first screen's actions. With nothing attached: Take a screenshot, Open Seshboard, Open the last
- * session, and the Working and To review lists when they have sessions. Once images are attached, only what works on
+ * The first screen's actions. With nothing attached: Open Finder folder (when the shortcut was pressed over Finder, first,
+ * so ↩ opens it), then Take a screenshot, Open Seshboard, Open the last session, and the Working and To review lists when
+ * they have sessions, in the order you use them (`scores`, their frecency; a tie keeps this order). Once images are attached, only what works on
  * them: Take another screenshot and Remove all images, so several can go with one task and the draft can start again.
  */
 export function quickActions(input: {
@@ -100,6 +103,10 @@ export function quickActions(input: {
   last?: { id: string; title: string; project: string } | null;
   working?: number;
   review?: number;
+  /** The folder Finder showed at the press, as it is shown (`~/…`) and as it is. */
+  finder?: { path: string; shown: string } | null;
+  /** Each action's frecency score by id (how often and how recently it was used); none keeps the order above. */
+  scores?: Readonly<Record<string, number>>;
 }): QuickAction[] {
   const actions: QuickAction[] = [];
   if (input.attached) {
@@ -112,7 +119,15 @@ export function quickActions(input: {
   if (input.last) actions.push({ id: 'last-session', label: 'Open the last session', detail: [input.last.title || 'Untitled session', input.last.project].filter(Boolean).join(' · '), sessionId: input.last.id });
   if (input.working) actions.push({ id: 'working', label: 'Working sessions', detail: sessionsLabel(input.working, 'working') });
   if (input.review) actions.push({ id: 'review', label: 'Sessions to review', detail: sessionsLabel(input.review, 'to review') });
-  return actions;
+  const ranked = byUse(actions, input.scores);
+  // What you are looking at beats habit: Open Finder folder stays on top while Finder is in front.
+  return input.finder ? [{ id: 'finder', label: 'Open Finder folder', detail: input.finder.shown, folder: input.finder.path }, ...ranked] : ranked;
+}
+
+/** Actions with the most used first by frecency score. The sort is stable, so a tie (or no score) keeps the given order. */
+export function byUse(actions: readonly QuickAction[], scores: Readonly<Record<string, number>> | undefined): QuickAction[] {
+  if (!scores) return [...actions];
+  return [...actions].sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0));
 }
 
 /** A list's heading, and what its field says. */
