@@ -709,6 +709,14 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(await setup({ computers: old.computers, localProject: old.localProject, agentsOut: () => READ }).orchestrator.readOn('plain', 'mystic', 'r9')).toMatchObject({ error: true, text: expect.stringContaining('older Seshboard') });
   });
 
+  it('refuses a start before the card when the other computer doesn’t let agents here start there (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents'], policy: { enabled: true, level: 'off', projects: 'all', modeCap: 'none' } });
+    const { orchestrator, asks } = setup({ computers, localProject });
+    expect(await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('Agents may not start sessions on mystic') });
+    expect(asks).toEqual([]);
+    expect(calls.map((c) => c.method)).toEqual(['projects.list', 'agents.policy']);
+  });
+
   describe('agent links across computers (#419 phase 3)', () => {
     const LINKS = ['agents', 'agents.messages', 'agents.links'];
     const MESSAGE = { ...READ, level: 'message' } as const;

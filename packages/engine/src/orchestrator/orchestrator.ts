@@ -696,6 +696,13 @@ export class Orchestrator {
     return lowerLevel(level, there.enabled && inProject ? there.level : 'off');
   }
 
+  /** Why `computer` would refuse `need` from agents here in its project, by its own policy (`agents.policy`); null when it allows it or can't say. */
+  private async refusedThere(computer: PairedComputer, need: AgentNeed, projectId: string): Promise<string | null> {
+    if (!computer.features?.includes(REMOTE_FEATURE_AGENTS)) return null;
+    const there = (await this.deps.computers!.call(computer.id, 'agents.policy', {}).catch(() => null)) as RemoteAgentPolicy | null;
+    return there ? agentRefusal(there, need, projectId, there.enabled, computer.name) : null;
+  }
+
   private outgoing(computer: PairedComputer): RemoteAgentPolicy {
     return this.deps.agentsOut?.(computer.id) ?? { enabled: true, ...DEFAULT_AGENT_POLICY };
   }
@@ -798,6 +805,9 @@ export class Orchestrator {
       if (plan.state === 'taken') return fail(`${computer.name} does not have this project, and its clone folder has something else called ${plan.name}. The user clones it there first.`);
       clone = { url, name: plan.name ?? repo.split('/')[1]!, where: plan.where ?? '', repo };
     }
+    // Refused there anyway: say so before the card, rather than after you allowed it.
+    const theirs = match ? await this.refusedThere(computer, 'start', match.project.id) : null;
+    if (theirs) return fail(theirs);
     // An agent by its profile's name there; left out, the project's own there.
     let profile: { id: string; name: string } | null = null;
     if (args.agent) {

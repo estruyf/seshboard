@@ -1166,6 +1166,18 @@ export class RemoteHub {
     return this.options.agentLinks;
   }
 
+  /**
+   * A session an agent may read here (#419): the list's, or any of a project you added, as `sessions.find` finds them
+   * (one in Done, or outside the list's scope). Its title and project; null for anything else.
+   */
+  private readable(sessionId: string): { title: string; projectId: string } | null {
+    const listed = this.list().sessions.find((s) => s.id === sessionId);
+    if (listed) return listed;
+    const summary = this.options.sources().summaries.find((s) => s.id === sessionId);
+    const project = summary ? this.yourProjects().find((p) => p.root === summary.projectRoot) : undefined;
+    return summary && project ? { title: summary.title, projectId: projectIdOf(project.root) } : null;
+  }
+
   /** A phone may only touch the sessions it can see in its list. */
   private checkSession(sessionId: string): void {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
@@ -1590,8 +1602,8 @@ export class RemoteHub {
         return { reply: (await this.options.lastReply?.(sessionId).catch(() => null)) ?? null };
       },
       'session.brief': async ({ sessionId, agent }) => {
-        // Only a session the list shows, in a project the policy allows.
-        const listed = this.list().sessions.find((s) => s.id === sessionId);
+        // A session the list shows, or one `sessions.find` finds (in Done, say), in a project the policy allows.
+        const listed = this.readable(sessionId);
         if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
         this.checkAgent(device, agent, 'read', listed.projectId);
         if (!this.options.brief) throw new RpcError('UNSUPPORTED', 'This computer can’t brief a session');

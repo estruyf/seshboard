@@ -608,6 +608,9 @@ describe('Remote hub', () => {
     expect(calls.at(-1)).toBe(`find ${ROOT} line 10`);
     expect(await remote.call('session.brief', { sessionId: SESSION, agent })).toEqual({ brief: expect.stringContaining(SESSION) });
     await expect(remote.call('session.brief', { sessionId: 'nope', agent })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // A session the list leaves out (not started in Seshboard here) can still be read, as sessions.find finds it.
+    expect((await remote.call('sessions.list', {})).sessions.map((s) => s.id)).not.toContain(HIDDEN);
+    expect(await remote.call('session.brief', { sessionId: HIDDEN, agent })).toEqual({ brief: expect.stringContaining(HIDDEN) });
     await expect(remote.call('sessions.find', { projectId: projectIdOf(FIRST), agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/this project/) });
     await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'acceptEdits', agent });
     expect(created.at(-1)?.choice?.permissionMode).toBe('default');
