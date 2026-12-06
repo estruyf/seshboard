@@ -1,4 +1,6 @@
-import { CornerDownRight } from 'lucide-react';
+import { CornerDownRight, Bot } from 'lucide-react';
+import { startedBy } from '@seshboard/protocol/client';
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { orchestratorOfWorker } from '../../state/orchestrator.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { useRunOfStep } from '../../state/pipelinesStore.ts';
@@ -7,9 +9,30 @@ import { startedByParent } from '../../state/subSessions.ts';
 
 /**
  * Under the header of a sub-session (one the Claude app or start_session started from another, or a fork): "Started by
- * <parent> · Open", or "Forked from". Pipeline steps and orchestrator workers have their own way back instead.
+ * <parent> · Open", or "Forked from". Pipeline steps and orchestrator workers have their own way back instead. A
+ * session a companion started says "Started by Nova", which opens the companion.
  */
 export function SubSessionBar({ sessionId }: { sessionId: string }) {
+  const companion = useCompanions((s) => startedBy(s.companions, sessionId));
+  if (companion) return <CompanionBar id={companion.id} name={companion.name} />;
+  return <ParentBar sessionId={sessionId} />;
+}
+
+function CompanionBar({ id, name }: { id: string; name: string }) {
+  return (
+    <div className="flex min-h-8 shrink-0 items-center gap-x-1.5 border-b border-border px-6 py-1 text-meta text-muted" data-started-by-companion={name}>
+      <Bot size={12} className="shrink-0 text-accent-ink" aria-hidden />
+      <span className="shrink-0">Started by</span>
+      <span className="min-w-0 truncate font-semibold text-text">{name}</span>
+      <span aria-hidden>·</span>
+      <button type="button" className="shrink-0 text-link hover:underline" onClick={() => void openCompanion(id)} data-started-by-companion-open>
+        Open
+      </button>
+    </div>
+  );
+}
+
+function ParentBar({ sessionId }: { sessionId: string }) {
   const parentId = useSessions((s) => s.sessions.get(sessionId)?.parentId ?? null);
   const forkedFrom = useSessions((s) => s.sessions.get(sessionId)?.forkedFrom ?? null);
   const parentTitle = useSessions((s) => (parentId ? (s.sessions.get(parentId)?.title ?? null) : null));

@@ -288,6 +288,17 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     catchUp: () => card,
     findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
+    companions: {
+      list: () => [
+        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [] },
+      ],
+      start: async () => 'own',
+      rename: () => {},
+      setPaused: () => {},
+      notes: () => '',
+      activity: () => ({ today: 0, week: 0 }),
+      answer: async () => {},
+    },
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
     lastReply: async () => 'myapp://auth/callback',
@@ -621,6 +632,21 @@ describe('Remote hub', () => {
     await expect(remote.call('session.create', { projectId: web, prompt: 'x', agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(created).toHaveLength(before);
     expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toMatch(/refused start for "Windows login fix"/);
+  });
+
+  it('lists its companions to an agent on another computer behind Read, with only the projects it may see (#424)', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const deviceId = hub.status().devices[0]!.id;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    // Start, the default: no reading, so no companions.
+    await expect(remote.call('agents.companions', { agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    hub.agentAccess.set('in', deviceId, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+    const { companions } = await remote.call('agents.companions', { agent });
+    expect(companions).toEqual([{ name: 'Nova', projects: [expect.any(String)], all: false }]);
+    expect(JSON.stringify(companions)).not.toContain('/work');
+    expect(JSON.stringify(companions)).not.toContain('secret');
   });
 
   it('sets what a computer’s agents may do here, and shows it on its row (#419)', async () => {

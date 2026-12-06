@@ -8,8 +8,10 @@ import { orchestratorMcpServer } from './server.ts';
 // agent closes its input.
 const socketPath = process.env[ORCHESTRATOR_SOCKET_ENV] ?? '';
 const token = process.env[ORCHESTRATOR_TOKEN_ENV] ?? '';
-// A session that is not an orchestrator lists the `seshboard` server's tools, the set its project gives it.
-const role = process.env[ORCHESTRATOR_ROLE_ENV] === 'session' ? 'session' : 'orchestrator';
+// A session that is not an orchestrator lists the `seshboard` server's tools, the set its project gives it; a
+// companion's session lists a companion's.
+const roleEnv = process.env[ORCHESTRATOR_ROLE_ENV];
+const role = roleEnv === 'session' || roleEnv === 'companion' || roleEnv === 'look' ? roleEnv : 'orchestrator';
 const set = toolSetOf(process.env[SESSION_TOOL_SET_ENV]);
 
 let nextId = 1;

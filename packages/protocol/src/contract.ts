@@ -62,6 +62,9 @@ import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitP
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
+import { MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOLS } from './companions.ts';
+import { MAX_SUGGESTION } from './companionLook.ts';
+import { ScheduleRuleSchema } from './scheduleSchema.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { ActivityDay, ActivityEntry, ActivitySummary, ActivitySummaryExtra, ActivitySummaryState } from './activity.ts';
 import { CatchUp, RequestWhy } from './catchUp.ts';
@@ -181,6 +184,43 @@ const AgentLinkSchema = z.object({
   direction: z.enum(['both', 'out', 'in']),
   paused: z.boolean(),
   createdBy: z.enum(['you', 'agent']),
+});
+/** One of a companion's rules: Ask, Allow or Block one tool in one project (null: all of them). */
+const CompanionRuleSchema = z.object({ companionId: z.string(), projectRoot: z.string().nullable(), tool: z.enum(RULE_TOOLS), choice: z.enum(['ask', 'allow', 'block']), lastAppliedAt: z.number().nullable() });
+/** When a companion looks for work: off, every few hours, or a schedule's rule (`companionLook.ts`). */
+const LookScheduleSchema = z.union([z.object({ kind: z.literal('off') }), z.object({ kind: z.literal('every'), hours: z.number().int().min(1).max(168) }), z.object({ kind: z.literal('at'), rule: ScheduleRuleSchema })]);
+/** A suggestion of its background look. */
+const CompanionSuggestionSchema = z.object({ id: z.string(), companionId: z.string(), projectRoot: z.string().nullable(), text: z.string().max(MAX_SUGGESTION), state: z.enum(['new', 'started', 'not-now', 'never']), createdAt: z.number() });
+/** A companion (#424), as the windows show it (`NamedCompanion`). */
+const NamedCompanionSchema = z.object({
+  id: z.string(),
+  name: z.string().max(MAX_COMPANION_NAME),
+  projects: z.array(z.string()).nullable(),
+  profileId: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  instructions: z.string(),
+  sessionId: z.string().nullable(),
+  paused: z.boolean(),
+  folder: z.string(),
+  createdAt: z.number(),
+  started: z.array(z.object({ sessionId: z.string(), title: z.string(), projectRoot: z.string(), startedAt: z.number(), kind: z.enum(['worker', 'orchestrator']) })),
+  rules: z.array(CompanionRuleSchema),
+  look: LookScheduleSchema,
+  lastLookAt: z.number().nullable(),
+  nextLookAt: z.number().nullable(),
+  looking: z.boolean(),
+  looks: z.array(z.object({ at: z.number(), tokens: z.number(), suggestions: z.number(), error: z.string().nullable() })),
+  suggestions: z.array(CompanionSuggestionSchema),
+});
+/** What New companion and Edit save; the engine checks the name against the others. */
+const CompanionDraftSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_COMPANION_NAME),
+  projects: z.array(AbsolutePath).max(500).nullable(),
+  profileId: z.string().min(1).max(100).nullable(),
+  model: z.string().max(200).nullable(),
+  effort: Effort.nullable(),
+  instructions: z.string().max(MAX_COMPANION_INSTRUCTIONS),
 });
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);
@@ -1665,6 +1705,32 @@ export const contract = {
     /** Pauses or resumes an agent link: while paused, neither side may message the other. */
     'agentLinks.update': { params: z.object({ id: z.number().int(), paused: z.boolean() }), result: z.object({}) },
     'agentLinks.remove': { params: z.object({ id: z.number().int() }), result: z.object({}) },
+    /** Companions (#424): agents you name, with one long-lived session each, that work across your projects. */
+    'companions.list': { params: z.object({}), result: z.object({ companions: z.array(NamedCompanionSchema) }) },
+    /** New companion: stored, then its session starts with a hello (null when it could not start; Start tries again). */
+    'companions.create': { params: z.object({ draft: CompanionDraftSchema }), result: z.object({ id: z.string(), sessionId: z.string().nullable() }) },
+    'companions.update': { params: z.object({ id: z.string().min(1).max(100), draft: CompanionDraftSchema }), result: z.object({}) },
+    /**
+     * You address a companion (`@Nova …` in a session's message box): your words go to its session, with that session
+     * linked (`fromSessionId`). Its session's id (one starts when it has none).
+     */
+    'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string() }) },
+    /** Pauses or resumes a companion: paused, it starts no sessions. */
+    'companions.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
+    /** Sets one of a companion's rules; `choice` null removes it (Ask, as without a rule). */
+    'companions.setRule': { params: z.object({ id: z.string().min(1).max(100), projectRoot: AbsolutePath.nullable(), tool: z.enum(RULE_TOOLS), choice: z.enum(['ask', 'allow', 'block']).nullable() }), result: z.object({}) },
+    /** Its Activity's numbers: the tokens of its own sessions and of those it started, today and over the last 7 days. */
+    'companions.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ own: z.object({ today: z.number(), week: z.number() }), started: z.object({ today: z.number(), week: z.number() }) }) },
+    /** Sets when it looks for work in the background; off by default. */
+    'companions.setLook': { params: z.object({ id: z.string().min(1).max(100), look: LookScheduleSchema }), result: z.object({}) },
+    /** Runs a look now: null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */
+    'companions.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
+    /** Answers a suggestion: Start sends it to the companion, Not now and Never put it away. */
+    'companions.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
+    /** Deletes a companion. Its folder, notes and the sessions it started stay. */
+    'companions.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
+    /** Its session, started again when it has none (deleted): its id. */
+    'companions.start': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ sessionId: z.string() }) },
     'runs.write': { params: z.object({ runId: z.string().min(1).max(100), text: z.string().min(1).max(MAX_PROMPT_LENGTH) }), result: z.object({ sessionId: z.string() }) },
 
     // --- Device sync (docs/device-sync.md) ------------------------------------------------------------------------
@@ -2228,6 +2294,7 @@ export const contract = {
     /** Pipelines were saved, deleted or imported: the built-ins and yours. */
     /** An orchestrator was started, or one started, queued or lost a session. */
     'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }),
+    'companions.changed': z.object({ companions: z.array(NamedCompanionSchema) }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),

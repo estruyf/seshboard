@@ -1,0 +1,176 @@
+import type { BrowserWindow } from 'electron';
+import { readFileSync } from 'node:fs';
+import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+
+// The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
+// starts are the engine's stand-in hosts (`stubQueueStarts`), so no prompt reaches an agent.
+
+const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScript(code);
+
+/** What the step needs from main. */
+export interface CompanionsSmoke {
+  shot(name: string): Promise<void>;
+  /** Runs a palette command by its title; true once it ran. */
+  paletteCommand(title: string, id: string): Promise<boolean>;
+  /** One of the companion's tools, called as its MCP server would (the engine's `smokeSessionTool`). */
+  tool(sessionId: string, tool: string, args: Record<string, unknown>): void;
+  /** Where the engine writes what the stand-ins got (`smoke-orchestrator.jsonl`) and the tools answered (`smoke-session-tools.jsonl`). */
+  logs: { starts: string; tools: string };
+  /** A throwaway git repository, added as a project in the engine only; `remove` takes both away. */
+  project(): { path: string; remove(): void };
+  /** A stand-in session's state (the engine's `smokeQueueHost`). */
+  host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
+  /** The session the next steps work in, opened again at the end. */
+  home(): Promise<void>;
+}
+
+const lines = <T>(file: string): T[] => {
+  try {
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as T);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * companions: New companion… from the palette creates "Smokey" with all projects; its row shows at the top of the
+ * sidebar and its stand-in session got its role. Its start_session asks on a card in its session that names the
+ * project; Allow starts a stand-in there, whose header says "Started by Smokey", and Open there leads back. Delete…
+ * from its row's menu takes it away again.
+ */
+export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmoke): Promise<string> {
+  const project = deps.project();
+  const name = 'Smokey';
+  const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
+  const beforeStarts = lines(deps.logs.starts).length;
+  const beforeTools = lines(deps.logs.tools).length;
+  let ownId = '';
+  let ownFolder = '';
+  let workerId = '';
+  let orchestratorId = '';
+  let allowedId = '';
+  try {
+    if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open its dialog';
+    const suggested = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-name]').value`)) as string;
+    if (!suggested) return 'New companion suggested no name';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', 'Big Smokey');
+    if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').disabled`, 2_000))) return 'a name with a space did not disable Create';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
+    await deps.shot('companion-new.png');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create did not close the dialog and show the companion in the sidebar';
+    const own = await until(() => lines<{ kind: string; sessionId: string; appendSystem?: string }>(deps.logs.starts).slice(beforeStarts).some((l) => l.kind === 'companion'), 5_000);
+    if (!own) return 'the companion’s session did not start';
+    const started = lines<{ kind: string; sessionId: string; cwd: string; appendSystem?: string }>(deps.logs.starts).slice(beforeStarts).find((l) => l.kind === 'companion')!;
+    ownId = started.sessionId;
+    ownFolder = started.cwd;
+    if (!started.appendSystem?.includes(`You are ${name}`) || !started.appendSystem.includes('Keep pull requests small.') || !started.appendSystem.includes(project.path)) return 'the companion’s session did not get its role, instructions and projects';
+    // Its own session sits in its row, not in the list.
+    if (await js(win, `!!document.querySelector('[data-session-list] [data-session-id="${ownId}"]')`)) return 'the companion’s own session shows in the session list too';
+    await js(win, `${row}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'its row did not open its session';
+    await deps.shot('companion-row.png');
+
+    // Its agent asks to start a session in the project: a card in its session, Allow starts it.
+    deps.tool(ownId, 'start_session', { project: project.path, title: 'Fix the smoke redirect', prompt: 'Fix it and run the tests.' });
+    const card = `document.querySelector('[data-current-session="${ownId}"] [data-permission-request]')`;
+    if (!(await waitInPage(win, `${card}?.innerText.includes('Fix the smoke redirect')`, 8_000))) return 'start_session raised no card in the companion’s session';
+    await js(win, `${card}.querySelector('[data-permission-allow]').click()`);
+    const answered = await until(() => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).some((a) => a.sessionId === ownId && a.tool === 'start_session'), 8_000);
+    if (!answered) return 'start_session did not answer after Allow';
+    const answer = lines<{ sessionId: string; tool: string; result: { text: string; error?: boolean } }>(deps.logs.tools).slice(beforeTools).find((a) => a.sessionId === ownId && a.tool === 'start_session')!.result;
+    workerId = /as session (\S+),/.exec(answer.text)?.[1] ?? '';
+    if (answer.error || !workerId) return `start_session said: ${answer.text}`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${workerId}"]')`, 5_000))) return 'the started session did not show in the list';
+    await js(win, `document.querySelector('[data-session-list] [data-session-id="${workerId}"]').click()`);
+    const bar = `document.querySelector('[data-current-session="${workerId}"] [data-started-by-companion="${name}"]')`;
+    if (!(await waitInPage(win, `!!${bar}`, 5_000))) return 'the started session does not say Started by the companion';
+    if (!(await waitInPage(win, `${row}?.innerText.includes('1 working')`, 5_000))) return `the companion’s row did not count its working session (${String(await js(win, `${row}?.innerText`))})`;
+    await deps.shot('companion-started-by.png');
+    // `@` at the start of another session's box offers the companion; picking it puts its name there. Nothing is sent:
+    // the session is a stand-in, and a slip would send the text to an agent (the address itself is unit tested).
+    const box = `[data-current-session="${workerId}"] textarea[data-composer]`;
+    await js(win, `document.querySelector('${box}').focus()`);
+    await setFieldValue(win, box, '@Smo');
+    const option = `document.querySelector('[data-companion-option="${name}"]')`;
+    if (!(await waitInPage(win, `!!${option}`, 5_000))) return 'the @ list did not offer the companion';
+    await js(win, `${option}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `document.querySelector('${box}').value === '@${name} '`, 3_000))) return `picking the companion put ${JSON.stringify(await js(win, `document.querySelector('${box}').value`))} in the box`;
+    await setFieldValue(win, box, '');
+    await js(win, `${bar}.querySelector('[data-started-by-companion-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'Open in "Started by" did not open the companion';
+
+    // Its Activity, above its chat: the session it started, working.
+    const activity = `document.querySelector('[data-current-session="${ownId}"] [data-companion-activity="${name}"]')`;
+    if (!(await waitInPage(win, `!!${activity}?.querySelector('[data-companion-activity-row="${workerId}"][data-activity-state="working"]') && ${activity}.querySelector('[data-companion-activity-line]').innerText.includes('1 working')`, 5_000))) {
+      return `its Activity did not show the session it started as working (${String(await js(win, `${activity}?.innerText ?? 'no activity'`))})`;
+    }
+    // Look now: a stand-in look leaves two suggestions; Never puts one away for good, Start sends the other to it.
+    await js(win, `${activity}.querySelector('[data-companion-look-now]').click()`);
+    if (!(await waitInPage(win, `${activity}.querySelectorAll('[data-companion-suggestion]').length === 2 && ${activity}.querySelector('[data-companion-look-line]').innerText.includes('1K tokens')`, 8_000))) {
+      return `Look now left no two suggestions with the look's tokens (${String(await js(win, `${activity}?.querySelector('[data-companion-suggestions]')?.innerText ?? 'none'`))})`;
+    }
+    await deps.shot('companion-activity.png');
+    await js(win, `${activity}.querySelector('[data-companion-suggestion] [data-companion-suggestion-never]').click()`);
+    if (!(await waitInPage(win, `${activity}.querySelectorAll('[data-companion-suggestion]').length === 1`, 5_000))) return 'Never did not put the suggestion away';
+    const sendsBefore = lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length;
+    await js(win, `${activity}.querySelector('[data-companion-suggestion] [data-companion-suggestion-start]').click()`);
+    const startedIt = await until(() => lines<{ kind: string; sessionId: string; text?: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length > sendsBefore, 5_000);
+    if (!startedIt || !lines<{ kind: string; sessionId: string; text?: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).at(-1)!.text?.includes('Start this, which you suggested')) return 'Start did not send the suggestion to the companion';
+    if (!(await waitInPage(win, `${activity}.querySelectorAll('[data-companion-suggestion]').length === 0`, 5_000))) return 'the started suggestion stayed';
+
+    // start_orchestrator: a card by default (its rule is Ask), then an orchestrator in the project.
+    deps.tool(ownId, 'start_orchestrator', { project: project.path, goal: 'Fix the three smoke bugs' });
+    const orchestratorCard = `document.querySelector('[data-current-session="${ownId}"] [data-approval-card="run"]')`;
+    if (!(await waitInPage(win, `!!${orchestratorCard}`, 8_000))) return 'start_orchestrator raised no card';
+    await js(win, `${orchestratorCard}.querySelector('[data-permission-allow]').click()`);
+    const orchestrated = await until(() => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).some((a) => a.sessionId === ownId && a.tool === 'start_orchestrator'), 8_000);
+    if (!orchestrated) return 'start_orchestrator did not answer after Allow';
+    const orchestratorText = lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).find((a) => a.sessionId === ownId && a.tool === 'start_orchestrator')!.result.text;
+    orchestratorId = /as session (\S+)\./.exec(orchestratorText)?.[1] ?? '';
+    if (!orchestratorId) return `start_orchestrator said: ${orchestratorText}`;
+    if (!(await waitInPage(win, `!!${activity}?.querySelector('[data-companion-activity-row="${orchestratorId}"]')`, 5_000))) return 'the orchestrator did not show in its Activity';
+
+    // Settings › Companions from Edit…: a rule that allows starting sessions, then a start goes without a card.
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit… in its menu';
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    const settingsCard = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+    if (!(await waitInPage(win, `!!${settingsCard}`, 5_000))) return 'Edit… did not open Settings › Companions';
+    if (!(await js(win, `${settingsCard}.querySelector('[data-companion-look] [data-companion-look-kind]')?.dataset.companionLookKind === 'off'`))) return 'its background look is not off by default in Settings';
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-add]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule="start_session:all"]')`, 3_000))) return 'Add rule did not add Allow · Start sessions in all projects';
+    const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length;
+    deps.tool(ownId, 'start_session', { project: project.path, title: 'Allowed by a rule', prompt: 'Go.' });
+    const allowedStart = await until(() => lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length > startsBefore, 8_000);
+    if (!allowedStart) return 'start_session did not go through without a card under its Allow rule';
+    const second = lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session')[startsBefore]!.result.text;
+    allowedId = /as session (\S+),/.exec(second)?.[1] ?? '';
+    if (!second.startsWith('The user allowed it. Started')) return `start_session under the rule said: ${second}`;
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-rule="start_session:all"] [data-companion-rule-applied]')?.innerText.startsWith('Applied')`, 3_000))) return 'the rule does not say when it applied';
+    await deps.shot('companion-settings.png');
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
+
+    // Delete… from its menu, after a confirmation.
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'its row has no Delete… in its menu';
+    await js(win, `document.querySelector('[role=menu] [data-companion-delete]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
+    await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
+    return 'ok: New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete took it away';
+  } finally {
+    for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
+    if (ownId) deps.host(ownId, ownFolder, 'closed');
+    // A dialog left open by a failure: its Cancel.
+    await js(win, `[...document.querySelectorAll('[data-companion-dialog] button, [data-companion-delete-confirm] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
+    project.remove();
+    await deps.home();
+  }
+}

@@ -752,6 +752,11 @@
       "page": "settings"
     },
     {
+      "id": "palette:settings-companions",
+      "name": "settings-companions",
+      "page": "settings"
+    },
+    {
       "id": "palette:settings-usage",
       "name": "settings-usage",
       "page": "settings"
@@ -6034,6 +6039,71 @@
     {
       "id": "palette:go-to-orchestrator",
       "name": "Go to orchestrator",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companions",
+      "name": "Companions: agents you name, with one session that stays, at the top of the sidebar. A companion reaches all your projects or the ones you pick, starts sessions in them after you allow each on a card, follows and reads them, and keeps notes across jobs; a session it started says \"Started by\" with its name",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-address",
+      "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions, and a toast opens its chat",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-messages",
+      "name": "A session's agent finds companions with find_sessions and messages one (companion:Nova) after you allow it once on a card, and can wait for its reply; a companion's notify_me says its name; Pause stops a companion starting sessions",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:remote-companions",
+      "name": "Remote: companions in a strip on the phone's Home and a group in the drawer, with what needs you counted; a tap opens its chat, whose menu has Rename, Pause and Notes; Needs you cards and sessions it started name it; Message and Go to in the palette",
+      "page": "remote-access"
+    },
+    {
+      "id": "settings:companions",
+      "name": "Settings › Companions: each companion's name, projects, profile, model, effort, instructions and Pause, and its rules as one list",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-rules",
+      "name": "Companion rules: Ask, Allow or Block starting sessions, starting orchestrators, messaging its sessions and each automation change, per project or for all, with when each rule last applied",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-activity",
+      "name": "A companion's Activity above its chat: the sessions and orchestrators it started and how each is doing, the questions waiting for you, and its tokens today and this week; on the phone in a bar that opens a sheet",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-look",
+      "name": "A companion's background look: on a schedule (every few hours, or at a time on chosen days), one read-only turn over its projects that leaves suggestions with Start, Not now and Never for this; never while paused, under Do not disturb or at a usage limit; Look now runs one; each look's tokens on its Activity",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:remote-companion-suggestions",
+      "name": "Remote: a companion's suggestions as cards in its chat and Activity sheet, with Start, Not now and Never; swipe right starts, swipe left is Not now; its badge counts them",
+      "page": "remote-access"
+    },
+    {
+      "id": "feature:companions-across-computers",
+      "name": "Companions across computers: a companion starts, finds and reads sessions on a paired computer behind both computers' agent levels and its rules, and what it starts there says Started by its name; agents on other computers see the companions by name",
+      "page": "other-computers"
+    },
+    {
+      "id": "palette:new-companion",
+      "name": "New companion…",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "palette:go-to-companion:*",
+      "name": "Go to <companion>",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "palette:message-companion:*",
+      "name": "Message <companion>",
       "page": "sessions/orchestrator"
     },
     {

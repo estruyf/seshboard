@@ -1,0 +1,469 @@
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { openCacheDatabase } from '../db/database.ts';
+import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
+import { CompanionStore } from './companionStore.ts';
+import { Companions, readCompanionDraft, type CompanionsDeps } from './companions.ts';
+
+const cleanups: Array<() => void> = [];
+afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
+
+function tempDir() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companions-')));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const APP = { root: '/work/app', name: 'app' };
+const SITE = { root: '/work/site', name: 'site' };
+const OTHER = { root: '/work/other', name: 'other' };
+const card = (state: CatchUp['state'], did: string[] = []): CatchUp =>
+  ({ sessionId: 's', turnId: 't', generatedAt: 0, source: 'fallback', state, ask: '', did, skipped: [], need: { kind: 'none', title: '', text: '' }, signals: {}, reviewMinutes: 1 }) as unknown as CatchUp;
+const DRAFT = { name: 'Nova', projects: [APP.root, SITE.root], profileId: null, model: null, effort: null, instructions: 'Branch from dev.' };
+
+function setup(overrides: Partial<CompanionsDeps> = {}) {
+  const dir = tempDir();
+  const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
+  cleanups.unshift(() => cache.close());
+  let now = 1_000;
+  const store = new CompanionStore(cache.db, () => now++);
+  const own: Array<{ folder: string; prompt: string; appendSystem: string }> = [];
+  const started: Array<{ draft: LaterDraft; title: string }> = [];
+  const asks: Array<{ sessionId: string; ask: SessionStartAsk }> = [];
+  const sent: Array<{ sessionId: string; text: string }> = [];
+  const queued: LaterDraft[] = [];
+  const sessions = new Map<string, { projectRoot: string | null; title: string; profileId: string | null }>();
+  const status = new Map<string, WorkerStatus>();
+  let answer = true;
+  let hold: { reason: string; detail: string } | null = null;
+  let changes = 0;
+  const messageAsks: Array<{ from: string; name: string; text: string }> = [];
+  const toolCalls: Array<{ tool: string; args: Record<string, unknown>; acting: { projectRoot: string; allowed: boolean } | undefined }> = [];
+  const cards: Array<{ sessionId: string; tool: string }> = [];
+  const orchestrators: Array<{ root: string; goal: string }> = [];
+  const looks: string[] = [];
+  const elsewhere: unknown[][] = [];
+  let blocked = { dnd: false, limited: false };
+  const companions = new Companions({
+    store,
+    folder: join(dir, 'companions'),
+    projects: () => [APP, SITE, OTHER],
+    session: (id) => sessions.get(id) ?? null,
+    status: (id) => status.get(id) ?? null,
+    plan: (_profile, root, args) => ({ draft: { cwd: root, prompt: args.prompt, model: args.model, effort: null, permissionMode: 'acceptEdits', workspace: 'worktree', baseRef: 'fresh', profileId: null } as LaterDraft, agent: null, workspace: 'worktree' }),
+    severalAgents: () => false,
+    askStart: async (sessionId, ask) => (asks.push({ sessionId, ask }), answer),
+    hold: () => hold,
+    queue: (draft) => (queued.push(draft), `item-${queued.length}`),
+    start: async (draft, title) => (started.push({ draft, title }), `worker-${started.length}`),
+    startOwn: async (_c, folder, prompt, appendSystem) => (own.push({ folder, prompt, appendSystem }), `own-${own.length}`),
+    pr: () => null,
+    catchUp: () => null,
+    brief: async (_from, id, label) => `brief of ${label} (${id})`,
+    findSessions: async (root) => (root === APP.root ? [{ id: 'old-1', title: 'Old fix', updatedAt: 5 }] : root === SITE.root ? [{ id: 'old-2', title: 'Old page', updatedAt: 9 }] : [{ id: 'secret', title: 'Elsewhere', updatedAt: 99 }]),
+    send: async (sessionId, text) => void sent.push({ sessionId, text }),
+    stub: (label, id) => `[link ${label} ${id}]`,
+    askMessage: async (from, name, text) => (messageAsks.push({ from, name, text }), answer),
+    sessionTool: async (_id, tool, args, acting) => (toolCalls.push({ tool, args, acting }), { text: `shared ${tool}${typeof args.text === 'string' ? ` ${args.text}` : ''}` }),
+    askCard: async (sessionId, card) => (cards.push({ sessionId, tool: card.tool }), answer),
+    startOrchestrator: async (root, goal) => (orchestrators.push({ root, goal }), { sessionId: `orc-${orchestrators.length}` }),
+    tokens: (ids) => ({ today: ids.length * 10, week: ids.length * 100 }),
+    lookBlocked: () => blocked,
+    elsewhere: {
+      start: async (parentId, root, args, ask) => (elsewhere.push(['start', root, args.computer, ask]), { text: `Started "${args.title}" on ${args.computer} as session remote:m:x1, in its project "app".`, key: 'remote:m:x1' }),
+      find: async (_s, computer, query, _l, root) => (elsewhere.push(['find', root, computer, query]), { text: 'found' }),
+      read: async (_s, computer, id) => (elsewhere.push(['read', computer, id]), { text: 'brief there' }),
+      computers: async (_s, root) => (elsewhere.push(['computers', root]), { text: 'mystic' }),
+    },
+    runLook: async (companion, sessionId, prompt) => {
+      looks.push(prompt);
+      await companions.run(companion.id, sessionId, 'suggest', { text: 'Fix the flaky test', project: 'app' }, true);
+      return { tokens: 500, error: null };
+    },
+    changed: () => void changes++,
+    log: () => {},
+    ...overrides,
+  });
+  return { companions, elsewhere, looks, block: (b: typeof blocked) => (blocked = b), messageAsks, toolCalls, cards, orchestrators, store, dir, own, started, asks, sent, queued, sessions, status, answer: (v: boolean) => (answer = v), hold: (h: typeof hold) => (hold = h), changes: () => changes };
+}
+
+describe('readCompanionDraft', () => {
+  it('checks the name against the others and trims it', () => {
+    expect(readCompanionDraft({ ...DRAFT, name: '  Atlas ' }, ['Nova'])).toMatchObject({ name: 'Atlas' });
+    expect(readCompanionDraft({ ...DRAFT, name: 'nova' }, ['Nova'])).toEqual({ error: 'nova is taken.' });
+    expect(readCompanionDraft({ ...DRAFT, name: 'Big Nova' }, [])).toEqual({ error: 'A name has no spaces and no @.' });
+  });
+});
+
+describe('Companions: create', () => {
+  it('stores it, makes its folder and notes, and starts its session with its role', async () => {
+    const { companions, own } = setup();
+    const { id, sessionId } = await companions.create(DRAFT);
+    expect(sessionId).toBe('own-1');
+    expect(own[0]).toMatchObject({ folder: companions.folderOf(id), prompt: COMPANION_GREETING });
+    expect(own[0]!.appendSystem).toContain('You are Nova, a companion in Seshboard');
+    expect(own[0]!.appendSystem).toContain('- app (/work/app)');
+    expect(own[0]!.appendSystem).not.toContain('/work/other');
+    expect(own[0]!.appendSystem).toContain('Branch from dev.');
+    expect(readFileSync(join(companions.folderOf(id), 'notes.md'), 'utf8')).toContain("Nova's notes");
+    expect(companions.infos()).toMatchObject([{ id, name: 'Nova', projects: [APP.root, SITE.root], sessionId: 'own-1', started: [] }]);
+    expect(companions.ofSession('own-1')?.id).toBe(id);
+    expect(companions.ofFolder(join(companions.folderOf(id), 'sub'))?.id).toBe(id);
+    expect(companions.ofFolder(APP.root)).toBeNull();
+  });
+
+  it('refuses a name another companion has', async () => {
+    const { companions } = setup();
+    await companions.create(DRAFT);
+    await expect(companions.create({ ...DRAFT, name: 'NOVA' })).rejects.toThrow('NOVA is taken.');
+  });
+
+  it('reaches every project with none picked, and reads its notes as they are at a resume', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: null });
+    writeFileSync(join(companions.folderOf(id), 'notes.md'), 'The user likes small pull requests.');
+    const text = companions.systemTextFor('own-1')!;
+    expect(text).toContain('(all the user added)');
+    expect(text).toContain('/work/other');
+    expect(text).toContain('The user likes small pull requests.');
+    expect(companions.systemTextFor('someone-else')).toBeNull();
+  });
+});
+
+describe('Companions: tools', () => {
+  it('starts a session in one of its projects after a card, and remembers it for "Started by"', async () => {
+    const { companions, asks, started } = setup();
+    const { id } = await companions.create(DRAFT);
+    const result = await companions.run(id, 'own-1', 'start_session', { project: 'site', title: 'Fix nav', prompt: 'Fix it.' });
+    expect(result.text).toContain('Started "Fix nav" in site as session worker-1');
+    expect(asks[0]).toMatchObject({ sessionId: 'own-1', ask: { title: 'Fix nav', project: 'site', workspace: 'worktree' } });
+    expect(started[0]!.draft.cwd).toBe(SITE.root);
+    expect(companions.infos()[0]!.started).toMatchObject([{ sessionId: 'worker-1', title: 'Fix nav', projectRoot: SITE.root }]);
+  });
+
+  it('refuses a project it does not reach, and asks which one when it reaches several', async () => {
+    const { companions, asks } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect(await companions.run(id, 'own-1', 'start_session', { project: 'other', title: 'X', prompt: 'Y' })).toMatchObject({ error: true, text: expect.stringContaining('not one of your projects') });
+    expect(await companions.run(id, 'own-1', 'start_session', { title: 'X', prompt: 'Y' })).toMatchObject({ error: true, text: expect.stringContaining('Say which project') });
+    expect(asks).toHaveLength(0);
+  });
+
+  it('starts nothing when you deny the card, and queues a start a limit holds', async () => {
+    const { companions, started, queued, answer, hold } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    answer(false);
+    expect((await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' })).text).toContain('did not start');
+    answer(true);
+    hold({ reason: 'focus', detail: 'The focus limit is reached.' });
+    expect((await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' })).text).toContain('waits in the queue');
+    expect(started).toHaveLength(0);
+    expect(queued).toHaveLength(1);
+    expect(companions.itemStarted('item-1', 'late-1')).toBe('A');
+    expect(companions.infos()[0]!.started).toMatchObject([{ sessionId: 'late-1', projectRoot: APP.root }]);
+  });
+
+  it('finds and reads sessions in its projects only', async () => {
+    const { companions, sessions } = setup();
+    const { id } = await companions.create(DRAFT);
+    const found = await companions.run(id, 'own-1', 'find_sessions', {});
+    expect(found.text).toMatch(/old-2 "Old page" in site[\s\S]*old-1 "Old fix" in app/);
+    expect(found.text).not.toContain('secret');
+    sessions.set('old-1', { projectRoot: APP.root, title: 'Old fix', profileId: null });
+    sessions.set('secret', { projectRoot: OTHER.root, title: 'Elsewhere', profileId: null });
+    expect((await companions.run(id, 'own-1', 'read_session', { session: 'old-1' })).text).toBe('brief of Old fix (old-1)');
+    expect(await companions.run(id, 'own-1', 'read_session', { session: 'secret' })).toMatchObject({ error: true });
+  });
+
+  it('lists, messages and hears from the sessions it started, and only those', async () => {
+    const { companions, sent, status } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.', report_back: true });
+    status.set('worker-1', 'working');
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('- worker-1 "Fix": app, working');
+    expect((await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Also the tests.' })).text).toContain('Sent to "Fix"');
+    expect(parseAgentMessage(sent[0]!.text)).toMatchObject({ title: 'Nova', sessionId: 'own-1', text: 'Also the tests.' });
+    expect(await companions.run(id, 'own-1', 'message_session', { session: 'old-1', text: 'Hi' })).toMatchObject({ error: true });
+    companions.turnEnded('worker-1', 'clean', card('finished', ['Fixed the redirect']));
+    expect(sent[1]!.sessionId).toBe('own-1');
+    expect(isSessionUpdate(sent[1]!.text)).toBe(true);
+    expect(sent[1]!.text).toContain('Fixed the redirect');
+  });
+
+  it('keeps its notes in its folder', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'write_notes', { text: '# Notes\n- likes dev' });
+    await companions.run(id, 'own-1', 'write_notes', { text: '- small PRs', append: true });
+    expect((await companions.run(id, 'own-1', 'read_notes', {})).text).toBe('# Notes\n- likes dev\n\n- small PRs\n');
+    expect(await companions.run(id, 'own-1', 'write_notes', { text: 'x'.repeat(70_000) })).toMatchObject({ error: true });
+  });
+
+  it('answers notify_me and usage as every session does', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect((await companions.run(id, 'own-1', 'usage', {})).text).toBe('shared usage');
+  });
+});
+
+describe('Companions: addressed by you and by other sessions', () => {
+  it('takes your @ message with the session you wrote in linked, and starts its session again when it has none', async () => {
+    const { companions, sent, own } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect(await companions.messageFromUser(id, 'check the build', { sessionId: 's-9', title: 'Fix login' })).toBe('own-1');
+    expect(sent[0]).toEqual({ sessionId: 'own-1', text: expect.stringContaining('check the build') });
+    expect(sent[0]!.text).toContain('[link Fix login s-9]');
+    companions.sessionRemoved('own-1');
+    expect(await companions.messageFromUser(id, 'hello again', null)).toBe('own-2');
+    expect(own[1]!.prompt).toBe('hello again');
+  });
+
+  it('lets another session message it after one card, and lists it in find_sessions', async () => {
+    const { companions, sent, messageAsks, answer, sessions } = setup();
+    const { id } = await companions.create(DRAFT);
+    sessions.set('s-1', { projectRoot: APP.root, title: 'Fix login', profileId: null });
+    expect(companions.targetLines().join('\n')).toContain('companion:Nova "Nova": a companion that reaches app, site');
+    expect(companions.targetOf('COMPANION:nova')?.id).toBe(id);
+    answer(false);
+    expect((await companions.messageFrom('s-1', { session: 'companion:Nova', text: 'Help?' })).text).toContain('did not send it');
+    answer(true);
+    expect((await companions.messageFrom('s-1', { session: 'companion:Nova', text: 'Help?' })).text).toContain('Sent to Nova');
+    expect((await companions.messageFrom('s-1', { session: 'own-1', text: 'Again' })).text).toContain('Sent to Nova');
+    expect(messageAsks).toHaveLength(2);
+    expect(parseAgentMessage(sent[1]!.text)).toMatchObject({ sessionId: 's-1', title: 'Fix login', text: 'Again' });
+    expect(await companions.messageFrom('own-1', { session: 'companion:Nova', text: 'me' })).toMatchObject({ error: true });
+  });
+
+  it('waits for its reply with wait', async () => {
+    const { companions, sent } = setup({ lastReply: async () => 'All green.' });
+    const { id } = await companions.create(DRAFT);
+    void id;
+    const pending = companions.messageFrom('s-1', { session: 'companion:Nova', text: 'Is it green?', wait: true });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toHaveLength(1);
+    companions.turnEnded('own-1', 'clean', card('finished'));
+    expect((await pending).text).toContain('All green.');
+  });
+
+  it('starts nothing while paused, says its name in notify_me, and can be renamed', async () => {
+    const { companions, started } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setPaused(id, true);
+    expect(await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' })).toMatchObject({ error: true, text: expect.stringContaining('paused') });
+    expect(started).toHaveLength(0);
+    expect(companions.infos()[0]!.paused).toBe(true);
+    expect((await companions.run(id, 'own-1', 'notify_me', { text: 'Build passes.' })).text).toBe('shared notify_me Nova: Build passes.');
+    companions.rename(id, 'Atlas');
+    expect(companions.infos()[0]!.name).toBe('Atlas');
+    expect(() => companions.rename(id, 'two words')).toThrow('no spaces');
+  });
+});
+
+describe('Companions: rules, orchestrators, automation and activity', () => {
+  it('lets a rule allow or block starting sessions without a card, per project, and marks when it applied', async () => {
+    const { companions, asks, started } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.setRule(id, null, 'start_session', 'allow');
+    companions.setRule(id, SITE.root, 'start_session', 'block');
+    expect((await companions.run(id, 'own-1', 'start_session', { project: 'app', title: 'A', prompt: 'B' })).text).toContain('Started "A" in app');
+    expect(asks).toHaveLength(0);
+    expect(await companions.run(id, 'own-1', 'start_session', { project: 'site', title: 'C', prompt: 'D' })).toMatchObject({ error: true, text: expect.stringContaining('rules don’t let Nova start sessions in site') });
+    expect(started).toHaveLength(1);
+    expect(companions.infos()[0]!.rules.every((r) => r.lastAppliedAt !== null)).toBe(true);
+    companions.setRule(id, null, 'start_session', null);
+    expect(companions.rulesOf(id)).toHaveLength(1);
+    expect(() => companions.setRule(id, null, 'notify_me', 'allow')).toThrow();
+  });
+
+  it('never starts a session in a mode that skips permission prompts', async () => {
+    const { companions, started } = setup({ plan: (_p, root, args) => ({ draft: { cwd: root, prompt: args.prompt, permissionMode: 'bypassPermissions', workspace: 'worktree' } as LaterDraft, agent: null, workspace: 'worktree' }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' });
+    expect(started[0]!.draft.permissionMode).toBe('acceptEdits');
+  });
+
+  it('asks once per session before messaging one it started, unless a rule says otherwise', async () => {
+    const { companions, cards, answer } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'One' });
+    await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Two' });
+    expect(cards.filter((c) => c.tool === 'message_session')).toHaveLength(1);
+    companions.setRule(id, APP.root, 'message_session', 'block');
+    expect(await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Three' })).toMatchObject({ error: true });
+    answer(true);
+  });
+
+  it('starts an orchestrator in one of its projects after a card, and keeps it as one', async () => {
+    const { companions, orchestrators, cards, answer } = setup();
+    const { id } = await companions.create(DRAFT);
+    answer(false);
+    expect((await companions.run(id, 'own-1', 'start_orchestrator', { project: 'app', goal: 'Five fixes' })).text).toContain('did not start');
+    answer(true);
+    expect((await companions.run(id, 'own-1', 'start_orchestrator', { project: 'app', goal: 'Five fixes' })).text).toContain('as session orc-1');
+    expect(orchestrators).toEqual([{ root: APP.root, goal: 'Five fixes' }]);
+    expect(cards.map((c) => c.tool)).toEqual(['start_orchestrator', 'start_orchestrator']);
+    expect(companions.infos()[0]!.started).toMatchObject([{ sessionId: 'orc-1', kind: 'orchestrator', projectRoot: APP.root }]);
+  });
+
+  it('runs its automation tools in one of its projects, behind their rules', async () => {
+    const { companions, toolCalls } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'list_pipelines', { project: 'site' });
+    await companions.run(id, 'own-1', 'run_pipeline', { project: 'app', pipeline: 'Build', task: 'x' });
+    companions.setRule(id, APP.root, 'save_trigger', 'allow');
+    await companions.run(id, 'own-1', 'save_trigger', { project: 'app', trigger: {} });
+    companions.setRule(id, null, 'delete', 'block');
+    expect(await companions.run(id, 'own-1', 'delete', { project: 'app', kind: 'pipeline', id: 'p' })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'list_triggers', { project: 'other' })).toMatchObject({ error: true });
+    expect(toolCalls.map((c) => [c.tool, c.acting])).toEqual([
+      ['list_pipelines', { projectRoot: SITE.root, allowed: false }],
+      ['run_pipeline', { projectRoot: APP.root, allowed: false }],
+      ['save_trigger', { projectRoot: APP.root, allowed: true }],
+    ]);
+    expect(toolCalls[1]!.args).toEqual({ pipeline: 'Build', task: 'x', under_this_session: false });
+  });
+
+  it('counts the tokens of its own sessions and of those it started', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' });
+    await companions.run(id, 'own-1', 'start_session', { title: 'C', prompt: 'D' });
+    expect(companions.activity(id)).toEqual({ own: { today: 10, week: 100 }, started: { today: 20, week: 200 } });
+  });
+});
+
+describe('Companions: the background look and its suggestions', () => {
+  it('runs nothing while off, and a due look once on its schedule, never while paused or under Do not disturb', async () => {
+    const { companions, looks, block } = setup();
+    const { id } = await companions.create(DRAFT);
+    companions.tick(Date.now() + 365 * 86_400_000);
+    expect(looks).toHaveLength(0);
+    companions.setLook(id, { kind: 'every', hours: 1 });
+    block({ dnd: true, limited: false });
+    companions.tick(Date.now() + 2 * 3_600_000);
+    expect(looks).toHaveLength(0);
+    block({ dnd: false, limited: false });
+    companions.setPaused(id, true);
+    expect(await companions.lookNow(id)).toBe('It is paused.');
+    companions.setPaused(id, false);
+    companions.tick(Date.now() + 2 * 3_600_000);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(looks).toHaveLength(1);
+    const info = companions.infos()[0]!;
+    expect(info.suggestions).toMatchObject([{ text: 'Fix the flaky test', projectRoot: APP.root, state: 'new' }]);
+    expect(info.looks).toMatchObject([{ tokens: 500, suggestions: 1, error: null }]);
+  });
+
+  it('refuses suggest outside a look and every other tool in one', async () => {
+    const { companions, started } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect(await companions.run(id, 'own-1', 'suggest', { text: 'x' })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'start_session', { title: 'A', prompt: 'B' }, true)).toMatchObject({ error: true, text: expect.stringContaining('not available in a background look') });
+    expect(await companions.run(id, 'own-1', 'save_pipeline', {}, true)).toMatchObject({ error: true });
+    expect(started).toHaveLength(0);
+  });
+
+  it('starts a suggestion as a task, keeps your answers in its notes, and never takes back one you said Never to', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.lookNow(id);
+    const [first] = companions.infos()[0]!.suggestions;
+    await companions.answer(id, first!.id, 'never');
+    expect(companions.infos()[0]!.suggestions).toEqual([]);
+    expect(await companions.run(id, 'own-1', 'suggest', { text: 'fix the flaky test.' }, true)).toMatchObject({ error: true, text: expect.stringContaining('Never') });
+    await companions.lookNow(id);
+    expect(companions.infos()[0]!.suggestions).toEqual([]);
+    expect(companions.notes(id)).toContain('the user said Never for the suggestion in app: Fix the flaky test');
+    await expect(companions.answer(id, first!.id, 'start')).rejects.toThrow('answered already');
+    // A new one, started: it goes to the companion as a task.
+    const lookPrompt = companions.infos()[0]!;
+    void lookPrompt;
+    await companions.run(id, 'own-1', 'suggest', { text: 'Clean up the worktrees' }, true);
+    const second = companions.infos()[0]!.suggestions[0]!;
+    await companions.answer(id, second.id, 'start');
+    expect(sent.at(-1)).toEqual({ sessionId: 'own-1', text: expect.stringContaining('Start this, which you suggested:\n\nClean up the worktrees') });
+  });
+
+  it('tells the look what you said Never to', async () => {
+    const { companions, looks } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'suggest', { text: 'Rewrite it in Rust' }, true);
+    await companions.answer(id, companions.infos()[0]!.suggestions[0]!.id, 'never');
+    await companions.lookNow(id);
+    expect(looks[0]).toContain('- Rewrite it in Rust');
+  });
+});
+
+describe('Companions: on other computers (#419)', () => {
+  it('starts, finds and reads in one of its projects there, behind its rules, and keeps what it started by its key', async () => {
+    const { companions, elsewhere } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect((await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' })).text).toContain('on mystic as session remote:m:x1');
+    companions.setRule(id, APP.root, 'start_session', 'allow');
+    await companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Again', prompt: 'Go' });
+    companions.setRule(id, SITE.root, 'start_session', 'block');
+    expect(await companions.run(id, 'own-1', 'start_session', { project: 'site', computer: 'mystic', title: 'No', prompt: 'Go' })).toMatchObject({ error: true });
+    await companions.run(id, 'own-1', 'find_sessions', { project: 'site', computer: 'mystic', query: 'login' });
+    await companions.run(id, 'own-1', 'read_session', { session: 'remote:m:abc' });
+    await companions.run(id, 'own-1', 'list_computers', { project: 'app' });
+    expect(elsewhere).toEqual([
+      ['start', APP.root, 'mystic', true],
+      ['start', APP.root, 'mystic', false],
+      ['find', SITE.root, 'mystic', 'login'],
+      ['read', 'm', 'abc'],
+      ['computers', APP.root],
+    ]);
+    expect(companions.infos()[0]!.started).toMatchObject([{ sessionId: 'remote:m:x1', projectRoot: APP.root }]);
+  });
+});
+
+describe('Companions: around it', () => {
+  it('forgets its own session when it is deleted, and a deleted companion leaves its sessions alone', async () => {
+    const { companions, store } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    companions.sessionRemoved('own-1');
+    expect(companions.infos()[0]!.sessionId).toBeNull();
+    companions.remove(id);
+    expect(companions.infos()).toEqual([]);
+    expect(store.starterOf('worker-1')).toBeNull();
+    expect(await companions.run(id, 'own-1', 'list_sessions', {})).toMatchObject({ error: true });
+  });
+
+  it('keeps everything across a restart (a new store on the same database)', async () => {
+    const { companions, dir } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    const again = openCacheDatabase(join(dir, 'cache.sqlite'));
+    cleanups.unshift(() => again.close());
+    const store = new CompanionStore(again.db);
+    expect(store.list()).toMatchObject([{ id, name: 'Nova', projects: [APP.root], sessionId: 'own-1' }]);
+    expect(store.starterOf('worker-1')).toMatchObject({ companionId: id, title: 'Fix' });
+  });
+});
+
+describe('OrchestratorBridge: the companion role', () => {
+  it('lists a companion’s tools and sends its calls with its id', async () => {
+    const calls: Array<[string, string, string]> = [];
+    const bridge = new OrchestratorBridge({
+      run: async () => ({ text: 'orchestrator' }),
+      tool: async () => ({ text: 'session' }),
+      isOrchestrator: () => false,
+      companion: async (companionId, sessionId, tool) => (calls.push([companionId, sessionId, tool]), { text: 'companion' }),
+      log: () => {},
+    });
+    cleanups.unshift(() => bridge.close());
+    const server = await bridge.serverFor({ command: 'node', args: [], env: {} }, () => 'own-1', 'companion', 'all', 'c-1');
+    expect(server.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('companion');
+    const token = server.env.SESHBOARD_ORCHESTRATOR_TOKEN!;
+    expect(await bridge.handle({ id: 1, token, tool: 'read_notes', args: {} })).toEqual({ text: 'companion' });
+    expect(calls).toEqual([['c-1', 'own-1', 'read_notes']]);
+    // Not a companion's tool.
+    expect(await bridge.handle({ id: 2, token, tool: 'hand_off', args: {} })).toMatchObject({ error: true });
+    expect(toolsFor('companion').specs.map((s) => s.name)).toEqual(expect.arrayContaining(['start_session', 'write_notes', 'notify_me', 'usage']));
+  });
+});

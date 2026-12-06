@@ -25,6 +25,8 @@ import { AddContextDialogHost } from './components/composer/AddContextDialog.tsx
 import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
+import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
+import { useCompanionsSync } from './state/companionsStore.ts';
 import { RunTreeDialogs } from './components/pipelines/RunTreeDialogs.tsx';
 import { ClaudeInstallDialog } from './components/updates/ClaudeInstallDialog.tsx';
 import { SearchDialog } from './components/search/SearchDialog.tsx';
@@ -267,6 +269,7 @@ export function App() {
   useTriggersSync();
   usePipelinesSync();
   useOrchestratorSync();
+  useCompanionsSync();
   useCatchUpSync();
   useLooseEndsSync();
   useReminderClear();
@@ -368,6 +371,7 @@ export function App() {
       {overlay === 'shortcuts' && <ShortcutsSheet />}
       <SelectionMenu />
       <PaletteDialogs />
+      <CompanionDialogHost />
       <QuickOpenHost />
       <RunTreeDialogs />
       <FilePreviewDialog />

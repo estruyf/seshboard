@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
+import { companionActivity, companionAddressIn, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+
+describe('companions in the UI', () => {
+  it('tells a companion’s sessions from the others by their folder', () => {
+    const companions = [{ folder: '/home/me/.seshboard/companions/c1' }];
+    expect(isCompanionSession('/home/me/.seshboard/companions/c1', companions)).toBe(true);
+    expect(isCompanionSession('/home/me/.seshboard/companions/c1/sub', companions)).toBe(true);
+    expect(isCompanionSession('/home/me/work/app', companions)).toBe(false);
+  });
+
+  it('says what the row shows: its own state, lifted by what its sessions need', () => {
+    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Idle' });
+    expect(companionRowState('running', true, [])).toEqual({ status: 'running', line: 'Working' });
+    expect(companionRowState('idle', true, ['running', 'running', 'needs-you', 'idle'])).toEqual({ status: 'needs-you', line: '2 working · 1 needs you' });
+    expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started' });
+  });
+
+  it('offers companions in the @ list and reads an @ message, never to its own session', () => {
+    const companions = [
+      { id: 'c1', name: 'Nova', sessionId: 'own-1' },
+      { id: 'c2', name: 'Atlas', sessionId: 'own-2' },
+    ];
+    expect(companionOptions(companions, 'n', 's-1')).toEqual([{ id: 'c1', name: 'Nova' }]);
+    expect(companionOptions(companions, '', 'own-1')).toEqual([{ id: 'c2', name: 'Atlas' }]);
+    expect(companionAddressIn('@nova check the build', companions, 's-1')).toMatchObject({ companion: { id: 'c1' }, text: 'check the build' });
+    expect(companionAddressIn('@Nova, look:\nthe log', companions, 's-1')?.text).toBe('look:\nthe log');
+    expect(companionAddressIn('@Nova', companions, 's-1')).toBeNull();
+    expect(companionAddressIn('@Juno hi', companions, 's-1')).toBeNull();
+    expect(companionAddressIn('hi @Nova', companions, 's-1')).toBeNull();
+    expect(companionAddressIn('@Nova hi', companions, 'own-1')).toBeNull();
+  });
+
+  it('makes its Activity: what it started and how each does, and the questions waiting', () => {
+    const nova = {
+      sessionId: 'own',
+      started: [
+        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const },
+        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const },
+        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const },
+      ],
+    };
+    const status = new Map([['w1', 'running'], ['w2', 'needs-you'], ['o1', 'error']] as const);
+    const activity = companionActivity(nova, (id) => status.get(id as 'w1'), [{ sessionId: 'w2', createdAt: 5 }, { sessionId: 'own', createdAt: 4 }, { sessionId: 'w2', createdAt: 6 }, { sessionId: 'x', createdAt: 1 }]);
+    expect(activity.rows.map((r) => [r.sessionId, r.state])).toEqual([['w2', 'waiting'], ['o1', 'failed'], ['w1', 'working']]);
+    expect(activity.questions).toEqual([{ sessionId: 'own', own: true }, { sessionId: 'w2', own: false }]);
+    expect(activity.line).toBe('1 working · 2 waiting for you · 1 failed');
+    expect(companionActivity({ sessionId: null, started: [] }, () => undefined, []).line).toBe('No sessions yet');
+  });
+
+  it('names, projects and "Started by"', () => {
+    expect(suggestCompanionName(['Nova'])).toBe('Atlas');
+    expect(companionNameError('', [])).toBe('Give it a name.');
+    expect(companionNameError('a'.repeat(25), [])).toContain('24');
+    expect(companionNameError('@nova', [])).toContain('no @');
+    expect(companionProjectsLine(null, (r) => r)).toBe('All projects');
+    expect(companionProjectsLine(['/a/x', '/a/y'], (r) => r.split('/').pop()!)).toBe('x, y');
+    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const }] };
+    expect(startedBy([nova], 's1')?.name).toBe('Nova');
+    expect(startedBy([nova], 's2')).toBeNull();
+  });
+});

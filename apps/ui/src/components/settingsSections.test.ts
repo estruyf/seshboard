@@ -11,7 +11,7 @@ describe('navGroups', () => {
   it('lists the groups and their pages in the menu order', () => {
     expect(groups.map((g) => [g.group, g.pages.map((p) => p.id)])).toEqual([
       ['app', ['general', 'browser', 'theme', 'sidebar', 'notifications', 'focus']],
-      ['claude', ['conversation', 'profiles', 'usage', 'memory']],
+      ['claude', ['conversation', 'profiles', 'companions', 'usage', 'memory']],
       ['work', ['projects', 'sessions', 'prompts', 'pipelines', 'triggers']],
       ['connect', ['vscode', 'browserExtension', 'remote', 'mods', 'canvases']],
       ['bottom', ['backup', 'sync', 'diagnostics', 'about']],

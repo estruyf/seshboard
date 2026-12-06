@@ -117,6 +117,8 @@ export function SessionList({
   usage,
   headerEnd,
   onPalette,
+  companions,
+  companionOf,
 }: {
   mode: ListMode;
   sessions: ListedSessions;
@@ -173,6 +175,10 @@ export function SessionList({
   headerEnd?: ReactNode;
   /** Opens the ⌘K palette (the sidebar's search). */
   onPalette?: () => void;
+  /** The companions (#424): a strip on Home on a phone, a group under the places in the drawer and the sidebar. */
+  companions?: ReactNode;
+  /** The companion a prompt's session belongs to (its chat, or one it started), by the session's key. */
+  companionOf?: (sessionKey: string) => string | null;
 }) {
   const now = useNow();
   const fab = useFab();
@@ -417,7 +423,9 @@ export function SessionList({
     <>
       {top}
       {offline && !empty && <p className="px-4 pt-3 text-meta text-muted">{state.kind === 'disconnected' ? 'The list from before you disconnected.' : "The list from before you lost the connection. Answering waits until you're back online."}</p>}
+      {mode === 'phone' && !flat && companions}
       {mode === 'phone' && usage && <div className="px-4 pt-3">{usage}</div>}
+      {mode !== 'phone' && !flat && companions}
       {empty && <p className="px-4 py-10 text-center text-body text-muted">{state.kind === 'disconnected' ? 'Connect to see your sessions.' : offline ? 'Waiting for your computer.' : 'No sessions yet. Start one with New session.'}</p>}
       {nothingMatches && <p className="px-4 py-10 text-center text-body text-muted">{search ? 'No session matches.' : 'Nothing here right now.'}</p>}
       {cards.length > 0 && (
@@ -431,6 +439,7 @@ export function SessionList({
                   session={byId.get(prompt.sessionId)}
                   client={computerOf(prompt.computer).client}
                   computer={tagOf(prompt.computer)}
+                  companion={companionOf?.(prompt.sessionId) ?? null}
                   now={now}
                   onOpen={() => onOpen(prompt.sessionId)}
                   onAnswered={(result) => {

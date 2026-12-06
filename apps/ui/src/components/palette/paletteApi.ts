@@ -1,3 +1,4 @@
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { startAfter } from '../../state/startAfterStore.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { listNames, shellCommandStatus } from '../general/shellCommand.ts';
@@ -420,6 +421,9 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openNewSession: () => useSessions.getState().openNewSession(),
     openToSchedule: () => openToSchedule(),
     newSessionOn: (computerId) => newSessionOn(computerId),
+    // After the palette's own close, so the focus lands in the companion's message box.
+    openCompanion: (id, focus) => setTimeout(() => void openCompanion(id, focus)),
+    newCompanion: () => setTimeout(() => useCompanions.getState().edit('new')),
     showOnlyComputer: (computerId) => {
       const computers = useComputers.getState().status?.computers ?? [];
       useComputers.getState().setHidden(onlySource([THIS_COMPUTER, ...computers.map((c) => c.id)], computerId));

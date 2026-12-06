@@ -228,6 +228,53 @@ export function runPhoneOrchestratorStep(shot?: (win: BrowserWindow, name: strin
   });
 }
 
+/**
+ * Companions (#424) on the computer (scripts/remote-demo.ts): Home has a strip with Nova, which a question in a session it
+ * started puts first with a badge, and Atlas; Nova's chat is not in the list. A tap opens its chat, whose ⋯ has Rename,
+ * Pause and Notes; Notes shows its notes. A session Nova started says "Started by Nova", which leads back to its chat.
+ */
+export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const chip = (name: string) => `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="${name}"]')`;
+    if (!(await waitInPage(win, `Boolean(${chip('Nova')}) && Boolean(${chip('Atlas')})`, 5_000))) return `Home has no companions strip with Nova and Atlas (${await js("document.querySelector('[data-remote-companions]')?.innerText ?? 'none'")})`;
+    const first = (await js(`document.querySelector('[data-remote-companions="chips"] [data-remote-companion]').dataset.remoteCompanion`)) as string;
+    if (first !== 'Nova') return `the strip starts with ${first}, not Nova, whose session asks`;
+    if (!(await js(`${chip('Nova')}.querySelector('[data-remote-companion-badge]')?.innerText === '2'`))) return 'Nova’s badge does not count the question in its session and its suggestion';
+    if (await js("[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].some((r) => r.innerText.startsWith('Nova'))")) return 'Nova’s chat is in the session list too';
+    const card = await js("[...document.querySelectorAll('[data-remote-prompt-card]')].some((c) => c.querySelector('[data-remote-prompt-companion=\"Nova\"]') && c.innerText.includes('Pick a cache'))");
+    if (!card) return 'the Needs you card of the session Nova started does not name Nova';
+    await shot?.(win, 'phone-companions.png');
+    await js(`${chip('Nova')}.click()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] h1')?.innerText === 'Nova'", 5_000))) return 'a tap on Nova did not open its chat';
+    // Its look's suggestion: a card in its chat; Not now puts it away (the badge goes to 1).
+    if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-suggestion="demo-suggestion-1"] [data-remote-suggestion-start]'))`, 5_000))) return 'Nova’s chat has no suggestion card';
+    await shot?.(win, 'phone-companion-suggestion.png');
+    await js(`document.querySelector('[data-remote-suggestion="demo-suggestion-1"] [data-remote-suggestion-not-now]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-suggestion]')`, 5_000))) return 'Not now did not put the suggestion away';
+    // Its Activity: a bar under the header, which opens a sheet with what it started.
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-companion-activity-line]')?.innerText.includes('1 working · 1 waiting for you')`, 5_000))) return `Nova's chat has no Activity bar with what it started (${await js("document.querySelector('[data-remote-companion-bar]')?.innerText ?? 'none'")})`;
+    await js(`document.querySelector('[data-remote-companion-activity-open]').click()`);
+    if (!(await waitInPage(win, `document.querySelectorAll('[data-remote-sheet="companion-activity"] [data-remote-companion-row]').length === 2 && document.querySelector('[data-remote-sheet="companion-activity"]').innerText.includes('tokens today')`, 5_000))) return `the Activity sheet did not list its two sessions and its tokens (${await js(`document.querySelector('[data-remote-sheet="companion-activity"]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'no sheet'`)})`;
+    await shot?.(win, 'phone-companion-activity.png');
+    await js(`document.querySelector('[data-remote-sheet="companion-activity"] button[aria-label="Close"]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-activity"]')`, 3_000);
+    await js("document.querySelector('[data-remote-session-more]').click()");
+    if (!(await waitInPage(win, "['companion-rename', 'companion-pause', 'companion-notes'].every((h) => document.querySelector(`[data-remote-menu-item=\"${h}\"]`))", 3_000))) return 'Nova’s ⋯ has no Rename, Pause and Notes';
+    await js(`document.querySelector('[data-remote-menu-item="companion-notes"]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-notes]')?.innerText.includes('small pull requests')`, 5_000))) return 'Notes did not show Nova’s notes';
+    await js(`document.querySelector('[data-remote-sheet="companion-notes"] button[aria-label="Close"], [data-remote-sheet="companion-notes"] [data-remote-sheet-done]')?.click()`);
+    await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-computer-title][data-remote-connection="connected"]')`, 15_000))) return 'the phone did not come back to Home';
+    const row = `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('Move the login form'))`;
+    if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return 'the session Nova started is not in the list';
+    await js(`${row}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-started-by-companion="Nova"] button')`, 5_000))) return 'the session Nova started does not say Started by Nova';
+    await js(`document.querySelector('[data-remote-started-by-companion="Nova"] button').click()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] h1')?.innerText === 'Nova'", 5_000))) return 'Started by Nova did not open its chat';
+    return 'ok: the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its ⋯ had Rename, Pause and Notes, Notes read, and Started by Nova led back';
+  });
+}
+
 /** Closes the phone's window, at the end of the run. */
 export async function closeRemotePhone(): Promise<void> {
   const win = await phone;

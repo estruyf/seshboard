@@ -8,6 +8,7 @@ describe('the remote contracts', () => {
     // reviewed against the threat model in docs/remote-access.md.
     expect(Object.keys(remoteContract.requests).sort()).toEqual([
       'activity.range',
+      'agents.companions',
       'agents.policy',
       'app.update.cancel',
       'app.update.check',
@@ -20,6 +21,12 @@ describe('the remote contracts', () => {
       'changes.commit',
       'changes.diff',
       'changes.get',
+      'companion.activity',
+      'companion.notes',
+      'companion.pause',
+      'companion.rename',
+      'companion.start',
+      'companion.suggestion',
       'device.visibility',
       'files.image',
       'files.read',

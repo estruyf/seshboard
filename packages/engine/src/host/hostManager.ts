@@ -32,6 +32,7 @@ import {
   type BrowserAsk,
   SESSION_TOOL_PREFIX,
   sessionStartPromptText,
+  SESSIONS_SERVER,
   approvalReplyOf,
   type ApprovalAnswer,
   type ApprovalAsk,
@@ -49,6 +50,11 @@ import { createMemorySessionSettings, type SessionSettingsStore } from './sessio
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
+import { lookAllows, LOOK_REASON } from '../companions/lookGuard.ts';
+
+/** A background look's most steps and time (#424): reading several projects takes more than a side question. */
+const LOOK_MAX_TURNS = 30;
+const LOOK_TIMEOUT_MS = 10 * 60_000;
 
 /** The two SDK entry points the manager needs; injected so tests can fake Claude Code. */
 export interface SdkRuntime {
@@ -969,6 +975,77 @@ export class HostManager {
     } finally {
       query.close();
       // Its registry entry stays until the process has exited.
+      setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
+    }
+    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]) };
+  }
+
+  /**
+   * A companion's background look (#424, section 5): one turn in a short-lived fork of its session, as Ask about this
+   * session forks one (`forkSession`, `persistSession: false`, an ephemeral id), with its `seshboard` server in the
+   * `look` role. A PreToolUse hook lets only reading and the look's own tools through (`lookAllows`): it suggests work,
+   * writes notes and notifies, and nothing else. Its tokens come back per model, for the caller to record.
+   */
+  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS): Promise<AskResult> {
+    const cwd = this.deps.sessionCwd(sessionId);
+    if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
+    const profileId = this.deps.sessionProfile(sessionId);
+    const settings = this.settings.get(sessionId);
+    const model = this.running(sessionId)?.info.model ?? settings?.model ?? null;
+    const [env, claudePath, sdk] = await Promise.all([this.deps.env(profileId), this.deps.claudePath(), this.deps.sdk()]);
+    const helperId = randomUUID();
+    this.deps.ephemeral?.add(helperId);
+    const input: AsyncIterable<SDKUserMessage> = (async function* () {
+      yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
+    })();
+    const guard: HookCallback = async (hook) => {
+      const tool = hook as { tool_name?: string; tool_input?: unknown };
+      const allowed = lookAllows(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: LOOK_REASON }) } };
+    };
+    const query = sdk.query({
+      prompt: input,
+      options: {
+        resume: sessionId,
+        forkSession: true,
+        sessionId: helperId,
+        persistSession: false,
+        cwd,
+        env,
+        pathToClaudeCodeExecutable: claudePath,
+        settingSources: ['user', 'project', 'local'],
+        systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
+        mcpServers: { [SESSIONS_SERVER]: { type: 'stdio', ...server } },
+        maxTurns: LOOK_MAX_TURNS,
+        permissionMode: 'default',
+        hooks: { PreToolUse: [{ hooks: [guard] }] },
+        canUseTool: async (name, toolInput) => (lookAllows(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: LOOK_REASON }),
+        ...(model ? { model } : {}),
+        stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
+      },
+    });
+    const responses = new Map<string, AskUsage>();
+    let answer: string | null = null;
+    let error: string | undefined;
+    const run = async () => {
+      for await (const event of query) {
+        if (event.type === 'assistant') {
+          const usage = readUsage(event.message);
+          if (usage) responses.set(usage.key, { model: usage.model, tokens: usage.tokens });
+        } else if (event.type === 'result') {
+          if (event.subtype === 'success' && !event.is_error && event.num_turns === 0 && !event.result) continue;
+          if (event.subtype === 'success' && !event.is_error) answer = event.result;
+          else error = event.subtype === 'error_max_turns' ? 'The look needed more steps than it gets.' : (('errors' in event && event.errors[0]) || 'The look failed.');
+          break;
+        }
+      }
+    };
+    try {
+      await Promise.race([run(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('The look took too long.')), timeoutMs))]);
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      query.close();
       setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
     }
     return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]) };

@@ -9,6 +9,9 @@ import { skimMarks,
   type OrchestratorInfo,
   type AgentLinkInfo,
   type RemoteAgentLink,
+  type NamedCompanion,
+  type RemoteCompanion,
+  companionProjectsLine,
   type PipelineRunState,
   type RemoteRunState,
   type CatchUp,
@@ -67,6 +70,8 @@ export interface ListOptions {
   orchestrators?: readonly OrchestratorInfo[];
   /** The sessions other sessions started (start_session): under those from the start, as an orchestrator's are. */
   started?: readonly StartedChild[];
+  /** Every companion (#424): the strip on the phone's Home, and "Started by" on the sessions they started. */
+  companions?: readonly NamedCompanion[];
   /** Providers whose sessions are read-only here (Codex), with the command that continues one (`{sessionId}` in it). */
   readOnlyProviders?: ReadonlyMap<string, string>;
   /** The agent links (#419 phase 3), each with the name of the computer its peer runs on: "Linked with …" on the phone. */
@@ -170,11 +175,41 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
     if (origin) session.trigger = origin;
   }
   const listedIds = new Set(sessions.map((s) => s.id));
-  const orchestrators = options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {};
+  const orchestrators = {
+    ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames) } : {}),
+  };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
   const now = options.now ?? Date.now();
   const runs = remoteRuns(options.runs, listedIds, { projectNames: options.projectNames, archiveAfterDays: options.archiveAfterDays, now, origins, ...(sources.kept ? { kept: sources.kept } : {}) });
   return { sessions, prompts, runs, ...orchestrators };
+}
+
+/**
+ * The companions as a phone gets them: their projects by name, their own session's state lifted by what the sessions
+ * they started need of you, and those sessions' ids. No folders.
+ */
+export function remoteCompanions(companions: readonly NamedCompanion[], sessions: readonly Pick<RemoteSession, 'id' | 'status'>[], projectNames: ReadonlyMap<string, string>): RemoteCompanion[] {
+  const status = new Map(sessions.map((s) => [s.id, s.status]));
+  return companions.map((c) => {
+    const started = c.started.map((s) => s.sessionId);
+    const working = started.filter((id) => status.get(id) === 'working').length;
+    const needsYou = started.filter((id) => status.get(id) === 'needs-you').length;
+    const own = c.sessionId ? status.get(c.sessionId) : undefined;
+    const state = own === 'needs-you' || needsYou ? 'needs-you' : own === 'working' ? 'working' : 'idle';
+    return {
+      id: c.id,
+      name: c.name,
+      sessionId: c.sessionId,
+      projects: companionProjectsLine(c.projects, (root) => projectNames.get(root) ?? lastSegment(root)).slice(0, 500),
+      paused: c.paused,
+      state,
+      working,
+      needsYou,
+      started: started.slice(-200),
+      suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
+    };
+  });
 }
 
 /** The orchestrators whose session the phone lists, without their project's folder. */

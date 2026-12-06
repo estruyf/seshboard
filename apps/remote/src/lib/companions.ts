@@ -1,0 +1,93 @@
+import type { RemoteCompanion, RemoteSessions } from '@seshboard/protocol/remote-client';
+
+/*
+ * Companions (#424) on the phone: the strip on Home, the group at the top of the drawer, "Started by Nova" and the
+ * name on a Needs you card. Pure, with tests. Keys are the list's (`listKey`): a computer's id, then its own id.
+ */
+
+/** A companion with its computer, and its own session's key and those of the sessions it started. */
+export type ListedCompanion = RemoteCompanion & {
+  computer: string;
+  /** Its key in the list (the computer's id and its own). */
+  key: string;
+  /** Its own session's key; null until it has one. */
+  sessionKey: string | null;
+  startedKeys: string[];
+};
+
+const keyOf = (computer: string, id: string) => `${computer}:${id}`;
+
+/** Every computer's companions, in the order the computers were paired, each in its computer's order. */
+export function listCompanions(computers: ReadonlyArray<{ id: string; sessions: Pick<RemoteSessions, 'companions'> }>): ListedCompanion[] {
+  return computers.flatMap(({ id: computer, sessions }) =>
+    (sessions.companions ?? []).map((c) => ({ ...c, computer, key: keyOf(computer, c.id), sessionKey: c.sessionId ? keyOf(computer, c.sessionId) : null, startedKeys: c.started.map((s) => keyOf(computer, s)) })),
+  );
+}
+
+/** The keys of the companions' own sessions: the strip shows them, the session list leaves them out. */
+export const companionSessionKeys = (companions: readonly ListedCompanion[]): Set<string> => new Set(companions.flatMap((c) => (c.sessionKey ? [c.sessionKey] : [])));
+
+const RANK: Record<RemoteCompanion['state'], number> = { 'needs-you': 0, working: 1, idle: 2 };
+
+/** The strip's order: what needs you first, then what works, then the rest; a paused one last. Otherwise as listed. */
+export function stripOrder<C extends Pick<RemoteCompanion, 'state' | 'paused'>>(companions: readonly C[]): C[] {
+  return companions
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => Number(a.c.paused) - Number(b.c.paused) || RANK[a.c.state] - RANK[b.c.state] || a.i - b.i)
+    .map(({ c }) => c);
+}
+
+/**
+ * The badge on a companion's chip: the questions waiting on you in its own session and in the sessions it started, and
+ * its new suggestions.
+ */
+export function companionBadge(companion: Pick<ListedCompanion, 'sessionKey' | 'startedKeys' | 'suggestions'>, prompts: ReadonlyArray<{ sessionId: string }>): number {
+  const mine = new Set([...(companion.sessionKey ? [companion.sessionKey] : []), ...companion.startedKeys]);
+  return prompts.filter((p) => mine.has(p.sessionId)).length + (companion.suggestions?.length ?? 0);
+}
+
+/** The line under its name: "Paused", "2 working · 1 needs you", "Working" or "Idle". */
+export function companionLine(companion: Pick<RemoteCompanion, 'state' | 'paused' | 'working' | 'needsYou' | 'sessionId'>): string {
+  const parts = [companion.working ? `${companion.working} working` : null, companion.needsYou ? `${companion.needsYou} need${companion.needsYou === 1 ? 's' : ''} you` : null].filter(Boolean);
+  const state = parts.length ? parts.join(' · ') : !companion.sessionId ? 'Not started' : companion.state === 'working' ? 'Working' : companion.state === 'needs-you' ? 'Needs you' : 'Idle';
+  return companion.paused ? `Paused · ${state}` : state;
+}
+
+/** The companion whose own session this is, by its key. */
+export const companionOwning = <C extends Pick<ListedCompanion, 'sessionKey'>>(companions: readonly C[], key: string): C | null => companions.find((c) => c.sessionKey === key) ?? null;
+
+/** The companion that started a session, by its key: "Started by Nova". */
+export const companionStarting = <C extends Pick<ListedCompanion, 'startedKeys'>>(companions: readonly C[], key: string): C | null => companions.find((c) => c.startedKeys.includes(key)) ?? null;
+
+/** The companion a Needs you card names: the one whose session asks, or the one that started it. */
+export const companionOfPrompt = <C extends Pick<ListedCompanion, 'sessionKey' | 'startedKeys'>>(companions: readonly C[], sessionKey: string): C | null => companionOwning(companions, sessionKey) ?? companionStarting(companions, sessionKey);
+
+/** How a session a companion started is doing, in its Activity. */
+export type ActivityState = 'working' | 'waiting' | 'done' | 'failed';
+export const ACTIVITY_WORD: Record<ActivityState, string> = { working: 'Working', waiting: 'Waiting for you', done: 'Done', failed: 'Failed' };
+
+/**
+ * A companion's Activity on the phone (#424, section 7), from its computer's list: what it started (those the list has),
+ * how each is doing, newest first, and the questions waiting in its chat or those sessions. `line` is the bar's.
+ */
+export function companionActivity(
+  companion: Pick<ListedCompanion, 'sessionKey' | 'startedKeys'>,
+  sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>,
+  prompts: ReadonlyArray<{ sessionId: string }>,
+): { rows: Array<{ key: string; title: string; projectName: string; state: ActivityState }>; questions: string[]; line: string } {
+  const byKey = new Map(sessions.map((s) => [s.id, s]));
+  const rows = [...companion.startedKeys]
+    .reverse()
+    .flatMap((key) => {
+      const s = byKey.get(key);
+      if (!s) return [];
+      const state: ActivityState = s.status === 'working' || s.status === 'background' ? 'working' : s.status === 'needs-you' ? 'waiting' : s.status === 'error' ? 'failed' : 'done';
+      return [{ key, title: s.title, projectName: s.projectName, state }];
+    });
+  const mine = new Set([...(companion.sessionKey ? [companion.sessionKey] : []), ...companion.startedKeys]);
+  const questions = [...new Set(prompts.filter((p) => mine.has(p.sessionId)).map((p) => p.sessionId))];
+  const working = rows.filter((r) => r.state === 'working').length;
+  const failed = rows.filter((r) => r.state === 'failed').length;
+  const parts = [working ? `${working} working` : null, questions.length ? `${questions.length} waiting for you` : null, failed ? `${failed} failed` : null].filter(Boolean);
+  return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
+}

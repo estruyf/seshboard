@@ -1,0 +1,293 @@
+import { useEffect, useId, useMemo, useState } from 'react';
+import { Bot, Plus, X } from 'lucide-react';
+import { BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { shortAge } from '../../lib/format.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
+import { useHosts } from '../../state/hostsStore.ts';
+import { useProfiles } from '../../state/profilesStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { Button } from '../ui/Button.tsx';
+import { Checkbox } from '../ui/Checkbox.tsx';
+import { FIELD } from '../ui/fieldStyles.ts';
+import { Radio, RadioGroup } from '../ui/Radio.tsx';
+import { Select } from '../ui/Select.tsx';
+import { Switch } from '../ui/Toggle.tsx';
+
+const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+const CHOICES: Array<{ value: RuleChoice; label: string }> = [
+  { value: 'ask', label: 'Ask' },
+  { value: 'allow', label: 'Allow' },
+  { value: 'block', label: 'Block' },
+];
+/** When a rule last decided a call, in a few words. */
+const appliedLine = (at: number | null) => {
+  if (at === null) return 'Not applied yet';
+  const age = shortAge(at);
+  return age === 'now' ? 'Applied just now' : /^\d+[mhd]$/.test(age) ? `Applied ${age} ago` : `Applied on ${age}`;
+};
+/** "All projects" in the rule's project picker. */
+const ALL = '*';
+
+/** New companion…, on the page's header. */
+export function NewCompanionButton() {
+  return (
+    <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => useCompanions.getState().edit('new')} data-companion-settings-new>
+      New companion
+    </Button>
+  );
+}
+
+/**
+ * Settings › Companions (#424): each companion's fields, Pause, and its rules as one list (section 6). New companion
+ * stays a dialog; the sidebar row's Edit… opens this page on that companion.
+ */
+export function CompanionsSettings() {
+  const companions = useCompanions((s) => s.companions);
+  const focus = useCompanions((s) => s.focus);
+  // Edit… from a row: that companion's card in view, once.
+  useEffect(() => {
+    if (!focus) return;
+    requestAnimationFrame(() => document.querySelector(`[data-companion-settings="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: 'start' }));
+    useCompanions.getState().setFocus(null);
+  }, [focus]);
+  if (!companions.length) return <p className="text-ui text-muted" data-companion-settings-empty>No companions yet. A companion is an agent you name: it starts sessions in its projects for you and keeps notes across jobs.</p>;
+  return (
+    <div className="flex flex-col gap-4" data-companions-settings>
+      {companions.map((c) => (
+        <CompanionCard key={c.id} companion={c} />
+      ))}
+    </div>
+  );
+}
+
+function CompanionCard({ companion }: { companion: NamedCompanion }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const others = useCompanions((s) => s.companions);
+  const projects = useProjects((s) => s.listed);
+  const profiles = useProfiles((s) => s.profiles);
+  const models = useHosts((s) => s.models);
+  const claudeProfiles = useMemo(() => profiles.filter((p) => p.provider === 'claude'), [profiles]);
+  const id = useId();
+  const [name, setName] = useState(companion.name);
+  const [all, setAll] = useState(companion.projects === null);
+  const [picked, setPicked] = useState<string[]>(companion.projects ?? []);
+  const [profileId, setProfileId] = useState(companion.profileId ?? BUILTIN_PROFILE_ID);
+  const [model, setModel] = useState(companion.model ?? '');
+  const [effort, setEffort] = useState<string>(companion.effort ?? '');
+  const [instructions, setInstructions] = useState(companion.instructions);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const takenNames = others.filter((c) => c.id !== companion.id).map((c) => c.name);
+  const nameError = name.trim() ? companionNameError(name, takenNames) : 'Give it a name.';
+  const changed =
+    name.trim() !== companion.name ||
+    all !== (companion.projects === null) ||
+    (!all && picked.join('\n') !== (companion.projects ?? []).join('\n')) ||
+    (profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ||
+    (model || null) !== companion.model ||
+    (effort || null) !== companion.effort ||
+    instructions.trim() !== companion.instructions;
+  const canSave = changed && !busy && !nameError && (all || picked.length > 0);
+
+  const save = async () => {
+    if (!client || !canSave) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions } });
+      toast(`Saved ${name.trim()}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+
+  return (
+    <section className="flex flex-col gap-4 rounded-xl bg-text/5 p-4" aria-labelledby={`${id}-title`} data-companion-settings={companion.id}>
+      <div className="flex items-center gap-2">
+        <Bot size={16} className="shrink-0 text-accent-ink" aria-hidden />
+        <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-body font-semibold text-text">
+          {companion.name}
+        </h3>
+        <span className="text-meta text-muted">{companion.paused ? 'Paused' : 'On'}</span>
+        <Switch checked={!companion.paused} label={`${companion.name} starts sessions`} onChange={(on) => void client?.call('companions.setPaused', { id: companion.id, paused: !on }).catch((e: Error) => toast(`Could not change ${companion.name}: ${e.message}`))} dataAttrs={{ 'data-companion-settings-pause': true }} />
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @max-[560px]:grid-cols-1">
+        <label htmlFor={`${id}-name`} className="pt-1 text-ui text-text">
+          Name
+        </label>
+        <div className="flex flex-col gap-1">
+          <input id={`${id}-name`} value={name} maxLength={MAX_COMPANION_NAME} onChange={(e) => setName(e.target.value)} spellCheck={false} aria-invalid={!!nameError} className={`${FIELD} h-7 w-full max-w-60 px-2.5 text-ui`} data-companion-settings-name />
+          {nameError && name !== companion.name && <p className="text-meta text-error">{nameError}</p>}
+        </div>
+
+        <span className="pt-1 text-ui text-text">Projects</span>
+        <div className="flex flex-col gap-1.5">
+          <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
+            <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-settings-projects': 'all' }}>
+              All projects
+            </Radio>
+            <Radio checked={!all} onSelect={() => setAll(false)} dataAttrs={{ 'data-companion-settings-projects': 'pick' }}>
+              Only the ones I pick
+            </Radio>
+          </RadioGroup>
+          {!all && (
+            <div className="ml-6 flex flex-col gap-1">
+              {projects.map((p) => (
+                <Checkbox key={p.root} checked={picked.includes(p.root)} onChange={(on) => setPicked((cur) => (on ? [...cur, p.root] : cur.filter((r) => r !== p.root)))}>
+                  {p.name}
+                </Checkbox>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {claudeProfiles.length > 1 && (
+          <>
+            <span className="pt-1 text-ui text-text">Profile</span>
+            <Select label="Profile" value={profileId} options={claudeProfiles.map((p) => ({ value: p.id, label: p.name }))} onChange={setProfileId} className="w-fit" />
+          </>
+        )}
+
+        <span className="pt-1 text-ui text-text">Model</span>
+        <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className="w-fit" dataAttrs={{ 'data-companion-settings-model': true }} />
+
+        <span className="pt-1 text-ui text-text">Effort</span>
+        <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...EFFORTS.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className="w-fit" />
+
+        <label htmlFor={`${id}-instructions`} className="pt-1 text-ui text-text">
+          Instructions
+        </label>
+        <textarea id={`${id}-instructions`} value={instructions} maxLength={MAX_COMPANION_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} rows={3} placeholder="How it works for you." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-instructions />
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        {error && (
+          <p role="alert" className="mr-auto text-ui text-error">
+            {error}
+          </p>
+        )}
+        <Button variant="primary" size="sm" disabled={!canSave} aria-busy={busy || undefined} onClick={() => void save()} data-companion-settings-save>
+          {busy ? 'Saving…' : 'Save'}
+        </Button>
+      </div>
+
+      <LookSettings companion={companion} />
+
+      <Rules companion={companion} nameOf={nameOf} projects={companion.projects === null ? projects.map((p) => p.root) : companion.projects} />
+    </section>
+  );
+}
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** The days and time of an `at` schedule, as a schedule's rule: every day, weekdays, or the days picked. */
+function ruleOf(days: readonly number[], time: string): LookSchedule {
+  const sorted = [...new Set(days)].sort();
+  const kind = sorted.length === 7 ? { kind: 'daily' as const } : sorted.join() === '1,2,3,4,5' ? { kind: 'weekdays' as const } : { kind: 'weekly' as const, days: sorted };
+  return { kind: 'at', rule: { ...kind, time } };
+}
+
+/**
+ * Its background look (#424, section 5): off by default, every few hours, or at a time on the days you pick. It never
+ * runs while the companion is paused, under Do not disturb, or at a usage limit. Each change applies at once.
+ */
+function LookSettings({ companion }: { companion: NamedCompanion }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const look = companion.look;
+  const days = look.kind === 'at' ? (look.rule.kind === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : look.rule.kind === 'weekdays' ? [1, 2, 3, 4, 5] : look.rule.kind === 'weekly' ? look.rule.days : [1, 2, 3, 4, 5]) : [1, 2, 3, 4, 5];
+  const time = look.kind === 'at' ? look.rule.time : '08:00';
+  const set = (next: LookSchedule) => void client?.call('companions.setLook', { id: companion.id, look: next }).catch((e: Error) => toast(`Could not change the look: ${e.message}`));
+  return (
+    <div className="flex flex-col gap-2" data-companion-look>
+      <div>
+        <h4 className="text-ui font-semibold text-text">Background look</h4>
+        <p className="text-meta text-muted">While you are away, {companion.name} reads its projects (sessions, git, pull requests, triggers) and leaves suggestions on its Activity. It only reads and suggests. It never looks while paused, under Do not disturb, or at a usage limit; each look costs one turn.</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          label="When it looks"
+          value={look.kind}
+          options={[
+            { value: 'off', label: 'Off' },
+            { value: 'every', label: 'Every few hours' },
+            { value: 'at', label: 'At a time' },
+          ]}
+          onChange={(kind) => set(kind === 'off' ? { kind: 'off' } : kind === 'every' ? { kind: 'every', hours: 4 } : ruleOf(days, time))}
+          dataAttrs={{ 'data-companion-look-kind': look.kind }}
+        />
+        {look.kind === 'every' && <Select label="How often" value={String(look.hours)} options={LOOK_HOURS.map((h) => ({ value: String(h), label: h === 1 ? 'Every hour' : `Every ${h} hours` }))} onChange={(h) => set({ kind: 'every', hours: Number(h) })} dataAttrs={{ 'data-companion-look-hours': true }} />}
+        {look.kind === 'at' && (
+          <>
+            <input type="time" value={time} aria-label="At" onChange={(e) => e.target.value && set(ruleOf(days, e.target.value))} className={`${FIELD} h-7 px-2 text-ui`} data-companion-look-time />
+            <span className="flex flex-wrap gap-2">
+              {DAY_NAMES.map((day, i) => (
+                <Checkbox key={day} checked={days.includes(i)} onChange={(on) => set(ruleOf(on ? [...days, i] : days.filter((d) => d !== i).length ? days.filter((d) => d !== i) : days, time))}>
+                  {day}
+                </Checkbox>
+              ))}
+            </span>
+          </>
+        )}
+      </div>
+      {companion.nextLookAt && (
+        <p className="text-meta text-faint" data-companion-look-next>
+          Next look {new Date(companion.nextLookAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
+          {companion.paused ? ', once you resume it' : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Its rules, as one list (#424, section 6): Ask (the default), Allow or Block a tool in a project or all of them, with
+ * when each last decided a call. The built-in limits stay whatever the rules say.
+ */
+function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; projects: readonly string[]; nameOf: (root: string) => string }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [tool, setTool] = useState<RuleTool>('start_session');
+  const [project, setProject] = useState<string>(ALL);
+  const [choice, setChoice] = useState<RuleChoice>('allow');
+  const set = (projectRoot: string | null, t: RuleTool, c: RuleChoice | null) => void client?.call('companions.setRule', { id: companion.id, projectRoot, tool: t, choice: c }).catch((e: Error) => toast(`Could not change the rule: ${e.message}`));
+  return (
+    <div className="flex flex-col gap-2" data-companion-rules>
+      <div>
+        <h4 className="text-ui font-semibold text-text">Rules</h4>
+        <p className="text-meta text-muted">Each start, message and automation change asks you on a card, unless a rule here allows or blocks it. {companion.name} never starts a session in a mode that skips permission prompts, whatever the rules say.</p>
+      </div>
+      {companion.rules.length > 0 && (
+        <ul role="list" className="flex flex-col">
+          {companion.rules.map((rule) => (
+            <li key={`${rule.projectRoot ?? ALL}\n${rule.tool}`} className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-border/45" data-companion-rule={`${rule.tool}:${rule.projectRoot ?? 'all'}`}>
+              <span className="min-w-0 flex-1 truncate text-ui text-text">
+                {RULE_TOOL_LABELS[rule.tool]} <span className="text-muted">in {rule.projectRoot === null ? 'all projects' : nameOf(rule.projectRoot)}</span>
+              </span>
+              <span className="shrink-0 text-meta text-faint" data-companion-rule-applied>
+                {appliedLine(rule.lastAppliedAt)}
+              </span>
+              <Select label={ruleLine(rule, nameOf)} value={rule.choice} options={CHOICES} onChange={(c) => set(rule.projectRoot, rule.tool, c)} dataAttrs={{ 'data-companion-rule-choice': rule.choice }} />
+              <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} aria-label={`Remove: ${ruleLine(rule, nameOf)}`} data-tooltip="Remove: it asks again" onClick={() => set(rule.projectRoot, rule.tool, null)} data-companion-rule-remove />
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2" data-companion-rule-new>
+        <Select label="Tool" value={tool} options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t] }))} onChange={(v) => setTool(v as RuleTool)} menuWidth={240} dataAttrs={{ 'data-companion-rule-tool': true }} />
+        <span className="text-meta text-muted">in</span>
+        <Select label="Project" value={project} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
+        <Select label="Choice" value={choice} options={CHOICES} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': true }} />
+        <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => set(project === ALL ? null : project, tool, choice)} data-companion-rule-add>
+          Add rule
+        </Button>
+      </div>
+    </div>
+  );
+}

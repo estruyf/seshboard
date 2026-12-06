@@ -503,6 +503,17 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(parents.size).toBe(0);
   });
 
+  it('starts for a companion in its project there, its name as the origin, and without a card its rule allowed (#424)', async () => {
+    const { computers, calls, localProject } = remote();
+    const { orchestrator, asks } = setup({ computers, localProject, agentTitle: (id) => (id === 'nova-chat' ? 'Nova' : null) });
+    const result = await orchestrator.startOnFor('nova-chat', '/work/app', { title: 'Win fix', prompt: 'Go.', agent: null, model: null, workspace: null, computer: 'mystic' }, false);
+    expect(asks).toEqual([]);
+    expect(calls.at(-1)).toMatchObject({ method: 'session.create', params: { agent: { sessionId: 'nova-chat', title: 'Nova' } } });
+    expect(result).toMatchObject({ key: 'remote:c1:remote-1', text: expect.stringMatching(/^Started "Win fix" on mystic/) });
+    // A link row, so message_session and wait_for_session reach it; the engine leaves it out of what nests.
+    expect(orchestrator.startedChildren()).toEqual([{ sessionId: 'remote:c1:remote-1', parentId: 'nova-chat', title: 'Win fix' }]);
+  });
+
   it('leaves the workspace and the agent to the project there when the call leaves them out', async () => {
     const { computers, calls, localProject } = remote();
     const { orchestrator, asks } = setup({ computers, localProject });

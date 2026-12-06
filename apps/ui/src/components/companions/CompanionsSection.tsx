@@ -1,0 +1,137 @@
+import { MoreHorizontal, Plus, Bot } from 'lucide-react';
+import { useMemo, useState, type MouseEvent } from 'react';
+import { companionProjectsLine, COMPANION_NOTES_FILE, joinPath, type NamedCompanion } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { companionRowState } from '../../state/companions.ts';
+import { editCompanion, openCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
+import { useRows } from '../../state/rowsStore.ts';
+import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { ConfirmDialog } from '../ConfirmDialog.tsx';
+import { Menu, useMenu } from '../Menu.tsx';
+import { useOpenIn } from '../OpenInButton.tsx';
+import { Button } from '../ui/Button.tsx';
+import { StatusIcon } from '../sidebar/StatusIcon.tsx';
+
+/**
+ * Companions at the top of the sidebar (#424): one row per companion, with its projects and how it and the sessions it
+ * started are doing. A click opens its session; its menu edits it, opens its notes or deletes it. Shown once there is
+ * a companion; New companion is in the palette and at the section's end.
+ */
+export function CompanionsSection() {
+  const companions = useCompanions((s) => s.companions);
+  const rows = useRows((s) => s.rows);
+  const statusOf = useMemo(() => {
+    const map = new Map<string, RowStatus>();
+    for (const row of rows) map.set(row.id, rowStatus(row));
+    return map;
+  }, [rows]);
+  if (!companions.length) return null;
+  return (
+    <section aria-label="Companions" className="shrink-0 px-2 pb-1.5" data-sidebar-companions>
+      <h3 className="flex h-7 items-center px-2 text-meta font-semibold tracking-wide text-faint uppercase">Companions</h3>
+      <ul className="flex flex-col">
+        {companions.map((c) => (
+          <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
+        ))}
+      </ul>
+      <button type="button" onClick={() => useCompanions.getState().edit('new')} className="mt-0.5 flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-ui text-muted hover:bg-border/45 hover:text-text" data-companion-new>
+        <Plus size={13} aria-hidden />
+        New companion…
+      </button>
+    </section>
+  );
+}
+
+function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; statusOf: ReadonlyMap<string, RowStatus> }) {
+  const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
+  const starting = useCompanions((s) => s.starting.has(companion.id));
+  const projects = useProjects((s) => s.projects);
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const openIn = useOpenIn();
+  const menu = useMenu();
+  const [confirm, setConfirm] = useState(false);
+  const state = companionRowState(companion.sessionId ? statusOf.get(companion.sessionId) : undefined, companion.sessionId !== null, companion.started.map((s) => statusOf.get(s.sessionId)));
+  const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
+  const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
+  const openMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openAt(event.clientX, event.clientY);
+  };
+  return (
+    <li className="group/companion relative">
+      <button
+        type="button"
+        onClick={() => void openCompanion(companion.id)}
+        onContextMenu={openMenu}
+        aria-busy={starting || undefined}
+        aria-current={selected || undefined}
+        aria-label={`${companion.name}, ${where}, ${line}`}
+        className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-8 pl-2.5 text-left ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
+        data-companion-row={companion.name}
+        data-companion-state={state.status ?? 'none'}
+      >
+        <span className="relative flex size-4 shrink-0 items-center justify-center">
+          {state.status && state.status !== 'idle' ? <StatusIcon status={state.status} /> : <Bot size={14} className="text-accent-ink" aria-hidden />}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-body font-semibold text-text">{companion.name}</span>
+          <span className="truncate text-meta text-muted">
+            {where} · {line}
+          </span>
+        </span>
+      </button>
+      <span className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/companion:opacity-100 group-focus-within/companion:opacity-100">
+        <Button
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<MoreHorizontal size={14} aria-hidden />}
+          aria-label={`More for ${companion.name}`}
+          data-tooltip={`More for ${companion.name}`}
+          data-companion-menu
+          onClick={(event) => menu.openBelow(event.currentTarget)}
+        />
+      </span>
+      {menu.at && (
+        <Menu
+          x={menu.at.x}
+          y={menu.at.y}
+          label={companion.name}
+          onClose={menu.close}
+          entries={[
+            { label: `Message ${companion.name}`, onSelect: () => void openCompanion(companion.id, true), data: { 'data-companion-message': true } },
+            { label: 'Edit…', onSelect: () => editCompanion(companion.id), data: { 'data-companion-edit': true } },
+            {
+              label: companion.paused ? 'Resume' : 'Pause',
+              detail: companion.paused ? undefined : 'It starts no sessions until you resume it',
+              onSelect: () => void client?.call('companions.setPaused', { id: companion.id, paused: !companion.paused }).catch((e: Error) => toast(`Could not ${companion.paused ? 'resume' : 'pause'} ${companion.name}: ${e.message}`)),
+              data: { 'data-companion-pause': companion.paused ? 'resume' : 'pause' },
+            },
+            { label: 'Open notes', onSelect: () => void openIn(joinPath(companion.folder, COMPANION_NOTES_FILE)).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)), data: { 'data-companion-notes': true } },
+            'separator',
+            { label: 'Delete…', danger: true, onSelect: () => setConfirm(true), data: { 'data-companion-delete': true } },
+          ]}
+        />
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title={`Delete ${companion.name}?`}
+          body={`${companion.name} stops starting sessions. Its conversation, its notes and the sessions it started stay where they are.`}
+          confirmLabel="Delete"
+          danger
+          data={{ 'data-companion-delete-confirm': true }}
+          onClose={() => setConfirm(false)}
+          onConfirm={async () => {
+            if (!client) throw new Error('Not connected to the engine');
+            await client.call('companions.remove', { id: companion.id });
+          }}
+        />
+      )}
+    </li>
+  );
+}

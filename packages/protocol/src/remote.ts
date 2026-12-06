@@ -11,6 +11,8 @@ import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, Mode
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
+import { MAX_COMPANION_NAME, MAX_COMPANION_NOTES } from './companions.ts';
+import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
@@ -210,6 +212,30 @@ export const RemoteOrchestrator = z.object({
 });
 export type RemoteOrchestrator = z.infer<typeof RemoteOrchestrator>;
 
+/**
+ * A companion (#424) as a phone gets it: its name, its own session (its chat), how it and the sessions it started are
+ * doing, and which sessions it started ("Started by Nova"). Its projects by name, never their folders. With
+ * `REMOTE_FEATURE_COMPANIONS`.
+ */
+export const RemoteCompanion = z.object({
+  id: z.string().max(100),
+  name: z.string().max(MAX_COMPANION_NAME),
+  sessionId: z.string().nullable(),
+  /** "All projects", or its projects' names. */
+  projects: z.string().max(500),
+  paused: z.boolean(),
+  /** Its own session's state: working, needs you (a question of its own, or one of its sessions'), or idle. */
+  state: z.enum(['idle', 'working', 'needs-you']),
+  /** How many of the sessions it started work now, and how many wait on you. */
+  working: z.number().int().min(0),
+  needsYou: z.number().int().min(0),
+  /** The sessions it started, newest last. */
+  started: z.array(z.string()).max(200),
+  /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
+  suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
+});
+export type RemoteCompanion = z.infer<typeof RemoteCompanion>;
+
 export const RemoteSessions = z.object({
   /** Needs you first, then working, then the most recent. */
   sessions: z.array(RemoteSession),
@@ -222,6 +248,8 @@ export const RemoteSessions = z.object({
   runs: z.array(RemoteRunState).optional(),
   /** The orchestrators among the sessions listed, for the overview above their conversation. With `REMOTE_FEATURE_ORCHESTRATOR`. */
   orchestrators: z.array(RemoteOrchestrator).optional(),
+  /** The companions, in the order the computer lists them. With `REMOTE_FEATURE_COMPANIONS`. */
+  companions: z.array(RemoteCompanion).optional(),
 });
 export type RemoteSessions = z.infer<typeof RemoteSessions>;
 
@@ -726,6 +754,11 @@ export const remoteContract = {
     /** What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. */
     'agents.policy': { params: z.object({}), result: RemoteAgentPolicy },
     /**
+     * This computer's companions, by name, for an agent on the calling computer: each with the projects it reaches that
+     * the policy lets that device see. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
+     */
+    'agents.companions': { params: z.object({ agent: RemoteAgentOrigin }), result: z.object({ companions: z.array(z.object({ name: z.string().max(MAX_COMPANION_NAME), projects: z.array(z.string().max(200)).max(200), all: z.boolean() })).max(50) }) },
+    /**
      * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
      * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.
      */
@@ -902,6 +935,18 @@ export const remoteContract = {
     'app.update.install': { params: z.object({ when: z.enum(['now', 'idle']) }), result: z.object({}) },
     /** Stops waiting for idle. An update that already started goes on. */
     'app.update.cancel': { params: z.object({}), result: z.object({}) },
+    /** A companion's session, started again when it has none: its id. With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.start': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ sessionId: z.string() }) },
+    /** Renames a companion; its session reads the new name when it starts next. With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.rename': { params: z.object({ id: z.string().min(1).max(100), name: z.string().trim().min(1).max(MAX_COMPANION_NAME) }), result: z.object({}) },
+    /** Pauses or resumes a companion: paused, it starts no sessions. With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.pause': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
+    /** A companion's tokens (its chat and the sessions it started), today and over the last 7 days. With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number() }) },
+    /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
+    'companion.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
+    /** A companion's notes, to read. With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.notes': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ text: z.string().max(MAX_COMPANION_NOTES) }) },
     /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
     'automation.get': { params: z.object({}), result: RemoteAutomation },
     /**

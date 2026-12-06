@@ -26,6 +26,9 @@ import { usePaletteBus, useSessionRequests, type SessionDigest } from '../../sta
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { realBranch, useSessions } from '../../state/sessionsStore.ts';
+import { companionAddressIn } from '../../state/companions.ts';
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { CompanionActivity } from '../companions/CompanionActivity.tsx';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { openInProviderCli, runAndSendOutput, runInTerminal, useTerminals } from '../../state/terminalsStore.ts';
@@ -1517,6 +1520,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
    */
   const send = async (text: string, attachments: ImageAttachment[], fork = false, ungated = false, mode?: SendMode): Promise<void | false> => {
     if (!client) throw new Error('Not connected to the engine');
+    // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
+    const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId);
+    if (addressed) {
+      const { companion } = addressed;
+      await client.call('companions.message', { id: companion.id, text: addressed.text, fromSessionId: sessionId, attachments });
+      toast(`Sent to ${companion.name}`, { actions: [{ label: 'Open', onSelect: () => void openCompanion(companion.id), data: { 'data-companion-sent-open': companion.name } }] });
+      return;
+    }
     const typedFast = !otherProvider && !fork && attachments.length === 0 ? fastCommand(text) : null;
     if (typedFast) {
       if (!activeHost) {
@@ -2251,6 +2262,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {!terminalMaximized && <ParentStepTree sessionId={sessionId} />}
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
+          {!terminalMaximized && <CompanionActivity sessionId={sessionId} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
           <MessageActionsContext.Provider value={messageActions}>
           <PromptExpansionContext.Provider value={promptExpansion}>

@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { Bot, ChevronRight } from 'lucide-react';
 import type { PermissionDecision, RemoteSession } from '@seshboard/protocol/remote-client';
 import type { ListedPrompt } from '../lib/everywhere.ts';
 import { age } from '../lib/groups.ts';
@@ -15,10 +15,11 @@ import { Button, ComputerTag } from './ui.tsx';
  * row that opens the session. A tap anywhere outside the buttons opens it too. With more than one computer, it says
  * which one asks.
  */
-export function NeedsYouCard({ prompt, session, client, computer, now, onOpen, onAnswered }: { prompt: ListedPrompt; session: RemoteSession | undefined; client: Client; /** The computer's name, with more than one. */ computer?: string | undefined; now: number; onOpen: () => void; onAnswered: (result: 'done' | 'gone') => void }) {
+export function NeedsYouCard({ prompt, session, client, computer, companion, now, onOpen, onAnswered }: { prompt: ListedPrompt; session: RemoteSession | undefined; client: Client; /** The computer's name, with more than one. */ computer?: string | undefined; /** The companion whose chat asks, or that started the session (#424). */ companion?: string | null; now: number; onOpen: () => void; onAnswered: (result: 'done' | 'gone') => void }) {
   const [busy, setBusy] = useState(false);
   const kind = promptKind(prompt);
-  const title = session?.title ?? 'Session';
+  const title = session?.title ?? companion ?? 'Session';
+  const companionTag = companion ? <CompanionTag name={companion} /> : null;
   const open = (event: MouseEvent) => {
     if (!(event.target as HTMLElement).closest('button')) onOpen();
   };
@@ -39,6 +40,7 @@ export function NeedsYouCard({ prompt, session, client, computer, now, onOpen, o
           <span className="flex items-center gap-2 text-meta">
             <span className="font-semibold tracking-wide text-warn uppercase">{promptTag(prompt)}</span>
             {computer && <ComputerTag name={computer} />}
+            {companionTag}
             <span className="truncate text-faint">
               {session?.projectName} · {age(prompt.createdAt, now)}
             </span>
@@ -60,6 +62,7 @@ export function NeedsYouCard({ prompt, session, client, computer, now, onOpen, o
       <div className="flex items-center gap-2 text-meta">
         <span className="font-semibold tracking-wide text-warn uppercase">{promptTag(prompt)}</span>
         {computer && <ComputerTag name={computer} />}
+        {companionTag}
         <span className="ml-auto truncate text-faint">
           {session?.projectName} · {age(prompt.createdAt, now)}
         </span>
@@ -80,5 +83,15 @@ export function NeedsYouCard({ prompt, session, client, computer, now, onOpen, o
         </Button>
       </div>
     </article>
+  );
+}
+
+/** The companion a card is about: its name, with its mark. */
+export function CompanionTag({ name }: { name: string }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1 font-semibold text-accent-ink" data-remote-prompt-companion={name}>
+      <Bot className="size-3" aria-hidden />
+      {name}
+    </span>
   );
 }

@@ -1,0 +1,241 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { isRuleTool, readLookSchedule, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+
+/** A companion as it is stored: `companions` and its rows in `companion_projects`. */
+export interface StoredCompanion {
+  id: string;
+  name: string;
+  profileId: string | null;
+  model: string | null;
+  effort: string | null;
+  instructions: string;
+  sessionId: string | null;
+  /** Paused: it starts no sessions until you resume it. */
+  paused: boolean;
+  /** Its background look's schedule, since when, and when it last looked. */
+  look: LookSchedule;
+  lookSince: number | null;
+  lastLookAt: number | null;
+  createdAt: number;
+  /** The projects it reaches, by folder; null for all of them (no rows). */
+  projects: string[] | null;
+}
+
+/** A session a companion started. */
+export interface StoredCompanionSession {
+  companionId: string;
+  sessionId: string;
+  projectRoot: string;
+  title: string;
+  startedAt: number;
+  kind: CompanionSessionKind;
+}
+
+/**
+ * `companions`, `companion_projects` and `companion_sessions` (#424): each companion, the projects it reaches and the
+ * sessions it started. User data: they survive a restart and a cache rebuild.
+ */
+export class CompanionStore {
+  private readonly statements;
+  /** Read once: every start of a session asks whether it is a companion's. */
+  private cache: { companions: StoredCompanion[]; sessions: StoredCompanionSession[]; rules: CompanionRule[] } | null = null;
+
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.statements = {
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, created_at AS createdAt FROM companions ORDER BY created_at, rowid'),
+      projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
+      sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt FROM companion_sessions ORDER BY started_at, rowid'),
+      rules: db.prepare("SELECT companion_id AS companionId, project_root AS projectRoot, tool, choice, last_applied_at AS lastAppliedAt FROM companion_rules ORDER BY rowid"),
+      setRule: db.prepare('INSERT INTO companion_rules (companion_id, project_root, tool, choice) VALUES (?, ?, ?, ?) ON CONFLICT (companion_id, project_root, tool) DO UPDATE SET choice = excluded.choice'),
+      removeRule: db.prepare('DELETE FROM companion_rules WHERE companion_id = ? AND project_root = ? AND tool = ?'),
+      removeRules: db.prepare('DELETE FROM companion_rules WHERE companion_id = ?'),
+      ruleApplied: db.prepare('UPDATE companion_rules SET last_applied_at = ? WHERE companion_id = ? AND project_root = ? AND tool = ?'),
+      add: db.prepare('INSERT INTO companions (id, name, profile_id, model, effort, instructions, session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)'),
+      update: db.prepare('UPDATE companions SET name = ?, profile_id = ?, model = ?, effort = ?, instructions = ? WHERE id = ?'),
+      setSession: db.prepare('UPDATE companions SET session_id = ? WHERE id = ?'),
+      setPaused: db.prepare('UPDATE companions SET paused = ? WHERE id = ?'),
+      setLook: db.prepare('UPDATE companions SET look_json = ?, look_since = ? WHERE id = ?'),
+      looked: db.prepare('UPDATE companions SET last_look_at = ? WHERE id = ?'),
+      suggestions: db.prepare('SELECT id, companion_id AS companionId, project_root AS projectRoot, text, state, created_at AS createdAt FROM companion_suggestions WHERE companion_id = ? ORDER BY created_at, rowid'),
+      addSuggestion: db.prepare('INSERT INTO companion_suggestions (id, companion_id, project_root, text, state, created_at) VALUES (?, ?, ?, ?, \'new\', ?)'),
+      answerSuggestion: db.prepare('UPDATE companion_suggestions SET state = ?, answered_at = ? WHERE id = ?'),
+      removeSuggestions: db.prepare('DELETE FROM companion_suggestions WHERE companion_id = ?'),
+      addLook: db.prepare('INSERT INTO companion_looks (companion_id, at, tokens, suggestions, error) VALUES (?, ?, ?, ?, ?)'),
+      looks: db.prepare('SELECT at, tokens, suggestions, error FROM companion_looks WHERE companion_id = ? ORDER BY at DESC, id DESC LIMIT ?'),
+      removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
+      rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
+      remove: db.prepare('DELETE FROM companions WHERE id = ?'),
+      clearProjects: db.prepare('DELETE FROM companion_projects WHERE companion_id = ?'),
+      addProject: db.prepare('INSERT OR IGNORE INTO companion_projects (companion_id, project_root) VALUES (?, ?)'),
+      addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, ?, ?, ?)'),
+      removeSessions: db.prepare('DELETE FROM companion_sessions WHERE companion_id = ?'),
+      removeSession: db.prepare('DELETE FROM companion_sessions WHERE session_id = ?'),
+    };
+  }
+
+  private read() {
+    if (this.cache) return this.cache;
+    const projects = this.statements.projects.all() as unknown as Array<{ companionId: string; projectRoot: string }>;
+    const companions = (this.statements.companions.all() as unknown as Array<Omit<StoredCompanion, 'projects' | 'paused' | 'look'> & { paused: number; lookJson: string | null }>).map(({ lookJson, ...c }) => {
+      const own = projects.filter((p) => p.companionId === c.id).map((p) => p.projectRoot);
+      let look: LookSchedule = { kind: 'off' };
+      try {
+        look = readLookSchedule(lookJson ? JSON.parse(lookJson) : null);
+      } catch {
+        // A schedule this version can't read is off.
+      }
+      return { ...c, paused: c.paused === 1, look, projects: own.length ? own : null };
+    });
+    const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
+      .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
+      .map((r) => ({ ...r, projectRoot: r.projectRoot === '' ? null : r.projectRoot, tool: r.tool as RuleTool, choice: r.choice as RuleChoice }));
+    this.cache = { companions, sessions: (this.statements.sessions.all() as unknown as StoredCompanionSession[]).map((s) => ({ ...s })), rules };
+    return this.cache;
+  }
+
+  list(): StoredCompanion[] {
+    return this.read().companions;
+  }
+
+  get(id: string): StoredCompanion | null {
+    return this.read().companions.find((c) => c.id === id) ?? null;
+  }
+
+  /** The companion whose own session this is, or null. */
+  bySession(sessionId: string): StoredCompanion | null {
+    return this.read().companions.find((c) => c.sessionId === sessionId) ?? null;
+  }
+
+  add(id: string, fields: Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'look' | 'lookSince' | 'lastLookAt'>): StoredCompanion {
+    this.db.exec('BEGIN');
+    try {
+      this.statements.add.run(id, fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, this.now());
+      for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.cache = null;
+    return this.get(id)!;
+  }
+
+  update(id: string, fields: Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'look' | 'lookSince' | 'lastLookAt'>): void {
+    this.db.exec('BEGIN');
+    try {
+      this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, id);
+      this.statements.clearProjects.run(id);
+      for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.cache = null;
+  }
+
+  setPaused(id: string, paused: boolean): void {
+    this.statements.setPaused.run(paused ? 1 : 0, id);
+    this.cache = null;
+  }
+
+  rename(id: string, name: string): void {
+    this.statements.rename.run(name, id);
+    this.cache = null;
+  }
+
+  setSession(id: string, sessionId: string | null): void {
+    this.statements.setSession.run(sessionId, id);
+    this.cache = null;
+  }
+
+  /** The companion is gone, with what it knew of the sessions it started (they stay, on their own). */
+  remove(id: string): void {
+    this.statements.remove.run(id);
+    this.statements.clearProjects.run(id);
+    this.statements.removeSessions.run(id);
+    this.statements.removeRules.run(id);
+    this.statements.removeSuggestions.run(id);
+    this.statements.removeLooks.run(id);
+    this.cache = null;
+  }
+
+  /** Sets its look's schedule; the time from which `every` counts is now. */
+  setLook(id: string, look: LookSchedule): void {
+    this.statements.setLook.run(look.kind === 'off' ? null : JSON.stringify(look), this.now(), id);
+    this.cache = null;
+  }
+
+  /** A look ran: when, its tokens, how many suggestions, and why it failed. */
+  looked(id: string, look: { tokens: number; suggestions: number; error: string | null }): void {
+    const at = this.now();
+    this.statements.looked.run(at, id);
+    this.statements.addLook.run(id, at, look.tokens, look.suggestions, look.error);
+    this.cache = null;
+  }
+
+  looksOf(id: string, limit = 5): Array<{ at: number; tokens: number; suggestions: number; error: string | null }> {
+    return this.statements.looks.all(id, limit) as unknown as Array<{ at: number; tokens: number; suggestions: number; error: string | null }>;
+  }
+
+  suggestionsOf(id: string): CompanionSuggestion[] {
+    return (this.statements.suggestions.all(id) as unknown as CompanionSuggestion[]).map((s) => ({ ...s }));
+  }
+
+  addSuggestion(suggestion: Omit<CompanionSuggestion, 'state'>): void {
+    this.statements.addSuggestion.run(suggestion.id, suggestion.companionId, suggestion.projectRoot, suggestion.text, suggestion.createdAt);
+  }
+
+  setSuggestionState(id: string, state: SuggestionState): void {
+    this.statements.answerSuggestion.run(state, this.now(), id);
+  }
+
+  rulesOf(companionId: string): CompanionRule[] {
+    return this.read().rules.filter((r) => r.companionId === companionId);
+  }
+
+  /** Sets a rule; null removes it. */
+  setRule(companionId: string, projectRoot: string | null, tool: RuleTool, choice: RuleChoice | null): void {
+    if (choice === null) this.statements.removeRule.run(companionId, projectRoot ?? '', tool);
+    else this.statements.setRule.run(companionId, projectRoot ?? '', tool, choice);
+    this.cache = null;
+  }
+
+  /** A rule decided a call now: Settings shows when. */
+  ruleApplied(rule: Pick<CompanionRule, 'companionId' | 'projectRoot' | 'tool'>): void {
+    this.statements.ruleApplied.run(this.now(), rule.companionId, rule.projectRoot ?? '', rule.tool);
+    this.cache = null;
+  }
+
+  sessionsOf(companionId: string): StoredCompanionSession[] {
+    return this.read().sessions.filter((s) => s.companionId === companionId);
+  }
+
+  /** The companion that started a session (a worker or an orchestrator, not one of its own), or null. */
+  starterOf(sessionId: string): StoredCompanionSession | null {
+    return this.read().sessions.find((s) => s.sessionId === sessionId && s.kind !== 'own') ?? null;
+  }
+
+  /** The companion one of whose own sessions this is (its chat now, or an earlier one), or null. */
+  ownerOf(sessionId: string): string | null {
+    return this.read().sessions.find((s) => s.sessionId === sessionId && s.kind === 'own')?.companionId ?? null;
+  }
+
+  addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind }): void {
+    this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now());
+    this.cache = null;
+  }
+
+  /** A session is gone (deleted). True when a companion had started it. */
+  sessionRemoved(sessionId: string): boolean {
+    const known = this.read().sessions.some((s) => s.sessionId === sessionId);
+    if (known) {
+      this.statements.removeSession.run(sessionId);
+      this.cache = null;
+    }
+    return known;
+  }
+}

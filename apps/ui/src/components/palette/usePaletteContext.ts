@@ -46,6 +46,7 @@ import { useReadOnlyFork } from '../../state/githubOriginStore.ts';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import type { PaletteContext, PaletteGit, PaletteSession, PaletteView } from './paletteContext.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
 import { localSessionId } from '../../state/remoteSelection.ts';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
@@ -143,6 +144,7 @@ export function usePaletteContext(): PaletteContext {
   const boxes = useComposerTargets((s) => s.boxes);
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
+  const companions = useCompanions((s) => s.companions);
   const lastWritten = useLastWritten((s) => s.paths);
   const comments = useDiffComments((s) => s.comments);
 
@@ -282,6 +284,7 @@ export function usePaletteContext(): PaletteContext {
     cloneEnabled,
     lastPreviewableFile: id ? (lastWritten.get(id) ?? null) : null,
     computers: (computers ?? []).filter((c) => c.state === 'connected').map((c) => ({ id: c.id, name: c.name })),
+    companions: companions.map((c) => ({ id: c.id, name: c.name })),
     sync: syncState,
   };
 }

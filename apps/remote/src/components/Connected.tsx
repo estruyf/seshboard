@@ -3,6 +3,8 @@ import { Archive, Bell, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Ref
 import { checkRemoteSessions, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_AUTOMATION, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
 import { keepDisconnected, nameOf, needsYouOf, pushComputers, type Computer } from '../lib/computers.ts';
 import { fromKey, listKey, mergeSessions, mergeUsage, runOnDefault } from '../lib/everywhere.ts';
+import { companionOfPrompt, companionSessionKeys, listCompanions, type ListedCompanion } from '../lib/companions.ts';
+import { CompanionsStrip } from './CompanionParts.tsx';
 import { setFaviconDot } from '../lib/favicon.ts';
 import { homeRoute, needsYouElsewhere } from '../lib/drawer.ts';
 import { nextNeedsYou } from '../lib/groups.ts';
@@ -153,7 +155,13 @@ export function Connected({
   const features = featuresOf(current);
   const computer = nameOf(current);
   /** Every computer's sessions and prompts, keyed by computer (`lib/everywhere.ts`). */
-  const merged = useMemo(() => mergeSessions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  const everything = useMemo(() => mergeSessions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  // Companions (#424): their chats sit in the strip and the drawer's group, not among the sessions.
+  const companions = useMemo(() => listCompanions(computers.map((c) => ({ id: c.id, sessions: c.sessions }))), [computers]);
+  const merged = useMemo(() => {
+    const own = companionSessionKeys(companions);
+    return own.size ? { ...everything, sessions: everything.sessions.filter((s) => !own.has(s.id)) } : everything;
+  }, [everything, companions]);
   const listComputers = useMemo(() => new Map(computers.map((c): [string, ListComputer] => [c.id, { client: clientOf(c), features: featuresOf(c), name: nameOf(c), online: c.state.kind === 'connected' }])), [computers]);
   const computerOf = (computer: string): ListComputer => listComputers.get(computer) ?? NOWHERE;
   /** What the list's connection is: with more than one computer, a connected one's while there is one. */
@@ -408,6 +416,27 @@ export function Connected({
     if (at) openSession(at.computer, at.id, options);
   };
   const currentKey = route.kind === 'session' ? listKey(id, route.sessionId) : null;
+  /**
+   * A companion's chat: its session, started again when it has none. `focus` (Message Nova) puts the cursor in its
+   * message box once it is on screen.
+   */
+  const companionNameOf = (sessionKey: string) => companionOfPrompt(companions, sessionKey)?.name ?? null;
+  const openCompanion = (companion: ListedCompanion, focus = false) => {
+    const afterOpen = () => focus && requestAnimationFrame(() => setTimeout(() => document.querySelector<HTMLElement>('[data-remote-composer]')?.focus(), 150));
+    if (companion.sessionKey) {
+      showSession(companion.sessionKey);
+      return afterOpen();
+    }
+    const on = listComputers.get(companion.computer)?.client;
+    if (!on) return toast("That didn't reach your computer.", { tone: 'error' });
+    void on.call('companion.start', { id: companion.id }).then(
+      ({ sessionId }) => {
+        openSession(companion.computer, sessionId);
+        afterOpen();
+      },
+      (error: Error) => toast(`${companion.name} could not start: ${error.message}`, { tone: 'error' }),
+    );
+  };
   const nextKey = nextNeedsYou({ sessions: counted, prompts: merged.prompts }, currentKey);
 
   /** What you pick in the drawer replaces the entry under it, once the drawer has closed and taken back its own. */
@@ -529,6 +558,10 @@ export function Connected({
     { id: 'theme', title: 'Theme' },
     ...(doneHere ? [{ id: 'done', title: 'Done sessions' }] : []),
     ...(automationHere ? [{ id: 'automation', title: 'Triggers and schedules' }] : []),
+    ...companions.flatMap((c) => [
+      { id: `message-companion:${c.key}`, title: `Message ${c.name}` },
+      { id: `go-companion:${c.key}`, title: `Go to ${c.name}` },
+    ]),
     { id: 'settings', title: 'Settings' },
     { id: 'add', title: 'Pair another computer' },
     ...(multi ? [] : [{ id: 'forget', title: 'Forget this computer' }]),
@@ -537,6 +570,12 @@ export function Connected({
     setPalette(false);
     if (item.kind === 'session') return showSession(item.session.id);
     if (item.kind === 'start') return startNew(item.project.projectId, item.project.computer);
+    const companionAction = /^action:(message|go)-companion:(.+)$/.exec(item.id);
+    if (companionAction) {
+      const companion = companions.find((c) => c.key === companionAction[2]);
+      if (companion) openCompanion(companion, companionAction[1] === 'message');
+      return;
+    }
     switch (item.id) {
       case 'action:next':
         if (nextKey) showSession(nextKey);
@@ -712,6 +751,8 @@ export function Connected({
       }
       usage={<UsageCard usage={usage} offline={listOffline} />}
       onPalette={() => setPalette(true)}
+      companionOf={companionNameOf}
+      companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant={wide ? 'rows' : 'chips'} labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => openCompanion(c)} />}
     />
   );
   const drawer = drawerMode && (
@@ -728,6 +769,7 @@ export function Connected({
         selectedId={currentKey}
         newOpen={route.kind === 'new'}
         onOpen={pick}
+        companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant="rows" labelOf={(c) => (multi ? computerOf(c).name || 'Your computer' : undefined)} selectedKey={currentKey} onOpen={(c) => fromDrawer(() => openCompanion(c))} />}
         onNew={pickNew}
         onHome={pickHome}
         homeOpen={atRoot}
@@ -821,7 +863,7 @@ export function Connected({
       <div className="flex min-w-0 flex-1 flex-col">
         {offering && stripOffer && <PushStrip push={push} onDone={() => setOffer(false)} />}
         {main ? banner : listTopBanner}
-        <div className="min-h-0 flex-1">{main ?? <Home sessions={merged} usage={usage} offline={listOffline} computerOf={computerOf} labels={multi} onOpen={showSession} onNew={() => startNew()} onRefresh={refresh} lead={viewLead} />}</div>
+        <div className="min-h-0 flex-1">{main ?? <Home sessions={merged} usage={usage} offline={listOffline} computerOf={computerOf} labels={multi} onOpen={showSession} onNew={() => startNew()} onRefresh={refresh} lead={viewLead} companions={<CompanionsStrip companions={companions} prompts={merged.prompts} variant="chips" onOpen={(c) => openCompanion(c)} />} />}</div>
       </div>
       {drawer}
       {overlays}

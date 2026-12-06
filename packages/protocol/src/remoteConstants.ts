@@ -142,6 +142,18 @@ export const REMOTE_FEATURE_AGENT_LINKS = 'agents.links';
 export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
 
 /**
+ * In `hello`'s `features`: companions (#424). `sessions.list` and `sessions.changed` carry `companions`, and
+ * `companion.start`, `companion.rename`, `companion.pause` and `companion.notes` answer.
+ */
+export const REMOTE_FEATURE_COMPANIONS = 'companions';
+
+/**
+ * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
+ * by name (#424, section 9), behind the Read level of this computer's policy for that device.
+ */
+export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

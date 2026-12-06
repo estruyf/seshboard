@@ -6,6 +6,8 @@ import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
 import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
+import { CompanionActivityBar, CompanionActivitySheet, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
+import { companionActivity, companionOwning, companionStarting, listCompanions } from '../lib/companions.ts';
 import { commitTitle, showsCatchUp } from '../lib/catchUp.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems } from '../lib/steps.ts';
@@ -115,6 +117,32 @@ export function SessionView({
   const [overviewSheet, setOverviewSheet] = useState(false);
   const startedBy = orchestrator ? null : remoteOrchestratorOfWorker(sessions.orchestrators, sessionId);
   const startedByTitle = startedBy && listed.has(startedBy.sessionId) ? (sessions.sessions.find((s) => s.id === startedBy.sessionId)?.title ?? 'Orchestrator') : null;
+  // Companions (#424): the one whose chat this is (its menu has Rename, Pause and Notes), or the one that started it.
+  const companionList = useMemo(() => listCompanions([{ id: computerId, sessions }]), [computerId, sessions]);
+  const ownCompanion = companionOwning(companionList, `${computerId}:${sessionId}`);
+  const starter = ownCompanion ? null : companionStarting(companionList, `${computerId}:${sessionId}`);
+  const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | { notes: string | null } | null>(null);
+  // Its Activity, from this computer's list (the keys are the list's, `<computer>:<id>`).
+  const activity = useMemo(() => {
+    if (!ownCompanion) return null;
+    const keyed = sessions.sessions.map((s) => ({ ...s, id: `${computerId}:${s.id}` }));
+    return companionActivity(ownCompanion, keyed, sessions.prompts.map((p) => ({ sessionId: `${computerId}:${p.sessionId}` })));
+  }, [ownCompanion, sessions, computerId]);
+  const [activityTokens, setActivityTokens] = useState<{ today: number; week: number } | null>(null);
+  useEffect(() => {
+    if (companionSheet !== 'activity' || !ownCompanion || !client) return;
+    void client.call('companion.activity', { id: ownCompanion.id }).then(setActivityTokens, () => setActivityTokens(null));
+  }, [companionSheet, ownCompanion?.id, client]);
+  const unkey = (key: string) => key.slice(computerId.length + 1);
+  /** Answers one of its suggestions; Start sends it to the companion, whose chat this is. */
+  const answerSuggestion = (id: string, action: 'start' | 'not-now' | 'never') =>
+    client && ownCompanion
+      ? client.call('companion.suggestion', { id: ownCompanion.id, suggestionId: id, action }).then(
+          () => toast(action === 'start' ? `Sent to ${ownCompanion.name}` : action === 'never' ? 'It won’t suggest that again' : 'Put away for now'),
+          (e: Error) => void fail(e),
+        )
+      : Promise.resolve();
+  const suggestionCards = ownCompanion?.suggestions?.length ? <SuggestionCards name={ownCompanion.name} suggestions={ownCompanion.suggestions} onAnswer={answerSuggestion} /> : null;
   const runParentId = runs.step && !runs.parent ? (runs.step.state.run.parentSessionId ?? runs.step.state.run.id) : null;
   const canOpenParent = runParentId !== null && (listed.has(runParentId) || runs.step?.state.run.parentSessionId === null);
   const stepName = runs.step ? runs.step.state.run.pipeline.steps[runs.step.index]?.name : undefined;
@@ -238,7 +266,34 @@ export function SessionView({
   const treeRun = takesPipelines ? runs.parent : null;
   const treeSteps = treeRun ? new Set(treeRun.steps.flatMap((s) => (s.sessionId ? [s.sessionId] : []))).size : 0;
   const setArchived = (archived: boolean) => (treeRun ? client!.call('runs.archive', { runId: treeRun.run.id, archived }) : client!.call('session.setFlags', { sessionId, archived }));
+  const companionItems: MenuItem[] = ownCompanion
+    ? [
+        { label: `Rename ${ownCompanion.name}…`, disabled: !client, hook: 'companion-rename', onSelect: () => setCompanionSheet('rename') },
+        {
+          label: ownCompanion.paused ? 'Resume' : 'Pause',
+          hint: ownCompanion.paused ? undefined : 'Starts no sessions',
+          disabled: !client,
+          hook: 'companion-pause',
+          onSelect: () =>
+            void client
+              ?.call('companion.pause', { id: ownCompanion.id, paused: !ownCompanion.paused })
+              .then(() => toast(ownCompanion.paused ? `${ownCompanion.name} is back` : `${ownCompanion.name} is paused`))
+              .catch(fail),
+        },
+        {
+          label: 'Notes',
+          disabled: !client,
+          hook: 'companion-notes',
+          onSelect: () => {
+            setCompanionSheet({ notes: null });
+            void client?.call('companion.notes', { id: ownCompanion.id }).then(({ text }) => setCompanionSheet({ notes: text }), (e: Error) => (setCompanionSheet(null), fail(e)));
+          },
+        },
+        { kind: 'separator' },
+      ]
+    : [];
   const others: MenuItem[] = [
+    ...companionItems,
     ...(working ? [{ label: 'Stop', onSelect: () => void client?.call('session.interrupt', { sessionId }).catch(fail) }] : []),
     { label: 'Mark as read', disabled: !client || !unread, onSelect: () => void client?.call('session.markRead', { sessionId }).catch(fail) },
     ...(takesPipelines && session && !runs.step ? [{ label: 'Run pipeline…', disabled: !client, onSelect: () => setPipelineSheet(true) }] : []),
@@ -425,6 +480,9 @@ export function SessionView({
           {overview && <OrchestratorBar groups={overview} onOpen={() => setOverviewSheet(true)} />}
           {startedBy && startedByTitle && onOpenSession && <BackToOrchestrator title={startedByTitle} onOpen={() => onOpenSession(startedBy.sessionId)} />}
           {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
+          {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.questions.length > 0} onOpen={() => setCompanionSheet('activity')} />}
+          {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
+          {starter && <StartedByCompanion name={starter.name} onOpen={starter.sessionId && onOpenSession ? () => onOpenSession(starter.sessionId!) : null} />}
           <Transcript
             messages={messages}
             results={results}
@@ -519,6 +577,22 @@ export function SessionView({
         </div>
         {runSheet && runState && <RunSheet state={runState} client={client} canOpen={(id) => listed.has(id) && id !== sessionId} onOpenStep={(id) => onOpenSession?.(id)} onClose={() => setRunSheet(false)} />}
         {overviewSheet && overview && <OrchestratorSheet groups={overview} canOpen={(id) => listed.has(id) && id !== sessionId && Boolean(onOpenSession)} onOpenSession={(id) => onOpenSession?.(id)} onClose={() => setOverviewSheet(false)} />}
+        {companionSheet === 'activity' && ownCompanion && activity && (
+          <CompanionActivitySheet
+            name={ownCompanion.name}
+            activity={activity}
+            tokens={activityTokens}
+            titleOf={(key) => (unkey(key) === sessionId ? `${ownCompanion.name} asks you` : (sessions.sessions.find((s) => s.id === unkey(key))?.title ?? 'A session'))}
+            onOpen={(key) => {
+              setCompanionSheet(null);
+              if (unkey(key) !== sessionId) onOpenSession?.(unkey(key));
+            }}
+            onClose={() => setCompanionSheet(null)}
+            suggestions={suggestionCards}
+          />
+        )}
+        {companionSheet === 'rename' && ownCompanion && client && <RenameCompanionSheet name={ownCompanion.name} onSave={(name) => client.call('companion.rename', { id: ownCompanion.id, name }).then(() => undefined)} onClose={() => setCompanionSheet(null)} />}
+        {companionSheet && typeof companionSheet === 'object' && ownCompanion && <CompanionNotesSheet name={ownCompanion.name} text={companionSheet.notes} onClose={() => setCompanionSheet(null)} />}
         {pipelineSheet && session && <RunPipelineSheet client={client} projectId={session.projectId} sessionId={sessionId} onClose={() => setPipelineSheet(false)} />}
         {ask.open && !panelFits && <AskSheet client={client} sessionId={sessionId} state={ask} working={working} onQuote={quote} onClose={() => closeAsk(sessionId)} />}
         {askPanel && <AskPanel client={client} sessionId={sessionId} state={ask} working={working} onQuote={quote} onClose={() => closeAsk(sessionId)} />}
