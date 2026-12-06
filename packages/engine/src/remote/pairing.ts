@@ -15,6 +15,8 @@ export interface PairRequest {
   /** The 6 digits the phone shows too. */
   code: string;
   expiresAt: number;
+  /** A computer this one just paired with, pairing back (#419): no Pair a device dialog is open, so the app asks on its own. */
+  back?: true;
 }
 
 export interface PairingState {
@@ -43,15 +45,21 @@ export class Pairing {
   private offerTimer: ReturnType<typeof setTimeout> | undefined;
   private waiting: Waiting | null = null;
   private current = 0;
+  /** The open invitation was made for a computer to pair back, not by Pair a device. */
+  private back = false;
 
   constructor(
     private readonly onChange: (state: PairingState) => void,
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** A new QR code's secret, replacing any earlier one (and dropping a request waiting for it). */
-  start(): { secret: Uint8Array; expiresAt: number } {
+  /**
+   * A new QR code's secret, replacing any earlier one (and dropping a request waiting for it). `back`: it goes to a
+   * computer that pairs back (#419), so its request says so.
+   */
+  start(back = false): { secret: Uint8Array; expiresAt: number } {
     this.clear(false);
+    this.back = back;
     this.secret = newPairingSecret();
     this.expiresAt = this.now() + PAIRING_OFFER_MS;
     this.failures = 0;
@@ -109,7 +117,7 @@ export class Pairing {
   ask(name: string, code: string): Promise<boolean> {
     this.settle(false);
     return new Promise((resolve) => {
-      const request: PairRequest = { id: randomUUID(), name, code, expiresAt: this.now() + PAIRING_CONFIRM_MS };
+      const request: PairRequest = { id: randomUUID(), name, code, expiresAt: this.now() + PAIRING_CONFIRM_MS, ...(this.back ? { back: true as const } : {}) };
       const timer = setTimeout(() => this.settle(false), PAIRING_CONFIRM_MS);
       timer.unref?.();
       this.waiting = { request, resolve, timer };

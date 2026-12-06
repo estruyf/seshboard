@@ -4,6 +4,7 @@ import type { ContractShape } from './rpc.ts';
 import { CompanionStatus } from './companion.ts';
 import { ActivityDay, RemoteActivityEntry } from './activity.ts';
 import { CatchUp } from './catchUp.ts';
+import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
@@ -34,6 +35,38 @@ const ProjectId = z.string().regex(/^[a-f0-9]{16}$/);
 const ProfileId = z.string().min(1).max(100);
 /** The name a phone gives itself while pairing ("Elio's iPhone"). */
 export const DeviceName = z.string().trim().min(1).max(REMOTE_DEVICE_NAME_MAX);
+
+/**
+ * The session on the calling computer whose agent makes a call (#419): the policy for agents applies, and the session
+ * it starts says it was started by that one. The computer is the calling device itself, so it isn't sent.
+ */
+export const RemoteAgentOrigin = z.object({ sessionId: SessionId, title: z.string().max(200) });
+export type RemoteAgentOrigin = z.infer<typeof RemoteAgentOrigin>;
+
+/** A session's agent link as a phone sees it (#419 phase 3): the other session, its computer, paused, which way. */
+export const RemoteAgentLink = z.object({
+  sessionId: SessionId.nullable(),
+  title: z.string().max(200),
+  computer: z.string().max(200).nullable(),
+  paused: z.boolean(),
+  direction: z.enum(['both', 'in', 'out']),
+});
+export type RemoteAgentLink = z.infer<typeof RemoteAgentLink>;
+
+/** What agents on a paired computer may do on this one, as Settings › Remote › Paired devices sets it (`AgentPolicy`). */
+export const AgentPolicySchema = z.object({
+  level: z.enum(AGENT_LEVELS),
+  projects: z.union([z.literal('all'), z.array(ProjectId).max(500)]),
+  modeCap: z.enum(AGENT_MODE_CAPS),
+});
+
+/** What agents on the calling computer may do on this one, with whether agents across computers are on here at all. */
+export const RemoteAgentPolicy = AgentPolicySchema.extend({ enabled: z.boolean() });
+export type RemoteAgentPolicy = z.infer<typeof RemoteAgentPolicy>;
+
+/** A session `sessions.find` found: its catch-up's first line says what it did. */
+export const RemoteFoundSession = z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), did: z.string().nullable() });
+export type RemoteFoundSession = z.infer<typeof RemoteFoundSession>;
 
 /** A Claude profile as a session row shows it: its colour and name. */
 export const RemoteSessionProfile = z.object({ id: z.string(), name: z.string(), color: ProfileColor });
@@ -107,6 +140,12 @@ export const RemoteSession = z.object({
   startedBy: z.string().max(200).nullable().optional(),
   /** The trigger that started it (#180): the bolt on its row and "Started by …" under its header. Left out when none did. */
   trigger: RemoteTriggerOriginSchema,
+  /**
+   * The sessions it is linked with (#419 phase 3), whose agents may message it: "Linked with …" under its header.
+   * `sessionId` when the other session is on this computer, so the phone can open it; `direction` from this session's
+   * side. Left out when it has none.
+   */
+  agentLinks: z.array(RemoteAgentLink).max(20).optional(),
 });
 export type RemoteSession = z.infer<typeof RemoteSession>;
 
@@ -584,6 +623,8 @@ export const remoteContract = {
            * docs/orchestrator.md). An older Seshboard leaves it out and names it from the prompt.
            */
           title: z.string().trim().min(1).max(80).optional(),
+          /** An agent's start (start_session with `computer`): the policy for agents applies. An older Seshboard leaves it out. */
+          agent: RemoteAgentOrigin.optional(),
         })
         .extend(RemoteSessionOptions.shape),
       result: z.object({ sessionId: z.string() }),
@@ -682,6 +723,61 @@ export const remoteContract = {
     },
     /** The catch-up of a session's last turn, without paths outside its project. */
     'catchup.get': { params: z.object({ sessionId: SessionId }), result: z.object({ catchUp: CatchUp.nullable() }) },
+    /** What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. */
+    'agents.policy': { params: z.object({}), result: RemoteAgentPolicy },
+    /**
+     * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
+     * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.
+     */
+    'sessions.find': {
+      params: z.object({ projectId: ProjectId, query: z.string().trim().max(200).optional(), limit: z.number().int().min(1).max(30).default(10), agent: RemoteAgentOrigin }),
+      result: z.object({ sessions: z.array(RemoteFoundSession) }),
+    },
+    /**
+     * A session's brief, as session linking writes it, without its folder, for an agent on the calling computer. Needs
+     * the Read level for its project. Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
+     */
+    'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
+    /**
+     * A message from an agent on the calling computer to a session it started or is linked with here: written as an agent message
+     * (`writeAgentMessage`, with the calling computer's name) and queued in its Up next. Needs the Message level for
+     * its project. With `REMOTE_FEATURE_AGENT_MESSAGES`.
+     */
+    'session.message': {
+      params: z.object({
+        sessionId: SessionId,
+        text: Prompt,
+        agent: RemoteAgentOrigin,
+        /** The asking session waits for the reply: a wait back from the target is refused as a deadlock. */
+        waits: z.boolean().optional(),
+      }),
+      result: z.object({}),
+    },
+    /** The last reply of a session the calling computer's agent started or is linked with here, as `session.message` checks. With `REMOTE_FEATURE_AGENT_MESSAGES`. */
+    'session.reply': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ reply: z.string().nullable() }) },
+    /**
+     * Links a session here with one on the calling computer (#419 phase 3), so their agents may message each other:
+     * this computer keeps its own row of the link and enforces it. `peer.engineKey` is the calling computer's Remote
+     * key, so this computer can tell whether it has it under Other computers and can message it back. `agent`: an
+     * agent asked (link_session), else a person. Answers which way the link works from here: `in` (the peer may message
+     * this session), `out` (this session may message the peer) or `both`. Refused when neither. With
+     * `REMOTE_FEATURE_AGENT_LINKS`.
+     */
+    'links.create': {
+      params: z.object({ sessionId: SessionId, peer: z.object({ sessionId: SessionId, title: z.string().max(200), engineKey: z.string().max(200).optional() }), agent: RemoteAgentOrigin.optional() }),
+      /** `deviceId`: the id the calling computer gave this one, so it can check its own policy for messages back. */
+      result: z.object({ direction: z.enum(['both', 'in', 'out']), deviceId: z.string().max(200).optional() }),
+    },
+    /**
+     * The calling computer just paired with this one and asks to be paired back (#419 phase 4): this computer pairs with
+     * its pair link, which then waits for Allow there. `started` is false when this computer has it already. From
+     * Seshboard on another computer only. With `REMOTE_FEATURE_PAIR_BACK`.
+     */
+    'pair.back': { params: z.object({ link: z.string().trim().min(1).max(2_000) }), result: z.object({ started: z.boolean() }) },
+    /** Pauses or resumes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
+    'links.update': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId, paused: z.boolean() }), result: z.object({}) },
+    /** Removes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
+    'links.remove': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId }), result: z.object({}) },
     /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),
@@ -907,6 +1003,12 @@ export const RemoteSettings = z.object({
   /** `ngrok`: your ngrok domain, for an address that doesn't change (`name.ngrok-free.app`). */
   ngrokDomain: z.string().max(253).regex(/^[A-Za-z0-9.-]+$/).nullable(),
   port: z.number().int().min(1024).max(65535),
+  /** Agents across computers (#419): false turns agents' calls off both ways, for every paired computer. Left out: on. */
+  agents: z.boolean().optional(),
+  /** The most messages one session sends another in an hour (`MESSAGES_PER_HOUR` when left out). */
+  agentMessagesPerHour: z.number().int().min(1).max(500).optional(),
+  /** The most messages one session sends another without a prompt of yours in between (`MESSAGES_WITHOUT_YOU`). */
+  agentMessagesWithoutYou: z.number().int().min(1).max(100).optional(),
 });
 export type RemoteSettings = z.infer<typeof RemoteSettings>;
 
@@ -935,7 +1037,9 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional() })),
+  /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
+  agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),
   /**
    * Addresses that wait after refused handshakes (a revoked device, a used pairing link), until `until`; `attempts` failed
@@ -950,7 +1054,8 @@ export const RemoteStatus = z.object({
   addressChanged: z.boolean().default(false),
   pairing: z.object({
     offer: z.object({ expiresAt: z.number() }).nullable(),
-    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number() }).nullable(),
+    /** `back`: a computer this one just paired with pairs back (#419); the app asks with its own card. */
+    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number(), back: z.literal(true).optional() }).nullable(),
     locked: z.boolean(),
   }),
 });

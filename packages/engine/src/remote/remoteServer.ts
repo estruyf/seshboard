@@ -30,6 +30,10 @@ import {
   REMOTE_FEATURE_STARTED_BY,
   REMOTE_FEATURE_FILES,
   REMOTE_FEATURE_AUTOMATION,
+  REMOTE_FEATURE_AGENTS,
+  REMOTE_FEATURE_AGENT_MESSAGES,
+  REMOTE_FEATURE_AGENT_LINKS,
+  REMOTE_FEATURE_PAIR_BACK,
   REMOTE_FEATURE_COMMANDS,
   REMOTE_FEATURE_UPDATE,
   REMOTE_FEATURE_ARCHIVED,
@@ -383,7 +387,7 @@ export class RemoteServer {
       transport,
       {
         ...this.options.handlers(known),
-        hello: () => ({ app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON }),
+        hello: () => ({ app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON }),
       },
       { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`) },
     );
@@ -443,7 +447,10 @@ export class RemoteServer {
         if (!claimed || asked || pairing.generation !== generation) throw new RpcError('DENIED', 'Pairing is closed');
         asked = true;
         const allowed = await pairing.ask(name, pairingCode(session.handshakeHash));
-        if (!allowed) throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
+        if (!allowed) {
+          this.options.log('info', `Remote: pairing ${name} was not allowed (denied, timed out or cancelled)`);
+          throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
+        }
         const device = this.options.devices.add(name, phoneKey, kind);
         this.options.log('info', `Remote: paired ${name}`);
         return { deviceId: device.id };

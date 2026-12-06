@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Link2, TextQuote } from 'lucide-react';
-import { parseBriefs, parseGithubBlocks, withoutContext, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { parseAgentMessage, parseBriefs, parseGithubBlocks, parseSessionUpdate, withoutContext, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
 import { editLines, type resultsByCall } from '../lib/transcript.ts';
 import { Markdown } from './Markdown.tsx';
@@ -89,8 +89,26 @@ function ReadButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+/** What Seshboard or another session's agent sent this session (#419): a dashed note with who, not your message. */
+function NoteMessage({ who, lines, data }: { who: string; lines: string[]; data: Record<`data-${string}`, string> }) {
+  return (
+    <div className="rounded-lg border border-dashed border-border px-3 py-2 text-meta text-muted" {...data}>
+      <p className="break-words">{who}</p>
+      {lines.map((line, i) => (
+        <p key={i} className="mt-1 text-ui break-words whitespace-pre-wrap text-text">
+          {line}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function UserMessage({ message }: { message: RemoteMessage }) {
   const sent = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+  const update = parseSessionUpdate(sent);
+  if (update) return <NoteMessage who={`Session update: ${update.title}`} lines={update.lines} data={{ 'data-session-update': update.sessionId }} />;
+  const fromAgent = parseAgentMessage(sent);
+  if (fromAgent) return <NoteMessage who={`Message from ${fromAgent.title}${fromAgent.computer ? ` on ${fromAgent.computer}` : ''}, an agent`} lines={[fromAgent.text]} data={{ 'data-agent-message': fromAgent.sessionId }} />;
   // A linked session's brief and an attached issue are one line each here; what you typed shows as it is.
   const text = withoutContext(sent);
   const attached = parseGithubBlocks(sent);

@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  toBase64Url,
   agentName,
+  agentRefusal,
+  capMode,
+  type AgentNeed,
+  type AgentPolicy,
+  type RemoteAgentOrigin,
+  type RemoteAgentPolicy,
+  writeAgentMessage,
   branchOfBase,
   isBranchBase,
   remoteBaseListed,
@@ -93,7 +101,9 @@ import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, type 
 import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
-import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type SessionChoice } from './remoteView.ts';
+import { computerName } from './computerName.ts';
+import { AgentAccess } from './agentAccess.ts';
+import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -222,6 +232,8 @@ export interface RemoteHubOptions {
   orchestrators?(): readonly OrchestratorInfo[];
   /** The sessions other sessions started (start_session), under those on the phone while they start. */
   startedChildren?(): readonly StartedChild[];
+  /** The agent links (#419 phase 3) with their peers' computers, for "Linked with …" on the phone. */
+  links?(): readonly LinkWithComputer[];
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
   scope(): 'switchboard' | 'all';
@@ -301,6 +313,29 @@ export interface RemoteHubOptions {
   /** The cost of the given plan windows for the profile signed in to an account; null when no profile here signs in to it. */
   windowCosts(account: string, windows: ReadonlyArray<{ kind: string; scope: string | null; from: number }>): WindowCost[] | null;
   catchUp(sessionId: string): CatchUp | null;
+  /** A project's sessions, newest first; with `query`, those whose conversation has it (`sessions.find`, #419). */
+  findSessions?(root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>>;
+  /** A session's brief without its folder, as session linking writes it, for an agent on another computer (`session.brief`). */
+  brief?(sessionId: string, label: string): Promise<string>;
+  /** Puts an agent's message in a session's Up next (`session.message`), as a message of its own, not a person's. */
+  agentMessage?(sessionId: string, text: string): Promise<void>;
+  /** A session's last reply (`session.reply`). */
+  lastReply?(sessionId: string): Promise<string | null>;
+  /**
+   * An agent's message to `sessionId` (`session.message`): why it would deadlock (that session waits on the asking
+   * one), or null; with `waits`, the asking session's wait is kept so a wait back is refused.
+   */
+  agentWaits?(agentSessionId: string, sessionId: string, waits: boolean): string | null;
+  /** Pairs this computer with another that asked (`pair.back`, #419 phase 4): false when it is paired already. Left out: refused. */
+  pairBack?(link: string): Promise<boolean>;
+  /** Agent links with sessions on the calling computer (#419 phase 3), which the orchestrator keeps. Left out: refused. */
+  agentLinks?: {
+    /** Stores this computer's row of a link the calling computer made; which way it works from here, or null when neither. */
+    create(args: { sessionId: string; deviceId: string; peer: { sessionId: string; title: string; engineKey?: string }; inAllowed: boolean; createdBy: 'you' | 'agent' }): { direction: 'both' | 'in' | 'out'; deviceId?: string } | null;
+    changed(deviceId: string, sessionId: string, peerId: string, change: { paused: boolean } | 'removed'): void;
+    /** The session `peerId` on the calling computer may message `sessionId` here by their link. */
+    allows(sessionId: string, peerId: string, deviceId: string): boolean;
+  };
   /** Ask about this session, as on the computer: the answer comes through `askEvent`. */
   ask(sessionId: string, question: string, threadId: string | undefined, replaces: string | undefined): { threadId: string; id: string; at: number };
   askThreads(sessionId: string): AskThreadList;
@@ -356,10 +391,15 @@ interface Watch {
  * phone may ask (see docs/remote-access.md). Nothing listens until Remote is on and main handed over the identity
  * key; then the server listens on `127.0.0.1` and the tunnel makes it reachable at an `https://` address.
  */
+/** Settings only the policy for agents reads (#419): a change to them leaves the server and the tunnel running. */
+const POLICY_SETTINGS: ReadonlySet<string> = new Set(['agents', 'agentMessagesPerHour', 'agentMessagesWithoutYou']);
+
 export class RemoteHub {
   readonly devices: DeviceStore;
   /** Which device started each session from afar, for `startedBy`. */
   private readonly origins: SessionOrigins;
+  /** What agents on paired computers may do here, and agents here there (#419). */
+  readonly agentAccess: AgentAccess;
   private readonly pairing: Pairing;
   private readonly server: RemoteServer;
   private identity: KeyPair | null = null;
@@ -439,9 +479,18 @@ export class RemoteHub {
     };
     this.devices = new DeviceStore(options.db);
     this.origins = new SessionOrigins(options.db);
+    this.agentAccess = new AgentAccess(options.db);
     this.pairing = new Pairing(() => this.statusChanged());
     const saved = RemoteSettings.safeParse(options.appState.get(SETTINGS_KEY));
     this.settings = saved.success ? saved.data : DEFAULT_SETTINGS;
+    // Agents across computers came with #419: off for someone who had already paired computers, until they turn it on
+    // (the question after the update asks); on for everyone else, who has to pair a computer first anyway. Decided once,
+    // on the first start of this version, and saved: a computer paired later never turns it off at a restart.
+    if (this.settings.agents === undefined) {
+      const paired = this.devices.list().some((d) => d.kind === 'computer') || !!options.db.prepare('SELECT 1 FROM remote_computers LIMIT 1').get();
+      this.settings = { ...this.settings, agents: !paired };
+      options.appState.set(SETTINGS_KEY, this.settings);
+    }
     const theme = RemoteTheme.safeParse(options.appState.get(THEME_KEY));
     this.theme = theme.success ? theme.data : null;
     this.appUrl = options.appUrl ?? REMOTE_APP_URL;
@@ -485,7 +534,9 @@ export class RemoteHub {
       tunnel: this.tunnelState,
       tools: { cloudflare: find('cloudflare') !== null, ngrok: find('ngrok') !== null, tailscale: find('tailscale') !== null },
       problem: this.problem,
-      devices: this.devices.list(),
+      // A computer's row says what its agents may do here (#419), with the projects to pick from.
+      devices: this.devices.list().map((d) => (d.kind === 'computer' ? { ...d, agents: this.agentAccess.get('in', d.id) } : d)),
+      agentProjects: this.yourProjects().map((p) => ({ id: projectIdOf(p.root), name: p.name })),
       connections: this.server.list(),
       blocked: this.server.blocked(),
       addressChanged: this.addressChanged(),
@@ -505,18 +556,27 @@ export class RemoteHub {
     return seen.length > 0 && !seen.includes(this.address);
   }
 
+  /** This computer's Remote key (base64url) once Remote is on, so another computer can tell it from its Other computers (#419). */
+  engineKey(): string | null {
+    return this.identity ? toBase64Url(this.identity.publicKey) : null;
+  }
+
   /** Changes Settings › Remote and starts, restarts or stops the server and the tunnel to match. */
   async configure(change: Partial<RemoteSettings>): Promise<RemoteStatus> {
     this.settings = RemoteSettings.parse({ ...this.settings, ...change });
     this.options.appState.set(SETTINGS_KEY, this.settings);
-    await this.apply();
+    // The agents switch and the message limits are read on each call: restarting the server for them would give a quick
+    // tunnel a new address, and every paired computer would lose this one until it is reconnected by hand.
+    const keys = Object.keys(change);
+    if (keys.length && keys.every((key) => POLICY_SETTINGS.has(key))) this.statusChanged();
+    else await this.apply();
     return this.status();
   }
 
   /** Pair a device: the link for the QR code, with the engine's address and a secret for one use. */
-  startPairing(): { url: string; expiresAt: number } {
+  startPairing(back = false): { url: string; expiresAt: number } {
     const { identity, address } = this.reachable();
-    const { secret, expiresAt } = this.pairing.start();
+    const { secret, expiresAt } = this.pairing.start(back);
     return { url: `${this.appUrl}#${remoteLinkFragment({ kind: 'pair', enginePublicKey: identity.publicKey, secret, address })}`, expiresAt };
   }
 
@@ -559,6 +619,7 @@ export class RemoteHub {
 
   revoke(deviceId: string): void {
     this.devices.revoke(deviceId);
+    this.agentAccess.remove('in', deviceId);
     this.setPush(deviceId, null);
     this.server.disconnect(deviceId);
     this.statusChanged();
@@ -954,7 +1015,8 @@ export class RemoteHub {
     const triggers = this.options.triggerSessions?.();
     const orchestrators = this.options.orchestrators?.();
     const started = this.options.startedChildren?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(started ? { started } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    const links = this.options.links?.();
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
@@ -1052,6 +1114,89 @@ export class RemoteHub {
     if (!branches.includes(branch) && !remoteOnlyBranches(branches, remoteBranches ?? []).some((b) => b.name === branch)) throw new RpcError('NOT_FOUND', `No branch ${branch} in ${project.name}`);
     if (checkedOutElsewhere.includes(branch)) throw new RpcError('INVALID_PARAMS', `${branch} is checked out in another worktree`);
     return choice;
+  }
+
+  /** Settings › Remote › Paired devices: what agents on a paired computer may do here (#419). */
+  setAgents(deviceId: string, policy: AgentPolicy): void {
+    const device = this.devices.list().find((d) => d.id === deviceId);
+    if (!device) throw new RpcError('NOT_FOUND', 'No such device');
+    if (device.kind !== 'computer') throw new RpcError('INVALID_PARAMS', 'Only a computer has agents');
+    this.agentAccess.set('in', deviceId, policy);
+    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions' : policy.level === 'message' ? 'start, find, read and message sessions' : 'start, find and read sessions'} here`);
+    this.statusChanged();
+  }
+
+  /** The policy for agents on `device` here, with the switch over all computers. */
+  private agentPolicy(device: RemoteDevice): RemoteAgentPolicy {
+    return { enabled: this.settings.agents !== false, ...this.agentAccess.get('in', device.id) };
+  }
+
+  /**
+   * An agent's call (#419): refused, with a sentence its tool passes on, unless the policy for agents on that device
+   * allows `need` in `projectId`. A call without `agent` is a person's (or an older Seshboard's) and isn't checked.
+   */
+  private checkAgent(device: RemoteDevice, agent: RemoteAgentOrigin | undefined, need: AgentNeed, projectId: string | null): RemoteAgentPolicy | null {
+    if (!agent) return null;
+    const policy = this.agentPolicy(device);
+    const refused = agentRefusal(policy, need, projectId, policy.enabled, this.options.computerName?.() ?? computerName());
+    if (refused) {
+      this.log('info', `Remote: refused ${need} for "${agent.title}" on ${device.name}: ${refused}`);
+      throw new RpcError('FORBIDDEN', refused);
+    }
+    return policy;
+  }
+
+  /**
+   * A session an agent on `device` may message (#419): listed, in a project the policy allows at Message, and started
+   * here by that very session (`remote_session_origins`) or linked with it (`agent_links`, phase 3).
+   */
+  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): { title: string; projectId: string } {
+    // Found as read_session finds it: one in Done still takes its starter's or its link's messages.
+    const listed = this.readable(sessionId);
+    if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
+    this.checkAgent(device, agent, 'message', listed.projectId);
+    const origin = this.origins.agentOf(sessionId);
+    const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
+    if (!started && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
+      this.log('info', `Remote: refused a message from "${agent.title}" on ${device.name} to "${listed.title}": not started by it, not linked`);
+      throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
+    }
+    return listed;
+  }
+
+  /** The session on another computer whose agent started `sessionId` here (start_session with computer), or null. */
+  starterOf(sessionId: string): { agentSessionId: string; title: string; device: string } | null {
+    const origin = this.origins.agentOf(sessionId);
+    if (!origin?.agentSessionId) return null;
+    const device = this.devices.list().find((d) => d.id === origin.deviceId)?.name ?? origin.deviceName;
+    return { agentSessionId: origin.agentSessionId, title: origin.agentTitle ?? 'The session that started you', device };
+  }
+
+  /** Agents on `deviceId` may `need` here in the project at `projectRoot`, by the policy for it and the switch (#419). */
+  agentsMayFrom(deviceId: string, projectRoot: string, need: AgentNeed): boolean {
+    const device = this.devices.list().find((d) => d.id === deviceId);
+    if (!device) return false;
+    const policy = this.agentPolicy(device);
+    return agentRefusal(policy, need, projectIdOf(projectRoot), policy.enabled, '') === null;
+  }
+
+  /** The link methods (#419 phase 3), for Seshboard on another computer only. */
+  private agentLinks(device: RemoteDevice): NonNullable<RemoteHubOptions['agentLinks']> {
+    if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can link sessions');
+    if (!this.options.agentLinks) throw new RpcError('UNSUPPORTED', 'This computer can’t link sessions');
+    return this.options.agentLinks;
+  }
+
+  /**
+   * A session an agent may read here (#419): the list's, or any of a project you added, as `sessions.find` finds them
+   * (one in Done, or outside the list's scope). Its title and project; null for anything else.
+   */
+  private readable(sessionId: string): { title: string; projectId: string } | null {
+    const listed = this.list().sessions.find((s) => s.id === sessionId);
+    if (listed) return listed;
+    const summary = this.options.sources().summaries.find((s) => s.id === sessionId);
+    const project = summary ? this.yourProjects().find((p) => p.root === summary.projectRoot) : undefined;
+    return summary && project ? { title: summary.title, projectId: projectIdOf(project.root) } : null;
   }
 
   /** A phone may only touch the sessions it can see in its list. */
@@ -1178,17 +1323,21 @@ export class RemoteHub {
         this.options.onFromDevice?.({ sessionId: prompt.sessionId, messageUuid: null, requestId, device: device.name, deviceId: device.id, answer: { toolName: prompt.toolName, allowed: decision.behavior === 'allow' } });
         return {};
       },
-      'session.create': async ({ projectId, prompt, images, files, orchestrator, title, ...options }) => {
+      'session.create': async ({ projectId, prompt, images, files, orchestrator, title, agent, ...options }) => {
         const project = this.project(projectId);
+        const policy = this.checkAgent(device, agent, 'start', projectId);
         checkAttachments(images, files);
         // A provider profile (GitHub Copilot) runs in its own modes: one it doesn't have is refused, not passed on.
         const provider = options.profileId ? this.options.providerOfProfile?.(options.profileId) : null;
         if (provider && options.permissionMode && !provider.modes.some((m) => m.value === options.permissionMode)) throw new RpcError('INVALID_PARAMS', `${provider.name} has no such mode`);
         const choice = await this.choiceFor(project, options);
+        // An agent's start runs at most at the policy's mode, whatever it or the project asked for.
+        if (policy) choice.permissionMode = capMode(choice.permissionMode, policy.modeCap);
         const created = await this.options.create(project.root, promptWithFiles(prompt, saveRemoteFiles(this.options.filesDir, files)), choice, images, orchestrator === true, title);
-        if (title) this.log('info', `Remote: ${device.name} started "${title}" in ${project.name} for one of its sessions`);
+        if (agent) this.log('info', `Remote: "${agent.title}" on ${device.name} started "${title ?? 'a session'}" in ${project.name}`);
+        else if (title) this.log('info', `Remote: ${device.name} started "${title}" in ${project.name} for one of its sessions`);
         if (orchestrator) this.log('info', `Remote: ${device.name} started an orchestrator in ${project.name}`);
-        this.origins.add(created.sessionId, device);
+        this.origins.add(created.sessionId, device, agent);
         // Its first prompt: the sidebar's last action for the device.
         this.options.onFromDevice?.({ sessionId: created.sessionId, messageUuid: null, requestId: null, device: device.name, deviceId: device.id, answer: null });
         return created;
@@ -1418,6 +1567,72 @@ export class RemoteHub {
       'catchup.get': ({ sessionId }) => {
         this.checkSession(sessionId);
         return { catchUp: remoteCatchUp(this.options.catchUp(sessionId)) };
+      },
+      'agents.policy': () => this.agentPolicy(device),
+      'sessions.find': async ({ projectId, query, limit, agent }) => {
+        const project = this.project(projectId);
+        this.checkAgent(device, agent, 'read', projectId);
+        if (!this.options.findSessions) throw new RpcError('UNSUPPORTED', 'This computer can’t find sessions');
+        const found = await this.options.findSessions(project.root, query || null, limit);
+        this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
+        return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
+      },
+      'session.message': async ({ sessionId, text, agent, waits }) => {
+        const listed = this.agentTarget(device, agent, sessionId);
+        const deadlock = this.options.agentWaits?.(agent.sessionId, sessionId, waits === true);
+        if (deadlock) {
+          this.log('info', `Remote: refused a waiting message from "${agent.title}" on ${device.name} to "${listed.title}": it waits on that session already`);
+          throw new RpcError('FORBIDDEN', deadlock);
+        }
+        if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
+        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
+        this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
+        return {};
+      },
+      'links.create': ({ sessionId, peer, agent }) => {
+        const links = this.agentLinks(device);
+        const listed = this.readable(sessionId);
+        if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
+        // Messages from there need the Message level here, for a person's link as for an agent's.
+        const policy = this.agentPolicy(device);
+        const name = this.options.computerName?.() ?? computerName();
+        const refused = agentRefusal(policy, 'message', listed.projectId, policy.enabled, name);
+        const made = links.create({ sessionId, deviceId: device.id, peer, inAllowed: refused === null, createdBy: agent ? 'agent' : 'you' });
+        if (!made) {
+          this.log('info', `Remote: refused a link of "${listed.title}" with "${peer.title}" on ${device.name}: ${refused}`);
+          throw new RpcError('FORBIDDEN', `${refused} And ${name} can’t message that computer back.`);
+        }
+        this.log('info', `Remote: ${agent ? `"${agent.title}"` : 'a person'} on ${device.name} linked "${listed.title}" with "${peer.title}" (${made.direction} from here)`);
+        return made;
+      },
+      'pair.back': async ({ link }) => {
+        if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can ask to be paired back');
+        if (!this.options.pairBack) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
+        const started = await this.options.pairBack(link);
+        this.log('info', `Remote: ${device.name} asked to be paired back${started ? '' : ', which it is already'}`);
+        return { started };
+      },
+      'links.update': ({ sessionId, peerSessionId, paused }) => {
+        this.agentLinks(device).changed(device.id, sessionId, peerSessionId, { paused });
+        return {};
+      },
+      'links.remove': ({ sessionId, peerSessionId }) => {
+        this.agentLinks(device).changed(device.id, sessionId, peerSessionId, 'removed');
+        this.log('info', `Remote: ${device.name} unlinked ${sessionId} from ${peerSessionId}`);
+        return {};
+      },
+      'session.reply': async ({ sessionId, agent }) => {
+        this.agentTarget(device, agent, sessionId);
+        return { reply: (await this.options.lastReply?.(sessionId).catch(() => null)) ?? null };
+      },
+      'session.brief': async ({ sessionId, agent }) => {
+        // A session the list shows, or one `sessions.find` finds (in Done, say), in a project the policy allows.
+        const listed = this.readable(sessionId);
+        if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
+        this.checkAgent(device, agent, 'read', listed.projectId);
+        if (!this.options.brief) throw new RpcError('UNSUPPORTED', 'This computer can’t brief a session');
+        this.log('info', `Remote: "${agent.title}" on ${device.name} read "${listed.title}"`);
+        return { brief: await this.options.brief(sessionId, listed.title) };
       },
       'changes.get': async ({ sessionId }) => {
         this.checkSession(sessionId);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openCacheDatabase } from '../db/database.ts';
-import { deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
+import { agentStarterId, deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -24,6 +24,18 @@ describe('SessionOrigins', () => {
     origins.add('s1', { id: 'phone', name: 'iPhone' });
     origins.add('s2', { id: 'revoked', name: 'Old laptop' });
     expect(origins.starters(new Map([['phone', 'Dmitriy’s iPhone']]))).toEqual(new Map([['s1', 'Dmitriy’s iPhone'], ['s2', 'Old laptop']]));
+  });
+
+  it('names the session whose agent on another computer started it (#419)', () => {
+    const db = tempDb();
+    const origins = new SessionOrigins(db);
+    origins.add('s1', { id: 'pc', name: 'DESKTOP-1' }, { sessionId: 'a1', title: 'Windows login fix' });
+    expect(origins.starters(new Map()).get('s1')).toBe('“Windows login fix” on DESKTOP-1');
+    expect(deviceStarter(db, () => null)('s1')).toBe('“Windows login fix” on DESKTOP-1');
+    // The agent's own session, for the "Started by" bar's Open, and its title and device for messages back (#419).
+    expect(agentStarterId(db)('s1')).toBe('a1');
+    expect(agentStarterId(db)('s2')).toBeNull();
+    expect(origins.agentOf('s1')).toEqual({ deviceId: 'pc', deviceName: 'DESKTOP-1', agentSessionId: 'a1', agentTitle: 'Windows login fix' });
   });
 
   it('keeps only the most recent', () => {

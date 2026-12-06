@@ -94,7 +94,8 @@ async function olderComputerRefusing(): Promise<string> {
 function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey) {
   const statuses: ComputersStatus[] = [];
   const events: ComputerEvent[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), log: () => {} });
+  const paired: string[] = [];
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), log: () => {} });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -105,7 +106,7 @@ function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey) {
     }
     throw new Error(`Timed out; last status: ${JSON.stringify(hub.status())}`);
   };
-  return { hub, statuses, events, until, db, secret };
+  return { hub, statuses, events, until, db, secret, paired };
 }
 
 describe('Other computers', () => {
@@ -179,6 +180,23 @@ describe('Other computers', () => {
     expect(a.events.map((e) => e.payload)).toEqual([{ sessions: [], prompts: [prompt] }, { sessions: [], prompts: [] }]);
     // Its answers go through the same check (B's sessions.list answer is a list it can read).
     expect(await a.hub.call(id, 'sessions.list', {})).toMatchObject({ sessions: [] });
+  });
+
+  it('asks to pair back only when told to, and pairs back only with a computer it doesn’t have yet (#419)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink(), { pairBack: true });
+    const status = await a.until((s) => s.computers[0]?.state === 'connected');
+    expect(a.paired).toEqual([status.computers[0]!.id]);
+    // Asked to pair back by a computer it has: nothing to do.
+    expect(await a.hub.pairBack(b.pairLink())).toBe(false);
+    const c = await otherComputer();
+    c.answerNext(true);
+    expect(await a.hub.pairBack(c.pairLink())).toBe(true);
+    await a.until((s) => s.computers.length === 2 && s.computers.every((x) => x.state === 'connected'));
+    // Pairing back doesn't ask to pair back again.
+    expect(a.paired).toHaveLength(1);
   });
 
   it('says why pairing failed when the other computer denies it', async () => {
@@ -265,12 +283,16 @@ describe('Other computers', () => {
     first.hub.update(id, { notify: 'needs-you' });
     expect(first.hub.status().computers[0]).toMatchObject({ notify: 'needs-you', color: 'violet', renamed: false });
     first.hub.update(id, { notify: 'off' });
+    // What agents here may do there (#419): Start until set, kept across a restart.
+    expect(first.hub.status().computers[0]!.agents).toBe('start');
+    first.hub.update(id, { agents: 'read' });
     first.hub.stop();
 
     const again = thisComputer(first.db, first.secret);
     await again.hub.start();
     await again.until((s) => s.computers[0]?.state === 'connected');
     expect(again.hub.status().computers[0]!.notify).toBe('off');
+    expect(again.hub.status().computers[0]!.agents).toBe('read');
     b.answerNext(true);
     await again.hub.add(b.pairLink());
     await again.until((s) => s.pairing === null && s.computers[0]?.state === 'connected');
@@ -300,8 +322,11 @@ describe('Other computers', () => {
     const again = thisComputer(first.db, first.secret);
     await again.hub.start();
     expect(again.hub.status().computers[0]!.mineHere).toEqual(['started-1', 'started-2']);
+    again.hub.update(id, { agents: 'message' });
     again.hub.forget(id);
     expect(new ComputerStore(first.db).mineOn(id)).toEqual([]);
+    // What agents here could do there goes with it (#419): a new pairing starts from the default.
+    expect(first.db.prepare('SELECT COUNT(*) AS n FROM agent_access WHERE peer_id = ?').get(id)).toEqual({ n: 0 });
   });
 
   it('makes a session mine when this computer acts on it there: a message, an answer, a resume', async () => {

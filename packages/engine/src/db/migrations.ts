@@ -1214,4 +1214,53 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX attention_check_ins_at ON attention_check_ins (at);
   `,
+  // v82: Agents across computers (#419). `agent_access`: what agents may do, per paired computer and direction (`in`:
+  // agents on that device here, by its `remote_devices` id; `out`: agents here on that computer, by its
+  // `remote_computers` id); no row is the default (`DEFAULT_AGENT_POLICY`). And which session on the other computer
+  // asked for a session started from afar, for "Started by". Your choices and what nothing else has: keep them.
+  `
+  CREATE TABLE agent_access (
+    direction     TEXT NOT NULL,
+    peer_id       TEXT NOT NULL,
+    level         TEXT NOT NULL,
+    projects_json TEXT NOT NULL,
+    mode_cap      TEXT NOT NULL,
+    PRIMARY KEY (direction, peer_id)
+  );
+  ALTER TABLE remote_session_origins ADD COLUMN agent_session_id TEXT;
+  ALTER TABLE remote_session_origins ADD COLUMN agent_title TEXT;
+  `,
+  // v83: Agents across computers (#419): agents' messages to sessions on a paired computer that isn't connected, sent
+  // in order when it connects and dropped after a day (`AgentOutbox`). What nothing else has: keep it.
+  `
+  CREATE TABLE agent_outbox (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    computer_id TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    params_json TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  );
+  CREATE INDEX agent_outbox_computer ON agent_outbox (computer_id, id);
+  `,
+  // v84: Agents across computers, phase 3 (#419): agent links. A session here and a peer (here, or on a paired
+  // computer) that may message each other: a session another one started (`started`) or two you or an agent linked
+  // (`link`). Your choices and what nothing else has (a started session keeps reporting back after a restart): keep them.
+  `
+  CREATE TABLE agent_links (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id       TEXT NOT NULL,
+    peer_computer_id TEXT,
+    peer_device_id   TEXT,
+    peer_session_id  TEXT NOT NULL,
+    peer_title       TEXT NOT NULL,
+    kind             TEXT NOT NULL,
+    direction        TEXT NOT NULL,
+    report_back      INTEGER NOT NULL DEFAULT 0,
+    paused           INTEGER NOT NULL DEFAULT 0,
+    created_by       TEXT NOT NULL,
+    created_at       INTEGER NOT NULL
+  );
+  CREATE INDEX agent_links_session ON agent_links (session_id);
+  CREATE INDEX agent_links_peer ON agent_links (peer_session_id);
+  `,
 ];

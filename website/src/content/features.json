@@ -77,6 +77,11 @@
       "page": "new-session/models-and-options"
     },
     {
+      "id": "palette:link-session",
+      "name": "Link with a session…",
+      "page": "other-computers"
+    },
+    {
       "id": "palette:check-transcript",
       "name": "Check transcript…",
       "page": "sessions/conversation"
@@ -2199,6 +2204,26 @@
     {
       "id": "feature:other-computers",
       "name": "Other computers: their sessions in the same sidebar and view, marked with the computer's name",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:agent-messages",
+      "name": "A session messages a session it started and waits for its reply; the message shows as a row from that agent, not as yours",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:pair-both-ways",
+      "name": "Pair both ways in one go: \"Also let it reach this computer\" has the other computer pair back, which you allow here",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:agent-links",
+      "name": "Link two sessions, here or on a paired computer, so their agents may message and wait for each other, from the ⋯ menu or when Claude asks; the header chip pauses or removes the link",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:agents-across-computers",
+      "name": "Agents across computers: Claude finds, reads and follows sessions on a paired computer, as far as each computer allows (Off, Start or Read)",
       "page": "other-computers"
     },
     {

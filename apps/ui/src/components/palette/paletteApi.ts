@@ -256,6 +256,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
       if (text) setTimeout(() => useDrafts.getState().requestQuote(sessionId, text));
     },
     copySessionId: () => void navigator.clipboard.writeText(sessionId).catch(failed('copy the session id')),
+    linkSession: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
     checkTranscript: () => usePaletteBus.getState().showDialog({ kind: 'transcript-diagnosis', sessionId, title: session?.title ?? null }),
     toggleTerminal: () => owner && toggleTerminalPanel(owner),
     newTerminalTab: () => owner && call('open a terminal', (c) => openTerminal(c, owner, ctx.terminal.cwd, 'shell')),

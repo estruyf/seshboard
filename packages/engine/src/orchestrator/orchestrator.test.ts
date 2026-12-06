@@ -2,11 +2,13 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestratorStore.ts';
+import { AgentOutbox } from './agentOutbox.ts';
+import { AgentLinks } from './agentLinks.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -30,7 +32,8 @@ const card = (state: CatchUp['state'], did: string[] = [], need = ''): CatchUp =
   ({ sessionId: 's', turnId: 't', generatedAt: 0, source: 'fallback', state, ask: '', did, skipped: [], need: { kind: 'none', title: need, text: need }, signals: { tests: null, diff: null, outOfScope: [], scope: null, plan: null }, reviewMinutes: 1 }) as unknown as CatchUp;
 
 function setup(overrides: Partial<OrchestratorDeps> = {}) {
-  const { store } = tempStore();
+  const { store, cache } = tempStore();
+  const links = new AgentLinks(cache.db);
   const started: Array<{ draft: LaterDraft; title: string; instructions: string | null }> = [];
   const queued: LaterDraft[] = [];
   const sent: Array<{ sessionId: string; text: string }> = [];
@@ -41,8 +44,9 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   let defaults = {} as ProjectDefaults;
   const profileDefaults = new Map<string, ProfileDefaults>();
   let changes = 0;
-  const orchestrator = new Orchestrator({
+  const deps: OrchestratorDeps = {
     store,
+    links,
     session: () => ({ projectRoot: ROOT, profileId: 'default' }),
     defaults: () => defaults,
     profileDefaults: (id) => profileDefaults.get(id) ?? ({} as ProfileDefaults),
@@ -63,9 +67,10 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
     changed: () => void changes++,
     log: () => {},
     ...overrides,
-  });
+  };
+  const orchestrator = new Orchestrator(deps);
   orchestrator.mark('orc', ROOT);
-  return { orchestrator, store, started, queued, sent, parents, asks, answer: (value: boolean) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
+  return { orchestrator, deps, links, store, started, queued, sent, parents, asks, answer: (value: boolean) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
 }
 
 describe('Orchestrator: start_session', () => {
@@ -178,6 +183,88 @@ describe('Orchestrator: its sessions', () => {
     expect(await orchestrator.run('not-an-orchestrator', 'list_sessions', {})).toMatchObject({ error: true });
   });
 
+  it('reports a started session’s turns to the session that asked with report_back, and only then (#419)', async () => {
+    const { orchestrator, sent, asks } = setup();
+    expect((await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true })).text).toContain('sends you a Session update each time its turn ends');
+    expect(asks[0]!.ask.reportBack).toBe(true);
+    expect((await orchestrator.startChild('plain', { title: 'Quiet', prompt: 'y' })).text).toContain('does not report back to you');
+    orchestrator.turnEnded('worker-1', 'clean', card('finished', ['Changed 2 files']));
+    orchestrator.turnEnded('worker-1', 'stopped', null);
+    orchestrator.turnEnded('worker-2', 'clean', card('finished'));
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringContaining('"Fix login" (worker-1) finished its turn') }]);
+  });
+
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('messages a session it started as an agent, and only one it started (#419)', async () => {
+    const { orchestrator, sent } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    expect((await orchestrator.messageChild('plain', { session: 'worker-1', text: ' Which callback URL? ' })).text).toContain('Sent to "Fix login"');
+    expect(parseAgentMessage(sent[0]!.text)).toEqual({ sessionId: 'plain', title: 'A session', computer: null, text: 'Which callback URL?' });
+    expect(await orchestrator.messageChild('stranger', { session: 'worker-1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only message and wait for a session you started') });
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:r1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only message and wait for a session you started') });
+    expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: ' ' })).toMatchObject({ error: true });
+  });
+
+  it('waits for its turn to end and gives its last reply, without a Session update too (#419)', async () => {
+    const { orchestrator, sent } = setup({ lastReply: async () => 'myapp://auth/callback' });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    const answer = orchestrator.messageChild('plain', { session: 'worker-1', text: 'Which callback URL?', wait: true });
+    await tick();
+    orchestrator.turnEnded('worker-1', 'clean', card('finished'));
+    const { text } = await answer;
+    expect(text).toContain('"Fix login" finished its turn.');
+    expect(text).toContain('Its last reply:\n\nmyapp://auth/callback');
+    expect(sent).toHaveLength(1);
+    // The next turn end reports as asked.
+    orchestrator.turnEnded('worker-1', 'clean', card('finished'));
+    expect(sent.map((m) => m.sessionId)).toEqual(['worker-1', 'plain']);
+  });
+
+  it('stops a wait when the waiting session’s turn ends, and refuses past the limit until the user prompts it (#419)', async () => {
+    const { orchestrator } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    const answer = orchestrator.messageChild('plain', { session: 'worker-1', text: 'q', wait: true });
+    await tick();
+    orchestrator.turnEnded('plain', 'stopped', null);
+    expect((await answer).text).toBe('The wait stopped: your turn ended.');
+    for (let i = 0; i < 7; i++) await orchestrator.messageChild('plain', { session: 'worker-1', text: `q${i}` });
+    expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: 'again' })).toMatchObject({ error: true, text: expect.stringContaining('without a prompt from the user') });
+    orchestrator.prompted('plain');
+    expect((await orchestrator.messageChild('plain', { session: 'worker-1', text: 'again' })).text).toContain('Sent to');
+  });
+
+  it('keeps to the message limits set in Settings › Remote (#419)', async () => {
+    const { orchestrator } = setup({ messageLimits: () => ({ perHour: 20, withoutYou: 2 }) });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    await orchestrator.messageChild('plain', { session: 'worker-1', text: 'one' });
+    await orchestrator.messageChild('plain', { session: 'worker-1', text: 'two' });
+    expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: 'three' })).toMatchObject({ error: true, text: expect.stringContaining('2 messages without a prompt') });
+  });
+
+  it('waits for a session it started, or reads it at once when it isn’t working (#419)', async () => {
+    const { orchestrator, status } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    status.set('worker-1', 'idle');
+    expect((await orchestrator.waitFor('plain', { session: 'worker-1' })).text).toBe('brief of Fix login (worker-1)');
+    status.set('worker-1', 'working');
+    const read = orchestrator.waitFor('plain', { session: 'worker-1' });
+    await tick();
+    orchestrator.turnEnded('worker-1', 'error', null);
+    expect((await read).text).toBe('brief of Fix login (worker-1)');
+  });
+
+  it('lets an orchestrator wait for its session’s reply (#419)', async () => {
+    const { orchestrator, sent } = setup({ lastReply: async () => 'Done.' });
+    await orchestrator.run('orc', 'start_session', { title: 'Fix login', prompt: 'x' });
+    const answer = orchestrator.run('orc', 'message_session', { session: 'worker-1', text: 'Status?', wait: true });
+    await tick();
+    orchestrator.turnEnded('worker-1', 'clean', card('finished'));
+    expect((await answer).text).toContain('Its last reply:\n\nDone.');
+    // It reads its own sessions' messages as it wrote them, and the wait stood in for the update.
+    expect(sent).toEqual([{ sessionId: 'worker-1', text: 'Status?' }]);
+  });
+
   it('tells the orchestrator how a session’s turn ended, but not one you stopped or another session’s', async () => {
     const { orchestrator, sent } = setup();
     await orchestrator.run('orc', 'start_session', { title: 'Fix login', prompt: 'x' });
@@ -220,6 +307,69 @@ describe('Orchestrator: its sessions', () => {
     orchestrator.sessionRemoved('orc');
     expect(orchestrator.isOrchestrator('orc')).toBe(false);
     expect(store.orchestratorOf('worker-2')).toBeNull();
+  });
+});
+
+describe('Orchestrator: agent links (#419 phase 3)', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('keeps a started session across a restart: it still reports back, and both may message each other', async () => {
+    const { orchestrator, deps, sent } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    const restarted = new Orchestrator(deps);
+    expect(restarted.startedChildren()).toEqual([{ sessionId: 'worker-1', parentId: 'plain', title: 'Fix login' }]);
+    restarted.turnEnded('worker-1', 'clean', card('finished'));
+    expect(sent.map((m) => m.sessionId)).toEqual(['plain']);
+    expect((await restarted.messageChild('plain', { session: 'worker-1', text: 'q' })).text).toContain('Sent to "Fix login"');
+    // The started session asks the one that started it (decision 4).
+    expect((await restarted.messageChild('worker-1', { session: 'plain', text: 'Which branch?' })).text).toContain('Sent to');
+    expect(parseAgentMessage(sent.at(-1)!.text)).toMatchObject({ sessionId: 'worker-1', text: 'Which branch?' });
+    // Started sessions are not links: no chip.
+    expect(restarted.linkInfos()).toEqual([]);
+  });
+
+  it('lets two linked sessions message and wait for each other, until it is paused or removed', async () => {
+    const { orchestrator, sent, status } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: 'default', title: id === 'a' ? 'Windows side' : 'Mac side' }) });
+    expect(await orchestrator.messageChild('a', { session: 'b', text: 'x' })).toMatchObject({ error: true });
+    const link = orchestrator.link('a', 'b', 'Mac side', 'you');
+    expect(orchestrator.linkInfos()).toEqual([{ id: link.id, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, peerDeviceId: null, kind: 'link', direction: 'both', paused: false, createdBy: 'you' }]);
+    expect((await orchestrator.messageChild('a', { session: 'b', text: 'ping' })).text).toContain('Sent to "Mac side"');
+    expect((await orchestrator.messageChild('b', { session: 'a', text: 'pong' })).text).toContain('Sent to "Windows side"');
+    expect(sent.map((m) => m.sessionId)).toEqual(['b', 'a']);
+    status.set('a', 'idle');
+    expect((await orchestrator.waitFor('b', { session: 'a' })).text).toBe('brief of Windows side (a)');
+    expect(orchestrator.linkBetween('b', 'a')).toMatchObject({ id: link.id, peerTitle: 'Windows side' });
+    orchestrator.pauseLink(link.id, true);
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('paused') });
+    orchestrator.pauseLink(link.id, false);
+    expect((await orchestrator.messageChild('b', { session: 'a', text: 'x' })).text).toContain('Sent to');
+    orchestrator.unlink(link.id);
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'x' })).toMatchObject({ error: true });
+    expect(() => orchestrator.link('a', 'a', 'x', 'you')).toThrow();
+  });
+
+  it('refuses a wait back that could never end, and counts the limit both ways', async () => {
+    const { orchestrator } = setup({ messageLimits: () => ({ perHour: 20, withoutYou: 3 }) });
+    orchestrator.link('a', 'b', 'B', 'agent');
+    const waiting = orchestrator.messageChild('a', { session: 'b', text: 'Ready?', wait: true });
+    await tick();
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'Are you?', wait: true })).toMatchObject({ error: true, text: expect.stringContaining('is waiting for your reply') });
+    orchestrator.turnEnded('b', 'clean', card('finished'));
+    await waiting;
+    // The refused wait didn't count: one each way so far, then a third.
+    await orchestrator.messageChild('b', { session: 'a', text: 'two' });
+    await orchestrator.messageChild('a', { session: 'b', text: 'three' });
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'four' })).toMatchObject({ error: true, text: expect.stringContaining('sent each other 3 messages') });
+    orchestrator.prompted('a');
+    expect((await orchestrator.messageChild('b', { session: 'a', text: 'four' })).text).toContain('Sent to');
+  });
+
+  it('drops a deleted session’s links from both ends', () => {
+    const { orchestrator, links } = setup();
+    orchestrator.link('a', 'b', 'B', 'you');
+    orchestrator.child('c', 'b', 'C');
+    orchestrator.sessionRemoved('b');
+    expect(links.all()).toEqual([]);
   });
 });
 
@@ -303,11 +453,11 @@ describe('Orchestrator: a session that asks to start another', () => {
 
 describe('Orchestrator: a session that asks to start one on another computer', () => {
   const PROJECTS = { projects: [{ id: '0000000000000a01', name: 'site', repo: 'me/site' }, { id: '0000000000000a02', name: 'Work app', repo: 'me/app' }] };
-  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown } = {}) {
+  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown; linked?: unknown } = {}) {
     const calls: Array<{ computerId: string; method: string; params: unknown }> = [];
     const computers = {
       list: () => [
-        { id: 'c1', name: 'mystic', connected: overrides.connected ?? true, features: ['projects.clone'] },
+        { id: 'c1', name: 'mystic', connected: overrides.connected ?? true, features: overrides.features ?? ['projects.clone'] },
         { id: 'c2', name: 'Windows box', connected: false },
       ],
       // The clone's last progress, as that computer sends it once the clone is done.
@@ -326,6 +476,15 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'session.create') return overrides.created ?? { sessionId: 'remote-1' };
         if (method === 'projects.clonePlan') return overrides.clonePlan ?? { state: 'free', repo: { owner: 'me', name: 'app' }, name: 'app', where: '~/Developer/app' };
         if (method === 'projects.clone') return {};
+        if (method === 'agents.policy') return overrides.policy ?? { enabled: true, level: 'read', projects: 'all', modeCap: 'acceptEdits' };
+        if (method === 'sessions.find') return { sessions: [{ id: 'r9', title: 'Login fix', updatedAt: Date.UTC(2026, 11, 5, 9, 30), did: 'Registered the callback' }] };
+        if (method === 'catchup.get') return { catchUp: card('finished', ['Registered the callback']) };
+        if (method === 'session.message') return {};
+        if (method === 'sessions.list') return { sessions: [{ id: 'r9', title: 'Mac side', projectId: '0000000000000a02', updatedAt: 5 }, { id: 'r8', title: 'Site work', projectId: '0000000000000a01', updatedAt: 6 }] };
+        if (method === 'links.create') return overrides.linked ?? { direction: 'both', deviceId: 'dev-here' };
+        if (method === 'links.update' || method === 'links.remove') return {};
+        if (method === 'session.reply') return { reply: 'myapp://auth/callback' };
+        if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
         throw new Error(`unexpected ${method}`);
       },
     };
@@ -337,8 +496,8 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { orchestrator, asks, started, parents } = setup({ computers, localProject });
     const result = await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run the smoke.', computer: 'MYSTIC', agent: 'copilot', workspace: 'current', model: 'sonnet' });
     expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Windows smoke', prompt: 'Run the smoke.', agent: 'Copilot', workspace: 'current', computer: 'mystic', project: 'Work app' } }]);
-    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false } });
-    expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote-1, in its project "Work app".') });
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.create', params: { projectId: '0000000000000a02', prompt: 'Run the smoke.', title: 'Windows smoke', profileId: 'prof-cop', model: 'sonnet', worktree: false, agent: { sessionId: 'plain', title: 'A session' } } });
+    expect(result).toEqual({ text: expect.stringContaining('Started "Windows smoke" on mystic as session remote:c1:remote-1, in its project "Work app".') });
     // Nothing starts here, and nothing nests: a parent works within one computer.
     expect(started).toEqual([]);
     expect(parents.size).toBe(0);
@@ -350,7 +509,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
     expect(asks[0]!.ask).toMatchObject({ agent: null, workspace: null });
     expect(calls.map((c) => c.method)).toEqual(['projects.list', 'session.create']);
-    expect(calls[1]!.params).toEqual({ projectId: '0000000000000a02', prompt: 'a', title: 'A' });
+    expect(calls[1]!.params).toEqual({ projectId: '0000000000000a02', prompt: 'a', title: 'A', agent: { sessionId: 'plain', title: 'A session' } });
   });
 
   it('refuses before the card: an unknown or offline computer, no such project there, an unknown agent', async () => {
@@ -420,8 +579,292 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { computers, localProject } = remote();
     const { orchestrator } = setup({ computers, localProject });
     const { text } = await orchestrator.listComputers('plain');
-    expect(text.split('\n').slice(0, 2)).toEqual(['- mystic: connected, has this project as "Work app"', '- Windows box: not connected now']);
+    // An older Seshboard there can't say what agents may do: start, as before.
+    expect(text.split('\n').slice(0, 2)).toEqual(['- mystic: connected, has this project as "Work app"; agents may start sessions there', '- Windows box: not connected now']);
     expect((await setup().orchestrator.listComputers('plain')).text).toContain('No other computers are paired');
+  });
+
+  const READ = { enabled: true, level: 'read', projects: 'all', modeCap: 'acceptEdits' } as const;
+
+  it('says what agents may do there: what both computers allow, in this project (#419)', async () => {
+    const both = remote({ features: ['agents'] });
+    expect((await setup({ computers: both.computers, localProject: both.localProject, agentsOut: () => READ }).orchestrator.listComputers('plain')).text).toContain('"Work app"; agents may start, find and read sessions there');
+    expect((await setup({ computers: both.computers, localProject: both.localProject }).orchestrator.listComputers('plain')).text).toContain('"Work app"; agents may start sessions there');
+    const otherProjects = remote({ features: ['agents'], policy: { ...READ, projects: ['0000000000000a01'] } });
+    expect((await setup({ computers: otherProjects.computers, localProject: otherProjects.localProject, agentsOut: () => READ }).orchestrator.listComputers('plain')).text).toContain('"Work app"; agents may do nothing there');
+  });
+
+  it('finds and reads this project’s sessions there, keyed so read_session takes them (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents'] });
+    const { orchestrator } = setup({ computers, localProject, agentsOut: () => READ });
+    const found = await orchestrator.findOn('plain', 'mystic', 'login', 10);
+    expect(found.text).toContain('- remote:c1:r9 "Login fix" (2026-12-05 09:30 UTC): Registered the callback');
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'sessions.find', params: { projectId: '0000000000000a02', query: 'login', limit: 10, agent: { sessionId: 'plain', title: 'A session' } } });
+    expect((await orchestrator.readOn('plain', 'c1', 'r9')).text).toMatch(/^Brief of r9\n\nThis is a session on mystic\./);
+    expect(calls.at(-1)!.params).toEqual({ sessionId: 'r9', agent: { sessionId: 'plain', title: 'A session' } });
+    // An orchestrator reads its session there too.
+    await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect((await orchestrator.run('orc', 'read_session', { session: 'remote:c1:remote-1' })).text).toContain('Brief of remote-1');
+  });
+
+  it('reports a turn there to the session that asked with report_back, from that computer’s list and catch-up (#419)', async () => {
+    const { computers, calls, localProject } = remote();
+    const { orchestrator, asks, sent } = setup({ computers, localProject });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic', report_back: true });
+    expect(asks[0]!.ask.reportBack).toBe(true);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'unread' }]);
+    expect(calls.at(-1)).toMatchObject({ method: 'catchup.get', params: { sessionId: 'remote-1' } });
+    expect(sent).toEqual([{ sessionId: 'plain', text: expect.stringMatching(/^Session update .*"Windows smoke" \(remote:c1:remote-1\) finished its turn\.\n- Registered the callback/) }]);
+  });
+
+  it('reports an orchestrator’s session there without asking (#419)', async () => {
+    const { computers, localProject } = remote();
+    const { orchestrator, sent } = setup({ computers, localProject });
+    await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'error' }]);
+    expect(sent).toEqual([{ sessionId: 'orc', text: expect.stringContaining('"Windows smoke" (remote:c1:remote-1) failed.') }]);
+  });
+
+  it('messages a session it started there and waits for its reply there (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents', 'agents.messages'] });
+    const { orchestrator, sent } = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic', report_back: true });
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    const answer = orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Which callback URL?', wait: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' }, waits: true } });
+    // While it waits, the session there can't wait back on it: that would never end.
+    expect(orchestrator.remoteWaits('remote-1', 'plain', true)).toContain('waiting for your reply');
+    expect(orchestrator.remoteWaits('remote-9', 'plain', false)).toBeNull();
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'unread' }]);
+    const { text } = await answer;
+    expect(text).toContain('"Windows smoke" finished its turn.');
+    expect(text).toContain('Its last reply:\n\nmyapp://auth/callback');
+    // The wait stood in for the Session update report_back would send.
+    expect(sent).toEqual([]);
+  });
+
+  /** The demo computer, which goes away and comes back as the test says. */
+  function flaky(fail?: string) {
+    const fx = remote({ features: ['agents', 'agents.messages'], ...(fail ? { fail } : {}) });
+    let online = true;
+    const computers = { ...fx.computers, list: () => [{ id: 'c1', name: 'mystic', connected: online, features: online ? ['agents', 'agents.messages'] : [] }] };
+    const outbox = new AgentOutbox(tempStore().cache.db);
+    return { ...fx, computers, outbox, go: (on: boolean) => void (online = on) };
+  }
+
+  it('keeps a message for a computer that is away, and sends it when it connects (#419)', async () => {
+    const { computers, calls, localProject, outbox, go } = flaky();
+    const { orchestrator, sent } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    go(false);
+    const queued = await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Which callback URL?', wait: true });
+    expect(queued.text).toContain('mystic is not connected now. The message to "Windows smoke" waits and goes when it connects');
+    expect(queued.text).toContain('nothing to wait for yet');
+    expect(calls.map((c) => c.method)).not.toContain('session.message');
+    // Still away: nothing goes.
+    await orchestrator.flushOutbox('c1');
+    expect(outbox.pending('c1')).toHaveLength(1);
+    go(true);
+    await orchestrator.flushOutbox('c1');
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' } } });
+    expect(outbox.pending('c1')).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('tells the sender when the computer refuses a message that waited (#419)', async () => {
+    const { computers, localProject, outbox, go } = flaky('session.message');
+    const { orchestrator, sent } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    go(false);
+    await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'q' });
+    go(true);
+    await orchestrator.flushOutbox('c1');
+    expect(outbox.pending('c1')).toEqual([]);
+    expect(sent).toEqual([{ sessionId: 'plain', text: 'Seshboard (not the user): your message to "Windows smoke" on mystic could not be delivered: UNAVAILABLE' }]);
+  });
+
+  it('refuses a message there below the Message level, or to a computer too old to take it (#419)', async () => {
+    const { computers, localProject } = remote({ features: ['agents', 'agents.messages'] });
+    const { orchestrator } = setup({ computers, localProject, agentsOut: () => READ });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'q' })).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not message sessions on mystic') });
+    const old = remote({ features: ['agents'] });
+    const second = setup({ computers: old.computers, localProject: old.localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await second.orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect(await second.orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'q' })).toMatchObject({ error: true, text: expect.stringContaining('can’t take messages from agents') });
+  });
+
+  it('refuses what this computer doesn’t allow, and a computer too old to share, before asking it (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents'] });
+    const { orchestrator, asks } = setup({ computers, localProject });
+    expect(await orchestrator.findOn('plain', 'mystic', null, 10)).toMatchObject({ error: true, text: expect.stringMatching(/^Agents here may not find or read sessions on mystic/) });
+    const off = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'off' }) });
+    expect(await off.orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not start sessions on mystic') });
+    expect([...asks, ...off.asks]).toEqual([]);
+    expect(calls).toEqual([]);
+    const old = remote();
+    expect(await setup({ computers: old.computers, localProject: old.localProject, agentsOut: () => READ }).orchestrator.readOn('plain', 'mystic', 'r9')).toMatchObject({ error: true, text: expect.stringContaining('older Seshboard') });
+  });
+
+  it('refuses a start before the card when the other computer doesn’t let agents here start there (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents'], policy: { enabled: true, level: 'off', projects: 'all', modeCap: 'none' } });
+    const { orchestrator, asks } = setup({ computers, localProject });
+    expect(await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' })).toMatchObject({ error: true, text: expect.stringContaining('Agents may not start sessions on mystic') });
+    expect(asks).toEqual([]);
+    expect(calls.map((c) => c.method)).toEqual(['projects.list', 'agents.policy']);
+  });
+
+  describe('agent links across computers (#419 phase 3)', () => {
+    const LINKS = ['agents', 'agents.messages', 'agents.links'];
+    const MESSAGE = { ...READ, level: 'message' } as const;
+
+    it('links with a session there both ways, and messages it by its key or its own id', async () => {
+      const { computers, calls, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, engineKey: () => 'KEY' });
+      const link = await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      expect(calls.find((c) => c.method === 'links.create')).toEqual({ computerId: 'c1', method: 'links.create', params: { sessionId: 'r9', peer: { sessionId: 'plain', title: 'A session', engineKey: 'KEY' } } });
+      expect(link).toMatchObject({ sessionId: 'plain', peerSessionId: 'remote:c1:r9', peerTitle: 'Mac side', peerComputerId: 'c1', direction: 'both', createdBy: 'you' });
+      expect((await orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).id).toBe(link.id);
+      expect((await orchestrator.messageChild('plain', { session: 'r9', text: 'ping' })).text).toContain('Sent to "Mac side"');
+      expect(calls.at(-1)).toMatchObject({ method: 'session.message', params: { sessionId: 'r9', text: 'ping', agent: { sessionId: 'plain' } } });
+      orchestrator.pauseLink(link.id, true);
+      expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'links.update', params: { sessionId: 'r9', peerSessionId: 'plain', paused: true } });
+      orchestrator.unlink(link.id);
+      expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'links.remove', params: { sessionId: 'r9', peerSessionId: 'plain' } });
+    });
+
+    it('keeps only the way both computers allow, and refuses when neither', async () => {
+      const there = remote({ features: LINKS, linked: { direction: 'in' } });
+      const one = setup({ computers: there.computers, localProject: there.localProject, agentsOut: () => MESSAGE });
+      expect((await one.orchestrator.linkOn('plain', 'remote:c1:r9', 'agent')).direction).toBe('out');
+      expect(there.calls.find((c) => c.method === 'links.create')!.params).toMatchObject({ agent: { sessionId: 'plain' } });
+      const back = remote({ features: LINKS, linked: { direction: 'both', deviceId: 'dev-here' } });
+      const read = setup({ computers: back.computers, localProject: back.localProject, agentsOut: () => READ });
+      expect((await read.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).direction).toBe('in');
+      expect(await read.orchestrator.messageChild('plain', { session: 'remote:c1:r9', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
+      const none = remote({ features: LINKS, linked: { direction: 'in' } });
+      const neither = setup({ computers: none.computers, localProject: none.localProject, agentsOut: () => READ });
+      await expect(neither.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).rejects.toThrow('can’t message this computer back');
+      expect(none.calls.at(-1)).toMatchObject({ method: 'links.remove', params: { sessionId: 'r9', peerSessionId: 'plain' } });
+      expect(neither.orchestrator.linkInfos()).toEqual([]);
+    });
+
+    it('keeps the way back only when this computer lets agents there message here (finding F)', async () => {
+      const both = remote({ features: LINKS, linked: { direction: 'both', deviceId: 'dev-here' } });
+      const asked: string[] = [];
+      const readHere = setup({ computers: both.computers, localProject: both.localProject, agentsOut: () => MESSAGE, agentsMayFrom: (deviceId) => (asked.push(deviceId), false) });
+      expect((await readHere.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).direction).toBe('out');
+      expect(asked).toEqual(['dev-here']);
+      // Neither way: this computer at Read for that computer, and that computer not letting agents here message there.
+      const none = remote({ features: LINKS, linked: { direction: 'out', deviceId: 'dev-here' } });
+      const neither = setup({ computers: none.computers, localProject: none.localProject, agentsOut: () => MESSAGE, agentsMayFrom: () => false });
+      await expect(neither.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).rejects.toThrow('can’t message this computer back');
+    });
+
+    it('refuses a session of another project there, or a computer that can’t link', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });
+      expect(await orchestrator.remotePeer('plain', 'remote:c1:r8')).toEqual({ error: 'You can only link a session of this project.' });
+      expect(await orchestrator.remotePeer('plain', 'remote:c2:r1')).toEqual({ error: expect.stringContaining('Windows box is not connected') });
+      const old = remote({ features: ['agents', 'agents.messages'] });
+      expect(await setup({ computers: old.computers, localProject: old.localProject }).orchestrator.remotePeer('plain', 'remote:c1:r9')).toEqual({ error: expect.stringContaining('older Seshboard') });
+    });
+
+    it('offers this project’s sessions on the computers that take links', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject });
+      expect(await orchestrator.linkCandidates('plain')).toEqual([{ id: 'remote:c1:r9', title: 'Mac side', updatedAt: 5, computer: 'mystic' }]);
+    });
+
+    it('keeps its own row of a link made there, which way it reaches back, and follows a pause or an unlink', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, computerByKey: (key) => (key === 'KEY' ? { ...computers.list()[0]!, deviceId: 'me-there' } : null) });
+      const peer = { sessionId: 'w1', title: 'Windows side', engineKey: 'KEY' };
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer, inAllowed: true, createdBy: 'you' })).toEqual({ direction: 'both', deviceId: 'me-there' });
+      expect(orchestrator.linkInfos()).toMatchObject([{ sessionId: 'plain', peerSessionId: 'remote:c1:w1', peerComputerId: 'c1', peerDeviceId: 'dev1', direction: 'both' }]);
+      expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev1')).toBe(true);
+      expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev2')).toBe(false);
+      // Its agent names the session by its own id.
+      expect((await orchestrator.messageChild('plain', { session: 'w1', text: 'pong' })).text).toContain('Sent to "Windows side"');
+      orchestrator.linkChangedFromAfar('dev1', 'plain', 'w1', { paused: true });
+      expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev1')).toBe(false);
+      orchestrator.linkChangedFromAfar('dev1', 'plain', 'w1', 'removed');
+      expect(orchestrator.linkInfos()).toEqual([]);
+      // A computer this one can't reach: only messages from there.
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w2', title: 'Elsewhere' }, inAllowed: true, createdBy: 'agent' })).toEqual({ direction: 'in' });
+      expect(orchestrator.linkedFromAfar('plain', 'w2', 'dev1')).toBe(true);
+      expect(await orchestrator.messageChild('plain', { session: 'w2', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w3', title: 'No' }, inAllowed: false, createdBy: 'you' })).toBeNull();
+    });
+
+    it('drops the links with a computer that was forgotten, or a device that was removed', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator, links } = setup({ computers, localProject, agentsOut: () => MESSAGE });
+      await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      orchestrator.linkFromAfar({ sessionId: 'there', deviceId: 'dev1', peer: { sessionId: 'w1', title: 'W' }, inAllowed: true, createdBy: 'you' });
+      orchestrator.link('plain', 'other', 'Here', 'you');
+      orchestrator.peerGone({ computerId: 'c1' });
+      orchestrator.peerGone({ deviceId: 'dev1' });
+      expect(links.all().map((l) => l.peerSessionId)).toEqual(['other']);
+    });
+
+    it('lets a session started from another computer message the session that started it there, and takes its messages back', async () => {
+      const { computers, calls, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, starterOf: (id) => (id === 'here' ? { agentSessionId: 'r9', title: 'Win side', device: 'mystic' } : null) });
+      expect((await orchestrator.messageChild('here', { session: 'r9', text: 'Done, see the README.' })).text).toContain('Sent to "Win side"');
+      expect(calls.at(-1)).toMatchObject({ method: 'session.message', params: { sessionId: 'r9', text: 'Done, see the README.' } });
+      expect(await orchestrator.messageChild('here', { session: 'r8', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('list_links') });
+      // The starting side: its started row lets that session's messages in.
+      await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      expect(orchestrator.linkedFromAfar('plain', 'remote-1', 'any-device')).toBe(true);
+    });
+
+    it('lists what a session can message: links, the sessions it started, and the one that started it', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, starterOf: (id) => (id === 'plain' ? { agentSessionId: 'w1', title: 'Win side', device: 'Neptune' } : null) });
+      expect(orchestrator.linksText('nobody')).toContain('has no links');
+      await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      orchestrator.child('kid', 'plain', 'Kid task', true);
+      const one = orchestrator.link('other', 'plain', 'Plain', 'you');
+      orchestrator.pauseLink(one.id, true);
+      const text = orchestrator.linksText('plain');
+      expect(text).toContain('- remote:c1:r9 "Mac side" on mystic: linked: you can message each other.');
+      expect(text).toContain('- kid "Kid task": you started it. You can message it and wait for it. It reports back to you.');
+      expect(text).toContain('- other "A session": linked: you can message each other. Paused');
+      expect(text).toContain('- w1 "Win side" on Neptune: it started you. You can message it.');
+      expect(orchestrator.linksText('kid')).toContain('- plain "A session": it started you.');
+    });
+
+    it('needs no link between a session and one it started, here, there or from there (finding K)', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator, links } = setup({ computers, localProject, agentsOut: () => MESSAGE, starterOf: (id) => (id === 'here' ? { agentSessionId: 'r9', title: 'Win side', device: 'mystic' } : null) });
+      await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      await expect(orchestrator.linkOn('plain', 'remote:c1:remote-1', 'agent')).rejects.toThrow('No link is needed');
+      await expect(orchestrator.linkOn('here', 'remote:c1:r9', 'agent')).rejects.toThrow('No link is needed');
+      orchestrator.child('kid', 'plain', 'Kid');
+      expect(() => orchestrator.link('plain', 'kid', 'Kid', 'you')).toThrow('No link is needed');
+      expect(orchestrator.startedPair('kid', 'plain')).toBe(true);
+      expect(orchestrator.startedPair('here', 'r9')).toBe(true);
+      // Linked from there with a session this one started: its started row stays.
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'remote-1', title: 'W' }, inAllowed: true, createdBy: 'agent' })).toEqual({ direction: 'both' });
+      expect(links.all().filter((l) => l.kind === 'link')).toEqual([]);
+    });
+
+    it('says which sessions are linked across computers, for keeping this computer awake while they work', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });
+      orchestrator.link('plain', 'other', 'Here', 'you');
+      expect(orchestrator.linkedAcross('plain')).toBe(false);
+      const link = await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      expect(orchestrator.linkedAcross('plain')).toBe(true);
+      orchestrator.pauseLink(link.id, true);
+      expect(orchestrator.linkedAcross('plain')).toBe(false);
+      orchestrator.linkFromAfar({ sessionId: 'there', deviceId: 'dev1', peer: { sessionId: 'w1', title: 'W' }, inAllowed: true, createdBy: 'you' });
+      expect(orchestrator.linkedAcross('there')).toBe(true);
+    });
   });
 });
 
@@ -457,7 +900,7 @@ describe('OrchestratorBridge', () => {
     expect(server.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('session');
     await expect(bridge.handle({ id: 1, token: token(server), tool: 'start_session', args: { title: 'A', prompt: 'a' } })).resolves.toEqual({ text: 'asked' });
     expect(children).toEqual([{ sessionId: 'plain', args: { title: 'A', prompt: 'a' } }]);
-    await expect(bridge.handle({ id: 2, token: token(server), tool: 'message_session', args: {} })).resolves.toMatchObject({ error: true });
+    await expect(bridge.handle({ id: 2, token: token(server), tool: 'list_sessions', args: {} })).resolves.toMatchObject({ error: true });
     await expect(bridge.handle({ id: 3, token: token(server), tool: 'list_computers', args: {} })).resolves.toEqual({ text: 'list_computers for plain' });
     await expect(bridge.handle({ id: 4, token: token(server), tool: 'save_pipeline', args: {} })).resolves.toEqual({ text: 'save_pipeline for plain' });
     expect(children).toHaveLength(1);

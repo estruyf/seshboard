@@ -101,8 +101,8 @@ export const ORCHESTRATOR_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
   {
     name: 'message_session',
     title: 'Message a session',
-    description: 'Sends a message to one of this orchestrator’s sessions, to steer it or give it a follow-up. While it works, the message waits until its turn ends.',
-    inputSchema: { type: 'object', properties: { session: SESSION_ARG, text: text('The message') }, required: ['session', 'text'], additionalProperties: false },
+    description: 'Sends a message to one of this orchestrator’s sessions, to steer it or give it a follow-up. While it works, the message waits until its turn ends. With wait, the call returns its last reply once that turn ends.',
+    inputSchema: { type: 'object', properties: { session: SESSION_ARG, text: text('The message'), wait: { type: 'boolean', description: 'Wait until its turn ends and get its last reply (10 minutes by default). Leave out to send and go on.' }, timeout_minutes: { type: 'integer', minimum: 1, maximum: 60, description: 'With wait, how long to wait at most (10 by default)' } }, required: ['session', 'text'], additionalProperties: false },
     annotations: { title: 'Message a session' },
   },
 ];
@@ -134,7 +134,7 @@ export const SESSION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     name: 'start_session',
     title: 'Start a session',
     description:
-      'Asks the user to start a new agent session in this project for one separate task, under this session in the sidebar. The user allows or denies it on a card, and the call waits for that answer. In a git repository the session works in its own worktree. It runs on its own and does not report back to you. With computer, it starts on that paired computer instead, in the same project there.',
+      'Asks the user to start a new agent session in this project for one separate task, under this session in the sidebar. The user allows or denies it on a card, and the call waits for that answer. In a git repository the session works in its own worktree. It runs on its own; with report_back, Seshboard sends you a Session update each time its turn ends, which costs you a turn. With computer, it starts on that paired computer instead, in the same project there.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -144,6 +144,7 @@ export const SESSION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         model: text('A model for this task. Leave out for the project’s default.'),
         workspace: { type: 'string', enum: ['worktree', 'current'], description: 'Its own worktree (the default in a git repository), or the project’s folder as it is' },
         computer: text('Another computer paired with Seshboard, by its name from list_computers. Leave out for this computer.'),
+        report_back: { type: 'boolean', description: 'Get a Session update each time its turn ends (finished, failed or waiting for the user), here or on another computer. Leave out unless you need to follow it.' },
       },
       required: ['title', 'prompt'],
       additionalProperties: false,
@@ -172,22 +173,25 @@ export interface SessionStartAsk {
   computer?: string | null;
   /** The project there, by name, with `computer`. */
   project?: string | null;
+  /** It reports to the asking session when its turns end (`report_back`). */
+  reportBack?: boolean;
 }
 
 /** The card's title and description; `agent` names who asks ("Claude Code", "GitHub Copilot"). */
 export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { title: string; description: string; alwaysLabel: null } {
   const where = ask.workspace === 'worktree' ? ' in its own worktree' : ask.workspace === 'current' ? ' in the project’s folder' : '';
   const who = ask.agent ? ` with ${ask.agent}` : '';
+  const reports = ask.reportBack ? ' It reports to this session when its turns end.' : '';
   if (ask.computer) {
     return {
       title: `${agent} wants to start a session on ${ask.computer}: ${ask.project ?? ask.title}`,
-      description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar. Its prompt is in the details.`,
+      description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar.${reports} Its prompt is in the details.`,
       alwaysLabel: null,
     };
   }
   return {
     title: `${agent} wants to start a session: ${ask.title}`,
-    description: `It runs${who}${where}, under this session in the sidebar. Its prompt is in the details.`,
+    description: `It runs${who}${where}, under this session in the sidebar.${reports} Its prompt is in the details.`,
     alwaysLabel: null,
   };
 }
@@ -235,6 +239,27 @@ export interface StartedChild {
   sessionId: string;
   parentId: string;
   title: string;
+}
+
+/**
+ * An agent link (#419): two sessions that may message and wait for each other with message_session and
+ * wait_for_session. `started`: one started the other. `link`: you or an agent linked two sessions (link_session, or
+ * Link with a session… in the ⋯ menu). `direction` is from `sessionId`'s side.
+ */
+export interface AgentLinkInfo {
+  id: number;
+  sessionId: string;
+  /** The peer: its id here, or `remote:<computer>:<id>` for one on a paired computer. */
+  peerSessionId: string;
+  peerTitle: string;
+  /** The paired computer the peer runs on, as this one reaches it; null for this computer, or one it can't reach. */
+  peerComputerId: string | null;
+  /** The peer's computer as a device paired here (it linked from there); null when it is on this computer. */
+  peerDeviceId: string | null;
+  kind: 'started' | 'link';
+  direction: 'both' | 'out' | 'in';
+  paused: boolean;
+  createdBy: 'you' | 'agent';
 }
 
 /** Where a started session stands, as the overview groups them. */
@@ -288,6 +313,8 @@ export interface StartSessionArgs {
   workspace: 'worktree' | 'current' | null;
   /** Another paired computer, by name (start_session on a session's `seshboard` server); null for this one. */
   computer: string | null;
+  /** A Session update to the asking session when its turns end (`report_back`). An orchestrator's always report. */
+  reportBack?: boolean;
 }
 export function readStartArgs(args: Record<string, unknown>): StartSessionArgs | { error: string } {
   const str = (key: string) => (typeof args[key] === 'string' ? (args[key] as string).trim() : '');
@@ -297,7 +324,7 @@ export function readStartArgs(args: Record<string, unknown>): StartSessionArgs |
   if (!prompt) return { error: 'start_session needs a prompt: everything the session needs to do the task.' };
   const workspace = str('workspace');
   if (workspace && workspace !== 'worktree' && workspace !== 'current') return { error: 'workspace is "worktree" or "current".' };
-  return { title, prompt, agent: str('agent') || null, model: str('model') || null, workspace: (workspace || null) as StartSessionArgs['workspace'], computer: str('computer') || null };
+  return { title, prompt, agent: str('agent') || null, model: str('model') || null, workspace: (workspace || null) as StartSessionArgs['workspace'], computer: str('computer') || null, reportBack: args.report_back === true };
 }
 
 /** The project's own instructions for its orchestrator and the sessions it starts; null when it has none. */

@@ -72,7 +72,8 @@ import { MAX_CONTEXT_ITEMS } from './companionConstants.ts';
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget } from './companion.ts';
-import { DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AGENT_LEVELS } from './agentPolicy.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus } from './computers.ts';
 import { ClonePlan, CloneProgress, CloneSettings } from './clone.ts';
 import { CONTINUE_EDITORS } from './companionConstants.ts';
@@ -168,6 +169,19 @@ const OrchestratorInfoSchema = z.object({
 });
 /** A session another session started (`StartedChild`): it goes under that session in the sidebar from the start. */
 const StartedChildSchema = z.object({ sessionId: z.string(), parentId: z.string(), title: z.string().max(MAX_WORKER_TITLE) });
+/** An agent link (`AgentLinkInfo`, #419): two sessions that may message each other. */
+const AgentLinkSchema = z.object({
+  id: z.number().int(),
+  sessionId: z.string(),
+  peerSessionId: z.string(),
+  peerTitle: z.string(),
+  peerComputerId: z.string().nullable(),
+  peerDeviceId: z.string().nullable(),
+  kind: z.enum(['started', 'link']),
+  direction: z.enum(['both', 'out', 'in']),
+  paused: z.boolean(),
+  createdBy: z.enum(['you', 'agent']),
+});
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);
 const Prompt = z.string().max(MAX_PROMPT_LENGTH);
@@ -1637,7 +1651,20 @@ export const contract = {
      * brief of the run before your text, and its sub-sessions go under that session.
      */
     /** The orchestrators (docs/orchestrator.md) and the sessions each started. */
-    'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }) },
+    'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }) },
+    /**
+     * The sessions Link with a session… offers on the connected computers that take links: this project's there, newest
+     * first, keyed `remote:<computer>:<id>`. This computer's own the window has already.
+     */
+    'agentLinks.candidates': { params: z.object({ sessionId: z.string().min(1) }), result: z.object({ sessions: z.array(z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), computer: z.string() })) }) },
+    /**
+     * Links two sessions of a project so their agents may message each other (Link with a session…, #419), here or with
+     * one on a paired computer (`remote:<computer>:<id>`). No card: you asked.
+     */
+    'agentLinks.create': { params: z.object({ sessionId: z.string().min(1), peerSessionId: z.string().min(1) }), result: z.object({ link: AgentLinkSchema }) },
+    /** Pauses or resumes an agent link: while paused, neither side may message the other. */
+    'agentLinks.update': { params: z.object({ id: z.number().int(), paused: z.boolean() }), result: z.object({}) },
+    'agentLinks.remove': { params: z.object({ id: z.number().int() }), result: z.object({}) },
     'runs.write': { params: z.object({ runId: z.string().min(1).max(100), text: z.string().min(1).max(MAX_PROMPT_LENGTH) }), result: z.object({ sessionId: z.string() }) },
 
     // --- Device sync (docs/device-sync.md) ------------------------------------------------------------------------
@@ -1799,6 +1826,8 @@ export const contract = {
     'remote.rename': { params: z.object({ deviceId: z.string().min(1).max(100), name: DeviceName }), result: z.object({}) },
     /** The theme the app shows now, resolved, for paired phones that look like this computer (`theme.get` there). */
     'remote.setTheme': { params: RemoteTheme, result: z.object({}) },
+    /** What agents on a paired computer may do here (#419): its level, projects and highest mode. */
+    'remote.setAgents': { params: z.object({ deviceId: z.string().min(1).max(100), policy: AgentPolicySchema }), result: z.object({}) },
 
     // --- Other computers: this app paired with Remote on another computer (docs/remote-access.md) -------------------
     'computers.status': { params: z.object({}), result: ComputersStatus },
@@ -1806,7 +1835,8 @@ export const contract = {
      * A link copied from another computer's Pair a device: pairs with it (the progress and the code to compare come
      * with `computers.changed`). A link from Reconnect a paired device tells a paired computer's new address.
      */
-    'computers.add': { params: z.object({ link: z.string().trim().min(1).max(2_000) }), result: z.object({}) },
+    /** `pairBack`: once paired, ask that computer to pair with this one too (#419 phase 4), which waits for Allow here. */
+    'computers.add': { params: z.object({ link: z.string().trim().min(1).max(2_000), pairBack: z.boolean().optional() }), result: z.object({}) },
     /** Stops pairing (the other computer's question goes away with the connection). */
     'computers.cancelPairing': { params: z.object({}), result: z.object({}) },
     /** Forgets a paired computer here (that computer still lists this one until you revoke it there). */
@@ -1816,7 +1846,7 @@ export const contract = {
      * computer keeps its own name). An empty `name` goes back to what it calls itself; a field left out stays.
      */
     'computers.update': {
-      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional() }),
+      params: z.object({ id: z.string().min(1).max(100), name: ComputerNameSchema.optional(), color: ComputerColorSchema.optional(), notify: ComputerNotifySchema.optional(), agents: z.enum(AGENT_LEVELS).optional() }),
       result: z.object({}),
     },
     /**
@@ -2197,7 +2227,7 @@ export const contract = {
     'triggers.notice': z.object({ notices: z.array(TriggerNotice) }),
     /** Pipelines were saved, deleted or imported: the built-ins and yours. */
     /** An orchestrator was started, or one started, queued or lost a session. */
-    'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }),
+    'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),

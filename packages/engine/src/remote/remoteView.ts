@@ -7,6 +7,8 @@ import { skimMarks,
   isAbsolutePath,
   listedInMainList,
   type OrchestratorInfo,
+  type AgentLinkInfo,
+  type RemoteAgentLink,
   type PipelineRunState,
   type RemoteRunState,
   type CatchUp,
@@ -67,7 +69,30 @@ export interface ListOptions {
   started?: readonly StartedChild[];
   /** Providers whose sessions are read-only here (Codex), with the command that continues one (`{sessionId}` in it). */
   readOnlyProviders?: ReadonlyMap<string, string>;
+  /** The agent links (#419 phase 3), each with the name of the computer its peer runs on: "Linked with …" on the phone. */
+  links?: readonly LinkWithComputer[];
   now?: number;
+}
+
+/** An agent link with the name of the computer its peer runs on; null for this computer. */
+export type LinkWithComputer = AgentLinkInfo & { computer: string | null };
+
+const FLIP = { both: 'both', in: 'out', out: 'in' } as const;
+
+/**
+ * A session's agent links as a phone gets them: the other session from this one's side (a link here is one row, read
+ * from both ends), its title (its own, while the phone lists it), and an id the phone can open only for one here.
+ */
+export function agentLinksOf(links: readonly LinkWithComputer[], sessionId: string, titles: ReadonlyMap<string, string>): RemoteAgentLink[] {
+  return links.flatMap((link): RemoteAgentLink[] => {
+    if (link.sessionId === sessionId) {
+      const here = link.peerComputerId === null && link.peerDeviceId === null;
+      return [{ sessionId: here ? link.peerSessionId : null, title: (here ? titles.get(link.peerSessionId) : undefined) ?? link.peerTitle, computer: link.computer, paused: link.paused, direction: link.direction }];
+    }
+    // Only a link on this computer is read from its peer end.
+    if (link.peerSessionId === sessionId && link.peerComputerId === null && link.peerDeviceId === null) return [{ sessionId: link.sessionId, title: titles.get(link.sessionId) ?? 'A session', computer: null, paused: link.paused, direction: FLIP[link.direction] }];
+    return [];
+  });
 }
 
 /** What a phone gets of the trigger that started a session or a run, by its id. */
@@ -130,6 +155,13 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   if (options.starters) {
     const starters = options.starters;
     for (const session of sessions) session.startedBy = starters.get(session.id) ?? (session.parentId ? starters.get(session.parentId) : undefined) ?? null;
+  }
+  if (options.links?.length) {
+    const titles = new Map(sessions.map((s) => [s.id, s.title]));
+    for (const session of sessions) {
+      const links = agentLinksOf(options.links, session.id, titles);
+      if (links.length) session.agentLinks = links.slice(0, 20);
+    }
   }
   const prompts = promptsFor(sources.permissions ?? [], listed).map(remotePrompt);
   const origins = triggerOrigins(options.triggers);

@@ -33,6 +33,7 @@ import {
   type HookableComponent,
   type HandlerContext,
   type ComputerEvent,
+  type RemoteSessions,
   SESSION_TOOL_PREFIX,
   type MethodName,
   type ParamsOf,
@@ -136,7 +137,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { originRemote } from './canvas/originRemote.ts';
-import { canvasIdleMs, isPaused, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { canvasIdleMs, isPaused, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
@@ -186,7 +187,7 @@ import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
 import { commandRunMessage, shellName } from './terminals/outputMessage.ts';
 import { readTaskOutput } from './host/taskOutput.ts';
-import { SessionsAwake } from './host/keepAwake.ts';
+import { sessionDone, SessionsAwake } from './host/keepAwake.ts';
 import { agentUsage } from './usage/agentUsage.ts';
 import { UsageInsights } from './usage/usageInsights.ts';
 import { scopeOf } from './usage/usageScanner.ts';
@@ -226,6 +227,7 @@ import { ClaudeUpdater, type ClaudeUpdaterOptions } from './system/claudeUpdater
 import { ProviderUpdates } from './providers/providerUpdates.ts';
 import { normaliseMessage } from './claude/transcript.ts';
 import { SessionIndex } from './sessions/sessionIndex.ts';
+import { lastCustomTitle } from './sessions/customTitle.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settings/settingsTransfer.ts';
 import { TerminalManager, type SpawnPty } from './terminals/terminalManager.ts';
 import { TranscriptHub } from './sessions/transcriptHub.ts';
@@ -235,7 +237,12 @@ import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
-import { deviceStarter } from './remote/sessionOrigins.ts';
+import { agentStarterId, deviceStarter } from './remote/sessionOrigins.ts';
+import { AgentAccess } from './remote/agentAccess.ts';
+import { AgentOutbox } from './orchestrator/agentOutbox.ts';
+import { AgentLinks } from './orchestrator/agentLinks.ts';
+import { parseRemoteKey } from './orchestrator/remoteStart.ts';
+import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -622,6 +629,20 @@ export function createEngine(options: EngineOptions): Engine {
   const holding = () => isPaused(dndUntil, Date.now());
   /** Other computers this app paired with, when this engine can keep a key for them. */
   let computers: ComputerHub | null = null;
+  /** Computers just paired with "Also let it reach this computer", asked to pair back once connected (#419 phase 4). */
+  const pairBackWanted = new Set<string>();
+  /** Asks a computer this one just paired with to pair back, with a pair link of this computer's; that waits for Allow here. */
+  const askPairBack = async (computerId: string, name: string, features: readonly string[]) => {
+    try {
+      if (!features.includes(REMOTE_FEATURE_PAIR_BACK)) throw new Error('it runs an older Seshboard');
+      if (!remote || !computers) throw new Error('Remote is off here');
+      const { url } = remote.startPairing(true);
+      const { started } = (await computers.call(computerId, 'pair.back', { link: url })) as { started: boolean };
+      log('info', `Other computers: asked ${name} to pair back${started ? '' : ', which it is already'}`);
+    } catch (error) {
+      log('warn', `Other computers: could not ask ${name} to pair back: ${(error as Error).message}`);
+    }
+  };
   /** The tools wait for another computer's events (a clone's progress) here. */
   const computerEventWaiters = new Set<(event: ComputerEvent) => void>();
   /** The sidebar's scope in the window that reported focus last, so a phone lists what the sidebar lists. */
@@ -908,6 +929,7 @@ export function createEngine(options: EngineOptions): Engine {
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
+    startedByAgent: agentStarterId(cache.db),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -1359,6 +1381,13 @@ export function createEngine(options: EngineOptions): Engine {
     // The smoke test waits for the flag to go: no need to sit through the whole grace period there.
     ...(options.stubQueueStarts ? { graceMs: 500 } : {}),
   });
+  /**
+   * A session linked with one on another computer started working (#419): it keeps this computer awake until it is
+   * done, as Keep awake until done, since an agent there may wait on it. The flag goes by itself.
+   */
+  const awakeForLink = (info: HostInfo) => {
+    if (!awake.has(info.sessionId) && info.state !== 'closed' && info.state !== 'error' && !sessionDone(info) && orchestrator.linkedAcross(info.sessionId)) awake.set(info.sessionId, true, info);
+  };
   /** A host as the windows see it: with its Keep awake flag. */
   const withAwake = (info: HostInfo): HostInfo => (awake.has(info.sessionId) ? { ...info, keepAwake: true } : info);
   /**
@@ -1378,6 +1407,7 @@ export function createEngine(options: EngineOptions): Engine {
         search.settled(info.sessionId);
         scheduleSearchSync();
       }
+      awakeForLink(info);
       awake.update(info.sessionId, info);
       broadcast('session.host', withAwake(info));
       breakThroughHook();
@@ -1416,6 +1446,7 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      retitle(sessionId);
       autoStarter?.turnEnded(sessionId, outcome);
       triggerWatcher?.turnEnded(sessionId, outcome);
       looseEnds?.turnEnded(sessions.get(sessionId)?.projectRoot ?? null);
@@ -1528,7 +1559,11 @@ export function createEngine(options: EngineOptions): Engine {
   // The orchestrator (docs/orchestrator.md): a session that hands work to other sessions. Its tools reach this bridge
   // from whatever agent runs it; a start goes through the same holds as a scheduled run.
   const orchestratorStore = new OrchestratorStore(cache.db);
-  const orchestratorsChanged = () => broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren() });
+  const orchestratorsChanged = () => {
+    broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() });
+    // A link shows on the phone too ("Linked with …"); its list is only sent when it changed.
+    remote?.sessionsChanged();
+  };
   /** The profiles a session can start with, the project's own first: Claude Code's, and providers that can start sessions. */
   const orchestratorAgents = (projectRoot: string): OrchestratorAgent[] => {
     const startable = new Set<string>(providerCatalog(providerOptions).filter((p) => p.canStart).map((p) => p.id));
@@ -1541,8 +1576,13 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the smoke test's orchestrator sent and started (`stubQueueStarts` only), a JSON line each in the data folder. */
   const smokeOrchestratorLog = join(options.dataDir, 'smoke-orchestrator.jsonl');
+  /** What agents here may do on each paired computer (#419); the remote hub keeps the other direction. */
+  const agentAccess = new AgentAccess(cache.db);
+  /** The paired computers as the orchestrator sees them. */
+  const orchestratorComputers = () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
   const orchestrator = new Orchestrator({
     store: orchestratorStore,
+    links: new AgentLinks(cache.db),
     // A session started a moment ago may not be listed yet: its folder's project, from the host that runs it.
     session: (id) => sessions.get(id) ?? hostSession(id),
     defaults: (root) => projects.defaultsOf(root),
@@ -1610,7 +1650,7 @@ export function createEngine(options: EngineOptions): Engine {
     log,
     // `computers` is set up later on; until then, and without Remote, there are none.
     computers: {
-      list: () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] })),
+      list: () => orchestratorComputers(),
       call: (computerId, method, params) => requireComputers().call(computerId, method, params),
       next: (computerId, name, match, timeoutMs) =>
         new Promise((resolve) => {
@@ -1637,6 +1677,21 @@ export function createEngine(options: EngineOptions): Engine {
           card: { kind: 'clone', allowLabel: 'Start session', lines: lines.map(([text, detail]) => ({ text, detail, depth: 0 })), blocks: [], options: [], editor: null, draft: null },
         })
       ).allowed,
+    lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+    engineKey: () => remote?.engineKey() ?? null,
+    computerByKey: (key) => {
+      const found = computers?.idByEngineKey(key);
+      const computer = found ? orchestratorComputers().find((c) => c.id === found.id) : undefined;
+      return computer && found ? { ...computer, deviceId: found.deviceId } : null;
+    },
+    agentsMayFrom: (deviceId, projectRoot) => remote?.agentsMayFrom(deviceId, projectRoot, 'message') ?? false,
+    starterOf: (sessionId) => remote?.starterOf(sessionId) ?? null,
+    outbox: new AgentOutbox(cache.db),
+    messageLimits: () => {
+      const settings = remote?.status().settings;
+      return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
+    },
+    agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
   let orchestratorBase: McpStdioServer | null = null;
@@ -1646,6 +1701,18 @@ export function createEngine(options: EngineOptions): Engine {
    * The `seshboard` server's tools (docs/seshboard-tools.md): each wraps one of the engine's own RPCs (`callRpc`, set
    * once the handlers exist), and what saves or starts asks you on an approval card in the session first.
    */
+  /** A project's sessions, newest first; with `query`, those whose conversation has it (find_sessions, and `sessions.find` from another computer). */
+  const findSessions = async (root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>> => {
+    const inProject = sessions
+      .snapshot()
+      .sessions.filter((s) => s.projectRoot === root)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    if (!query) return inProject.slice(0, limit).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
+    const byId = new Map(inProject.map((s) => [s.id, s]));
+    const found: string[] = [];
+    for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
+    return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
+  };
   const sessionTools = new SessionTools({
     session: (id) => {
       const summary = sessions.get(id) ?? null;
@@ -1663,19 +1730,24 @@ export function createEngine(options: EngineOptions): Engine {
     ask: (sessionId, ask) => hosts.askApproval(sessionId, ask),
     startChild: (sessionId, args) => orchestrator.startChild(sessionId, args),
     listComputers: (sessionId) => orchestrator.listComputers(sessionId),
+    findOn: (sessionId, computer, query, limit) => orchestrator.findOn(sessionId, computer, query, limit),
+    readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
+    messageChild: (sessionId, args) => orchestrator.messageChild(sessionId, args),
+    waitFor: (sessionId, args) => orchestrator.waitFor(sessionId, args),
+    links: {
+      link: async (sessionId, peerSessionId, peerTitle) => (parseRemoteKey(peerSessionId) ? orchestrator.linkOn(sessionId, peerSessionId, 'agent') : orchestrator.link(sessionId, peerSessionId, peerTitle, 'agent')),
+      remotePeer: async (sessionId, peerKey) => {
+        const peer = await orchestrator.remotePeer(sessionId, peerKey).catch((error: Error) => ({ error: error.message }));
+        return 'error' in peer ? peer : { title: peer.title, computer: peer.computer.name };
+      },
+      between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
+      list: (sessionId) => orchestrator.linksText(sessionId),
+      startedPair: (sessionId, peerSessionId) => orchestrator.startedPair(sessionId, peerSessionId),
+      unlink: (id) => orchestrator.unlink(id),
+    },
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
     queueChild: (parentId, draft, title) => orchestrator.queueChild(parentId, draft, title),
-    findSessions: async (root, query, limit) => {
-      const inProject = sessions
-        .snapshot()
-        .sessions.filter((s) => s.projectRoot === root)
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      if (!query) return inProject.slice(0, limit).map((s) => ({ id: s.id, title: s.title, updatedAt: s.updatedAt }));
-      const byId = new Map(inProject.map((s) => [s.id, s]));
-      const found: string[] = [];
-      for (const hit of search.search(query, 300, [...byId.keys()])) if (!found.includes(hit.sessionId)) found.push(hit.sessionId);
-      return found.slice(0, limit).map((id) => ({ id, title: byId.get(id)!.title, updatedAt: byId.get(id)!.updatedAt }));
-    },
+    findSessions,
     catchUp: (id) => catchUpStore.get(id),
     canvases: {
       myFolder: () => canvases.ensureMyFolder(),
@@ -2460,6 +2532,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (state === 'closed') smokeHosts.delete(sessionId);
     else smokeHosts.set(sessionId, info);
     if (fast || before?.model === SMOKE_FAST_MODEL.value) broadcast('models.changed', { models: withStandInModel(hosts.listModels()) });
+    awakeForLink(info);
     awake.update(sessionId, info);
     broadcast('session.host', withAwake(info));
     // Waiting for you: a permission prompt, as a host asks one, until the session moves on.
@@ -2530,6 +2603,25 @@ export function createEngine(options: EngineOptions): Engine {
    * write it to: a new session has none until Claude Code writes its first message.
    */
   const pendingTitles = new Map<string, string>();
+  /**
+   * A title Seshboard or you gave a session, lost to Claude Code's AI titles in the part of the transcript the SDK reads
+   * (#419: a session started on this computer by another one kept its title for one turn): written again at the end of
+   * a turn, once Claude Code has written its own. Nothing to do while the SDK still sees it.
+   */
+  const retitle = (sessionId: string) => {
+    setTimeout(() => {
+      void (async () => {
+        await sessions.reread(sessionId);
+        const path = sessions.pathFor(sessionId);
+        const kept = path ? lastCustomTitle(path)?.replace(/\s+/g, ' ').trim() : null;
+        const shown = sessions.get(sessionId)?.title.replace(/…$/, '');
+        if (!kept || shown === undefined || kept.startsWith(shown)) return;
+        await renameSession(sessionId, kept);
+        await sessions.reread(sessionId);
+        log('info', `Kept the title of ${sessionId}: "${kept}"`);
+      })().catch((error: Error) => log('warn', `Could not keep the title of ${sessionId}: ${error.message}`));
+    }, 3_000).unref?.();
+  };
   const applyTitles = (ids: readonly string[]) => {
     for (const id of ids) {
       const title = pendingTitles.get(id);
@@ -3695,6 +3787,11 @@ export function createEngine(options: EngineOptions): Engine {
       },
       orchestrators: () => orchestrator.infos(),
       startedChildren: () => orchestrator.startedChildren(),
+      links: () =>
+        orchestrator.linkInfos().map((link) => ({
+          ...link,
+          computer: link.peerComputerId ? (orchestratorComputers().find((c) => c.id === link.peerComputerId)?.name ?? null) : link.peerDeviceId ? (remote?.devices.list().find((d) => d.id === link.peerDeviceId)?.name ?? null) : null,
+        })),
       archiveAfterDays: () => retention.archiveAfterDays,
       scope: () => sidebarScope,
       projects: () => listProjects().map((p) => ({ root: p.root, name: p.name, exists: p.exists, added: p.added, order: p.order, defaults: p.defaults, profileId: p.profileId })),
@@ -3713,6 +3810,8 @@ export function createEngine(options: EngineOptions): Engine {
       send: async (sessionId, text, mode, images) => {
         // Send now stops the turn first: its end is yours, not news (as on this computer).
         if (mode === 'now') catchUp.interrupt(sessionId);
+        // A person's prompt from a phone or another computer counts as yours (`Orchestrator.prompted`).
+        orchestrator.prompted(sessionId);
         const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
@@ -3814,6 +3913,24 @@ export function createEngine(options: EngineOptions): Engine {
       ask: (sessionId, question, threadId, replaces) => asker.ask(sessionId, question, threadId, replaces),
       askThreads: (sessionId) => asker.list(sessionId),
       catchUp: (sessionId) => catchUp.get(sessionId),
+      findSessions,
+      brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
+      agentMessage: async (sessionId, text) => {
+        // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
+        await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+      },
+      lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+      agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
+      pairBack: async (link) => {
+        if (!computers) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
+        return computers.pairBack(link);
+      },
+      agentLinks: {
+        create: (args) => orchestrator.linkFromAfar(args),
+        changed: (deviceId, sessionId, peerId, change) => orchestrator.linkChangedFromAfar(deviceId, sessionId, peerId, change),
+        allows: (sessionId, peerId, deviceId) => orchestrator.linkedFromAfar(sessionId, peerId, deviceId),
+      },
       changes: async (sessionId) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) return null;
@@ -3877,11 +3994,20 @@ export function createEngine(options: EngineOptions): Engine {
   if (options.remote?.deviceKey) {
     computers = new ComputerHub({
       db: cache.db,
+      onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
-      onStatus: (status) => broadcast('computers.changed', status),
+      onStatus: (status) => {
+        broadcast('computers.changed', status);
+        // A computer that connected gets the agents' messages that waited for it (#419).
+        for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
+        for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
+      },
       onEvent: (event) => {
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
+        // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
+        if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
       },
       log,
     });
@@ -4651,6 +4777,8 @@ export function createEngine(options: EngineOptions): Engine {
       if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
       // Send now stops the turn first: its end is yours, not news.
       if (params.mode === 'now') catchUp.interrupt(params.sessionId);
+      // Your prompt: the messages its agent sends other sessions count from zero again.
+      orchestrator.prompted(params.sessionId);
       const sent = await hosts.send(params);
       if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
       return sent;
@@ -5134,7 +5262,23 @@ export function createEngine(options: EngineOptions): Engine {
       if (item.autoStart && item.waitFor.kind === 'slot') autoStarter?.armForLimit(item.id);
       return { item };
     },
-    'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: orchestrator.startedChildren() }),
+    'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() }),
+    'agentLinks.candidates': async ({ sessionId }) => ({ sessions: await orchestrator.linkCandidates(sessionId) }),
+    'agentLinks.create': async ({ sessionId, peerSessionId }) => {
+      if (parseRemoteKey(peerSessionId)) {
+        try {
+          return { link: await orchestrator.linkOn(sessionId, peerSessionId, 'you') };
+        } catch (error) {
+          throw new RpcError('INVALID', (error as Error).message);
+        }
+      }
+      const [own, peer] = [sessions.get(sessionId), sessions.get(peerSessionId)];
+      if (!own || !peer) throw new RpcError('NOT_FOUND', 'That session is gone');
+      if (!own.projectRoot || own.projectRoot !== peer.projectRoot) throw new RpcError('INVALID', 'Only sessions of the same project can be linked');
+      return { link: orchestrator.link(sessionId, peerSessionId, peer.title, 'you') };
+    },
+    'agentLinks.update': ({ id, paused }) => (orchestrator.pauseLink(id, paused), {}),
+    'agentLinks.remove': ({ id }) => (orchestrator.unlink(id), {}),
     'later.start': async ({ id }) => {
       const item = later.get(id);
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');
@@ -6004,6 +6148,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'remote.revoke': ({ deviceId }) => {
       requireRemote().revoke(deviceId);
+      orchestrator.peerGone({ deviceId });
       return {};
     },
     'remote.unblock': () => {
@@ -6014,13 +6159,17 @@ export function createEngine(options: EngineOptions): Engine {
       requireRemote().rename(deviceId, name);
       return {};
     },
+    'remote.setAgents': ({ deviceId, policy }) => {
+      requireRemote().setAgents(deviceId, policy);
+      return {};
+    },
     'remote.setTheme': (theme) => {
       remote?.setTheme(theme);
       return {};
     },
     'computers.status': () => computers?.status() ?? { available: false, computers: [], pairing: null },
-    'computers.add': async ({ link }) => {
-      await requireComputers().add(link);
+    'computers.add': async ({ link, pairBack }) => {
+      await requireComputers().add(link, { pairBack: pairBack === true });
       return {};
     },
     'computers.cancelPairing': () => {
@@ -6029,10 +6178,11 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'computers.forget': ({ id }) => {
       requireComputers().forget(id);
+      orchestrator.peerGone({ computerId: id });
       return {};
     },
-    'computers.update': ({ id, name, color, notify }) => {
-      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}) });
+    'computers.update': ({ id, name, color, notify, agents }) => {
+      requireComputers().update(id, { ...(name !== undefined ? { name } : {}), ...(color !== undefined ? { color } : {}), ...(notify !== undefined ? { notify } : {}), ...(agents !== undefined ? { agents } : {}) });
       return {};
     },
     'computers.setMine': ({ id, sessionId, mine }) => {

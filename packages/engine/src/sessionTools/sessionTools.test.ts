@@ -61,6 +61,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     'limits.state': () => ({ limits: [], resumes: [], gaveUp: [] }),
     'worktrees.remove': ({ items }) => ({ results: items.map((i: { path: string }) => ({ path: i.path, ok: true, code: null, error: null })) }),
   };
+  const linked: Array<{ id: number; sessionId: string; peerSessionId: string; peerTitle: string }> = [];
+  const started: Array<Record<string, unknown>> = [];
   const tools = new SessionTools({
     session: (id) => (id === 'elsewhere' ? { projectRoot: OTHER, cwd: OTHER, profileId: null, title: 'Elsewhere' } : { projectRoot: ROOT, cwd: `${ROOT}/.claude/worktrees/w1`, profileId: 'default', title: id === 'old' ? 'Old work' : 'This one' }),
     projects: () => [
@@ -74,8 +76,20 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       return handler(params);
     }) as SessionToolsDeps['call'],
     ask: async (_id, ask) => (asks.push(ask), answer),
-    startChild: async () => ({ text: 'child' }),
+    startChild: async (_s, args) => (started.push(args), { text: args.computer === 'mystic' ? 'The user allowed it. Started "x" on mystic.' : 'The user did not start it.' }),
     listComputers: async () => ({ text: 'computers' }),
+    findOn: async (_s, computer, query, limit) => ({ text: `find on ${computer} ${query ?? '-'} ${limit}` }),
+    readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
+    messageChild: async (_s, args) => ({ text: `message ${String(args.session)}` }),
+    waitFor: async (_s, args) => ({ text: `wait ${String(args.session)}` }),
+    links: {
+      link: async (sessionId, peerSessionId, peerTitle) => (linked.push({ id: linked.length + 1, sessionId, peerSessionId, peerTitle }), { id: linked.length, direction: peerSessionId.startsWith('remote:') ? 'out' : 'both' }),
+      remotePeer: async (_sessionId, key) => (key === 'remote:c1:r9' ? { title: 'Mac side', computer: 'mystic' } : { error: 'mystic has no such session.' }),
+      between: (a, b) => linked.find((l) => (l.sessionId === a && l.peerSessionId === b) || (l.sessionId === b && l.peerSessionId === a)) ?? null,
+      unlink: (id) => void linked.splice(linked.findIndex((l) => l.id === id), 1),
+      list: (sessionId) => `links of ${sessionId}`,
+      startedPair: (_s, peer) => peer === 'kid',
+    },
     draftFor: (_id, args) => ({ draft: { cwd: ROOT, prompt: args.prompt, workspace: 'worktree', permissionMode: 'acceptEdits', model: args.model } }),
     queueChild: () => 'item-1',
     findSessions: async (_root, query) => (query === 'auth' ? [{ id: 'old', title: 'Old work', updatedAt: now - 86_400_000 }] : []),
@@ -113,7 +127,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -414,6 +428,13 @@ describe('the helpers', () => {
     expect(await tools.run('s1', 'read_session', { session: 'elsewhere' })).toMatchObject({ error: true });
   });
 
+  it('sends find and read for another computer to the orchestrator module (#419)', async () => {
+    const { tools } = setup();
+    expect((await tools.run('s1', 'find_sessions', { query: 'login', computer: ' mystic ' })).text).toBe('find on mystic login 10');
+    expect((await tools.run('s1', 'read_session', { session: 'remote:c1:abc' })).text).toBe('read abc on c1');
+    expect((await tools.run('s1', 'read_session', { session: 'abc', computer: 'mystic' })).text).toBe('read abc on mystic');
+  });
+
   it('starts later: after the reset in the queue, or at a time as a schedule', async () => {
     const { tools, asks, schedules } = setup();
     expect((await tools.run('s1', 'start_later', { prompt: 'Run the full suite', when: 'reset' })).text).toContain('waits in the queue (item item-1)');
@@ -421,6 +442,16 @@ describe('the helpers', () => {
     expect(schedules[0]).toMatchObject({ name: 'Nightly', rule: { kind: 'once', date: '2026-11-27', time: '09:00' } });
     expect(asks.map((a) => a.card.kind)).toEqual(['later', 'later']);
     expect(await tools.run('s1', 'start_later', { prompt: 'x', when: 'at', at: '2020-01-01T09:00' })).toMatchObject({ error: true });
+  });
+
+  it('hands off to a session on another computer through start_session’s card there (#419)', async () => {
+    const { tools, started, asks } = setup();
+    const result = await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'mystic' });
+    expect(started).toEqual([{ title: 'This one (continued)', prompt: expect.stringContaining('Goal: X.\n\nThis continues the session "This one" (s1) on another computer'), computer: 'mystic', workspace: 'current' }]);
+    expect(result.text).toContain('Stop here: tell the user in one line that the session on mystic has it.');
+    // Its own card is start_session's, there: none here.
+    expect(asks).toEqual([]);
+    expect((await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'elsewhere' })).text).toBe('The user did not start it.');
   });
 
   it('says the limits, hands off and cleans up merged worktrees after a card', async () => {
@@ -440,6 +471,44 @@ describe('the helpers', () => {
 });
 
 const savedCanvases: Array<{ id: string; settings: unknown }> = [];
+
+describe('link_session and unlink_session (#419)', () => {
+  it('links another session of the project after a card, and unlinks it without one', async () => {
+    const { tools, asks, linked } = setup();
+    const result = await tools.run('s1', 'link_session', { session: 'old' });
+    expect(asks[0]).toMatchObject({ title: 'wants to link this session with Old work', card: { kind: 'link' } });
+    expect(result.text).toContain('are linked');
+    expect(linked).toEqual([{ id: 1, sessionId: 's1', peerSessionId: 'old', peerTitle: 'Old work' }]);
+    expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('already linked');
+    expect((await tools.run('s1', 'list_links', {})).text).toBe('links of s1');
+    // A session it started needs no link, and gets no card (finding K).
+    expect((await tools.run('s1', 'link_session', { session: 'kid' })).text).toContain('No link is needed');
+    expect(asks).toHaveLength(1);
+    expect(asks).toHaveLength(1);
+    expect((await tools.run('old', 'unlink_session', { session: 's1' })).text).toContain('Unlinked');
+    expect(linked).toEqual([]);
+    expect((await tools.run('old', 'unlink_session', { session: 's1' })).error).toBe(true);
+  });
+
+  it('links a session on another computer, naming the computer on the card, and says which way it works', async () => {
+    const { tools, asks, linked } = setup();
+    const result = await tools.run('s1', 'link_session', { session: 'remote:c1:r9' });
+    expect(asks[0]).toMatchObject({ title: 'wants to link this session with Mac side on mystic' });
+    expect(asks[0]!.card.lines.map((l) => l.text)).toEqual(['Session', 'Computer']);
+    expect(result.text).toContain('you can message it with message_session, but it can’t message you');
+    expect(linked).toMatchObject([{ sessionId: 's1', peerSessionId: 'remote:c1:r9', peerTitle: 'Mac side' }]);
+  });
+
+  it('refuses a session of another project, one another computer doesn’t have, or a card the user denied', async () => {
+    const { tools, asks, linked, answer } = setup();
+    expect((await tools.run('s1', 'link_session', { session: 'elsewhere' })).text).toContain('of this project');
+    expect((await tools.run('s1', 'link_session', { session: 'remote:c1:x' })).text).toBe('mystic has no such session.');
+    expect(asks).toEqual([]);
+    answer({ allowed: false });
+    expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('did not link');
+    expect(linked).toEqual([]);
+  });
+});
 
 describe('canvases', () => {
   it('lists the project\'s canvases, with the actions of the open ones', async () => {
