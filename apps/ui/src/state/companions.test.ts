@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, companionAddressIn, companionAvatarState, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, companionAddressIn, companionAvatarState, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
 
 describe('companions in the UI', () => {
   it('tells a companion’s sessions from the others by their folder', () => {
@@ -90,5 +90,21 @@ describe('companionAvatarState', () => {
   it('clears done once its session is read, as unread does', () => {
     expect(companionAvatarState(nova, states({ own: 'unread' }))).toBe('done');
     expect(companionAvatarState(nova, states({ own: 'idle' }))).toBe('idle');
+  });
+});
+
+describe('the look fields', () => {
+  it('shows the body select for a playful face only', () => {
+    expect(showsBody('face')).toBe(true);
+    expect(showsBody('initial')).toBe(false);
+  });
+
+  it('says when another companion has the body picked', () => {
+    expect(sameBodyHint('screen', [{ name: 'Atlas', body: 'screen' }])).toBe('Atlas is a screen too');
+    expect(sameBodyHint('blob', [{ name: 'Atlas', body: 'screen' }])).toBeNull();
+  });
+
+  it('saves the look and the voice with the other fields', () => {
+    expect(lookDraft({ appearance: 'initial', body: 'cup', color: 'amber' }, 'terse')).toEqual({ appearance: 'initial', body: 'cup', color: 'amber', voice: 'terse' });
   });
 });

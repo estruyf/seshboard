@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
-import { BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, companionNameError, suggestCompanionName, type Effort, type NamedCompanion } from '@seshboard/protocol/client';
+import { firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, companionNameError, suggestCompanionName, type Effort, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -10,6 +10,9 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { LookRadios, useOtherBodies, type LookChoice } from './CompanionLookFields.tsx';
+import { lookDraft } from '../../state/companions.ts';
 
 /** New companion and its Edit, while one is open (`useCompanions.editing`). */
 export function CompanionDialogHost() {
@@ -35,6 +38,13 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
   const [profileId, setProfileId] = useState(companion?.profileId ?? BUILTIN_PROFILE_ID);
   const [instructions, setInstructions] = useState(companion?.instructions ?? '');
   const agent = useCompanionAgent(profileId, '', companion?.profileId ?? null);
+  const otherBodies = useOtherBodies(companion?.id ?? null);
+  // A new companion starts as a playful face with the first body and colour no other companion has.
+  const [look, setLook] = useState<LookChoice>(() =>
+    companion
+      ? { appearance: companion.appearance, body: companion.body, color: companion.color }
+      : { appearance: 'face', body: firstUnusedBody(companions.map((c) => c.body)), color: firstUnusedColor(companions.map((c) => c.color)) },
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -48,7 +58,7 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
     if (!client) return setError('Not connected to the engine');
     setBusy(true);
     setError(null);
-    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, ...keptChoices(companion, profileId), instructions };
+    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, ...keptChoices(companion, profileId), instructions, ...lookDraft(look, companion?.voice ?? 'calm') };
     try {
       if (companion) {
         await client.call('companions.update', { id: companion.id, draft });
@@ -95,6 +105,9 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
           <label htmlFor={`${id}-name`} className="text-ui font-medium text-text">
             Name
           </label>
+          <span className="flex items-center gap-2.5">
+          {/* It follows the look picked below, live. */}
+          <CompanionAvatar companion={{ name: name.trim() || 'Nova', ...look }} state="default" size={32} labelled={false} />
           <input
             ref={nameRef}
             id={`${id}-name`}
@@ -107,6 +120,7 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
             className={`${FIELD} h-7 w-full px-2.5 text-ui`}
             data-companion-name
           />
+          </span>
           <p id={`${id}-name-hint`} className={`text-meta ${nameError ? 'text-error' : 'text-muted'}`}>
             {nameError ?? 'No spaces or @. You find it by this name in the sidebar and the palette.'}
           </p>
@@ -143,6 +157,11 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
             <Select label="Agent" value={profileId} options={agent.profiles} onChange={setProfileId} dataAttrs={{ 'data-companion-profile': profileId }} />
           </div>
         )}
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-ui font-medium text-text">Look</span>
+          <LookRadios name={name} look={look} onChange={setLook} others={otherBodies} />
+        </div>
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor={`${id}-instructions`} className="text-ui font-medium text-text">

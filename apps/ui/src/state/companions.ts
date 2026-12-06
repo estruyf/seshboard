@@ -1,4 +1,4 @@
-import { avatarState, isSameOrInside, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 
 /*
@@ -134,3 +134,17 @@ export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId'
 
 /** The face an Activity entry shows: the state that entry stands for, not the companion's now. */
 export const ACTIVITY_AVATAR: Record<ActivityState, AvatarState> = { working: 'working', waiting: 'question', done: 'done', failed: 'error' };
+
+/** The body select shows for a playful face only: the plain initial has no body. */
+export const showsBody = (appearance: CompanionAppearance): boolean => appearance === 'face';
+
+/** "Atlas is a screen too": another companion with the body picked, or null. */
+export function sameBodyHint(body: CompanionBody, others: ReadonlyArray<{ name: string; body: CompanionBody }>): string | null {
+  const twin = others.find((o) => o.body === body);
+  return twin ? `${twin.name} is a ${BODY_LABELS[body].toLowerCase()} too` : null;
+}
+
+/** How a companion looks and writes, as New companion and Settings save it with its other fields. */
+export function lookDraft(look: { appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor }, voice: CompanionVoice): { appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor; voice: CompanionVoice } {
+  return { appearance: look.appearance, body: look.body, color: look.color, voice };
+}

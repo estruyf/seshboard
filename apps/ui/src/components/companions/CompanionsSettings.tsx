@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Bot, Plus, X } from 'lucide-react';
-import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { Plus, X } from 'lucide-react';
+import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -14,6 +14,9 @@ import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice } from './CompanionLookFields.tsx';
+import { lookDraft, showsBody } from '../../state/companions.ts';
 
 const CHOICES: Array<{ value: RuleChoice; label: string }> = [
   { value: 'ask', label: 'Ask' },
@@ -76,6 +79,9 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [model, setModel] = useState(companion.model ?? '');
   const [effort, setEffort] = useState<string>(companion.effort ?? '');
   const [instructions, setInstructions] = useState(companion.instructions);
+  const [look, setLook] = useState<LookChoice>({ appearance: companion.appearance, body: companion.body, color: companion.color });
+  const [voice, setVoice] = useState<CompanionVoice>(companion.voice);
+  const otherBodies = useOtherBodies(companion.id);
   const agent = useCompanionAgent(profileId, model, companion.profileId);
   // Another agent has other models and levels: a new pick starts from its defaults.
   const pickAgent = (next: string) => {
@@ -94,7 +100,11 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     (profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ||
     (model || null) !== companion.model ||
     (effort || null) !== companion.effort ||
-    instructions.trim() !== companion.instructions;
+    instructions.trim() !== companion.instructions ||
+    look.appearance !== companion.appearance ||
+    look.body !== companion.body ||
+    look.color !== companion.color ||
+    voice !== companion.voice;
   const canSave = changed && !busy && !nameError && (all || picked.length > 0);
 
   const save = async () => {
@@ -102,7 +112,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setBusy(true);
     setError(null);
     try {
-      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions } });
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, ...lookDraft(look, voice) } });
       toast(`Saved ${name.trim()}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -115,7 +125,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   return (
     <section className="flex flex-col gap-4 rounded-xl bg-text/5 p-4" aria-labelledby={`${id}-title`} data-companion-settings={companion.id}>
       <div className="flex items-center gap-2">
-        <Bot size={16} className="shrink-0 text-accent-ink" aria-hidden />
+        {/* Follows the look picked below, live. */}
+        <CompanionAvatar companion={{ name: name.trim() || companion.name, ...look }} state="default" size={32} labelled={false} />
         <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-body font-semibold text-text">
           {companion.name}
         </h3>
@@ -158,6 +169,18 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             </div>
           </>
         )}
+
+        <span className="pt-1 text-ui text-text">Look</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <LookSegments value={look.appearance} onChange={(appearance) => setLook({ ...look, appearance })} />
+          <ColorSelect value={look.color} onChange={(color) => setLook({ ...look, color })} />
+        </div>
+
+        <span className="pt-1 text-ui text-text">{showsBody(look.appearance) ? 'Body, voice' : 'Voice'}</span>
+        <div className="flex flex-wrap items-center gap-2" data-companion-settings-body-voice>
+          {showsBody(look.appearance) && <BodySelect value={look.body} onChange={(body) => setLook({ ...look, body })} others={otherBodies} />}
+          <VoiceSelect value={voice} onChange={setVoice} />
+        </div>
 
         <span className="pt-1 text-ui text-text">Model</span>
         <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className="w-fit" dataAttrs={{ 'data-companion-settings-model': true }} />
