@@ -39,7 +39,7 @@ import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { DeviceStore } from './devices.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines } from './remoteHub.ts';
-import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type SessionChoice } from './remoteView.ts';
+import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
 import { generateVapidKeys } from './webPush.ts';
 
@@ -110,7 +110,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean } } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[] } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -291,6 +291,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
     lastReply: async () => 'myapp://auth/callback',
+    ...(options.links ? { links: () => options.links! } : {}),
     agentLinks: {
       create: (args) => {
         calls.push(`link ${args.sessionId} with ${args.peer.sessionId}: ${args.inAllowed ? 'in' : 'refused'} by ${args.createdBy}`);
@@ -686,6 +687,15 @@ describe('Remote hub', () => {
     await remote.call('links.remove', { sessionId: SESSION, peerSessionId: 'w1' });
     expect(calls.slice(-2)).toEqual([`link ${SESSION} with w1: paused true`, `link ${SESSION} with w1: removed`]);
     await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('isn’t linked with it') });
+  });
+
+  it('lists a session’s links for the phone, with the other computer’s name (#419 phase 3)', async () => {
+    const links: LinkWithComputer[] = [{ id: 1, sessionId: SESSION, peerSessionId: 'remote:c1:w1', peerTitle: 'Windows side', peerComputerId: 'c1', peerDeviceId: null, kind: 'link', direction: 'both', paused: false, createdBy: 'you', computer: 'Studio PC' }];
+    const { hub, port, on } = await setup({ links });
+    await on();
+    const { remote } = await pair(hub, port);
+    const listed = (await remote.call('sessions.list', {})).sessions.find((s) => s.id === SESSION)!;
+    expect(listed.agentLinks).toEqual([{ sessionId: null, title: 'Windows side', computer: 'Studio PC', paused: false, direction: 'both' }]);
   });
 
   it('turns agents across computers off for someone who had already paired a computer, and leaves it on otherwise (#419)', async () => {

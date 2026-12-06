@@ -5,7 +5,7 @@ import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
-import { BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
+import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
 import { commitTitle, showsCatchUp } from '../lib/catchUp.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems } from '../lib/steps.ts';
@@ -424,6 +424,7 @@ export function SessionView({
           )}
           {overview && <OrchestratorBar groups={overview} onOpen={() => setOverviewSheet(true)} />}
           {startedBy && startedByTitle && onOpenSession && <BackToOrchestrator title={startedByTitle} onOpen={() => onOpenSession(startedBy.sessionId)} />}
+          {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
           <Transcript
             messages={messages}
             results={results}

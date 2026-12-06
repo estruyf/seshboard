@@ -43,6 +43,16 @@ export const DeviceName = z.string().trim().min(1).max(REMOTE_DEVICE_NAME_MAX);
 export const RemoteAgentOrigin = z.object({ sessionId: SessionId, title: z.string().max(200) });
 export type RemoteAgentOrigin = z.infer<typeof RemoteAgentOrigin>;
 
+/** A session's agent link as a phone sees it (#419 phase 3): the other session, its computer, paused, which way. */
+export const RemoteAgentLink = z.object({
+  sessionId: SessionId.nullable(),
+  title: z.string().max(200),
+  computer: z.string().max(200).nullable(),
+  paused: z.boolean(),
+  direction: z.enum(['both', 'in', 'out']),
+});
+export type RemoteAgentLink = z.infer<typeof RemoteAgentLink>;
+
 /** What agents on a paired computer may do on this one, as Settings › Remote › Paired devices sets it (`AgentPolicy`). */
 export const AgentPolicySchema = z.object({
   level: z.enum(AGENT_LEVELS),
@@ -130,6 +140,12 @@ export const RemoteSession = z.object({
   startedBy: z.string().max(200).nullable().optional(),
   /** The trigger that started it (#180): the bolt on its row and "Started by …" under its header. Left out when none did. */
   trigger: RemoteTriggerOriginSchema,
+  /**
+   * The sessions it is linked with (#419 phase 3), whose agents may message it: "Linked with …" under its header.
+   * `sessionId` when the other session is on this computer, so the phone can open it; `direction` from this session's
+   * side. Left out when it has none.
+   */
+  agentLinks: z.array(RemoteAgentLink).max(20).optional(),
 });
 export type RemoteSession = z.infer<typeof RemoteSession>;
 

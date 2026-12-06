@@ -1534,7 +1534,11 @@ export function createEngine(options: EngineOptions): Engine {
   // The orchestrator (docs/orchestrator.md): a session that hands work to other sessions. Its tools reach this bridge
   // from whatever agent runs it; a start goes through the same holds as a scheduled run.
   const orchestratorStore = new OrchestratorStore(cache.db);
-  const orchestratorsChanged = () => broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() });
+  const orchestratorsChanged = () => {
+    broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() });
+    // A link shows on the phone too ("Linked with …"); its list is only sent when it changed.
+    remote?.sessionsChanged();
+  };
   /** The profiles a session can start with, the project's own first: Claude Code's, and providers that can start sessions. */
   const orchestratorAgents = (projectRoot: string): OrchestratorAgent[] => {
     const startable = new Set<string>(providerCatalog(providerOptions).filter((p) => p.canStart).map((p) => p.id));
@@ -3733,6 +3737,11 @@ export function createEngine(options: EngineOptions): Engine {
       },
       orchestrators: () => orchestrator.infos(),
       startedChildren: () => orchestrator.startedChildren(),
+      links: () =>
+        orchestrator.linkInfos().map((link) => ({
+          ...link,
+          computer: link.peerComputerId ? (orchestratorComputers().find((c) => c.id === link.peerComputerId)?.name ?? null) : link.peerDeviceId ? (remote?.devices.list().find((d) => d.id === link.peerDeviceId)?.name ?? null) : null,
+        })),
       archiveAfterDays: () => retention.archiveAfterDays,
       scope: () => sidebarScope,
       projects: () => listProjects().map((p) => ({ root: p.root, name: p.name, exists: p.exists, added: p.added, order: p.order, defaults: p.defaults, profileId: p.profileId })),
