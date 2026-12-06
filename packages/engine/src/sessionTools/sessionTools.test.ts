@@ -29,6 +29,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   const triggers: Trigger[] = [];
   /** Triggers settings' choice for what came in while triggers were off. */
   const whenOnAgain: { value: 'ask' | 'start' | 'skip' } = { value: 'ask' };
+  /** The switches above the triggers: all of them, and each project's. */
+  const switches: { allOn: boolean; projectsOff: string[] } = { allOn: true, projectsOff: [] };
   const schedules: Schedule[] = [];
   const notified: string[] = [];
   const runs: string[] = [];
@@ -42,7 +44,13 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
-    'triggers.list': () => ({ triggers, events: [], sessions: [], projectSwitches: [], settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value }) }),
+    'triggers.list': () => ({
+      triggers,
+      events: [],
+      sessions: [],
+      projectSwitches: switches.projectsOff.map((root) => ({ root, switch: { on: false, offSince: 1, offUntil: null } })),
+      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: null } }),
+    }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
       triggers.push(saved);
@@ -127,7 +135,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -376,7 +384,7 @@ describe('the other saves', () => {
   });
 
   it('lists its own hours, and when it checks again only for one that runs', async () => {
-    const { tools, triggers } = setup();
+    const { tools, triggers, switches } = setup();
     // The whole of the day after tomorrow: quiet now.
     const hours = { days: [(new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay() + 2) % 7], from: '00:00', to: '00:00' };
     const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', activeHours: hours };
@@ -387,6 +395,15 @@ describe('the other saves', () => {
       ['off', hours, 'object'],
     ]);
     expect(listed[1]!.quietUntil).toBeNull();
+    // Its project's switch off, or all triggers off: it doesn't check when its hours open either.
+    const quiet = async () => (JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>)[0]!.quietUntil;
+    switches.projectsOff = [ROOT];
+    expect(await quiet()).toBeNull();
+    switches.projectsOff = [];
+    switches.allOn = false;
+    expect(await quiet()).toBeNull();
+    switches.allOn = true;
+    expect(typeof (await quiet())).toBe('string');
   });
 
   it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {
