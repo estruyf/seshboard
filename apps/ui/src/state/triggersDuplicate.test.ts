@@ -77,9 +77,10 @@ const noPipelines = { target: [], nameOf: () => null };
 
 describe('a trigger in another project', () => {
   it('keeps every field, takes the new folder and remembers where it came from', () => {
-    const t = trigger({ priority: 'high', paused: true, afterPause: 'skip' });
+    const hours = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    const t = trigger({ priority: 'high', paused: true, afterPause: 'skip', activeHours: hours });
     const copy = copyToProject(t, '/dev/hunkdory', 5000);
-    expect(copy).toMatchObject({ projectRoot: '/dev/hunkdory', name: t.name, prompt: t.prompt, source: t.source, priority: 'high', afterPause: 'skip', paused: true, copiedFrom: { triggerId: 't1', at: 5000 } });
+    expect(copy).toMatchObject({ projectRoot: '/dev/hunkdory', name: t.name, prompt: t.prompt, source: t.source, priority: 'high', afterPause: 'skip', activeHours: hours, paused: true, copiedFrom: { triggerId: 't1', at: 5000 } });
     expect(copy.id).toBeUndefined();
     expect(copy).not.toHaveProperty('seededAt');
   });
@@ -144,9 +145,10 @@ describe('what the target does not have', () => {
 describe('the diff between two triggers', () => {
   it('lists only the fields that differ, in words', () => {
     const a = trigger();
-    const b = trigger({ prompt: 'Other', priority: 'high', afterPause: 'skip', start: { kind: 'pipeline', pipelineId: 'fix-ci', unattended: true, autoPush: false }, draft: { ...a.draft, model: 'opus' } });
+    const b = trigger({ prompt: 'Other', priority: 'high', afterPause: 'skip', activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }, start: { kind: 'pipeline', pipelineId: 'fix-ci', unattended: true, autoPush: false }, draft: { ...a.draft, model: 'opus' } });
     const changes = diffFields(a, b, ctx);
-    expect(changes.map((c) => c.key)).toEqual(['prompt', 'start', 'model', 'priority', 'afterPause']);
+    expect(changes.map((c) => c.key)).toEqual(['prompt', 'start', 'model', 'priority', 'afterPause', 'activeHours']);
+    expect(changes.find((c) => c.key === 'activeHours')).toMatchObject({ current: 'Any time', incoming: 'Mon to Fri, 09:00 to 18:00' });
     expect(changes.find((c) => c.key === 'afterPause')).toMatchObject({ current: 'Use the default', incoming: 'Skip it' });
     expect(changes.find((c) => c.key === 'start')).toMatchObject({ current: 'A session', incoming: 'Runs Fix CI without stopping' });
     expect(changes.find((c) => c.key === 'prompt')!.long).toBe(true);
@@ -171,7 +173,7 @@ describe('the diff between two triggers', () => {
 
 describe('what Sync from… ticks by default', () => {
   it('leaves the copy its own name, switch, priority, limits and state labels', () => {
-    for (const key of ['name', 'paused', 'priority', 'afterPause', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes', 'stateLabels'] as const) expect(defaultTicked(key)).toBe(false);
+    for (const key of ['name', 'paused', 'priority', 'afterPause', 'activeHours', 'maxAtOnce', 'waiting', 'maxWaiting', 'intervalMinutes', 'stateLabels'] as const) expect(defaultTicked(key)).toBe(false);
     for (const key of ['prompt', 'source', 'start', 'account', 'model', 'effort', 'mode', 'workspace', 'baseRef', 'assignOnPickUp', 'doneWhenFinished'] as const) expect(defaultTicked(key)).toBe(true);
   });
 

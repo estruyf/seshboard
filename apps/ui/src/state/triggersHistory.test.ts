@@ -52,6 +52,15 @@ describe('Undo', () => {
     expect(restoreChanges(trigger({ afterPause: 'skip' }), version('v1', 1, trigger()), ctx).map((c) => c.key)).toEqual(['afterPause']);
   });
 
+  it('puts its own hours back, and reads them from a version', () => {
+    const hours = { days: [6, 0], from: '10:00', to: '16:00' };
+    expect(undoSaveOf(trigger({ activeHours: hours }), { paused: false }).activeHours).toEqual(hours);
+    // Undo to none sends null, so the engine clears them instead of keeping them.
+    expect(undoSaveOf(trigger({ activeHours: null }), { paused: false }).activeHours).toBeNull();
+    expect(fieldsOfSave(saveOf(trigger({ activeHours: hours }))).activeHours).toEqual(hours);
+    expect(restoreChanges(trigger({ activeHours: hours }), version('v1', 1, trigger()), ctx).map((c) => c.key)).toEqual(['activeHours']);
+  });
+
   it('puts the copy link back for a sync', () => {
     const link = { triggerId: 'o1', at: 5, fieldsHash: 'a' };
     expect(undoSaveOf(trigger({ copiedFrom: link }), { paused: false }, { copyLink: true }).copiedFrom).toEqual(link);

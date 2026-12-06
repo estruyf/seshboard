@@ -251,6 +251,23 @@ const issue = (number: number, extra: Partial<FakeIssue> = {}): FakeIssue => ({ 
 const edits = (calls: string[][]) => calls.filter((c) => c[0] === 'issue' && c[1] === 'edit');
 
 describe('trigger store', () => {
+  it('keeps a trigger\'s own active hours on a save without them, clears them on null, and an old version still compares the same', () => {
+    const w = world();
+    const hours = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' }, activeHours: hours });
+    const { activeHours: _h, createdAt: _c, updatedAt: _u, ...rest } = t;
+    expect(w.store.save({ ...rest, name: 'Renamed' }).activeHours).toEqual(hours);
+    expect(w.store.save({ ...rest, name: 'Renamed', activeHours: null }).activeHours).toBeNull();
+    // A version an older build kept, without the field: the same save again adds none.
+    const newest = w.db.prepare('SELECT trigger_json FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC LIMIT 1').get(t.id) as { trigger_json: string };
+    const old = JSON.parse(newest.trigger_json) as Record<string, unknown>;
+    delete old.activeHours;
+    w.db.prepare('INSERT INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)').run('v-old', t.id, 1, 'you', JSON.stringify(old));
+    const before = w.store.history(t.id).length;
+    w.store.save({ ...rest, name: 'Renamed', activeHours: null });
+    expect(w.store.history(t.id)).toHaveLength(before);
+  });
+
   it('saves, lists per project and across them, changes and deletes', () => {
     const w = world();
     const other = resolve(w.dir, '..');
@@ -2799,6 +2816,22 @@ describe("a trigger's own active hours", () => {
     await w.tick();
     expect(w.store.eventsOf(own.id).map((e) => [e.event.key, e.event.status])).toEqual([['#1', 'started']]);
     expect(w.store.get(settings.id)!.seededAt).toBeNull();
+  });
+
+  it('holds its queued item by its own hours, not Triggers settings\'', async () => {
+    const w = world();
+    const t = w.save({ ...issues, activeHours: allDay(w, 0) });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // Triggers settings' hours are tomorrow, its own today: it isn't held.
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 1) });
+    expect(w.watcher.heldByOwnSettings('item-1')).toBe(false);
+    // Its own tomorrow, Triggers settings' today: it is.
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 0) });
+    w.store.save({ ...t, activeHours: allDay(w, 1) });
+    expect(w.watcher.heldByOwnSettings('item-1')).toBe(true);
   });
 
   it('checks nothing outside its hours, and keeps them after a restart', async () => {
