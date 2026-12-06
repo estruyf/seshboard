@@ -564,6 +564,10 @@ export interface Preferences {
   confirmQuit: boolean;
   /** Settings › Remote: "Show in the sidebar when nobody is connected", the quiet "Remote on · nobody connected" line. */
   remoteIdleLine: boolean;
+  /** The last release whose What's new this profile saw; null before the first one (an update shows that version's). */
+  whatsNewSeen: string | null;
+  /** The welcome tour was shown (or skipped). A new install starts with false (`NEW_USER_PREFERENCES`). */
+  welcomeShown: boolean;
   sessionScope: SessionScope;
   startupView: StartupView;
   projectOrder: ProjectOrder;
@@ -847,6 +851,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   fileIconTheme: "",
   confirmQuit: true,
   remoteIdleLine: true,
+  whatsNewSeen: null,
+  welcomeShown: true,
   sessionScope: "switchboard",
   startupView: "home",
   projectOrder: "recent",
@@ -933,7 +939,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
  * What a fresh install starts with besides the defaults (the first launch setup shows them): the calm version first.
  * Never applied to preferences that are already saved.
  */
-export const NEW_USER_PREFERENCES: Partial<Preferences> = { minimalMode: true, focusLimit: null };
+export const NEW_USER_PREFERENCES: Partial<Preferences> = { minimalMode: true, focusLimit: null, welcomeShown: false };
 
 /** The sounds this computer has to pick from (its system sounds), and what each moment plays when the saved one is missing. */
 export interface SoundList {
@@ -1069,6 +1075,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.fileIconTheme === "string" && raw.fileIconTheme.length <= 500) out.fileIconTheme = raw.fileIconTheme.trim();
   if (typeof raw.confirmQuit === "boolean") out.confirmQuit = raw.confirmQuit;
   if (typeof raw.remoteIdleLine === "boolean") out.remoteIdleLine = raw.remoteIdleLine;
+  if (raw.whatsNewSeen === null || (typeof raw.whatsNewSeen === "string" && raw.whatsNewSeen.length <= 50)) out.whatsNewSeen = raw.whatsNewSeen;
+  if (typeof raw.welcomeShown === "boolean") out.welcomeShown = raw.welcomeShown;
   if (oneOf(["switchboard", "all"] as const, raw.sessionScope))
     out.sessionScope = raw.sessionScope;
   if (oneOf(["home", "last", "new"] as const, raw.startupView))

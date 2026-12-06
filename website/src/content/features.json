@@ -807,6 +807,11 @@
       "page": "memory/share-with-the-team"
     },
     {
+      "id": "palette:whats-new",
+      "name": "What’s new",
+      "page": "command-palette"
+    },
+    {
       "id": "palette:shortcuts",
       "name": "Keyboard shortcuts",
       "page": "command-palette"
