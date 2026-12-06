@@ -1,8 +1,8 @@
-import { MoreHorizontal, Plus, Bot } from 'lucide-react';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { useMemo, useState, type MouseEvent } from 'react';
 import { companionProjectsLine, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { companionRowState } from '../../state/companions.ts';
+import { companionAvatarState, companionRowState } from '../../state/companions.ts';
 import { editCompanion, openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
@@ -13,7 +13,7 @@ import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu, useMenu } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
 import { Button } from '../ui/Button.tsx';
-import { StatusIcon } from '../sidebar/StatusIcon.tsx';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
 
 /**
  * Companions at the top of the sidebar (#424): one row per companion, with its projects and how it and the sessions it
@@ -57,6 +57,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   const state = companionRowState(companion.sessionId ? statusOf.get(companion.sessionId) : undefined, companion.sessionId !== null, companion.started.map((s) => statusOf.get(s.sessionId)));
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
   const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
+  const face = companionAvatarState(companion, (id) => statusOf.get(id), starting);
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -74,10 +75,10 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
         className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-8 pl-2.5 text-left ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
         data-companion-row={companion.name}
         data-companion-state={state.status ?? 'none'}
+        data-companion-face={face}
       >
-        <span className="relative flex size-4 shrink-0 items-center justify-center">
-          {state.status && state.status !== 'idle' ? <StatusIcon status={state.status} /> : <Bot size={14} className="text-accent-ink" aria-hidden />}
-        </span>
+        {/* Its face, with the state's eyes; its name and state are in the text beside it. */}
+        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold text-text">{companion.name}</span>
           <span className="truncate text-meta text-muted">

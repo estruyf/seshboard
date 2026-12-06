@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteCompanion } from '@seshboard/protocol/remote-client';
-import { companionActivity, companionBadge, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder } from './companions.ts';
+import { companionActivity, companionBadge, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
 
 const companion = (over: Partial<RemoteCompanion> = {}): RemoteCompanion => ({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], ...over });
 
@@ -47,5 +47,17 @@ describe('companions on the phone', () => {
     expect(activity.rows.map((r) => [r.key, r.state])).toEqual([['a:w2', 'waiting'], ['a:w1', 'working']]);
     expect(activity.questions).toEqual(['a:w2', 'a:own']);
     expect(activity.line).toBe('1 working · 2 waiting for you');
+  });
+});
+
+describe('faces on the phone', () => {
+  it('draws a face as an image for the strip, with the state’s eyes, and nothing for the initial or an older computer', () => {
+    expect(phoneFace({ state: 'needs-you' })).toBe('question');
+    expect(phoneFace({ state: 'working' })).toBe('working');
+    const image = faceImage({ appearance: 'face', body: 'cup', color: 'amber', state: 'idle' }, false);
+    expect(image).toMatch(/^data:image\/svg\+xml;utf8,%3Csvg/);
+    expect(decodeURIComponent(image!)).toContain('#f5eee2');
+    expect(faceImage({ appearance: 'initial', body: 'cup', color: 'amber', state: 'idle' }, false)).toBeNull();
+    expect(faceImage({ state: 'idle' }, false)).toBeNull();
   });
 });

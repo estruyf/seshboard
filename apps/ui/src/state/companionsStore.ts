@@ -25,6 +25,9 @@ interface CompanionsState {
   set(companions: NamedCompanion[]): void;
   edit(target: 'new' | string | null): void;
   setStarting(id: string, on: boolean): void;
+  /** The last little moment asked of each companion's face (its own page plays it, at most one every few minutes). */
+  moments: ReadonlyMap<string, { kind: 'stretch' | 'hop' | 'away'; at: number }>;
+  moment(id: string, kind: 'stretch' | 'hop' | 'away'): void;
 }
 
 export const useCompanions = create<CompanionsState>()((set) => ({
@@ -33,6 +36,8 @@ export const useCompanions = create<CompanionsState>()((set) => ({
   editing: null,
   starting: new Set(),
   focus: null,
+  moments: new Map(),
+  moment: (id, kind) => set((s) => ({ moments: new Map(s.moments).set(id, { kind, at: Date.now() }) })),
   setFocus: (focus) => set({ focus }),
   set: (companions) => {
     set({ companions, loaded: true });

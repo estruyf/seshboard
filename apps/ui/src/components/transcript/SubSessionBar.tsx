@@ -1,5 +1,7 @@
-import { CornerDownRight, Bot } from 'lucide-react';
-import { startedBy } from '@seshboard/protocol/client';
+import { CornerDownRight } from 'lucide-react';
+import { startedBy, type NamedCompanion } from '@seshboard/protocol/client';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
+import { useAvatarState } from '../companions/useCompanionFace.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { orchestratorOfWorker } from '../../state/orchestrator.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
@@ -14,15 +16,18 @@ import { startedByParent } from '../../state/subSessions.ts';
  */
 export function SubSessionBar({ sessionId }: { sessionId: string }) {
   const companion = useCompanions((s) => startedBy(s.companions, sessionId));
-  if (companion) return <CompanionBar id={companion.id} name={companion.name} />;
+  if (companion) return <CompanionBar companion={companion} />;
   return <ParentBar sessionId={sessionId} />;
 }
 
-function CompanionBar({ id, name }: { id: string; name: string }) {
+function CompanionBar({ companion }: { companion: NamedCompanion }) {
+  const { id, name } = companion;
+  const face = useAvatarState(companion);
   return (
     <div className="flex min-h-8 shrink-0 items-center gap-x-1.5 border-b border-border px-6 py-1 text-meta text-muted" data-started-by-companion={name}>
-      <Bot size={12} className="shrink-0 text-accent-ink" aria-hidden />
       <span className="shrink-0">Started by</span>
+      {/* Its head, tinted in its colour, before its name. */}
+      <CompanionAvatar companion={companion} state={face} size={16} labelled={false} />
       <span className="min-w-0 truncate font-semibold text-text">{name}</span>
       <span aria-hidden>·</span>
       <button type="button" className="shrink-0 text-link hover:underline" onClick={() => void openCompanion(id)} data-started-by-companion-open>

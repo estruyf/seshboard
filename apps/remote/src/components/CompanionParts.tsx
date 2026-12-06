@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronRight, Clock, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
-import { companionNameError, MAX_COMPANION_NAME, readIndex } from '@seshboard/protocol/remote-client';
-import { ACTIVITY_WORD, companionActivity, companionBadge, companionLine, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
+import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex } from '@seshboard/protocol/remote-client';
+import { ACTIVITY_WORD, companionActivity, companionBadge, companionLine, faceImage, phoneFace, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
 import { Sheet } from './Sheet.tsx';
 import { Button, ComputerTag, SectionHeader } from './ui.tsx';
@@ -13,6 +13,46 @@ import { Button, ComputerTag, SectionHeader } from './ui.tsx';
  */
 
 const STATE_DOT: Record<ListedCompanion['state'], string> = { 'needs-you': 'bg-warn', working: 'bg-accent-ink', idle: 'bg-faint' };
+
+/** Dark mode on the phone: Appearance's choice (`data-mode`), or the phone's own. */
+function useDark(): boolean {
+  const query = () => window.matchMedia('(prefers-color-scheme: dark)');
+  const read = () => (document.documentElement.dataset.mode ? document.documentElement.dataset.mode === 'dark' : query().matches);
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const update = () => setDark(read());
+    const list = query();
+    list.addEventListener('change', update);
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
+    return () => (list.removeEventListener('change', update), observer.disconnect());
+  }, []);
+  return dark;
+}
+
+/**
+ * A companion's 32px body with its state's eyes in the strip (the desktop's drawing), or its initial in its colour
+ * with a status dot; a computer from before faces sends no look, and it keeps the mark it had. Its name is beside it.
+ */
+function CompanionFace({ companion }: { companion: ListedCompanion }) {
+  const dark = useDark();
+  const image = faceImage(companion, dark);
+  if (image) return <img src={image} alt="" width={32} height={32} className="size-8 shrink-0" data-remote-companion-face={phoneFace(companion)} />;
+  if (companion.appearance === 'initial' && isCompanionColor(companion.color)) {
+    return (
+      <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full text-ui font-semibold" style={{ background: COMPANION_COLORS[companion.color][dark ? 'dark' : 'light'], color: dark ? '#1d1b2a' : '#fff' }} aria-hidden data-remote-companion-face="initial">
+        {companion.name.slice(0, 1).toUpperCase()}
+        <span className={`absolute -right-px -bottom-px size-2.5 rounded-full ring-2 ring-card ${STATE_DOT[companion.state]}`} />
+      </span>
+    );
+  }
+  return (
+    <span className="relative">
+      <Bot className="size-4 text-accent-ink" aria-hidden />
+      <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[companion.state]}`} />
+    </span>
+  );
+}
 
 /**
  * The companions, what needs you first. `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
@@ -37,10 +77,7 @@ export function CompanionsStrip({ companions, prompts, variant, labelOf, selecte
               data-remote-companion={c.name}
               data-remote-companion-state={c.state}
             >
-              <span className="relative">
-                <Bot className="size-4 text-accent-ink" aria-hidden />
-                <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[c.state]}`} />
-              </span>
+              <CompanionFace companion={c} />
               <span className="flex flex-col leading-tight">
                 <span className="text-ui font-semibold">{c.name}</span>
                 <span className="text-meta text-muted">{companionLine(c)}</span>

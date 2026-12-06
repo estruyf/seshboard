@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Bot, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, Lightbulb, LoaderCircle, MessageCircleQuestion } from 'lucide-react';
+import { ChevronDown, ChevronRight, Lightbulb } from 'lucide-react';
 import { lookScheduleLine, type CompanionSuggestion, type NamedCompanion, type SuggestionAction } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { ACTIVITY_WORD, companionActivity, type ActivityState } from '../../state/companions.ts';
+import { ACTIVITY_AVATAR, ACTIVITY_WORD, companionActivity } from '../../state/companions.ts';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { useAvatarState, useCompanionMoment } from './useCompanionFace.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -15,12 +17,6 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { formatTokens } from '../usage/usageModel.ts';
 import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 
-const ICON: Record<ActivityState, ReactNode> = {
-  working: <LoaderCircle size={15} className="shrink-0 animate-spin text-accent-ink" aria-hidden />,
-  waiting: <CircleAlert size={15} className="shrink-0 animate-pulse text-warn" aria-hidden />,
-  done: <CircleCheck size={15} className="shrink-0 text-faint" aria-hidden />,
-  failed: <CircleX size={15} className="shrink-0 text-error" aria-hidden />,
-};
 /** The most rows before Show all. */
 const FIRST_ROWS = 6;
 
@@ -57,10 +53,17 @@ function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; s
   const nameOf = (root: string) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
   const open_ = (id: string) => useSessions.getState().select(id);
   const Chevron = open ? ChevronDown : ChevronRight;
+  const face = useAvatarState(companion);
+  const moment = useCompanionMoment(companion, activity.rows.filter((r) => r.state === 'done').length);
   return (
     <section className="@container rounded-xl border border-border bg-card px-4 py-3 @max-[560px]:px-3" aria-label={`${companion.name}'s activity`} data-companion-activity={companion.name}>
+      <div className="flex min-w-0 gap-3">
+      {/* Its own page: its face at 96px, alive (it blinks and follows the cursor). Folded, it shrinks to 32. */}
+      <span className="shrink-0" data-companion-page-avatar>
+        <CompanionAvatar companion={companion} state={face} size={open ? 96 : 32} alive moment={moment} />
+      </span>
+      <div className="min-w-0 flex-1">
       <button type="button" className="flex w-full min-w-0 items-center gap-2 text-left" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-tooltip={open ? 'Hide the activity' : 'Show the activity'} data-companion-activity-toggle>
-        <Bot size={15} className="shrink-0 text-accent-ink" aria-hidden />
         <h2 className="shrink-0 text-ui font-semibold text-text">Activity</h2>
         <span className="min-w-0 flex-1 truncate text-meta text-muted tabular-nums" data-companion-activity-line>
           {activity.line}
@@ -81,7 +84,7 @@ function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; s
             {activity.questions.map((q) => (
               <li key={q.sessionId}>
                 <button type="button" onClick={() => open_(q.sessionId)} disabled={q.own} className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left enabled:hover:bg-border/45" data-companion-activity-question={q.sessionId}>
-                  <MessageCircleQuestion size={15} className="shrink-0 text-warn" aria-hidden />
+                  <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
                   <span className="min-w-0 truncate text-ui text-text">{q.own ? `${companion.name} asks you, below` : (titleOf.get(q.sessionId) ?? companion.started.find((s) => s.sessionId === q.sessionId)?.title ?? 'A session')}</span>
                 </button>
               </li>
@@ -100,7 +103,9 @@ function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; s
             {shown.map((row) => (
               <li key={row.sessionId}>
                 <button type="button" onClick={() => open_(row.sessionId)} className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-border/45" data-companion-activity-row={row.sessionId} data-activity-state={row.state}>
-                  {row.kind === 'orchestrator' ? <OrchestratorIcon size={15} /> : ICON[row.state]}
+                  {/* The face this entry stands for (a finished one's happy eyes), not the companion's now. */}
+                  <CompanionAvatar companion={companion} state={ACTIVITY_AVATAR[row.state]} size={24} labelled={false} />
+                  {row.kind === 'orchestrator' && <OrchestratorIcon size={15} />}
                   <span className="min-w-0 flex-1 truncate text-ui font-semibold text-text">{titleOf.get(row.sessionId) ?? row.title}</span>
                   <span className="shrink-0 truncate text-meta text-muted">
                     {nameOf(row.projectRoot)} · <span className={row.state === 'waiting' ? 'text-warn' : row.state === 'failed' ? 'text-error' : ''}>{ACTIVITY_WORD[row.state]}</span>
@@ -116,6 +121,8 @@ function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; s
           )}
         </div>
       )}
+      </div>
+      </div>
     </section>
   );
 }
@@ -134,6 +141,8 @@ function Suggestions({ companion }: { companion: NamedCompanion }) {
     try {
       await client.call('companions.suggestion', { id: companion.id, suggestionId: s.id, action });
       if (action === 'start') toast(`Sent to ${companion.name}`);
+      // It looks away, once, at Never for this.
+      if (action === 'never') useCompanions.getState().moment(companion.id, 'away');
     } catch (e) {
       toast(`Could not answer it: ${e instanceof Error ? e.message : String(e)}`, { tone: 'error' });
     } finally {

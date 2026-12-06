@@ -113,7 +113,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     // Its header names the companion with its mark, never its folder's id.
     const header = `document.querySelector('[data-current-session="${ownId}"] [data-session-meta]')`;
     const folderId = ownFolder.split(/[\\/]/).filter(Boolean).at(-1)!;
-    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-icon]') && ${header}?.innerText.includes(${JSON.stringify(name)})`, 5_000))) return `its session's header has no companion mark or name (${JSON.stringify(await js(win, `${header}?.innerText`))})`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-avatar]') && ${header}?.innerText.includes(${JSON.stringify(name)})`, 5_000))) return `its session's header has no companion mark or name (${JSON.stringify(await js(win, `${header}?.innerText`))})`;
     if (await js(win, `document.querySelector('[data-current-session="${ownId}"]').innerText.includes(${JSON.stringify(folderId)})`)) return 'its session shows its folder’s id';
     await deps.shot('companion-row.png');
 

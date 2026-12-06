@@ -1,3 +1,4 @@
+import { faceSvg, facePaint, isCompanionBody, isCompanionColor } from '@seshboard/protocol/remote-client';
 import type { RemoteCompanion, RemoteSessions } from '@seshboard/protocol/remote-client';
 
 /*
@@ -90,4 +91,19 @@ export function companionActivity(
   const failed = rows.filter((r) => r.state === 'failed').length;
   const parts = [working ? `${working} working` : null, questions.length ? `${questions.length} waiting for you` : null, failed ? `${failed} failed` : null].filter(Boolean);
   return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
+}
+
+/** The face a companion shows on the phone: its state there (`needs-you`, `working`, `idle`) as the desktop's priority has it. */
+export function phoneFace(c: Pick<RemoteCompanion, 'state'>): 'question' | 'working' | 'idle' {
+  return c.state === 'needs-you' ? 'question' : c.state === 'working' ? 'working' : 'idle';
+}
+
+/**
+ * A companion's 32px face as an image's address: drawn by the protocol's builder (the desktop's drawing), from its body
+ * and palette colour only, so it is never markup on the page. Null for one with the plain initial, or from a computer
+ * before faces.
+ */
+export function faceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color' | 'state'>, dark: boolean): string | null {
+  if (c.appearance !== 'face' || !isCompanionBody(c.body) || !isCompanionColor(c.color)) return null;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, phoneFace(c), 32, facePaint(c.color, dark)))}`;
 }

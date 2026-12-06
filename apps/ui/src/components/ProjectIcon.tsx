@@ -1,10 +1,13 @@
 import { Monitor } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ProjectIcon as Icon, ProjectInfo } from '@seshboard/protocol/client';
 import { basename } from '../lib/format.ts';
 import { accentFromPixels, letterColor } from '../lib/projectColor.ts';
 import { isQuestionsFolder } from '../lib/questions.ts';
 import { companionOfFolder } from '../state/companions.ts';
+import { useCompanions } from '../state/companionsStore.ts';
+import { CompanionAvatar } from './companions/CompanionAvatar.tsx';
+import { useAvatarState } from './companions/useCompanionFace.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
 import { useProjects } from '../state/projectsStore.ts';
 import { useThemes } from '../state/themeStore.ts';
@@ -105,5 +108,14 @@ function ProjectTile({ project, root, size, name: given, letters }: { project: P
   const name = given ?? companion ?? project?.name ?? basename(root);
   // Project colours off (Settings › Theme): pictures and emoji in grey, letters in grey on a neutral tile.
   const colored = usePreferences((s) => s.prefs.projectColors);
-  return <ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} question={question} companion={companion !== null} />;
+  if (companion !== null) return <CompanionFolderAvatar root={root} size={size} fallback={<ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} companion />} />;
+  return <ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} question={question} />;
+}
+
+/** A companion's folder where a project's icon goes (its chat's header, Home, panes): its head at 16 or 24, in its state now. */
+function CompanionFolderAvatar({ root, size, fallback }: { root: string; size: number; fallback: ReactNode }) {
+  const companion = useCompanions((s) => companionOfFolder(root, s.companions));
+  const face = useAvatarState(companion);
+  if (!companion) return fallback;
+  return <CompanionAvatar companion={companion} state={face} size={size <= 18 ? 16 : 24} labelled={false} />;
 }
