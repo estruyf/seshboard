@@ -349,8 +349,9 @@ describe('the other saves', () => {
     triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, activeHours: work } as unknown as Trigger);
     const save = (extra: Record<string, unknown>) => tools.run('s1', 'save_trigger', { trigger: { id: 't1', ...extra } });
     await save({});
+    await save({ activeHours: { ...work, days: [5, 4, 3, 2, 1] } });
     await save({ activeHours: null });
-    expect([active(0), active(1), active(2)]).toEqual(['Mon to Fri, 09:00 to 18:00', null, 'any time, or as Triggers settings say']);
+    expect([active(0), active(1), active(2), active(3)]).toEqual(['Mon to Fri, 09:00 to 18:00', null, null, 'any time, or as Triggers settings say']);
   });
 
   it('shows the priority of a new trigger that isn’t Normal, and a change of a saved one’s, also back to Normal', async () => {
