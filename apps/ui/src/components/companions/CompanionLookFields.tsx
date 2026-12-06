@@ -87,7 +87,8 @@ export function LookSegments({ value, onChange }: { value: CompanionAppearance; 
     <SegmentedControl
       mode="radio"
       label="Look"
-      size="sm"
+      // The fields beside it are 28px high (`SELECT_FIELD`): md matches them.
+      size="md"
       value={value}
       onChange={onChange}
       segments={[
