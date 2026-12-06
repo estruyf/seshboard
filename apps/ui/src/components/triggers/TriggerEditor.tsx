@@ -54,6 +54,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Stepper } from '../ui/Stepper.tsx';
+import { useMinute } from '../focus/useMinute.ts';
 import { ActiveHoursPicker, WORK_HOURS } from './ActiveHoursPicker.tsx';
 import { TriggerPromptField } from './TriggerPromptField.tsx';
 
@@ -206,8 +207,8 @@ function TriggerEditor({ request, onClose }: { request: TriggerEditorRequest; on
   // What Use the default means now, from Triggers settings.
   const whenOnAgain = useTriggers((s) => s.settings.whenOnAgain);
   const settingsHours = useTriggers((s) => s.settings.activeHours);
-  // The status line under the hours reads the time when the editor renders; a change of the form renders it again.
-  const now = Date.now();
+  // The status line under the hours keeps up with the clock while it shows.
+  const now = useMinute(form.activeHours !== null);
   const [folded, setFolded] = useState(() => initialFolds(form));
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);

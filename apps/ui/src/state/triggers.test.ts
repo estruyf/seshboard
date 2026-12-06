@@ -208,6 +208,7 @@ describe('the editor’s sections', () => {
     const at = (text: string) => new Date(`2026-10-${text}:00`).getTime();
     expect(hoursStatus(work, at('20T10:30'))).toBe('Active now, quiet from today 18:00.');
     expect(hoursStatus(work, at('23T19:00'))).toBe('Quiet now, active from Mon 09:00.');
+    expect(hoursStatus({ days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' }, at('20T10:30'))).toBe('Active now, all the time.');
     expect(hoursLine(null)).toBe('Any time');
     expect(hoursLine(work)).toBe('Same as Triggers settings: Mon to Fri, 09:00 to 18:00');
   });

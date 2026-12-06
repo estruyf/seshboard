@@ -38,6 +38,6 @@ export function useTriggersListContext(now: number): ListContext {
       // A built-in hidden from the list still has a name.
       pipelineName: (id) => pipelines.find((p) => p.id === id)?.name ?? BUILT_IN_PIPELINES.find((p) => p.id === id)?.name ?? null,
     }),
-    [settings.switch, projectSwitches, repoInfo, profiles, defaultId, models, pipelines, projects, now],
+    [settings.switch, settings.activeHours, projectSwitches, repoInfo, profiles, defaultId, models, pipelines, projects, now],
   );
 }

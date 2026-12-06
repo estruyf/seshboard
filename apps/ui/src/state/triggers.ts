@@ -486,8 +486,9 @@ export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxA
 export function hoursStatus(hours: ActiveHours, now: number): string {
   const change = hoursChangeAt(hours, now);
   const when = change === null ? null : formatNext(change, now).replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase());
+  // A window has a day, so one that never changes is open all the time.
   if (inActiveHours(hours, now)) return when ? `Active now, quiet from ${when}.` : 'Active now, all the time.';
-  return when ? `Quiet now, active from ${when}.` : 'Never active.';
+  return `Quiet now, active from ${when}.`;
 }
 
 /** A folded When may it run?: Triggers settings' hours, which a trigger without its own follows, or any time. */
