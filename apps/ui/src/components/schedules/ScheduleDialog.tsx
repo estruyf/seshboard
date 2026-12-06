@@ -7,7 +7,7 @@ import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
-import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, runsNote, toggleDay, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
+import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, runsNote, toggleDay, untilAfter, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
 import { saveSchedule } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -34,7 +34,10 @@ const NTH_OPTIONS = [
   { value: '-1', label: 'last' },
 ];
 const WEEKDAY_OPTIONS = [{ value: 'workday', label: 'working day' }, ...WEEK_ORDER.map((d) => ({ value: String(d), label: DAY_NAMES[d] }))];
-const DURING_EVERY = [15, 30, 60, 120, 180, 360].map((m) => ({ value: String(m), label: m < 60 ? `${m} minutes` : m === 60 ? 'hour' : `${m / 60} hours` }));
+const DURING_MINUTES = [15, 30, 60, 120, 180, 360];
+const duringLabel = (m: number) => (m === 60 ? 'hour' : m > 60 && m % 60 === 0 ? `${m / 60} hours` : `${m} minutes`);
+/** The choices, with a saved value that isn't one of them (an agent's 45 minutes) in its place. */
+const duringOptions = (current: number) => [...new Set([...DURING_MINUTES, current])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: duringLabel(m) }));
 const ENDS: Array<{ value: ScheduleForm['ends']; label: string }> = [
   { value: 'never', label: 'Never' },
   { value: 'date', label: 'On a date' },
@@ -256,13 +259,13 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
         {form.repeat !== 'once' && (
           <Row label="During the day" labelId={`${id}-during`}>
             <div className="flex min-h-7 flex-wrap items-center gap-2">
-              <Checkbox checked={form.during} onChange={(during) => update({ during })} dataAttrs={{ 'data-schedule-during': true }}>
+              <Checkbox checked={form.during} onChange={(during) => update(during ? { during, duringUntil: untilAfter(form.time, form.duringUntil) } : { during })} dataAttrs={{ 'data-schedule-during': true }}>
                 <span className="text-ui text-text">Repeat during the day</span>
               </Checkbox>
               {form.during && (
                 <>
                   <span className="text-ui text-muted">every</span>
-                  <Select<string> label="Every" className={CHIP} value={String(form.duringEvery)} onChange={(v) => update({ duringEvery: Number(v) })} options={DURING_EVERY} dataAttrs={{ 'data-schedule-during-every': true }} />
+                  <Select<string> label="Repeat every" className={CHIP} value={String(form.duringEvery)} onChange={(v) => update({ duringEvery: Number(v) })} options={duringOptions(form.duringEvery)} dataAttrs={{ 'data-schedule-during-every': true }} />
                   <label htmlFor={`${id}-until`} className="text-ui text-muted">
                     until
                   </label>

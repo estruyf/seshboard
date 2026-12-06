@@ -152,6 +152,17 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
   };
 }
 
+/** An until time after the first run: as it is when it already is, else two hours on, at 23:45 at the latest. */
+export function untilAfter(time: string, until: string): string {
+  const minutes = (t: string) => {
+    const [h, m] = t.split(':').map(Number);
+    return (h ?? 0) * 60 + (m ?? 0);
+  };
+  if (minutes(until) > minutes(time)) return until;
+  const at = Math.min(minutes(time) + 120, 23 * 60 + 45);
+  return `${pad(Math.floor(at / 60))}:${pad(at % 60)}`;
+}
+
 /** The rule the fields make. An `after` end's count (`done`) is the engine's: it keeps the saved one. */
 export function ruleOf(form: ScheduleForm): ScheduleRule {
   if (form.repeat === 'once') return { kind: 'once', date: form.date, time: form.time };

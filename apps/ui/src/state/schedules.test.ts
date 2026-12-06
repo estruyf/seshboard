@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nextRuns, type Schedule, type ScheduleLastRun, type ScheduleRule } from '@seshboard/protocol/client';
-import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, runsNote, toggleDay } from './schedules.ts';
+import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, runsNote, toggleDay, untilAfter } from './schedules.ts';
 
 const savedTz = process.env.TZ;
 beforeAll(() => {
@@ -98,6 +98,13 @@ describe('the schedule dialog', () => {
     expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2, done: 2 } })).toBe('It has already run 2 times, so it ends now.');
     expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 1, done: 1 } })).toBe('It has already run once, so it ends now.');
     expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6 } })).toBeNull();
+  });
+
+  it('moves the until time past the first run when Repeat during the day is ticked', () => {
+    expect(untilAfter('09:00', '17:00')).toBe('17:00');
+    expect(untilAfter('18:00', '17:00')).toBe('20:00');
+    expect(untilAfter('17:00', '17:00')).toBe('19:00');
+    expect(untilAfter('22:30', '17:00')).toBe('23:45');
   });
 
   it('keeps a weekly rule\'s start date through an edit, also at every week', () => {
