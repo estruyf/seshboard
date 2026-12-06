@@ -456,6 +456,30 @@ export class Orchestrator {
   }
 
   /**
+   * message_session to a companion's chat on another computer (#424), after the caller checked that this session may
+   * (its card): the same route as any message there (`session.message`, or the outbox while that computer is away).
+   */
+  async messageThere(from: string, key: string, title: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const text = typeof args.text === 'string' ? args.text.trim() : '';
+    if (!text) return fail('message_session needs a text.');
+    const route = this.routeTo(from, key, title, text, args.wait === true);
+    if ('error' in route) return fail(route.error);
+    return this.deliver(from, key, title, route, args);
+  }
+
+  /** wait_for_session on a companion's chat on another computer (#424): as for any session there. */
+  async waitThere(from: string, key: string, title: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const remote = parseRemoteKey(key);
+    if (!remote) return fail('That is not a session on another computer.');
+    if (this.waits.deadlock(from, key)) return fail(`${title} is waiting for your reply. Finish your turn to answer it.`);
+    if (this.remoteTurns.status(remote.computerId, remote.sessionId) === 'working') {
+      const ended = await this.waits.wait(from, key, waitMs(args));
+      if (ended.end === 'timeout' || ended.end === 'cancelled') return { text: waitedText(title, ended, args) };
+    }
+    return this.readOn(from, remote.computerId, remote.sessionId);
+  }
+
+  /**
    * A session `sessionId` may message and wait for, by the id message_session and wait_for_session were given: one it
    * started, the one that started it, or one it is linked with (`AgentLinks.allows`).
    */

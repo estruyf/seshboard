@@ -1173,10 +1173,12 @@ export class RemoteHub {
   private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): RemoteSession {
     const listed = this.list().sessions.find((s) => s.id === sessionId);
     if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
-    this.checkAgent(device, agent, 'message', listed.projectId);
+    // A companion's chat (#424) is in no project: agents there may message it where the Message level allows.
+    const companion = this.options.companions?.list().some((c) => c.sessionId === sessionId) ?? false;
+    this.checkAgent(device, agent, 'message', companion ? null : listed.projectId);
     const origin = this.origins.agentOf(sessionId);
     const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
-    if (!started && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
+    if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
     return listed;
   }
 
@@ -1576,7 +1578,7 @@ export class RemoteHub {
         const visible = (root: string) => policy?.projects === 'all' || !policy || policy.projects.includes(projectIdOf(root));
         const companions = (this.options.companions?.list() ?? []).slice(0, 50).map((c) => {
           const roots = c.projects ?? [...names.keys()];
-          return { name: c.name, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null };
+          return { name: c.name, sessionId: c.sessionId, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null };
         });
         this.log('info', `Remote: "${agent.title}" on ${device.name} listed the companions`);
         return { companions };

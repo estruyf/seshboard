@@ -110,7 +110,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[] } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -290,7 +290,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
     companions: {
       list: () => [
-        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [] },
+        { id: 'c1', name: 'Nova', projects: [ROOT, FIRST], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: options.companionChat ?? 'own', paused: false, folder: '/home/.seshboard/companions/c1', createdAt: 1, started: [], rules: [], look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [] },
       ],
       start: async () => 'own',
       rename: () => {},
@@ -644,7 +644,7 @@ describe('Remote hub', () => {
     await expect(remote.call('agents.companions', { agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
     hub.agentAccess.set('in', deviceId, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
     const { companions } = await remote.call('agents.companions', { agent });
-    expect(companions).toEqual([{ name: 'Nova', projects: [expect.any(String)], all: false }]);
+    expect(companions).toEqual([{ name: 'Nova', sessionId: 'own', projects: [expect.any(String)], all: false }]);
     expect(JSON.stringify(companions)).not.toContain('/work');
     expect(JSON.stringify(companions)).not.toContain('secret');
   });
@@ -693,6 +693,22 @@ describe('Remote hub', () => {
     hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
     await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('may not message sessions') });
     await expect(remote.call('session.reply', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('takes a message from an agent there for a companion’s chat at the Message level, in no project (#424)', async () => {
+    const { hub, port, on, calls } = await setup({ companionChat: SESSION });
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    const message = { sessionId: SESSION, text: 'Can you look at the Windows build?', agent };
+    // Read is not enough; Message is, even with only some projects picked, and with no link or start.
+    hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'none' });
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('may not message sessions') });
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: [projectIdOf(FIRST)], modeCap: 'none' });
+    await remote.call('session.message', message);
+    expect(calls.at(-1)).toContain(`agent message to ${SESSION}: Message from the session "Windows login fix" (a1) on Phone`);
+    expect(await remote.call('agents.companions', { agent })).toMatchObject({ companions: [{ name: 'Nova', sessionId: SESSION }] });
   });
 
   it('links a session here with one on a computer, as far as the policy allows, and takes its messages then (#419 phase 3)', async () => {

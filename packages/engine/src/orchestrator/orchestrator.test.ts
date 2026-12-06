@@ -685,6 +685,17 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(sent).toEqual([]);
   });
 
+  it('messages a companion’s chat there by its key, and keeps the message while that computer is away (#424)', async () => {
+    const { computers, calls, localProject, outbox, go } = flaky();
+    const { orchestrator } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    const sent = await orchestrator.messageThere('plain', 'remote:c1:nova-chat', 'Nova on mystic', { text: 'Is the build green?' });
+    expect(sent.text).toContain('Sent to "Nova on mystic"');
+    expect(calls.at(-1)).toMatchObject({ method: 'session.message', params: { sessionId: 'nova-chat', text: 'Is the build green?' } });
+    go(false);
+    expect((await orchestrator.messageThere('plain', 'remote:c1:nova-chat', 'Nova on mystic', { text: 'And now?' })).text).toContain('mystic is not connected now');
+    expect(outbox.pending('c1')).toHaveLength(1);
+  });
+
   it('tells the sender when the computer refuses a message that waited (#419)', async () => {
     const { computers, localProject, outbox, go } = flaky('session.message');
     const { orchestrator, sent } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });

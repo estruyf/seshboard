@@ -6092,6 +6092,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:companion-messages-across-computers",
+      "name": "Message a companion on another computer by name (companion:Nova@mystic) after a card, and wait for its reply; a companion messages what it started there; messages wait for a computer that is away",
+      "page": "other-computers"
+    },
+    {
       "id": "palette:new-companion",
       "name": "New companion…",
       "page": "sessions/orchestrator"

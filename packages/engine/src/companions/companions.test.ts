@@ -421,6 +421,29 @@ describe('Companions: on other computers (#419)', () => {
   });
 });
 
+describe('Companions: through #419’s links', () => {
+  it('makes what it starts a link row, and messages and waits through #419’s paths after its rule', async () => {
+    const linked: unknown[][] = [];
+    const routed: unknown[][] = [];
+    const { companions, cards } = setup({
+      links: {
+        startedBy: (parent, session, title, reportBack) => void linked.push([parent, session, title, reportBack]),
+        message: async (session, args) => (routed.push(['message', session, args.session]), { text: 'sent' }),
+        wait: async (session, args) => (routed.push(['wait', session, args.session]), { text: 'waited' }),
+      },
+    });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.', report_back: true });
+    expect(linked).toEqual([['own-1', 'worker-1', 'Fix', true]]);
+    await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'One' });
+    await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Two' });
+    await companions.run(id, 'own-1', 'message_session', { session: 'remote:m:linked', text: 'Hi' });
+    await companions.run(id, 'own-1', 'wait_for_session', { session: 'worker-1' });
+    expect(cards.filter((c) => c.tool === 'message_session')).toHaveLength(1);
+    expect(routed).toEqual([['message', 'own-1', 'worker-1'], ['message', 'own-1', 'worker-1'], ['message', 'own-1', 'remote:m:linked'], ['wait', 'own-1', 'worker-1']]);
+  });
+});
+
 describe('Companions: around it', () => {
   it('forgets its own session when it is deleted, and a deleted companion leaves its sessions alone', async () => {
     const { companions, store } = setup();

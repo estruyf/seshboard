@@ -125,6 +125,16 @@ export interface CompanionsDeps {
     read(sessionId: string, computer: string, remoteId: string): Promise<OrchestratorToolResult>;
     computers(sessionId: string, projectRoot: string | undefined): Promise<OrchestratorToolResult>;
   };
+  /**
+   * #419's paths for what a companion started and is linked with (`AgentLinks`): a started session becomes a link row
+   * (`startedBy`), and message_session and wait_for_session go through them, here, on another computer and through the
+   * outbox while that computer is away. Left out (tests): the companion's own delivery, on this computer only.
+   */
+  links?: {
+    startedBy(parentId: string, sessionId: string, title: string, reportBack: boolean): void;
+    message(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+    wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+  };
   /** The message limits of Settings › Remote (#419), which messages to a companion count against too. */
   messageLimits?(): { perHour: number; withoutYou: number };
   /** Tokens of these sessions, today and over the last 7 days (Usage's by-session rows). */
@@ -653,13 +663,20 @@ export class Companions {
     }
     if (choice === 'block') return fail(blockedText(companion, 'start sessions', project.name));
     const result = await this.deps.elsewhere.start(sessionId, project.root, args, choice !== 'allow');
-    if (result.key) this.adopt(companion.id, result.key, project.root, args.title, false);
+    if (result.key) this.adopt(companion.id, result.key, project.root, args.title, args.reportBack === true, true);
     return { text: result.text, ...(result.error ? { error: true } : {}) };
   }
 
-  private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean): void {
+  /**
+   * A session it started: kept for list_sessions, the Activity and "Started by", and a link row of #419's (a session on
+   * another computer has one already, from its start), which then reports back and carries its messages.
+   */
+  private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false): void {
     this.deps.store.addSession(companionId, { sessionId, projectRoot, title });
-    if (reportBack) this.reporting.add(sessionId);
+    const chat = this.deps.store.get(companionId)?.sessionId ?? null;
+    if (this.deps.links && chat) {
+      if (!linked) this.deps.links.startedBy(chat, sessionId, title, reportBack);
+    } else if (reportBack) this.reporting.add(sessionId);
     this.deps.changed();
   }
 
@@ -748,6 +765,7 @@ export class Companions {
   }
 
   private async message(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    if (this.deps.links) return this.messageVia(companion, sessionId, args, this.deps.links);
     const target = this.startedOf(companion, args.session);
     if ('error' in target) return fail(target.error);
     const body = typeof args.text === 'string' ? args.text.trim() : '';
@@ -782,7 +800,30 @@ export class Companions {
     return { text: await this.afterWait(target, await ended, args) };
   }
 
+  /**
+   * message_session through #419's paths: a session it started (behind its rule: a card the first time, unless Allow or
+   * Block says otherwise), one it is linked with, or another companion (here or on another computer, with their card).
+   */
+  private async messageVia(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>, links: NonNullable<CompanionsDeps['links']>): Promise<OrchestratorToolResult> {
+    const id = typeof args.session === 'string' ? args.session.trim() : '';
+    const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id && s.kind !== 'own');
+    if (started) {
+      const body = typeof args.text === 'string' ? args.text.trim() : '';
+      const asked = `${sessionId}\n${id}`;
+      const gate = await this.gate(companion, 'message_session', started.projectRoot, async () => {
+        if (this.allowedTargets.has(asked)) return true;
+        const ok = (await this.deps.askCard?.(sessionId, { tool: 'message_session', title: `wants to message "${started.title}"`, description: 'Allow lets it message this session from now on, until Seshboard restarts.', lines: [['To', started.title]], text: { label: 'Message', text: body } })) ?? true;
+        if (ok) this.allowedTargets.add(asked);
+        return ok;
+      });
+      if (gate === 'blocked') return fail(blockedText(companion, 'message its sessions', 'this project'));
+      if (gate === 'denied') return { text: `The user did not send it to "${started.title}". Do not ask again for it; go on.` };
+    }
+    return links.message(sessionId, args);
+  }
+
   private async waitFor(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    if (this.deps.links) return this.deps.links.wait(sessionId, args);
     const target = this.startedOf(companion, args.session);
     if ('error' in target) return fail(target.error);
     if (this.waits.deadlock(sessionId, target.id)) return fail(`"${target.title}" is waiting for your reply. Finish your turn to answer it.`);

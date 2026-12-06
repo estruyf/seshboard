@@ -97,6 +97,7 @@ import {
   type LaterDraft,
   type OrchestratorWorker,
   type SeshboardTool,
+  type RemoteAgentOrigin,
   type OrchestratorToolResult,
   type WorkerStatus,
   type QueueSession,
@@ -191,7 +192,7 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { CompanionStore } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
-import { companionsOn, writeCompanionsThere } from './companions/companionsElsewhere.ts';
+import { companionsOn, CompanionsSeen, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
@@ -250,7 +251,7 @@ import { deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
-import { parseRemoteKey } from './orchestrator/remoteStart.ts';
+import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -1753,8 +1754,10 @@ export function createEngine(options: EngineOptions): Engine {
     findOn: (sessionId, computer, query, limit) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit), sessionId, computer),
     readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
     // A companion (`companion:Nova`) is a target too, behind a card the first time (#424).
-    messageChild: (sessionId, args) => (companions.targetOf(args.session) ? companions.messageFrom(sessionId, args) : orchestrator.messageChild(sessionId, args)),
-    waitFor: (sessionId, args) => (companions.targetOf(args.session) ? companions.waitForCompanion(sessionId, args) : orchestrator.waitFor(sessionId, args)),
+    // A companion (`companion:Nova`, or `companion:Nova@mystic` on another computer) is a target too, behind a card
+    // the first time (#424).
+    messageChild: (sessionId, args) => routeMessage(sessionId, args),
+    waitFor: (sessionId, args) => routeWait(sessionId, args),
     links: {
       link: async (sessionId, peerSessionId, peerTitle) => (parseRemoteKey(peerSessionId) ? orchestrator.linkOn(sessionId, peerSessionId, 'agent') : orchestrator.link(sessionId, peerSessionId, peerTitle, 'agent')),
       remotePeer: async (sessionId, peerKey) => {
@@ -1963,6 +1966,12 @@ export function createEngine(options: EngineOptions): Engine {
       const tokens = result.usage.reduce((sum, u) => sum + u.tokens.input + u.tokens.output + u.tokens.cacheRead + u.tokens.cacheWrite, 0);
       return { tokens, error: result.error ?? null };
     },
+    // What it starts is a link row of #419's, so its messages and waits go where any session's go.
+    links: {
+      startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
+      message: (sessionId, args) => routeMessage(sessionId, args),
+      wait: (sessionId, args) => routeWait(sessionId, args),
+    },
     elsewhere: {
       start: (parentId, root, args, ask) => orchestrator.startOnFor(parentId, root, args, ask),
       find: (sessionId, computer, query, limit, root) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit, root), sessionId, computer),
@@ -1972,6 +1981,59 @@ export function createEngine(options: EngineOptions): Engine {
     changed: () => broadcast('companions.changed', { companions: companions.infos() }),
     log,
   });
+  /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */
+  const companionsSeen = new CompanionsSeen();
+  const askCompanionsThere = async (picked: readonly PairedComputerLite[], origin: RemoteAgentOrigin) => {
+    const rows = await companionsOn(picked, { call: (id, method, params) => requireComputers().call(id, method, params), outgoing: (id) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', id) }) }, origin).catch(() => []);
+    companionsSeen.remember(rows);
+    return rows;
+  };
+  /** `companion:Nova@mystic`: that companion's chat there, as a `remote:` key, asking that computer when it isn't known yet. */
+  const companionThere = async (sessionId: string, target: { name: string; computer: string }): Promise<{ key: string; title: string } | { error: string }> => {
+    let found = companionsSeen.find(target.computer, target.name);
+    const listed = (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
+    const computer = listed.find((c) => c.id === target.computer || c.name.toLowerCase() === target.computer.toLowerCase());
+    if (!computer) return { error: `No paired computer called "${target.computer}".` };
+    if (computer.connected) {
+      await askCompanionsThere([computer], { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) });
+      found = companionsSeen.find(computer.id, target.name);
+    }
+    if (!found) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
+    if (!found.companion.sessionId) return { error: `${found.companion.name} on ${found.computer} has no chat yet. The user opens it there first.` };
+    return { key: remoteSessionKey(found.computerId, found.companion.sessionId), title: `${found.companion.name} on ${found.computer}` };
+  };
+  /** Sessions you allowed to message a companion on another computer: `<session>\n<key>`, until a restart. */
+  const allowedThere = new Set<string>();
+  /** message_session for any session: a companion here, one on another computer, else what #419 routes (started, linked). */
+  const routeMessage = async (sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> => {
+    if (companions.targetOf(args.session)) return companions.messageFrom(sessionId, args);
+    const there = parseCompanionThere(args.session);
+    if (!there) return orchestrator.messageChild(sessionId, args);
+    const target = await companionThere(sessionId, there);
+    if ('error' in target) return { text: target.error, error: true };
+    const text = typeof args.text === 'string' ? args.text.trim() : '';
+    const asked = `${sessionId}\n${target.key}`;
+    if (!allowedThere.has(asked)) {
+      const { allowed } = await hosts.askApproval(sessionId, {
+        tool: `${SESSION_TOOL_PREFIX}message_session`,
+        input: { companion: target.title, text },
+        title: `wants to message ${target.title}`,
+        description: `A companion on another computer. Allow lets this session message it from now on, until Seshboard restarts.`,
+        card: simpleCard('message', 'Allow', [['To', target.title]], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+      });
+      if (!allowed) return { text: `The user did not send it to ${target.title}. Do not ask again for it; go on.` };
+      allowedThere.add(asked);
+    }
+    return orchestrator.messageThere(sessionId, target.key, target.title, args);
+  };
+  const routeWait = async (sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> => {
+    if (companions.targetOf(args.session)) return companions.waitForCompanion(sessionId, args);
+    const there = parseCompanionThere(args.session);
+    if (!there) return orchestrator.waitFor(sessionId, args);
+    const target = await companionThere(sessionId, there);
+    if ('error' in target) return { text: target.error, error: true };
+    return orchestrator.waitThere(sessionId, target.key, target.title, args);
+  };
   /**
    * list_computers and find_sessions with `computer` add the companions on paired computers (#424, section 9): by name,
    * behind this computer's Outgoing level and that one's Incoming level. `only`: one computer, by its id or name.
@@ -1984,7 +2046,7 @@ export function createEngine(options: EngineOptions): Engine {
     const picked = lower ? listed.filter((c) => c.id === only || c.name.toLowerCase() === lower) : listed;
     if (!picked.length) return answer;
     const origin = { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) };
-    const rows = await companionsOn(picked, { call: (id, method, params) => requireComputers().call(id, method, params), outgoing: (id) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', id) }) }, origin).catch(() => []);
+    const rows = await askCompanionsThere(picked, origin);
     const lines = writeCompanionsThere(rows);
     return lines.length ? { text: `${answer.text}\n\n${lines.join('\n')}` } : answer;
   };

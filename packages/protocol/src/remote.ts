@@ -754,10 +754,11 @@ export const remoteContract = {
     /** What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. */
     'agents.policy': { params: z.object({}), result: RemoteAgentPolicy },
     /**
-     * This computer's companions, by name, for an agent on the calling computer: each with the projects it reaches that
-     * the policy lets that device see. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
+     * This computer's companions, by name, for an agent on the calling computer: each with its chat's id (which
+     * `session.message` and `session.reply` take, under the Message level) and the projects it reaches that the policy
+     * lets that device see. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
      */
-    'agents.companions': { params: z.object({ agent: RemoteAgentOrigin }), result: z.object({ companions: z.array(z.object({ name: z.string().max(MAX_COMPANION_NAME), projects: z.array(z.string().max(200)).max(200), all: z.boolean() })).max(50) }) },
+    'agents.companions': { params: z.object({ agent: RemoteAgentOrigin }), result: z.object({ companions: z.array(z.object({ name: z.string().max(MAX_COMPANION_NAME), sessionId: z.string().nullable().optional(), projects: z.array(z.string().max(200)).max(200), all: z.boolean() })).max(50) }) },
     /**
      * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
      * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.
