@@ -1,4 +1,4 @@
-import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerAfterPause, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+import { backOnLine, dayDiff, describeHours, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type ActiveHours, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerAfterPause, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 
 // The words and rules the Triggers view shares with the tray and the phone are in `packages/protocol/src/automationSwitch.ts`.
 export { backOnLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pausedByImport, pausedBySeshboard, untilClock, type OffChoice };
@@ -39,6 +39,8 @@ export function capPatch(cap: number | null, highSlots: number): Pick<TriggerSet
 export interface SwitchState {
   global: AutomationSwitch;
   projects: readonly ProjectTriggerSwitch[];
+  /** Triggers settings' active hours, for a trigger without its own; left out where nobody reads them. */
+  hours?: ActiveHours | null;
 }
 
 /** A project's triggers switch; a project without one is on. */
@@ -236,6 +238,9 @@ export function afterPauseDetail(trigger: { afterPause?: TriggerAfterPause }): s
   const own = ownAfterPause(trigger);
   return own === null ? null : own === 'skip' ? 'After a pause: skips' : 'After a pause: starts what came in';
 }
+
+/** Its own active hours on its card ("Active Mon to Fri, 09:00 to 18:00"); nothing while it follows Triggers settings or runs any time. */
+export const hoursDetail = (trigger: Pick<Trigger, 'activeHours'>): string | null => (trigger.activeHours ? `Active ${describeHours(trigger.activeHours)}` : null);
 
 /**
  * What the toast says when a switch went on from another device (the phone, the menu bar) while its dialog was open: the

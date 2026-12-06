@@ -1,26 +1,48 @@
 import { AlertTriangle, CalendarDays, Repeat } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
-import { describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
+import { carryDone, describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
-import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, toggleDay, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
+import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, runsNote, toggleDay, untilAfter, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
 import { saveSchedule } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
+import { Checkbox } from '../ui/Checkbox.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
+import { Select } from '../ui/Select.tsx';
+import { Stepper } from '../ui/Stepper.tsx';
 
 const REPEATS: RepeatKind[] = ['once', 'daily', 'weekdays', 'weekly', 'monthly'];
 /** The day toggles' letters, Monday first. */
 const DAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 const FIELD = 'field h-7 px-2.5 text-ui outline-none';
+const CHIP = 'field h-7 px-2 text-ui';
+const EVERY_WEEKS = [1, 2, 3, 4].map((n) => ({ value: String(n), label: n === 1 ? 'week' : `${n} weeks` }));
+const NTH_OPTIONS = [
+  { value: '1', label: 'first' },
+  { value: '2', label: 'second' },
+  { value: '3', label: 'third' },
+  { value: '4', label: 'fourth' },
+  { value: '-1', label: 'last' },
+];
+const WEEKDAY_OPTIONS = [{ value: 'workday', label: 'working day' }, ...WEEK_ORDER.map((d) => ({ value: String(d), label: DAY_NAMES[d] }))];
+const DURING_MINUTES = [15, 30, 60, 120, 180, 360];
+const duringLabel = (m: number) => (m === 60 ? 'hour' : m > 60 && m % 60 === 0 ? `${m / 60} hours` : `${m} minutes`);
+/** The choices, with a saved value that isn't one of them (an agent's 45 minutes) in its place. */
+const duringOptions = (current: number) => [...new Set([...DURING_MINUTES, current])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: duringLabel(m) }));
+const ENDS: Array<{ value: ScheduleForm['ends']; label: string }> = [
+  { value: 'never', label: 'Never' },
+  { value: 'date', label: 'On a date' },
+  { value: 'after', label: 'After a number of runs' },
+];
 
 /** One row of the dialog: the label on the left, the control on the right. */
 function Row({ label, htmlFor, children, labelId }: { label: string; htmlFor?: string; labelId?: string; children: React.ReactNode }) {
@@ -59,8 +81,10 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
   const [tried, setTried] = useState(false);
   const update = (patch: Partial<ScheduleForm>) => setForm((current) => ({ ...current, ...patch }));
 
-  const rule = ruleOf(form);
-  const problem = formProblem(form, Date.now());
+  // The runs an `after` end already had stay counted, as the engine keeps them at the save.
+  const rule = carryDone(ruleOf(form), schedule?.rule);
+  const note = runsNote(rule);
+  const problem = formProblem(form, Date.now(), schedule?.rule);
   const runs = useMemo(() => (ruleProblem(rule) ? [] : nextRuns(rule, now, 3)), [JSON.stringify(rule), now]);
 
   const models = useHosts((s) => s.models);
@@ -170,23 +194,52 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
                 })}
               </div>
             )}
-            {form.repeat === 'monthly' && (
-              <div className="flex items-center gap-2">
-                <label htmlFor={`${id}-day`} className="text-ui text-muted">
-                  Day
-                </label>
-                <input
-                  id={`${id}-day`}
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={form.monthDay}
-                  onChange={(e) => update({ monthDay: e.target.value })}
-                  className={`w-16 ${FIELD} ${tried && problem?.startsWith('Pick a day') ? 'border-error' : ''}`}
-                  data-schedule-month-day
-                />
-                <span className="text-meta text-muted">Shorter months use their last day.</span>
+            {form.repeat === 'weekly' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-ui text-muted">Every</span>
+                <Select<string> label="Every" className={CHIP} value={String(form.every)} onChange={(v) => update({ every: Number(v) })} options={EVERY_WEEKS} dataAttrs={{ 'data-schedule-every': true }} />
+                {(form.every > 1 || form.keepFrom) && (
+                  <>
+                    <label htmlFor={`${id}-from`} className="text-ui text-muted">
+                      from
+                    </label>
+                    <input id={`${id}-from`} type="date" value={form.from} onChange={(e) => update({ from: e.target.value })} className={`w-40 ${FIELD}`} data-schedule-from />
+                  </>
+                )}
               </div>
+            )}
+            {form.repeat === 'monthly' && (
+              <RadioGroup label="Day of the month" className="grid gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio checked={form.monthMode === 'day'} onSelect={() => update({ monthMode: 'day' })} className="text-ui" dataAttrs={{ 'data-schedule-month': 'day' }}>
+                    On day
+                  </Radio>
+                  <input
+                    id={`${id}-day`}
+                    type="number"
+                    min={1}
+                    max={31}
+                    aria-label="Day of the month"
+                    value={form.monthDay}
+                    onFocus={() => update({ monthMode: 'day' })}
+                    onChange={(e) => update({ monthDay: e.target.value, monthMode: 'day' })}
+                    className={`w-16 ${FIELD} ${tried && problem?.startsWith('Pick a day') ? 'border-error' : ''}`}
+                    data-schedule-month-day
+                  />
+                  <span className="text-meta text-muted">Shorter months use their last day.</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio checked={form.monthMode === 'nth'} onSelect={() => update({ monthMode: 'nth' })} className="text-ui" dataAttrs={{ 'data-schedule-month': 'nth' }}>
+                    On the
+                  </Radio>
+                  <Select<string> label="Which" className={CHIP} value={String(form.nth)} onChange={(v) => update({ nth: Number(v), monthMode: 'nth' })} options={NTH_OPTIONS} dataAttrs={{ 'data-schedule-nth': true }} />
+                  <Select<string> label="Weekday" className={CHIP} value={String(form.weekday)} onChange={(v) => update({ weekday: v === 'workday' ? 'workday' : Number(v), monthMode: 'nth' })} options={WEEKDAY_OPTIONS} dataAttrs={{ 'data-schedule-weekday': true }} />
+                </div>
+                <Radio checked={form.monthMode === 'last'} onSelect={() => update({ monthMode: 'last' })} className="text-ui" dataAttrs={{ 'data-schedule-month': 'last' }}>
+                  On the last day
+                </Radio>
+                {form.monthMode === 'nth' && form.weekday === 'workday' && <span className="text-meta text-muted">Working days are Monday to Friday. Holidays are not known.</span>}
+              </RadioGroup>
             )}
           </div>
         </Row>
@@ -203,6 +256,26 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
           </div>
         </Row>
 
+        {form.repeat !== 'once' && (
+          <Row label="During the day" labelId={`${id}-during`}>
+            <div className="flex min-h-7 flex-wrap items-center gap-2">
+              <Checkbox checked={form.during} onChange={(during) => update(during ? { during, duringUntil: untilAfter(form.time, form.duringUntil) } : { during })} dataAttrs={{ 'data-schedule-during': true }}>
+                <span className="text-ui text-text">Repeat during the day</span>
+              </Checkbox>
+              {form.during && (
+                <>
+                  <span className="text-ui text-muted">every</span>
+                  <Select<string> label="Repeat every" className={CHIP} value={String(form.duringEvery)} onChange={(v) => update({ duringEvery: Number(v) })} options={duringOptions(form.duringEvery)} dataAttrs={{ 'data-schedule-during-every': true }} />
+                  <label htmlFor={`${id}-until`} className="text-ui text-muted">
+                    until
+                  </label>
+                  <input id={`${id}-until`} type="time" value={form.duringUntil} onChange={(e) => update({ duringUntil: e.target.value })} className={`w-32 ${FIELD}`} data-schedule-during-until />
+                </>
+              )}
+            </div>
+          </Row>
+        )}
+
         <Row label="If missed" labelId={`${id}-missed`}>
           <RadioGroup label="If missed" className="grid gap-1.5">
             <Radio checked={form.missed === 'run'} onSelect={() => update({ missed: 'run' })} className="text-ui" dataAttrs={{ 'data-schedule-missed': 'run' }}>
@@ -213,6 +286,29 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
             </Radio>
           </RadioGroup>
         </Row>
+
+        {form.repeat !== 'once' && (
+          <Row label="Ends" labelId={`${id}-ends`}>
+            <div className="grid gap-2">
+              <SegmentedControl mode="radio" label="Ends" value={form.ends} onChange={(ends) => update({ ends })} segments={ENDS.map((e) => ({ ...e, data: { 'data-schedule-ends': e.value } }))} className="w-fit" />
+              {form.ends === 'date' && (
+                <div className="flex items-center gap-2">
+                  <label htmlFor={`${id}-end-date`} className="text-ui text-muted">
+                    Last run on or before
+                  </label>
+                  <input id={`${id}-end-date`} type="date" value={form.endDate} onChange={(e) => update({ endDate: e.target.value })} className={`w-40 ${FIELD}`} data-schedule-end-date />
+                </div>
+              )}
+              {form.ends === 'after' && (
+                <div className="flex items-center gap-2">
+                  <Stepper value={form.endRuns} min={1} max={999} onChange={(endRuns) => update({ endRuns })} label="Runs" less="Fewer runs" more="More runs" hook="schedule-end-runs" />
+                  <span className="text-ui text-text">{form.endRuns === 1 ? 'run' : 'runs'}</span>
+                  {note && <span className="text-meta text-muted" data-schedule-runs-left>{note}</span>}
+                </div>
+              )}
+            </div>
+          </Row>
+        )}
 
         <Row label="Next runs" labelId={`${id}-next`}>
           {runs.length > 0 ? (

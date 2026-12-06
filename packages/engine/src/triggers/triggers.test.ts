@@ -251,6 +251,23 @@ const issue = (number: number, extra: Partial<FakeIssue> = {}): FakeIssue => ({ 
 const edits = (calls: string[][]) => calls.filter((c) => c[0] === 'issue' && c[1] === 'edit');
 
 describe('trigger store', () => {
+  it('keeps a trigger\'s own active hours on a save without them, clears them on null, and an old version still compares the same', () => {
+    const w = world();
+    const hours = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    const t = w.save({ source: { kind: 'issues', label: 'seshboard' }, activeHours: hours });
+    const { activeHours: _h, createdAt: _c, updatedAt: _u, ...rest } = t;
+    expect(w.store.save({ ...rest, name: 'Renamed' }).activeHours).toEqual(hours);
+    expect(w.store.save({ ...rest, name: 'Renamed', activeHours: null }).activeHours).toBeNull();
+    // A version an older build kept, without the field: the same save again adds none.
+    const newest = w.db.prepare('SELECT trigger_json FROM trigger_versions WHERE trigger_id = ? ORDER BY rowid DESC LIMIT 1').get(t.id) as { trigger_json: string };
+    const old = JSON.parse(newest.trigger_json) as Record<string, unknown>;
+    delete old.activeHours;
+    w.db.prepare('INSERT INTO trigger_versions (id, trigger_id, at, made_by, trigger_json) VALUES (?, ?, ?, ?, ?)').run('v-old', t.id, 1, 'you', JSON.stringify(old));
+    const before = w.store.history(t.id).length;
+    w.store.save({ ...rest, name: 'Renamed', activeHours: null });
+    expect(w.store.history(t.id)).toHaveLength(before);
+  });
+
   it('saves, lists per project and across them, changes and deletes', () => {
     const w = world();
     const other = resolve(w.dir, '..');
@@ -2780,6 +2797,125 @@ describe("a trigger's own choice after a pause", () => {
     meanwhile(w, 1);
     const look = await w.watcher.look([t.byDefault, t.starts, t.skips].map((x) => w.store.get(x.id)!));
     expect(look).toEqual({ issues: 1, prs: 0, runs: 0, waiting: 0, ownChoice: 2, complete: true });
+  });
+});
+
+describe("a trigger's own active hours", () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+  const DAY = 24 * 60 * MINUTE;
+  /** The whole of one local weekday, from the test's clock: 0 today, 1 tomorrow. */
+  const allDay = (w: ReturnType<typeof world>, offset: number) => ({ days: [(new Date(w.now()).getDay() + offset) % 7], from: '00:00', to: '00:00' });
+
+  it('follows its own hours instead of Triggers settings\'', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 1) });
+    const own = w.save({ ...issues, name: 'Own hours', activeHours: allDay(w, 0) });
+    const settings = w.save({ ...issues, name: 'Settings hours' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    expect(w.store.eventsOf(own.id).map((e) => [e.event.key, e.event.status])).toEqual([['#1', 'started']]);
+    expect(w.store.get(settings.id)!.seededAt).toBeNull();
+  });
+
+  it('holds its queued item by its own hours, not Triggers settings\'', async () => {
+    const w = world();
+    const t = w.save({ ...issues, activeHours: allDay(w, 0) });
+    await w.watcher.check();
+    w.holds.next = { reason: 'at the focus limit', detail: '' };
+    w.fake.write((s) => s.issues!.push(issue(1)));
+    await w.tick();
+    // Triggers settings' hours are tomorrow, its own today: it isn't held.
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 1) });
+    expect(w.watcher.heldByOwnSettings('item-1')).toBe(false);
+    // Its own tomorrow, Triggers settings' today: it is.
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 0) });
+    w.store.save({ ...t, activeHours: allDay(w, 1) });
+    expect(w.watcher.heldByOwnSettings('item-1')).toBe(true);
+  });
+
+  it('checks nothing outside its hours, and keeps them after a restart', async () => {
+    const w = world();
+    const t = w.save({ ...issues, activeHours: allDay(w, 1) });
+    w.fake.clearCalls();
+    await w.tick();
+    expect(w.fake.calls()).toEqual([]);
+    expect(w.store.get(t.id)!.activeHours).toEqual(allDay(w, 1));
+  });
+
+  for (const afterPause of ['start', 'skip'] as const) {
+    it(`when its hours open again, follows its choice after a pause (${afterPause})`, async () => {
+      const w = world();
+      const t = w.save({ ...issues, afterPause, activeHours: allDay(w, 0) });
+      await w.watcher.check();
+      // Tomorrow it is quiet: what comes in waits for the same weekday next week.
+      await w.tick(DAY);
+      w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+      await w.tick();
+      expect(w.started).toEqual([]);
+      await w.tick(6 * DAY);
+      expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(afterPause === 'start' ? ['#1'] : []);
+    });
+  }
+
+  it('skips only the last quiet stretch: what changed in hours the app was off for still starts', async () => {
+    const w = world();
+    const day = (offset: number) => (new Date(w.now()).getDay() + offset) % 7;
+    const t = w.save({ ...issues, afterPause: 'skip', activeHours: { days: [day(0), day(2), day(4)], from: '00:00', to: '00:00' } });
+    await w.watcher.check();
+    // The app is off from today until day 4: #1 changes inside its hours (day 2), #2 in the last quiet stretch (day 3).
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now() + 2 * DAY).toISOString() }), issue(2, { updatedAt: new Date(w.now() + 3 * DAY).toISOString() })));
+    await w.tick(4 * DAY);
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#1']);
+  });
+
+  it('starts what changed after its last check and before its hours ended', async () => {
+    const w = world();
+    const day = (offset: number) => (new Date(w.now()).getDay() + offset) % 7;
+    const midnight = new Date(w.now()).setHours(0, 0, 0, 0);
+    w.setNow(midnight + (17 * 60 + 50) * MINUTE);
+    const t = w.save({ ...issues, afterPause: 'skip', intervalMinutes: 15, activeHours: { days: [day(0), day(1)], from: '09:00', to: '18:00' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(midnight + (17 * 60 + 55) * MINUTE).toISOString() }), issue(2, { updatedAt: new Date(midnight + 20 * 60 * MINUTE).toISOString() })));
+    // 18:00 is outside: nothing checks until 09:00 tomorrow.
+    await w.tick(10 * MINUTE);
+    w.setNow(midnight + DAY + 9 * 60 * MINUTE);
+    await w.tick(0);
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#1']);
+  });
+
+  it('keeps the Skip when the first check after its hours open fails', async () => {
+    const w = world();
+    const day = (offset: number) => (new Date(w.now()).getDay() + offset) % 7;
+    const midnight = new Date(w.now()).setHours(0, 0, 0, 0);
+    w.setNow(midnight + (17 * 60 + 50) * MINUTE);
+    const t = w.save({ ...issues, afterPause: 'skip', intervalMinutes: 15, activeHours: { days: [day(0), day(1)], from: '09:00', to: '18:00' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(midnight + 20 * 60 * MINUTE).toISOString() })));
+    // 09:00 tomorrow: gh is signed out, so the check fails (and records its time).
+    w.fake.write((s) => (s.fail = 'signed-out'));
+    w.setNow(midnight + DAY + 9 * 60 * MINUTE);
+    await w.tick(0);
+    expect(w.store.get(t.id)!.failures).toBe(1);
+    w.fake.write((s) => {
+      s.fail = null;
+      s.issues!.push(issue(2, { updatedAt: new Date(midnight + DAY + (9 * 60 + 5) * MINUTE).toISOString() }));
+    });
+    await w.tick(15 * MINUTE);
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#2']);
+  });
+
+  it('skips what came in outside Triggers settings\' active hours too, for a trigger set to skip', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 0) });
+    const t = w.save({ ...issues, afterPause: 'skip' });
+    await w.watcher.check();
+    await w.tick(DAY);
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick(6 * DAY);
+    w.fake.write((s) => s.issues!.push(issue(2, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#2']);
   });
 });
 

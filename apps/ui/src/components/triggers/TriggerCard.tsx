@@ -7,7 +7,7 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { usePipelines } from '../../state/pipelinesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { cardEvents, checkedLine, eventDetail, eventTitle, pausedLine, priorityOf, PRIORITY_NAME, speakEvent, statusPill, triggerCounts, workflowsLine, type EventSessionState } from '../../state/triggers.ts';
-import { afterPauseDetail } from '../../state/triggerSwitches.ts';
+import { afterPauseDetail, hoursDetail } from '../../state/triggerSwitches.ts';
 import { pauseTriggers, resumeTriggers } from '../../state/triggersActions.ts';
 import { openSync, openSyncCopies } from '../../state/triggersCopyStore.ts';
 import { copiesOf, copyPausedLine, originOf } from '../../state/triggersDuplicate.ts';
@@ -71,6 +71,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
   ].filter(Boolean);
   // Its own choice for what came in while it was off; nothing while it follows Triggers settings.
   const afterPause = afterPauseDetail(trigger);
+  const hours = hoursDetail(trigger);
 
   return (
     <article
@@ -113,6 +114,11 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
                   {afterPause}
                 </p>
               )}
+              {hours && (
+                <p className="text-meta text-muted" data-trigger-own-hours>
+                  {hours}
+                </p>
+              )}
             </>
           ) : (
             <p className="truncate text-meta text-muted" data-trigger-meta>
@@ -127,6 +133,7 @@ export function TriggerCard({ trigger, events, now }: { trigger: Trigger; events
               )}
               {meta.join(' · ')}
               {afterPause && <span data-trigger-after-pause>{` · ${afterPause}`}</span>}
+              {hours && <span data-trigger-own-hours>{` · ${hours}`}</span>}
             </p>
           )}
           {copyParts.length > 0 && (

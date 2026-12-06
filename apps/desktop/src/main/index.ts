@@ -13690,6 +13690,60 @@ async function runQueueAutoStartStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * The schedule dialog's new repeat options, without saving: Every month on the first working day, then After 10 runs,
+ * reads back in words with its next runs; Every 2 weeks shows its start date; Repeat during the day adds every 2 hours
+ * until 17:00. Escape closes it, nothing is saved.
+ */
+async function runScheduleRepeatOptionsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const dialog = '[data-schedule-dialog]';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-schedule-repeat-')));
+  const said = () => js(`document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? ''`) as Promise<string>;
+  try {
+    openDeepLink(`seshboard://new-session?prompt=${encodeURIComponent('Smoke schedule: monthly report')}&cwd=${encodeURIComponent(folder)}`);
+    if (!(await waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && !document.querySelector('[data-new-session-view] [data-start-menu]')?.disabled`, 5_000))) return 'New session did not open on the temp folder';
+    await js("document.querySelector('[data-new-session-view] [data-start-menu]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-schedule-add]')", 2_000))) return 'Start ▾ has no Schedule…';
+    await js("document.querySelector('[role=menu] [data-schedule-add]').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-repeat="monthly"]')`, 3_000))) return 'Schedule… did not open the dialog';
+    await js(`document.querySelector('${dialog} [data-schedule-repeat="monthly"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-month="nth"]')`, 2_000))) return 'Every month has no On the …';
+    await js(`document.querySelector('${dialog} [data-schedule-month="nth"]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('On the first working day at ')`, 2_000))) return `On the first working day reads "${await said()}"`;
+    await js(`document.querySelector('${dialog} [data-schedule-ends="after"]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').endsWith(', 10 times') && document.querySelectorAll('${dialog} [data-schedule-next-runs] li').length === 3`, 2_000))) return `After 10 runs reads "${await said()}" without three next runs`;
+    const monthly = await said();
+    await js(`document.querySelector('${dialog} [data-schedule-repeat="weekly"]').click()`);
+    await js(`document.querySelector('${dialog} [data-schedule-every]').click()`);
+    if (!(await waitInPage(win, "[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].some((o) => o.textContent.trim() === '2 weeks')", 2_000))) return 'Every has no 2 weeks';
+    await js("[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].find((o) => o.textContent.trim() === '2 weeks').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-from]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('Every 2 weeks on ')`, 2_000))) return `Every 2 weeks reads "${await said()}" or shows no start date`;
+    const weekly = await said();
+    await js(`document.querySelector('${dialog} [data-schedule-during]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-during-until]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').includes(', every 2 hours until 17:00')`, 2_000))) return `Repeat during the day reads "${await said()}"`;
+    const during = await said();
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, `!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close the dialog';
+    return `ok: "${monthly}"; "${weekly}"; "${during}"; nothing saved`;
+  } finally {
+    // New session left as it was: an unsent prompt here would stay as a draft in a folder that is gone, and later steps
+    // that open New session would find it there ("That folder no longer exists").
+    if (await js(`!!document.querySelector('${dialog}')`)) {
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('${dialog}')`, 2_000);
+    }
+    if (await js("!!document.querySelector('[data-new-session-view] [data-composer]')?.value")) await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless (on Windows the engine may still hold it open).
+    }
+  }
+}
+
+/**
  * Scheduled sessions (#173), in the throwaway profile: a demo prompt in New session goes through Start ▾ › Schedule…
  * (every day, a minute from now), and shows on Home. The engine's schedule clock (`smokeScheduleClock`, with
  * `SESHBOARD_STUB_QUEUE`, which also keeps the run from sending anything to Claude) moves on: the run is titled
@@ -14764,7 +14818,7 @@ async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The editor's After a pause or time off: a trigger starts on Use the default, Skip it is saved and read back from the
+ * The editor's After a pause, time off or quiet hours: a trigger starts on Use the default, Skip it is saved and read back from the
  * engine, and the editor opens again with Limits unfolded on Skip it.
  */
 async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
@@ -14802,6 +14856,49 @@ async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Escape');
     if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
     return `ok: a new trigger was on Use the default ("${said}"); Skip it was saved and the engine has afterPause "skip"; Edit… opened Limits by itself on Skip it`;
+  });
+}
+
+/**
+ * A trigger's own active hours: When may it run? starts folded on Any time, Only during set hours opens Mon to Fri,
+ * 09:00 to 18:00 with a status line, Saturday is added, Save sends the hours to the engine, and Edit… opens the section
+ * by itself. Read-only on real data: the trigger is in the switch step's temp project.
+ */
+async function runTriggerActiveHoursStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke switch: active hours', true);
+    await c.click('[data-triggers-nav]');
+    const more = `[data-triggers-view] [data-trigger-row="${id}"] [data-trigger-more]`;
+    const editor = '[data-trigger-editor]';
+    const section = `${editor} [data-trigger-section="hours"]`;
+    const edit = async (): Promise<string | null> => {
+      if (!(await c.wait(`!!document.querySelector('${more}')`, 8_000))) return 'the Triggers view did not list the trigger';
+      await c.click(more);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      return (await c.wait(`!!document.querySelector('${section}')`, 4_000)) ? null : 'Edit… did not open the editor with When may it run?';
+    };
+    const opened = await edit();
+    if (opened) return opened;
+    if (!(await c.has(`${section}[data-folded]`))) return 'When may it run? was not folded for a trigger without hours';
+    await c.click(`${editor} [data-trigger-section-change="hours"]`);
+    if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-hours-choice="own"]')`, 2_000))) return 'When may it run? did not open';
+    await c.click(`${editor} [data-trigger-hours-choice="own"]`);
+    if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-hours-status]')`, 2_000))) return 'Only during set hours shows no days, times or status line';
+    const status = await c.text(`${editor} [data-trigger-hours-status]`);
+    if (!/^(Active now, quiet from|Quiet now, active from) /.test(status)) return `the status line says "${status}"`;
+    await c.click(`${editor} [data-trigger-hours-day="6"]`);
+    await c.click(`${editor} [data-trigger-save]`);
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'Save did not close the editor';
+    const saved = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+    const hours = JSON.stringify(saved?.activeHours);
+    if (hours !== JSON.stringify({ days: [1, 2, 3, 4, 5, 6], from: '09:00', to: '18:00' })) return `the engine has activeHours ${hours}`;
+    const again = await edit();
+    if (again) return again;
+    if (await c.has(`${section}[data-folded]`)) return 'When may it run? stayed folded for a trigger with its own hours';
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
+    return `ok: Only during set hours said "${status}"; Saturday was added and the engine has ${hours}; Edit… opened the section by itself`;
   });
 }
 
@@ -19155,6 +19252,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.
   await step('triggers switches: all triggers off for an hour (header, banner, rows, rail), Undo, Change… and Undo, Turn on asks and Skip it turns them on', () => runTriggersSwitchStep(win), { timeoutMs: 60_000 });
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
+  await step('schedules: the dialog\'s new repeat options read back in words (first working day, 10 times, every 2 weeks, during the day)', () => runScheduleRepeatOptionsStep(win), { timeoutMs: 30_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
   await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
@@ -19165,7 +19263,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
   await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
   await step('triggers: Undo after a save puts the prompt back, History… lists the versions and Restore this version brings an earlier prompt back, then Undo', () => runTriggerHistoryStep(win), { timeoutMs: 60_000 });
-  await step('triggers switches: the editor\'s After a pause or time off saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s After a pause, time off or quiet hours saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s When may it run? saves a trigger\'s own hours and opens for them', () => runTriggerActiveHoursStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.

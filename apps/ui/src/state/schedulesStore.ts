@@ -140,5 +140,5 @@ export async function skipRun(schedule: Pick<Schedule, 'id' | 'name'>, at: numbe
 export function nextRunToSkip(schedule: Schedule, now = Date.now()): number | null {
   if (schedule.paused) return null;
   const skipped = new Set(schedule.skippedRuns);
-  return nextRuns(schedule.rule, now, 32).find((run) => !skipped.has(run.toISOString()))?.getTime() ?? null;
+  return nextRuns(schedule.rule, now, 32, schedule.skippedRuns).find((run) => !skipped.has(run.toISOString()))?.getTime() ?? null;
 }

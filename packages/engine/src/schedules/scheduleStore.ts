@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { LaterDraft, Schedule, SCHEDULE_HISTORY, SCHEDULE_SKIPS, ScheduleLastRun, ScheduleMissedSchema, ScheduleRuleSchema, ScheduleSave, type ScheduleSession } from '@seshboard/protocol';
+import { LaterDraft, Schedule, SCHEDULE_HISTORY, SCHEDULE_SKIPS, ScheduleLastRun, ScheduleMissedSchema, ScheduleRuleSchema, ScheduleSave, carryDone, type ScheduleSession } from '@seshboard/protocol';
 
 interface Row {
   id: string;
@@ -49,6 +49,7 @@ export class ScheduleStore {
       setLastRun: db.prepare('UPDATE schedules SET last_run_json = ?, runs_json = ? WHERE id = ?'),
       setSkipped: db.prepare('UPDATE schedules SET skipped_runs_json = ? WHERE id = ?'),
       setChecked: db.prepare('UPDATE schedules SET checked_at = ? WHERE id = ?'),
+      setRule: db.prepare('UPDATE schedules SET rule_json = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM schedules WHERE id = ?'),
       runs: db.prepare('SELECT session_id, schedule_id FROM schedule_runs'),
       addRun: db.prepare('INSERT INTO schedule_runs (session_id, schedule_id, at) VALUES (?, ?, ?) ON CONFLICT (session_id) DO NOTHING'),
@@ -77,7 +78,7 @@ export class ScheduleStore {
   }
 
   /**
-   * Creates a schedule or changes one. It keeps its age, its runs and the runs you skipped; its runs count from now, so
+   * Creates a schedule or changes one. It keeps its age, its runs, the runs you skipped and the count of an `after` end (`done`, never the caller's); its runs count from now, so
    * a time already past today doesn't run at once. Resuming it here (paused off) clears the reason Seshboard paused it for.
    */
   save(input: ScheduleSave): Schedule {
@@ -86,6 +87,7 @@ export class ScheduleStore {
     const now = this.now();
     const schedule = Schedule.parse({
       ...parsed,
+      rule: carryDone(parsed.rule, before?.rule),
       id: parsed.id ?? randomUUID(),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       lastRun: before?.lastRun ?? null,
@@ -133,6 +135,13 @@ export class ScheduleStore {
     const next = skip ? [...kept, iso].sort().slice(-SCHEDULE_SKIPS) : kept;
     this.statements.setSkipped.run(next.length > 0 ? JSON.stringify(next) : null, id);
     return this.get(id);
+  }
+
+  /** A scheduled run started or was queued: one more of an `after` end's runs happened. */
+  addDone(id: string): void {
+    const rule = this.get(id)?.rule;
+    if (rule?.ends?.kind !== 'after') return;
+    this.statements.setRule.run(JSON.stringify({ ...rule, ends: { ...rule.ends, done: (rule.ends.done ?? 0) + 1 } }), id);
   }
 
   /** Its runs up to `at` were dealt with. */

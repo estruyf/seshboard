@@ -126,6 +126,14 @@ describe('what a row says', () => {
     expect(statusParts(trigger(), stats({ queued: 1 }), switches, NOW).at(-1)).toEqual({ text: '1 in the queue', link: 'queue' });
   });
 
+  it('says when a trigger outside its active hours checks again, its own hours before Triggers settings\'', () => {
+    // NOW is Tuesday 1 December, 11:00 local.
+    const evenings = { days: [2], from: '18:00', to: '23:00' };
+    expect(statusParts(trigger({ activeHours: evenings }), stats(), switches, NOW).map((p) => p.text)).toEqual(['Quiet until 18:00', 'idle']);
+    expect(statusParts(trigger(), stats(), { ...switches, hours: evenings }, NOW).map((p) => p.text)).toEqual(['Quiet until 18:00', 'idle']);
+    expect(statusParts(trigger({ activeHours: { days: [2], from: '09:00', to: '12:00' } }), stats(), { ...switches, hours: evenings }, NOW).map((p) => p.text)).toEqual(['checked 2m ago', 'idle']);
+  });
+
   it('says why a trigger does not run instead, keeping what waits', () => {
     expect(statusParts(trigger({ projectRoot: DOCS }), stats({ waiting: 2 }), switches, NOW)).toEqual([{ text: 'Off: triggers of this project are off' }, { text: '2 waiting', link: 'waiting' }]);
     expect(statusParts(trigger({ paused: true }), stats(), switches, NOW)).toEqual([{ text: 'Paused' }]);
