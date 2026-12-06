@@ -1,4 +1,4 @@
-import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncStatus } from '@seshboard/protocol/client';
+import { isSameOrInside, SYNC_PASSPHRASE_MIN, type SessionHostInfo, type SyncApplied, type SyncDevice, type SyncGroup, type SyncIssue, type SyncProject, type SyncStatus } from '@seshboard/protocol/client';
 
 /**
  * What Settings › Sync, the sidebar footer, Home and a session's banner say about device sync (docs/device-sync.md).
@@ -206,6 +206,33 @@ export function themesToApply(incoming: readonly unknown[], current: readonly un
 export function githubRepoOf(projectId: string): string | null {
   const match = /^github\.com\/([^/#]+)\/([^/#]+)$/.exec(projectId.replace(/#.*$/, ''));
   return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/**
+ * A synced project Ignore set aside on this device: not here, by choice. The engine keeps it as `notHere` with a link of
+ * its own (`how`), so only `how` tells it from a project nobody has decided on yet.
+ */
+export function isProjectIgnored(project: Pick<SyncProject, 'state' | 'how'>): boolean {
+  return project.state === 'notHere' && project.how !== null;
+}
+
+/** A project this device should link: not here and not ignored, moved, or with two clones to choose from. */
+export function isProjectToFix(project: Pick<SyncProject, 'state' | 'how'>): boolean {
+  return (project.state === 'notHere' && project.how === null) || project.state === 'moved' || project.state === 'choose';
+}
+
+const PROJECT_STATE: Record<SyncProject['state'], string | null> = {
+  linked: null,
+  choose: 'two clones here: pick one',
+  notHere: 'not on this device',
+  moved: 'its folder moved',
+  localOnly: 'kept on this device',
+  noRemote: 'no remote, stays on this device',
+};
+
+/** How a synced project stands on this device, for its row in Settings › Sync › Projects; null for a linked one. */
+export function projectStateText(project: Pick<SyncProject, 'state' | 'how'>): string | null {
+  return isProjectIgnored(project) ? 'ignored on this device' : PROJECT_STATE[project.state];
 }
 
 /** What to sync in three sections: Seshboard's own settings, then memory, then the AI tools. */
