@@ -1,3 +1,4 @@
+import { COMPANION_BODIES, COMPANION_COLOR_NAMES, type CompanionColor } from './companionFaces.ts';
 import { z } from 'zod';
 import { isProviderFeature, OPTIONAL_PROVIDERS } from './providerConstants.ts';
 import type { ContractShape } from './rpc.ts';
@@ -234,6 +235,10 @@ export const RemoteCompanion = z.object({
   started: z.array(z.string()).max(200),
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
+  /** How it looks (`companionFaces.ts`): a computer from before faces sends none, and the phone draws the initial. */
+  appearance: z.enum(['face', 'initial']).optional(),
+  body: z.enum(COMPANION_BODIES).optional(),
+  color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).optional(),
 });
 export type RemoteCompanion = z.infer<typeof RemoteCompanion>;
 

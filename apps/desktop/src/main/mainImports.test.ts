@@ -94,6 +94,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'commandLabel.ts',
   'companionClient.ts',
   'companionConstants.ts',
+  'companionFaces.ts',
   'companionLook.ts',
   'companionNotes.ts',
   'companions.ts',

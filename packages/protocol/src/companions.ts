@@ -1,3 +1,4 @@
+import { voiceLine, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice } from './companionFaces.ts';
 import { MAX_WORKER_TITLE, type OrchestratorToolSpec } from './orchestrator.ts';
 import type { CompanionSuggestion, LookSchedule } from './companionLook.ts';
 import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes.ts';
@@ -66,6 +67,11 @@ export interface NamedCompanion {
   looks: Array<{ at: number; tokens: number | null; suggestions: number; error: string | null }>;
   /** The suggestions waiting for your answer, oldest first. */
   suggestions: CompanionSuggestion[];
+  /** How it looks (`companionFaces.ts`): a face with a body, or the initial; its colour; how it writes. */
+  appearance: CompanionAppearance;
+  body: CompanionBody;
+  color: CompanionColor;
+  voice: CompanionVoice;
 }
 
 /** What New companion and its menu's Edit save. */
@@ -76,6 +82,14 @@ export interface CompanionDraft {
   model: string | null;
   effort: string | null;
   instructions: string;
+  /** Playful face (the default) or the plain initial. */
+  appearance?: CompanionAppearance;
+  /** Its body; null or left out: the first one no other companion has. */
+  body?: CompanionBody | null;
+  /** Its colour; null or left out: the first one no other companion has. */
+  color?: CompanionColor | null;
+  /** How it writes its own messages; Calm by default. */
+  voice?: CompanionVoice;
 }
 
 /** Why a name can't be a companion's (empty, too long, `@` or a space, taken); null when it can. */
@@ -132,7 +146,7 @@ export function companionMessageFrom(text: string, session: { title: string } | 
 export const COMPANION_GREETING = 'You were just set up in Seshboard. Say hello in one or two sentences: your name, and which projects you reach. Do not call any tools.';
 
 /** What goes after the agent's own system prompt in a companion's session: who it is, what it reaches, your instructions and its notes. */
-export function companionSystemText(c: { name: string; projects: ReadonlyArray<{ name: string; root: string }>; allProjects: boolean; instructions: string; notes: string; notesPath: string }): string {
+export function companionSystemText(c: { name: string; projects: ReadonlyArray<{ name: string; root: string }>; allProjects: boolean; instructions: string; notes: string; notesPath: string; voice?: CompanionVoice }): string {
   const reach = c.projects.length ? c.projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : '- none yet: the user adds projects in Seshboard';
   const lines = [
     `You are ${c.name}, a companion in Seshboard. You stay across many jobs and work across the user's projects. You coordinate work; you do not do it yourself.`,
@@ -143,6 +157,9 @@ export function companionSystemText(c: { name: string; projects: ReadonlyArray<{
     `- Keep your notes, so the next job starts from what you learnt: one topic file each in your notes folder (projects/acme-store.md, people/…, decisions/…), with write_notes, which keeps a one-line summary of each in your index (${c.notesPath}). Only the index comes with each start: read_notes reads a file by its path, find_notes searches them all. The user reads and edits them too.`,
     '- Keep replies short: what you started, what finished, what waits for the user.',
   ];
+  // Its voice: one line on how it writes its own messages (Calm adds none). It never changes what it does.
+  const voice = c.voice ? voiceLine(c.voice) : null;
+  if (voice) lines.push(voice);
   const instructions = c.instructions.trim();
   if (instructions) lines.push(`Instructions from the user:\n${instructions}`);
   const notes = c.notes.trim();

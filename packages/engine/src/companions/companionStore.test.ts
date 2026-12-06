@@ -1,0 +1,49 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { openCacheDatabase } from '../db/database.ts';
+import { CompanionStore } from './companionStore.ts';
+
+const cleanups: Array<() => void> = [];
+afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
+
+function open() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-store-')));
+  const cache = openCacheDatabase(join(dir, 'cache.sqlite'));
+  cleanups.push(() => (cache.close(), rmSync(dir, { recursive: true, force: true })));
+  return { db: cache.db, store: () => new CompanionStore(cache.db) };
+}
+
+const fields = (name: string) => ({ name, projects: null, profileId: null, model: null, effort: null, instructions: '' });
+
+describe('CompanionStore: faces', () => {
+  it('gives a new companion a face, the first free body and colour, and the calm voice', () => {
+    const { store } = open();
+    const companions = store();
+    expect(companions.add('a', fields('Nova'))).toMatchObject({ appearance: 'face', body: 'blob', color: 'violet', voice: 'calm' });
+    expect(companions.add('b', fields('Atlas'))).toMatchObject({ body: 'screen', color: 'teal' });
+    expect(companions.add('c', { ...fields('Juno'), appearance: 'initial', body: 'cup', color: 'rose', voice: 'terse' })).toMatchObject({ appearance: 'initial', body: 'cup', color: 'rose', voice: 'terse' });
+  });
+
+  it('keeps how it looks across an edit that leaves it out, and changes it on one that says', () => {
+    const { store } = open();
+    const companions = store();
+    companions.add('a', fields('Nova'));
+    companions.update('a', fields('Nova'));
+    expect(companions.get('a')).toMatchObject({ appearance: 'face', body: 'blob', color: 'violet' });
+    companions.update('a', { ...fields('Nova'), appearance: 'initial', body: 'mushroom', color: 'green', voice: 'dramatic' });
+    expect(store().get('a')).toMatchObject({ appearance: 'initial', body: 'mushroom', color: 'green', voice: 'dramatic' });
+  });
+
+  it('gives companions stored before faces the first free bodies and colours, in the order they were made, and keeps them', () => {
+    const { db, store } = open();
+    db.prepare("INSERT INTO companions (id, name, instructions, created_at, body) VALUES ('old1', 'Nova', '', 1, NULL), ('old2', 'Atlas', '', 2, NULL), ('new', 'Juno', '', 3, 'blob')").run();
+    expect(store().list().map((c) => [c.name, c.appearance, c.body, c.color])).toEqual([
+      ['Nova', 'face', 'screen', 'violet'],
+      ['Atlas', 'face', 'bowl', 'teal'],
+      ['Juno', 'face', 'blob', 'amber'],
+    ]);
+    expect(db.prepare("SELECT body, color FROM companions WHERE id = 'old1'").get()).toEqual({ body: 'screen', color: 'violet' });
+  });
+});

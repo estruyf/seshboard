@@ -26,6 +26,7 @@ export * from "./appIcons.ts";
 export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
+export * from "./companionFaces.ts";
 export * from "./companionLook.ts";
 export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";

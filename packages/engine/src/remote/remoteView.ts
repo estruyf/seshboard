@@ -208,6 +208,9 @@ export function remoteCompanions(companions: readonly NamedCompanion[], sessions
       needsYou,
       started: started.slice(-200),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
+      appearance: c.appearance,
+      body: c.body,
+      color: c.color,
     };
   });
 }

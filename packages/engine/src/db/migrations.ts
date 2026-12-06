@@ -1333,4 +1333,13 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companion_looks ADD COLUMN tokens_unknown INTEGER NOT NULL DEFAULT 0;
   `,
+  // v87: a companion's face (#424): a playful face or the plain initial (`appearance`), its body and colour (null: the
+  // store gives it the first one no other companion has), and its voice. A new migration rather than v85's, so a
+  // development database that already has the companions tables gets the columns too.
+  `
+  ALTER TABLE companions ADD COLUMN appearance TEXT NOT NULL DEFAULT 'face';
+  ALTER TABLE companions ADD COLUMN body TEXT;
+  ALTER TABLE companions ADD COLUMN color TEXT;
+  ALTER TABLE companions ADD COLUMN voice TEXT NOT NULL DEFAULT 'calm';
+  `,
 ];

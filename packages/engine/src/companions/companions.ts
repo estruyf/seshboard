@@ -241,6 +241,10 @@ export class Companions {
       looking: this.looking.has(c.id),
       looks: this.deps.store.looksOf(c.id),
       suggestions: this.deps.store.suggestionsOf(c.id).filter((s) => s.state === 'new'),
+      appearance: c.appearance,
+      body: c.body,
+      color: c.color,
+      voice: c.voice,
     }));
   }
 
@@ -388,7 +392,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id) });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
