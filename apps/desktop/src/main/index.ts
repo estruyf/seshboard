@@ -13724,7 +13724,20 @@ async function runScheduleRepeatOptionsStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close the dialog';
     return `ok: "${monthly}"; "${weekly}"; "${during}"; nothing saved`;
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    // New session left as it was: an unsent prompt here would stay as a draft in a folder that is gone, and later steps
+    // that open New session would find it there ("That folder no longer exists").
+    if (await js(`!!document.querySelector('${dialog}')`)) {
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('${dialog}')`, 2_000);
+    }
+    if (await js("!!document.querySelector('[data-new-session-view] [data-composer]')?.value")) await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless (on Windows the engine may still hold it open).
+    }
   }
 }
 
