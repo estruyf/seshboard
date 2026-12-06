@@ -91,7 +91,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!document.querySelector('[data-project-multi-search]')`, 3_000))) return 'the project picker has no search field';
     // The search finds a project by its name: the last one listed, which then is the first left.
     const rows = `[...document.querySelectorAll('[data-prompt-project]')]`;
-    const listed = (await js(win, `${rows}.map((r) => [r.dataset.promptProject, r.innerText.trim()])`)) as Array<[string, string]>;
+    const listed = (await js(win, `${rows}.map((r) => [r.dataset.promptProject, r.dataset.promptProjectName])`)) as Array<[string, string]>;
     if (listed.length < 2) return `the project picker lists ${listed.length} projects`;
     const [pickedRoot, projectName] = listed.at(-1)!;
     await setFieldValue(win, '[data-project-multi-search]', projectName);
@@ -253,6 +253,20 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await js(win, `!!${settingsCard}.querySelector('[data-companion-avatar][data-avatar-size="64"]')`))) return 'Settings › Companions has no 64px face';
     if (await js(win, `[...${settingsCard}.querySelectorAll('[role=combobox]')].some((b) => !b.classList.contains('field'))`)) return 'a select in Settings › Companions has no field box';
     await deps.shotBoth('companion-settings');
+    // Show on the rail: its face under Sessions on the rail; its menu there unpins it.
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-rail-switch]').click()`);
+    const onRail = `document.querySelector('[data-nav-rail] [data-nav-companion="${name}"]')`;
+    if (!(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar][data-avatar-size="32"]') && ${onRail}.getAttribute('aria-label').startsWith('${name}, ') && ${settingsCard}.querySelector('[data-companion-settings-rail-switch]')?.dataset.companionSettingsRailSwitch === 'on'`, 3_000))) return 'Show on the rail did not pin its face to the rail';
+    // It starts right under Sessions; ⌥↑ moves it above Sessions, as any item.
+    const railOrder = `[...document.querySelectorAll('[data-nav-rail] [data-nav-item], [data-nav-rail] [data-nav-companion-slot]')].map((b) => b.dataset.navItem ?? 'companion')`;
+    const sessionsAt = `${railOrder}.indexOf('sessions')`;
+    if (!(await js(win, `${railOrder}[${sessionsAt} + 1] === 'companion'`))) return `its face is not under Sessions on the rail: ${String(await js(win, `JSON.stringify(${railOrder})`))}`;
+    await js(win, `${onRail}.focus(); ${onRail}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', altKey: true, bubbles: true }))`);
+    if (!(await waitInPage(win, `${railOrder}[${sessionsAt} - 1] === 'companion'`, 3_000))) return `⌥↑ did not move its face above Sessions: ${String(await js(win, `JSON.stringify(${railOrder})`))}`;
+    await js(win, `${onRail}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 160 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-nav-companion-unpin]')`, 2_000))) return 'its face on the rail has no Unpin from rail';
+    await js(win, `document.querySelector('[role=menu] [data-nav-companion-unpin]').click()`);
+    if (!(await waitInPage(win, `!${onRail} && ${settingsCard}.querySelector('[data-companion-settings-rail-switch]')?.dataset.companionSettingsRailSwitch === 'off'`, 3_000))) return 'Unpin from rail did not take its face off the rail';
     // Deleting automation always asks: picking it leaves Block as the rule to set, with no Allow.
     await js(win, `${settingsCard}.querySelector('[data-companion-rule-tool]').click()`);
     if (!(await waitInPage(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.startsWith('Delete automation'))`, 3_000))) return 'the rule’s tool list has no Delete automation';
@@ -275,7 +289,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');

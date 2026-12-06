@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCompanionAddress, resolveRule, ruleChoicesFor, ruleLine, type CompanionRule } from './companions.ts';
+import { moveRailPin, parseCompanionAddress, pinToRail, railPinCount, railPinned, resolveRule, ruleChoicesFor, ruleLine, unpinFromRail, type CompanionRule } from './companions.ts';
 
 const rule = (over: Partial<CompanionRule>): CompanionRule => ({ companionId: 'c1', projectRoot: null, tool: 'start_session', choice: 'allow', lastAppliedAt: null, ...over });
 
@@ -28,5 +28,28 @@ describe('companion rules', () => {
   it('reads an address at the start of a message only', () => {
     expect(parseCompanionAddress('@Nova: go', [{ name: 'Nova' }])?.text).toBe('go');
     expect(parseCompanionAddress('go @Nova', [{ name: 'Nova' }])).toBeNull();
+  });
+});
+
+describe('companions pinned to the rail', () => {
+  it('holds three at most: a fourth asks which makes room, and takes its place', () => {
+    expect(pinToRail([], 'a')).toEqual(['a']);
+    expect(pinToRail(['a', 'b'], 'c')).toEqual(['a', 'b', 'c']);
+    expect(pinToRail(['a', 'b', 'c'], 'd')).toBeNull();
+    expect(pinToRail(['a', 'b', 'c'], 'd', 'b')).toEqual(['a', 'd', 'c']);
+    expect(pinToRail(['a', 'b'], 'a')).toEqual(['a', 'b']);
+    expect(railPinCount(['a', 'b'])).toBe('2 of 3');
+  });
+
+  it('keeps the pin order, reorders and unpins', () => {
+    const list = [
+      { id: 'a', pinnedToRail: true, railOrder: 2 },
+      { id: 'b', pinnedToRail: false, railOrder: null },
+      { id: 'c', pinnedToRail: true, railOrder: 0 },
+    ];
+    expect(railPinned(list).map((c) => c.id)).toEqual(['c', 'a']);
+    expect(moveRailPin(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
+    expect(moveRailPin(['a', 'b', 'c'], 'a', 9)).toEqual(['b', 'c', 'a']);
+    expect(unpinFromRail(['a', 'b', 'c'], 'b')).toEqual(['a', 'c']);
   });
 });

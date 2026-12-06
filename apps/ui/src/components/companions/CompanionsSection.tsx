@@ -1,12 +1,12 @@
 import { MoreHorizontal, Plus } from 'lucide-react';
 import { useState, type MouseEvent } from 'react';
-import { companionProjectsLine, type NamedCompanion } from '@seshboard/protocol/client';
+import { companionProjectsLine, railPinCount, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { companionAvatarState, companionRowState } from '../../state/companions.ts';
-import { editCompanion, openCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { editCompanion, openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { useStatusOf } from './useCompanionFace.ts';
+import { useLoopingCompanion, useStatusOf } from './useCompanionFace.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
@@ -18,33 +18,38 @@ import { CompanionAvatar } from './CompanionAvatar.tsx';
 /**
  * Companions at the top of the sidebar (#424): one row per companion, with its projects and how it and the sessions it
  * started are doing. A click opens its session; its menu edits it, opens its notes or deletes it. Shown once there is
- * a companion; New companion is in the palette and at the section's end.
+ * a companion; New companion is in the palette and the + on the section's heading.
  */
 export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
   // Its own chat is not in the list: its status comes from its host and cards (`useStatusOf`).
   const statusOf = useStatusOf();
+  // At most one face loops in the list (and on the rail): the one with the oldest question.
+  const looping = useLoopingCompanion();
   if (!companions.length) return null;
   return (
-    <section aria-label="Companions" className="shrink-0 px-2 pb-1.5" data-sidebar-companions>
-      <h3 className="flex h-7 items-center px-2 text-meta font-semibold tracking-wide text-faint uppercase">Companions</h3>
+    <section aria-label="Companions" className="group/companions shrink-0 px-2 pb-1.5" data-sidebar-companions>
+      <div className="flex h-7 items-center pr-1 pl-2">
+        <h3 className="min-w-0 flex-1 truncate text-meta font-semibold tracking-wide text-faint uppercase">Companions</h3>
+        {/* Shown while the pointer is on the section or focus is inside it, as a project row's buttons are. */}
+        <span className="opacity-0 group-hover/companions:opacity-100 group-focus-within/companions:opacity-100">
+          <Button variant="quiet" size="sm" iconOnly icon={<Plus size={14} aria-hidden />} aria-label="New companion…" data-tooltip="New companion…" onClick={() => useCompanions.getState().edit('new')} data-companion-new />
+        </span>
+      </div>
       <ul className="flex flex-col">
         {companions.map((c) => (
-          <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
+          <CompanionRow key={c.id} companion={c} statusOf={statusOf} loop={c.id === looping} />
         ))}
       </ul>
-      <button type="button" onClick={() => useCompanions.getState().edit('new')} className="mt-0.5 flex h-7 w-full items-center gap-2 rounded-lg px-2.5 text-ui text-muted hover:bg-border/45 hover:text-text" data-companion-new>
-        <Plus size={13} aria-hidden />
-        New companion…
-      </button>
     </section>
   );
 }
 
-function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined }) {
+function CompanionRow({ companion, statusOf, loop }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined; loop: boolean }) {
   const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const projects = useProjects((s) => s.projects);
+  const pinned = useCompanions((s) => railPinned(s.companions).map((c) => c.id).join('\n'));
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const openIn = useOpenIn();
@@ -74,7 +79,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
         data-companion-face={face}
       >
         {/* Its face, with the state's eyes; its name and state are in the text beside it. */}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} />
+        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={loop} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold text-text">{companion.name}</span>
           <span className="truncate text-meta text-muted">
@@ -109,6 +114,15 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
               onSelect: () => void client?.call('companions.setPaused', { id: companion.id, paused: !companion.paused }).catch((e: Error) => toast(`Could not ${companion.paused ? 'resume' : 'pause'} ${companion.name}: ${e.message}`)),
               data: { 'data-companion-pause': companion.paused ? 'resume' : 'pause' },
             },
+            // Pinned, its face stays on the rail; three at most ("2 of 3": how full the rail is).
+            companion.pinnedToRail
+              ? { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id), data: { 'data-companion-rail-pin': 'unpin' } }
+              : {
+                  label: 'Pin to rail',
+                  end: <span className="text-meta text-faint tabular-nums">{railPinCount(pinned ? pinned.split('\n') : [])}</span>,
+                  onSelect: () => pinCompanion(companion.id),
+                  data: { 'data-companion-rail-pin': 'pin' },
+                },
             // Its folder: the index (notes.md) and the topic files (notes/).
             { label: 'Open notes', onSelect: () => void openIn(companion.folder).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)), data: { 'data-companion-notes': true } },
             'separator',

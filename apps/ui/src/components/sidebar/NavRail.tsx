@@ -38,8 +38,12 @@ import { canvasMarks, canvasOn, navCanvasIds, removeFromBar, showOnBar } from '.
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { useMyCanvases } from '../canvas/useMyCanvases.ts';
 import { openCanvasView, useCanvasView } from '../../state/canvasViewStore.ts';
-import { bottomStart, isCanvasSlot, moveNavItem, NAV_RAIL_NAMES, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases } from './navRail.ts';
+import { bottomStart, isCanvasSlot, isCompanionSlot, moveNavItem, NAV_RAIL_NAMES, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions } from './navRail.ts';
 import { NavPeek, usePeek } from './NavPeek.tsx';
+import { railPinned } from '@seshboard/protocol/client';
+import { useCompanions } from '../../state/companionsStore.ts';
+import { RailCompanion } from '../companions/RailCompanions.tsx';
+import { useCompanionFaces, useLoopingCompanion } from '../companions/useCompanionFace.ts';
 
 const ICONS: Record<NavRailItem, ReactNode> = {
   home: <House size={17} aria-hidden />,
@@ -144,13 +148,19 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   // Your canvases (#384): the Canvases item shows once one of them is on.
   const { canvases: myCanvases } = useMyCanvases();
   const canvasesOn = myCanvases.some((c) => canvasOn(prefs.canvasPrefs, c.id));
+  // Companions pinned to the rail (#424): each a place of its own (`@id`), under Sessions until you drag it elsewhere.
+  const companions = useCompanions((s) => s.companions);
+  const faces = useCompanionFaces();
+  const looping = useLoopingCompanion();
+  const pinned = railPinned(companions);
+  const pinnedSlots = pinned.map((c) => `@${c.id}` as const);
   const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
   // The canvases you picked get a button of their own: below the Canvases item, or wherever you dragged them.
   const canvasView = useCanvasView((s) => s.id);
   const myIds = myCanvases.map((c) => c.id);
   const barIds = navCanvasIds(prefs.navCanvases, prefs.canvasPrefs, myIds);
   const shownCanvases = barIds.map((id) => myCanvases.find((c) => c.id === id)!);
-  const entries = navRailEntries(available, prefs.navRailHidden, prefs.navRailOrder, barIds);
+  const entries = navRailEntries(available, prefs.navRailHidden, prefs.navRailOrder, barIds, pinnedSlots);
   const ids = navRailIds(entries);
   const idsRef = useRef(ids);
   idsRef.current = ids;
@@ -167,8 +177,8 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   // Computers holds too little for a list: a menu that opens as the pointer rests on it, or on a click.
   const computers = usePeek(true);
 
-  // A canvas's place is kept in the same order as the items' (`withCanvases`), so it can go anywhere on the rail.
-  const move = (slot: NavRailSlot, to: number) => update({ navRailOrder: moveNavItem(withCanvases(prefs.navRailOrder, barIds), slot, to, idsRef.current) });
+  // A canvas's and a pinned companion's place are kept in the same order as the items', so they can go anywhere on the rail.
+  const move = (slot: NavRailSlot, to: number) => update({ navRailOrder: moveNavItem(withCompanions(withCanvases(prefs.navRailOrder, barIds), pinnedSlots), slot, to, idsRef.current) });
   const drag = useQueueDrag({ ids: () => idsRef.current, move: (id, to) => move(id as NavRailSlot, to), mime: 'application/x-seshboard-nav-rail' });
 
   /** An item's click: its page in the main area (if it has one) and its list in the panel, or the panel closed. */
@@ -274,14 +284,14 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     const all = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-nav-button]')];
     const at = all.indexOf(document.activeElement as HTMLElement);
     const active = (document.activeElement as HTMLElement | null)?.dataset;
-    const item = (active?.navItem ?? active?.navCanvas) as NavRailSlot | undefined;
+    const item = (active?.navItem ?? active?.navCanvas ?? active?.navCompanionSlot) as NavRailSlot | undefined;
     if (matches(event.nativeEvent, 'rail.move')) {
       event.preventDefault();
       const to = item ? stepNavItem(idsRef.current, item, event.key === 'ArrowUp' ? -1 : 1) : null;
       if (item && to !== null) {
         move(item, to);
         // React moves the button in the DOM, which can drop focus: keep it on the button.
-        const hook = isCanvasSlot(item) ? 'data-nav-canvas' : 'data-nav-item';
+        const hook = isCanvasSlot(item) ? 'data-nav-canvas' : isCompanionSlot(item) ? 'data-nav-companion-slot' : 'data-nav-item';
         requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-nav-rail] [${hook}="${CSS.escape(item)}"]`)?.focus());
       }
       return;
@@ -389,6 +399,10 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     if (entry.kind === 'spacer') return <span key={`spacer-${i}`} aria-hidden className="min-h-2 flex-1" data-nav-spacer />;
     index++;
     if (entry.kind === 'canvas') return canvasButton(shownCanvases.find((c) => c.id === entry.id)!, index);
+    if (entry.kind === 'companion') {
+      const c = pinned.find((p) => `@${p.id}` === entry.id)!;
+      return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} loop={c.id === looping} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
+    }
     return itemButton(entry.id, looks[entry.id], index, true);
   });
 
@@ -409,7 +423,8 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const pointed = canvasMenu ? myCanvases.find((c) => c.id === canvasMenu) : undefined;
   // The menu lists your canvases that are on where they are (or would be) on the rail: checked while they have a button.
   const onIds = myCanvases.filter((c) => canvasOn(prefs.canvasPrefs, c.id)).map((c) => c.id);
-  const menuSlots = withCanvases(prefs.navRailOrder, [...barIds, ...onIds.filter((id) => !barIds.includes(id))]);
+  // Pinned companions are not in it: their own menu unpins them.
+  const menuSlots = withCanvases(prefs.navRailOrder, [...barIds, ...onIds.filter((id) => !barIds.includes(id))]).filter((slot) => !isCompanionSlot(slot));
   const menuEntry = (slot: NavRailSlot): MenuEntry => {
     if (isCanvasSlot(slot)) {
       const canvas = myCanvases.find((c) => c.id === slot)!;
@@ -424,15 +439,16 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
         onSelect: () => update({ navCanvases: onBar ? removeFromBar(prefs.navCanvases, slot) : showOnBar(prefs.navCanvases, slot) }),
       };
     }
+    const item = slot as NavRailItem;
     return {
-      label: NAV_RAIL_NAMES[slot],
-      icon: ICONS[slot],
+      label: NAV_RAIL_NAMES[item],
+      icon: ICONS[item],
       checkbox: true,
-      checked: !prefs.navRailHidden.includes(slot),
+      checked: !prefs.navRailHidden.includes(item),
       keepOpen: true,
-      disabledReason: reasons[slot],
-      data: { 'data-nav-menu-item': slot },
-      onSelect: () => update({ navRailHidden: toggleNavItem(prefs.navRailHidden, slot) }),
+      disabledReason: reasons[item],
+      data: { 'data-nav-menu-item': item },
+      onSelect: () => update({ navRailHidden: toggleNavItem(prefs.navRailHidden, item) }),
     };
   };
   // A line between the top of the rail and its bottom group, where the space is on the rail.

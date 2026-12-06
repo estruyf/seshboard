@@ -108,7 +108,13 @@ export type AvatarSize = 96 | 64 | 32 | 24 | 16;
 
 const VISOR = '#1d1b2a';
 const GLOW = '#fff3d1';
-const CUP = { body: '#f5eee2', shade: '#e2d6c3', rim: '#d6c8b1' };
+const CUP = { body: '#f5eee2', shade: '#d3c4ab', rim: '#d6c8b1' };
+/**
+ * The outline of the cream parts (the screen's frame and stand, the cup, the mushroom's stem, the bowl's base): without it they vanish on a light surface,
+ * since cream on the light sidebar is under 1.2:1. About 1px at 32px.
+ */
+const EDGE = '#9c8f7b';
+const edge = `stroke="${EDGE}" stroke-width="3.5" stroke-linejoin="round"`;
 
 /** A hex colour darkened by `amount` (0 to 1), mixed toward black. */
 export function darken(hex: string, amount: number): string {
@@ -154,21 +160,25 @@ export function eyesSvg(state: AvatarState | 'default', cx: number, cy: number, 
   }
 }
 
-/** The sign over the head (64px and up), in the companion colour where it has one. */
+/**
+ * The sign over the head (64px and up), in the companion colour where it has one. Its parts carry classes
+ * (`companion-z`, `companion-dot`, `companion-mark`, `companion-confetti`, `companion-smoke`, `companion-magnifier`) so
+ * the app's styles can move them; the drawing is the same without them.
+ */
 export function signSvg(state: AvatarState, main: string): string {
   switch (state) {
     case 'idle':
-      return `<text x="92" y="30" font-size="18" font-weight="800" font-family="system-ui, sans-serif" fill="${main}">z<tspan font-size="12">z</tspan></text>`;
+      return `<text class="companion-z" x="92" y="30" font-size="18" font-weight="800" font-family="system-ui, sans-serif" fill="${main}">z<tspan font-size="12">z</tspan></text>`;
     case 'working':
-      return `<g fill="${main}"><circle cx="48" cy="14" r="3.5"/><circle cx="60" cy="14" r="3.5" opacity=".6"/><circle cx="72" cy="14" r="3.5" opacity=".3"/></g>`;
+      return `<g fill="${main}"><circle class="companion-dot" cx="48" cy="14" r="3.5"/><circle class="companion-dot" cx="60" cy="14" r="3.5" opacity=".6"/><circle class="companion-dot" cx="72" cy="14" r="3.5" opacity=".3"/></g>`;
     case 'question':
-      return `<rect x="88" y="4" width="26" height="26" rx="13" fill="#fff" stroke="#005cc5" stroke-width="2.5"/><text x="101" y="23" text-anchor="middle" font-size="17" font-weight="800" font-family="system-ui, sans-serif" fill="#005cc5">?</text>`;
+      return `<g class="companion-mark"><rect x="88" y="4" width="26" height="26" rx="13" fill="#fff" stroke="#005cc5" stroke-width="2.5"/><text x="101" y="23" text-anchor="middle" font-size="17" font-weight="800" font-family="system-ui, sans-serif" fill="#005cc5">?</text></g>`;
     case 'done':
-      return `<path d="M14 18l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z" fill="#ffc933"/><circle cx="104" cy="14" r="4" fill="#51cf66"/><rect x="96" y="30" width="7" height="7" rx="1.5" fill="#4dabf7" transform="rotate(25 99 33)"/>`;
+      return `<path class="companion-confetti" d="M14 18l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z" fill="#ffc933"/><circle class="companion-confetti" cx="104" cy="14" r="4" fill="#51cf66"/><g class="companion-confetti"><rect x="96" y="30" width="7" height="7" rx="1.5" fill="#4dabf7" transform="rotate(25 99 33)"/></g>`;
     case 'error':
-      return `<circle cx="98" cy="20" r="9" fill="#cfd3da"/><circle cx="108" cy="10" r="6" fill="#e1e4e9"/>`;
+      return `<circle class="companion-smoke" cx="98" cy="20" r="9" fill="#cfd3da"/><circle class="companion-smoke" cx="108" cy="10" r="6" fill="#e1e4e9"/>`;
     case 'looking':
-      return `<circle cx="100" cy="22" r="11" fill="#fff" fill-opacity=".6" stroke="${VISOR}" stroke-width="4"/><line x1="92" y1="30" x2="84" y2="38" stroke="${VISOR}" stroke-width="5" stroke-linecap="round"/>`;
+      return `<g class="companion-magnifier"><circle cx="100" cy="22" r="11" fill="#fff" fill-opacity=".6" stroke="${VISOR}" stroke-width="4"/><line x1="92" y1="30" x2="84" y2="38" stroke="${VISOR}" stroke-width="5" stroke-linecap="round"/></g>`;
   }
 }
 
@@ -184,22 +194,22 @@ function bodyParts(body: CompanionBody, p: FacePaint): { svg: string; eyes: { cx
       };
     case 'screen':
       return {
-        svg: `${shadow()}<path d="M50 70h20l-6 22 14 14H42l10-14z" fill="#ece7df"/><rect x="38" y="104" width="44" height="6" rx="3" fill="#cfc8bc"/><rect x="22" y="18" width="76" height="56" rx="12" fill="#f4f0e8"/><rect x="29" y="25" width="62" height="42" rx="7" fill="${p.main}"/>`,
+        svg: `${shadow()}<path d="M50 70h20l-6 22 14 14H42l10-14z" fill="#ece7df" ${edge}/><rect x="38" y="104" width="44" height="6" rx="3" fill="#cfc8bc" ${edge}/><rect x="22" y="18" width="76" height="56" rx="12" fill="#f4f0e8" ${edge}/><rect x="29" y="25" width="62" height="42" rx="7" fill="${p.main}"/>`,
         eyes: { cx: 60, cy: 46, s: 12, c: VISOR },
       };
     case 'bowl':
       return {
-        svg: `${shadow()}<rect x="30" y="98" width="60" height="10" rx="5" fill="#d9d4cc"/><circle cx="60" cy="62" r="26" fill="${p.main}"/><circle cx="34" cy="62" r="5" fill="${p.shade}"/><circle cx="86" cy="62" r="5" fill="${p.shade}"/><rect x="42" y="53" width="36" height="18" rx="9" fill="${VISOR}"/><rect x="48" y="56" width="12.6" height="3" rx="1.5" fill="#fff" opacity=".12"/>`,
+        svg: `${shadow()}<rect x="30" y="98" width="60" height="10" rx="5" fill="#d9d4cc" ${edge}/><circle cx="60" cy="62" r="26" fill="${p.main}"/><circle cx="34" cy="62" r="5" fill="${p.shade}"/><circle cx="86" cy="62" r="5" fill="${p.shade}"/><rect x="42" y="53" width="36" height="18" rx="9" fill="${VISOR}"/><rect x="48" y="56" width="12.6" height="3" rx="1.5" fill="#fff" opacity=".12"/>`,
         eyes: { cx: 60, cy: 62, s: 7.2, c: GLOW },
       };
     case 'cup':
       return {
-        svg: `${shadow(59, 3.5, 28, 107)}<ellipse cx="47" cy="100" rx="9" ry="6" fill="${CUP.shade}"/><ellipse cx="71" cy="100" rx="9" ry="6" fill="${CUP.shade}"/><circle cx="88" cy="68" r="10" fill="none" stroke="${CUP.shade}" stroke-width="8"/><path d="M28 48h62c0 26-10 48-31 48S28 74 28 48z" fill="${CUP.body}"/><ellipse cx="59" cy="48" rx="31" ry="6" fill="${CUP.body}"/><ellipse cx="59" cy="48.5" rx="27" ry="4.2" fill="${CUP.rim}"/><rect x="33" y="56" width="4" height="18" rx="2" fill="#fff" opacity=".7"/><rect x="42" y="58" width="34" height="24" rx="10" fill="${p.visor}"/>`,
+        svg: `${shadow(59, 3.5, 28, 107)}<ellipse cx="47" cy="100" rx="9" ry="6" fill="${CUP.shade}" ${edge}/><ellipse cx="71" cy="100" rx="9" ry="6" fill="${CUP.shade}" ${edge}/><circle cx="88" cy="68" r="10" fill="none" stroke="${EDGE}" stroke-width="8"/><path d="M28 48h62c0 26-10 48-31 48S28 74 28 48z" fill="${CUP.body}" ${edge}/><ellipse cx="59" cy="48" rx="31" ry="6" fill="${CUP.body}" ${edge}/><ellipse cx="59" cy="48.5" rx="27" ry="4.2" fill="${CUP.rim}"/><rect x="33" y="56" width="4" height="18" rx="2" fill="#fff" opacity=".7"/><rect x="42" y="58" width="34" height="24" rx="10" fill="${p.visor}"/>`,
         eyes: { cx: 59, cy: 70, s: 7, c: CUP.body },
       };
     case 'mushroom':
       return {
-        svg: `${shadow()}<ellipse cx="48" cy="106" rx="9" ry="6" fill="#e6d6bf"/><ellipse cx="72" cy="106" rx="9" ry="6" fill="#e6d6bf"/><rect x="36" y="52" width="48" height="54" rx="22" fill="#f6ead8"/><path d="M14 60C14 24 106 24 106 60c0 6-6 8-46 8S14 66 14 60z" fill="${p.main}"/><circle cx="38" cy="49" r="6" fill="#fff" opacity=".9"/><circle cx="66" cy="44" r="7" fill="#fff" opacity=".9"/><circle cx="89" cy="53" r="4" fill="#fff" opacity=".9"/>`,
+        svg: `${shadow()}<ellipse cx="48" cy="106" rx="9" ry="6" fill="#e6d6bf" ${edge}/><ellipse cx="72" cy="106" rx="9" ry="6" fill="#e6d6bf" ${edge}/><rect x="36" y="52" width="48" height="54" rx="22" fill="#f6ead8" ${edge}/><path d="M14 60C14 24 106 24 106 60c0 6-6 8-46 8S14 66 14 60z" fill="${p.main}"/><circle cx="38" cy="49" r="6" fill="#fff" opacity=".9"/><circle cx="66" cy="44" r="7" fill="#fff" opacity=".9"/><circle cx="89" cy="53" r="4" fill="#fff" opacity=".9"/>`,
         eyes: { cx: 60, cy: 82, s: 10, c: VISOR },
       };
   }
@@ -207,7 +217,7 @@ function bodyParts(body: CompanionBody, p: FacePaint): { svg: string; eyes: { cx
 
 /** The bowl's glass dome and antenna, drawn over the robot and its eyes. */
 const bowlDome = (p: FacePaint) =>
-  `<circle cx="60" cy="58" r="42" fill="#dff1f7" opacity=".35" stroke="#b9d4de" stroke-width="2.5"/><path d="M30 40a36 36 0 0 1 18-16" stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none" opacity=".8"/><line x1="60" y1="16" x2="60" y2="8" stroke="${p.shade}" stroke-width="3"/><circle cx="60" cy="7" r="5" fill="${p.main}"/>`;
+  `<circle cx="60" cy="58" r="42" fill="#dff1f7" opacity=".35"/><circle cx="60" cy="58" r="42" fill="none" stroke="#7f9fab" stroke-width="3.5"/><path d="M30 40a36 36 0 0 1 18-16" stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none" opacity=".8"/><line x1="60" y1="16" x2="60" y2="8" stroke="${p.shade}" stroke-width="3"/><circle cx="60" cy="7" r="5" fill="${p.main}"/>`;
 
 /**
  * The inside of a companion's drawing on a `0 0 120 120` view box: the full body with the state's eyes (and the sign at
@@ -218,8 +228,9 @@ export function faceSvgContent(body: CompanionBody, state: AvatarState | 'defaul
   const group = (eyes: string, cx: number, cy: number) => `<g class="companion-eyes" style="transform-origin:${cx}px ${cy}px">${eyes}</g>`;
   if (size <= 24) return `<circle cx="60" cy="60" r="58" fill="${paint.main}"/><rect x="16" y="40" width="88" height="40" rx="20" fill="${VISOR}"/>${group(eyesSvg(state, 60, 60, 18, GLOW, 1.5), 60, 60)}`;
   const { svg, eyes } = bodyParts(body, paint);
-  const face = `${svg}${group(eyesSvg(state, eyes.cx, eyes.cy, eyes.s, eyes.c), eyes.cx, eyes.cy)}${body === 'bowl' ? bowlDome(paint) : ''}`;
-  return size >= 64 && state !== 'default' ? `${face}${signSvg(state, paint.main)}` : face;
+  // The body and its eyes in one group (`companion-body`), the sign in another (`companion-sign`): the app moves each.
+  const face = `<g class="companion-body">${svg}${group(eyesSvg(state, eyes.cx, eyes.cy, eyes.s, eyes.c), eyes.cx, eyes.cy)}${body === 'bowl' ? bowlDome(paint) : ''}</g>`;
+  return size >= 64 && state !== 'default' ? `${face}<g class="companion-sign">${signSvg(state, paint.main)}</g>` : face;
 }
 
 /** The whole `<svg>` element as a string, for a place that draws markup it built itself (the phone, tests). */

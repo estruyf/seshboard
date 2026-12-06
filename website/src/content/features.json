@@ -6107,6 +6107,16 @@
       "page": "remote-access"
     },
     {
+      "id": "feature:companion-animations",
+      "name": "Companions move: each state of a face has its own animation (breathing while idle, a bob and scanning eyes while working, a bounce for a question, a jump with confetti when done, a shake and smoke on an error, a sweeping magnifier while looking), small moments such as a hop when a session it started finishes, and Settings › Theme › Companion animations: Lively, Calm or Off (Reduce motion keeps them still)",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companions-rail",
+      "name": "Companions on the rail: pin up to three companions to the rail from a companion's menu (Pin to rail) or Show on the rail in Settings › Companions; each goes under Sessions, drag it or press ⌥↑ or ⌥↓ to move it anywhere on the rail, right-click to unpin",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "settings:companions",
       "name": "Settings › Companions: each companion's name, projects, profile, model, effort, instructions and Pause, and its rules as one list",
       "page": "sessions/orchestrator"

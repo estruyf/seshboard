@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NAV_RAIL_ITEMS } from '@seshboard/protocol/bridge';
-import { bottomStart, moveNavItem, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, type NavRailEntry } from './navRail.ts';
+import { bottomStart, moveNavItem, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions, type NavRailEntry } from './navRail.ts';
 
 const ALL = { browser: true, computers: true, running: true };
 /** The rows as short text: ids, `|` for the line after Home, `~` for the space. */
-const rows = (entries: NavRailEntry[]) => entries.map((e) => (e.kind === 'item' || e.kind === 'canvas' ? e.id : e.kind === 'divider' ? '|' : '~'));
+const rows = (entries: NavRailEntry[]) => entries.map((e) => (e.kind === 'item' || e.kind === 'canvas' || e.kind === 'companion' ? e.id : e.kind === 'divider' ? '|' : '~'));
 
 describe('navRailEntries', () => {
   it('lists every item in the default order, a line after Home and the space above Projects', () => {
@@ -125,5 +125,21 @@ describe('the Canvases item', () => {
     expect(rows(navRailEntries(withCanvases))).toEqual(['home', '|', 'sessions', 'upcoming', 'triggers', 'activity', 'canvases', 'browser', '~', 'projects', 'computers', 'running']);
     expect(rows(navRailEntries(withCanvases, ['canvases']))).not.toContain('canvases');
     expect(rows(navRailEntries({ ...withCanvases, canvases: false }))).not.toContain('canvases');
+  });
+});
+
+describe('companions pinned to the rail', () => {
+  it('go under Sessions until you move them, in pin order', () => {
+    expect(withCompanions(NAV_RAIL_ITEMS, ['@a', '@b']).slice(0, 5)).toEqual(['home', 'sessions', '@a', '@b', 'upcoming']);
+    // A new pin joins the ones already under Sessions; one you moved keeps its place.
+    expect(withCompanions(['@a', 'home', 'sessions', '@b', 'upcoming'], ['@a', '@b', '@c'])).toEqual(['@a', 'home', 'sessions', '@b', '@c', 'upcoming']);
+    // Unpinned: its place goes.
+    expect(withCompanions(['home', '@a', 'sessions'], [])).toEqual(['home', 'sessions']);
+  });
+
+  it('can move above Sessions, as any item can', () => {
+    const order = withCompanions(NAV_RAIL_ITEMS, ['@a']);
+    expect(moveNavItem(order, '@a', 1).slice(0, 3)).toEqual(['home', '@a', 'sessions']);
+    expect(rows(navRailEntries(ALL, [], ['home', '@a', 'sessions', 'projects'], [], ['@a']))).toEqual(['home', '|', '@a', 'sessions', '~', 'projects']);
   });
 });

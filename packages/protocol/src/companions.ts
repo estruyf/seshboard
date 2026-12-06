@@ -76,6 +76,9 @@ export interface NamedCompanion {
   voice: CompanionVoice;
   /** Who it is, in the user's words; empty: none. */
   persona: string;
+  /** Pinned to the nav rail (never by default), and its place among the pinned ones (0 first; null when not pinned). */
+  pinnedToRail: boolean;
+  railOrder: number | null;
 }
 
 /** What New companion and its menu's Edit save. */
@@ -426,3 +429,38 @@ export function ruleLine(rule: Pick<CompanionRule, 'tool' | 'choice' | 'projectR
 
 /** A started session's kind: a session it started, an orchestrator it started, or one of its own (a new chat). */
 export type CompanionSessionKind = 'worker' | 'orchestrator' | 'own';
+
+// --- Pinned to the rail ---------------------------------------------------------------------------------------------
+
+/** The most companions the nav rail holds. */
+export const RAIL_PIN_LIMIT = 3;
+
+/** The companions pinned to the rail, in their order. */
+export function railPinned<C extends Pick<NamedCompanion, 'pinnedToRail' | 'railOrder'>>(companions: readonly C[]): C[] {
+  return companions.filter((c) => c.pinnedToRail).sort((a, b) => (a.railOrder ?? 0) - (b.railOrder ?? 0));
+}
+
+/**
+ * The pinned ids after pinning `id`: at the end. With the rail full, null (the window asks which should make room),
+ * unless `replacing` names a pinned one, whose place it takes.
+ */
+export function pinToRail(pins: readonly string[], id: string, replacing?: string): string[] | null {
+  if (pins.includes(id)) return [...pins];
+  if (replacing !== undefined && pins.includes(replacing)) return pins.map((p) => (p === replacing ? id : p));
+  if (pins.length >= RAIL_PIN_LIMIT) return null;
+  return [...pins, id];
+}
+
+/** The pinned ids without `id`. */
+export const unpinFromRail = (pins: readonly string[], id: string): string[] => pins.filter((p) => p !== id);
+
+/** The pinned ids with `id` moved to place `to` (clamped). */
+export function moveRailPin(pins: readonly string[], id: string, to: number): string[] {
+  if (!pins.includes(id)) return [...pins];
+  const rest = pins.filter((p) => p !== id);
+  rest.splice(Math.max(0, Math.min(to, rest.length)), 0, id);
+  return rest;
+}
+
+/** "Pin to rail" in a companion's menu, with how full the rail is: "2 of 3". */
+export const railPinCount = (pins: readonly string[]): string => `${pins.length} of ${RAIL_PIN_LIMIT}`;

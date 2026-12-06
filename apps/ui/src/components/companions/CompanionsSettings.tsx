@@ -3,7 +3,7 @@ import { Plus, X } from 'lucide-react';
 import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
-import { useCompanions } from '../../state/companionsStore.ts';
+import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -18,6 +18,31 @@ import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { useAvatarState } from './useCompanionFace.ts';
 import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
+import { SegmentedControl } from '../ui/SegmentedControl.tsx';
+import type { CompanionAnimations } from '@seshboard/protocol/bridge';
+
+/** How much every companion's face moves (#424): one setting for all of them. */
+const ANIMATION_CHOICES = [
+  { value: 'lively', label: 'Lively', data: { 'data-companion-animations': 'lively' } },
+  { value: 'calm', label: 'Calm', data: { 'data-companion-animations': 'calm' } },
+  { value: 'off', label: 'Off', data: { 'data-companion-animations': 'off' } },
+] as const;
+
+/** Animations, over the list: Lively, Calm or Off, for every companion. */
+function AnimationsSetting() {
+  const value = usePreferences((s) => s.prefs.companionAnimations);
+  const update = usePreferences((s) => s.update);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5" data-companion-animations-setting>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-ui font-semibold text-text">Animations</h3>
+        <p className="text-meta text-muted">Lively: each state has its own animation. Calm: a hop when the state changes. Off: still faces. Reduce motion in your system settings always keeps them still.</p>
+      </div>
+      <SegmentedControl<CompanionAnimations> mode="radio" label="Companion animations" segments={ANIMATION_CHOICES} value={value} onChange={(next) => update({ companionAnimations: next })} />
+    </div>
+  );
+}
 
 const CHOICES: Array<{ value: RuleChoice; label: string }> = [
   { value: 'ask', label: 'Ask' },
@@ -45,25 +70,57 @@ export function NewCompanionButton() {
 }
 
 /**
- * Settings › Companions (#424): each companion's fields, Pause, and its rules as one list (section 6). New companion
- * stays a dialog; the sidebar row's Edit… opens this page on that companion.
+ * Settings › Companions (#424): a list of companions on the left and the one picked on the right, with its fields,
+ * Pause, look and rules (section 6). New companion stays a dialog; the sidebar row's Edit… opens this page on that
+ * companion. On a narrow pane the list sits above the companion.
  */
 export function CompanionsSettings() {
   const companions = useCompanions((s) => s.companions);
   const focus = useCompanions((s) => s.focus);
-  // Edit… from a row: that companion's card in view, once.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Edit… from a row: that companion picked and in view, once.
   useEffect(() => {
     if (!focus) return;
-    requestAnimationFrame(() => document.querySelector(`[data-companion-settings="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: 'start' }));
+    setSelectedId(focus);
+    requestAnimationFrame(() => document.querySelector(`[data-companion-settings="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: 'nearest' }));
     useCompanions.getState().setFocus(null);
   }, [focus]);
   if (!companions.length) return <p className="text-ui text-muted" data-companion-settings-empty>No companions yet. A companion is an agent you name: it starts sessions in its projects for you and keeps notes across jobs.</p>;
+  // The one picked, or the first when it was deleted or none is picked yet.
+  const selected = companions.find((c) => c.id === selectedId) ?? companions[0]!;
   return (
-    <div className="flex flex-col gap-4" data-companions-settings>
-      {companions.map((c) => (
-        <CompanionCard key={c.id} companion={c} />
-      ))}
+    <div className="flex flex-col gap-4">
+      <AnimationsSetting />
+      <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] items-start gap-3 @max-[560px]:grid-cols-1" data-companions-settings>
+        <ul role="list" aria-label="Companions" className="sticky top-0 flex flex-col gap-0.5 @max-[560px]:static" data-companion-settings-list>
+          {companions.map((c) => (
+            <li key={c.id}>
+              <CompanionListRow companion={c} selected={c.id === selected.id} onSelect={() => setSelectedId(c.id)} />
+            </li>
+          ))}
+        </ul>
+        {/* Keyed: another companion starts from its own saved fields. */}
+        <CompanionCard key={selected.id} companion={selected} />
+      </div>
     </div>
+  );
+}
+
+/** A companion in the list: its face, its name, and whether it is paused. */
+function CompanionListRow({ companion, selected, onSelect }: { companion: NamedCompanion; selected: boolean; onSelect: () => void }) {
+  const face = useAvatarState(companion);
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={selected ? 'true' : undefined}
+      className={`flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
+      data-companion-settings-row={companion.id}
+    >
+      <CompanionAvatar companion={companion} state={face} size={32} labelled={false} />
+      <span className="min-w-0 flex-1 truncate text-ui text-text">{companion.name}</span>
+      {companion.paused && <span className="shrink-0 text-meta text-faint">Paused</span>}
+    </button>
   );
 }
 
@@ -139,13 +196,23 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         <Switch checked={!companion.paused} label={`${companion.name} starts sessions`} onChange={(on) => void client?.call('companions.setPaused', { id: companion.id, paused: !on }).catch((e: Error) => toast(`Could not change ${companion.name}: ${e.message}`))} dataAttrs={{ 'data-companion-settings-pause': true }} />
       </div>
 
-      <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @max-[560px]:grid-cols-1">
+      <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @max-[560px]:grid-cols-1">
         <label htmlFor={`${id}-name`} className="pt-1 text-ui text-text">
           Name
         </label>
         <div className="flex flex-col gap-1">
           <input id={`${id}-name`} value={name} maxLength={MAX_COMPANION_NAME} onChange={(e) => setName(e.target.value)} spellCheck={false} aria-invalid={!!nameError} className={`${FIELD} h-7 w-full max-w-60 px-2.5 text-ui`} data-companion-settings-name />
           {nameError && name !== companion.name && <p className="text-meta text-error">{nameError}</p>}
+        </div>
+
+        {/* No Basics card here: Show on the rail sits with its main fields. It applies at once, as Pause does. */}
+        <span className="pt-1 text-ui text-text">Rail</span>
+        <div className="flex flex-col gap-1" data-companion-settings-rail>
+          <span className="flex items-center gap-2">
+            <Switch checked={companion.pinnedToRail} label="Show on the rail" onChange={(on) => (on ? pinCompanion(companion.id) : unpinCompanion(companion.id))} dataAttrs={{ 'data-companion-settings-rail-switch': companion.pinnedToRail ? 'on' : 'off' }} />
+            <span className="text-ui text-text">Show on the rail</span>
+          </span>
+          <p className="text-meta text-muted">Its face stays in view on the rail, under Sessions. Drag it to move it.</p>
         </div>
 
         <span className="pt-1 text-ui text-text">Projects</span>

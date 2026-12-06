@@ -26,10 +26,12 @@ export interface StoredCompanion {
   voice: CompanionVoice;
   /** Who it is, in the user's words; empty: none. */
   persona: string;
+  /** Its place on the nav rail (0 first), null while it isn't pinned there. */
+  railPin: number | null;
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'look' | 'lookSince' | 'lastLookAt' | 'appearance' | 'body' | 'color' | 'voice' | 'persona'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'appearance' | 'body' | 'color' | 'voice' | 'persona'> & {
   persona?: string;
   appearance?: CompanionAppearance;
   body?: CompanionBody | null;
@@ -61,7 +63,9 @@ export class CompanionStore {
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, created_at AS createdAt, appearance, body, color, voice, persona FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, created_at AS createdAt, appearance, body, color, voice, persona, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
+      clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
+      setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
       sessions: db.prepare('SELECT companion_id AS companionId, session_id AS sessionId, project_root AS projectRoot, title, kind, started_at AS startedAt FROM companion_sessions ORDER BY started_at, rowid'),
       rules: db.prepare("SELECT companion_id AS companionId, project_root AS projectRoot, tool, choice, last_applied_at AS lastAppliedAt FROM companion_rules ORDER BY rowid"),
@@ -166,6 +170,20 @@ export class CompanionStore {
       this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, fields.appearance ?? current?.appearance ?? 'face', fields.body ?? current?.body ?? 'blob', fields.color ?? current?.color ?? 'violet', fields.voice ?? current?.voice ?? 'calm', fields.persona ?? current?.persona ?? '', id);
       this.statements.clearProjects.run(id);
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.cache = null;
+  }
+
+  /** Pins these companions to the rail, in this order; every other one is unpinned. */
+  setRailPins(ids: readonly string[]): void {
+    this.db.exec('BEGIN');
+    try {
+      this.statements.clearRailPins.run();
+      ids.forEach((id, index) => this.statements.setRailPin.run(index, id));
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');

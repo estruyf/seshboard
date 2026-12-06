@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { isPaused } from '@seshboard/protocol/client';
 import { companionQuestions, peekOf } from '../../state/companions.ts';
@@ -6,7 +6,26 @@ import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useReducedMotion } from '../../lib/useMedia.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { MOMENT_GAP_MS, motionMode } from './companionMotion.ts';
+
+/** When the peek last rose from below: a moment, so at most one every few minutes. */
+let lastRise = Number.NEGATIVE_INFINITY;
+
+/** Whether the peek for this question rises from below (Lively, and no rise in the last few minutes). */
+function useRise(requestId: string | null): boolean {
+  const mode = motionMode(usePreferences((s) => s.prefs.companionAnimations), useReducedMotion());
+  const [rise, setRise] = useState(false);
+  useLayoutEffect(() => {
+    if (!requestId || mode !== 'lively' || Date.now() - lastRise < MOMENT_GAP_MS) return setRise(false);
+    lastRise = Date.now();
+    setRise(true);
+    const done = setTimeout(() => setRise(false), 600);
+    return () => clearTimeout(done);
+  }, [requestId]);
+  return rise;
+}
 
 /** Whether this window has the focus, following it. */
 function useWindowFocused(): boolean {
@@ -79,6 +98,7 @@ export function CompanionPeek() {
   });
 
   const place = usePlace(!!peek);
+  const rise = useRise(peek?.question.requestId ?? null);
   if (!peek || !companion) return null;
   const open = () => {
     hide();
@@ -108,8 +128,8 @@ export function CompanionPeek() {
         </button>
       </div>
       {/* Its body, the top two thirds up from the window's edge. */}
-      <button type="button" onClick={open} className="pointer-events-auto flex h-[43px] items-start overflow-hidden" aria-label={`Show ${companion.name}'s question`} data-companion-peek-body>
-        <CompanionAvatar companion={companion} state="question" size={64} labelled={false} />
+      <button type="button" onClick={open} className="pointer-events-auto flex h-[43px] items-start overflow-hidden" data-companion-peek-rise={rise || undefined} aria-label={`Show ${companion.name}'s question`} data-companion-peek-body>
+        <CompanionAvatar companion={companion} state="question" size={64} labelled={false} loop className={rise ? 'companion-peek-rise' : ''} />
       </button>
     </div>
   );

@@ -62,7 +62,7 @@ import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitP
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
-import { MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOLS } from './companions.ts';
+import { MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
@@ -220,6 +220,8 @@ const NamedCompanionSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
   voice: z.enum(COMPANION_VOICES),
   persona: z.string().max(MAX_COMPANION_PERSONA),
+  pinnedToRail: z.boolean(),
+  railOrder: z.number().int().nullable(),
 });
 /** What New companion and Edit save; the engine checks the name against the others. */
 const CompanionDraftSchema = z.object({
@@ -1729,6 +1731,8 @@ export const contract = {
      */
     'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string() }) },
     /** Pauses or resumes a companion: paused, it starts no sessions. */
+    /** The companions pinned to the nav rail, in order (at most `RAIL_PIN_LIMIT`); the others are unpinned. */
+    'companions.setRailPins': { params: z.object({ ids: z.array(z.string().min(1).max(100)).max(RAIL_PIN_LIMIT) }), result: z.object({}) },
     'companions.setPaused': { params: z.object({ id: z.string().min(1).max(100), paused: z.boolean() }), result: z.object({}) },
     /** Sets one of a companion's rules; `choice` null removes it (Ask, as without a rule). */
     'companions.setRule': { params: z.object({ id: z.string().min(1).max(100), projectRoot: AbsolutePath.nullable(), tool: z.enum(RULE_TOOLS), choice: z.enum(['ask', 'allow', 'block']).nullable() }), result: z.object({}) },

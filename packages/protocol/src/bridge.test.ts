@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
+import { DEFAULT_PREFERENCES, NAV_RAIL_ITEMS, DEFAULT_SOUNDS, FILE_LINK_CLICK_REVISION, mergePreferences, preferencesFromDisk, resolveSound, sanitizePreferences, type SoundList, type SoundPrefs } from './bridge.ts';
 
 describe('contextWarning preference', () => {
   it('warns about a large context from 60%, and asks on quitting only once until turned on', () => {
@@ -178,6 +178,28 @@ describe('minimal mode, code highlighting and project colours', () => {
     const old = { colorScheme: 'dark', themeId: 'nord' };
     const prefs = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(old) };
     expect([prefs.minimalMode, prefs.codeHighlighting, prefs.projectColors]).toEqual([false, true, true]);
+  });
+});
+
+describe('companions on the nav rail', () => {
+  it('keeps the place of a pinned companion and drops anything that is not one', () => {
+    const order = sanitizePreferences({ navRailOrder: ['home', '@0b6f4c1e-2f3a-4c55-9d1e-7a8b9c0d1e2f', ...NAV_RAIL_ITEMS.slice(1), '@bad id', '@'] }).navRailOrder!;
+    expect(order.slice(0, 3)).toEqual(['home', '@0b6f4c1e-2f3a-4c55-9d1e-7a8b9c0d1e2f', 'sessions']);
+    expect(order).not.toContain('@bad id');
+    expect(order).not.toContain('@');
+  });
+});
+
+describe('companion animations', () => {
+  it('are Lively by default, also in a file saved before they existed', () => {
+    expect(DEFAULT_PREFERENCES.companionAnimations).toBe('lively');
+    expect({ ...DEFAULT_PREFERENCES, ...sanitizePreferences({ colorScheme: 'dark' }) }.companionAnimations).toBe('lively');
+  });
+
+  it('keep Lively, Calm and Off, and drop anything else', () => {
+    for (const value of ['lively', 'calm', 'off'] as const) expect(sanitizePreferences({ companionAnimations: value })).toEqual({ companionAnimations: value });
+    expect(sanitizePreferences({ companionAnimations: 'wild' })).toEqual({});
+    expect(sanitizePreferences({ companionAnimations: true })).toEqual({});
   });
 });
 

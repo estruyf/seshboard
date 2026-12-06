@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AvatarState, NamedCompanion } from '@seshboard/protocol/client';
-import type { Moment } from './companionMotion.ts';
-import { companionAvatarState } from '../../state/companions.ts';
+import { companionPace, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
+import { companionAvatarState, companionQuestions, loopingCompanion } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
@@ -42,15 +42,42 @@ export function useAvatarState(companion: NamedCompanion | null): AvatarState {
   return useMemo(() => (companion ? companionAvatarState(companion, statusOf, starting) : 'idle'), [companion, statusOf, starting]);
 }
 
+/**
+ * The one companion of the sidebar and the rail whose face may loop (`loopingCompanion`): the one with the oldest
+ * question, else the first that works. Idle ones never loop in lists.
+ */
+export function useLoopingCompanion(): string | null {
+  const companions = useCompanions((s) => s.companions);
+  const permissions = useHosts((s) => s.permissions);
+  const faces = useCompanionFaces();
+  return useMemo(() => loopingCompanion(companions, faces, companionQuestions(companions, permissions.values())), [companions, faces, permissions]);
+}
+
+/** Every companion's face now, by id. */
+export function useCompanionFaces(): ReadonlyMap<string, AvatarState> {
+  const companions = useCompanions((s) => s.companions);
+  const starting = useCompanions((s) => s.starting);
+  const statusOf = useStatusOf();
+  return useMemo(() => new Map(companions.map((c) => [c.id, companionAvatarState(c, statusOf, starting.has(c.id))])), [companions, starting, statusOf]);
+}
+
+/** How many of the sessions a companion started are finished (not working, waiting or failed): one more is a hop. */
+export function useFinishedCount(companion: NamedCompanion): number {
+  const statusOf = useStatusOf();
+  return useMemo(() => companion.started.filter((s) => !['running', 'background', 'needs-you', 'error'].includes(statusOf(s.sessionId) ?? '')).length, [companion.started, statusOf]);
+}
+
 /** Away this long, coming back is a stretch. */
 const LONG_BREAK_MS = 15 * 60_000;
 
 /**
- * Its little moments on its own page: a stretch when you come back to the window after a long break, a hop when a
- * session it started finishes (`finished`, their count), looking away at Never for this (asked through the store).
+ * Its little moments (its own page and the rail): a stretch when you come back to the window after a long break, a hop
+ * when a session it started finishes, looking away at Never for this (asked through the store). The face's scheduler
+ * plays at most one every few minutes.
  */
-export function useCompanionMoment(companion: NamedCompanion, finished: number): Moment | null {
+export function useCompanionMoment(companion: NamedCompanion): Moment | null {
   const asked = useCompanions((s) => s.moments.get(companion.id) ?? null);
+  const finished = useFinishedCount(companion);
   const before = useRef(finished);
   useEffect(() => {
     if (finished > before.current) useCompanions.getState().moment(companion.id, 'hop');
@@ -68,4 +95,40 @@ export function useCompanionMoment(companion: NamedCompanion, finished: number):
     return () => (window.removeEventListener('blur', blur), window.removeEventListener('focus', focus));
   }, [companion.id]);
   return asked;
+}
+
+/**
+ * The pace of the faces' loops, on the root as `data-companion-pace` (styles.css): paused while the window isn't
+ * focused, slower after 30 seconds without input. Once, in the app.
+ */
+export function useCompanionPace(): void {
+  useEffect(() => {
+    const root = document.documentElement;
+    let lastInputAt = Date.now();
+    let slowTimer: ReturnType<typeof setTimeout> | undefined;
+    const apply = () => {
+      const pace = companionPace({ focused: document.hasFocus(), lastInputAt, now: Date.now() });
+      if (root.dataset.companionPace !== pace) root.dataset.companionPace = pace;
+      clearTimeout(slowTimer);
+      if (pace === 'normal') slowTimer = setTimeout(apply, SLOW_AFTER_MS - (Date.now() - lastInputAt) + 50);
+    };
+    // Input wakes them; a pointer move is checked at most once a second.
+    const input = () => {
+      const was = lastInputAt;
+      lastInputAt = Date.now();
+      if (root.dataset.companionPace !== 'normal' || lastInputAt - was > 1_000) apply();
+    };
+    apply();
+    const events = ['pointermove', 'pointerdown', 'keydown', 'wheel'] as const;
+    for (const event of events) window.addEventListener(event, input, { passive: true, capture: true });
+    window.addEventListener('focus', apply);
+    window.addEventListener('blur', apply);
+    return () => {
+      clearTimeout(slowTimer);
+      for (const event of events) window.removeEventListener(event, input, { capture: true });
+      window.removeEventListener('focus', apply);
+      window.removeEventListener('blur', apply);
+      delete root.dataset.companionPace;
+    };
+  }, []);
 }

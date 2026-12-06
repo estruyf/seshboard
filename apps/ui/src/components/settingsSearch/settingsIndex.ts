@@ -596,6 +596,7 @@ export function settingsIndex(): SettingEntry[] {
 
     // Companions
     { id: 'companions', page: 'companions', label: 'Companions', detail: 'Agents you name that start sessions in their projects and keep notes.', keywords: 'companion agent assistant named nova always pause model effort instructions persona face body colour color voice look initial', target: '[data-companions-settings]', fallback: '[data-settings-page="companions"] section' },
+    { id: 'companion-animations', page: 'companions', label: 'Companion animations', detail: 'Lively, Calm or Off: how much companions move.', keywords: 'companion face animation motion move lively calm off still bounce blink', target: '[data-companion-animations-setting]' },
     { id: 'companions-look', page: 'companions', label: 'Background look', detail: 'When a companion looks over its projects and leaves suggestions.', keywords: 'companion background look schedule suggestions every hours away proactive', target: '[data-companion-look]', fallback: '[data-settings-page="companions"] section' },
     { id: 'companions-rules', page: 'companions', label: 'Companion rules', detail: 'Ask, Allow or Block what a companion starts, messages and saves, per project.', keywords: 'companion rules allow block ask cards permissions approve automatic', target: '[data-companion-rules]', fallback: '[data-settings-page="companions"] section' },
 

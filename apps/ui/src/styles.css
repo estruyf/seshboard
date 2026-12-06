@@ -1110,10 +1110,32 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   color: inherit;
 }
 
-/* Companion faces (#424): one hop on a change of state; on its own page a blink and the pupils toward the cursor. */
+/*
+ * Companion faces (#424), as Settings › Theme › Companion animations says (`companionMotion.ts` picks the classes).
+ * Calm: one hop on a change of state and a blink on its page. Lively also loops each state's animation on the drawing's
+ * groups (`companion-body`, `companion-eyes`, `companion-sign` and its parts) and has little moments. The loops pause
+ * while the window isn't focused and slow down after 30 seconds without input (`data-companion-pace` on the root).
+ * Each property moves on its own (`translate`, `scale`, `rotate`), so a loop, a blink and the pupils' shift add up.
+ */
+:root {
+  --companion-tempo: 1;
+}
+:root[data-companion-pace='slow'] {
+  --companion-tempo: 2;
+}
+:root[data-companion-pace='paused'] :is(.companion-loop, .companion-blinks, .companion-loop *, .companion-blinks *) {
+  animation-play-state: paused !important;
+}
 .companion-face .companion-eyes {
   transform: var(--companion-look, none);
   transition: transform 0.2s ease-out;
+}
+.companion-face :is(.companion-body, .companion-sign > *, .companion-z, .companion-dot, .companion-mark, .companion-confetti, .companion-smoke, .companion-magnifier) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.companion-face .companion-body {
+  transform-origin: 50% 100%;
 }
 .companion-hop {
   animation: companion-hop 260ms ease-out;
@@ -1123,18 +1145,264 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
     transform: translateY(-4px);
   }
 }
-.companion-blink .companion-face .companion-eyes {
-  transform: var(--companion-look, none) scaleY(0.1);
-  transition: transform 0.08s;
+
+/* The blink, every 4 to 7 seconds (a period picked for each face). */
+.companion-blinks .companion-eyes {
+  animation: companion-blink var(--companion-blink-every, 5s) linear infinite;
 }
-@media (prefers-reduced-motion: reduce) {
-  .companion-hop {
-    animation: none;
+@keyframes companion-blink {
+  0%,
+  95%,
+  100% {
+    scale: 1 1;
   }
-  .companion-face .companion-eyes {
-    transition: none;
+  97.5% {
+    scale: 1 0.1;
   }
 }
+
+/* idle: slow breathing, the zz drifting up and fading. */
+.companion-loop-idle .companion-body {
+  animation: companion-breathe calc(3s * var(--companion-tempo)) ease-in-out infinite;
+}
+@keyframes companion-breathe {
+  50% {
+    scale: 1.03;
+  }
+}
+.companion-loop-idle .companion-z {
+  animation: companion-drift calc(3s * var(--companion-tempo)) ease-out infinite;
+}
+@keyframes companion-drift {
+  0% {
+    translate: 0 4px;
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    translate: 3px -8px;
+    opacity: 0;
+  }
+}
+
+/* working: a 3px bob to a beat, the eyes scanning, the dots pulsing one after another. */
+.companion-loop-working .companion-body {
+  animation: companion-bob calc(0.7s * var(--companion-tempo)) ease-in-out infinite;
+}
+@keyframes companion-bob {
+  50% {
+    translate: 0 -3px;
+  }
+}
+.companion-loop-working .companion-eyes {
+  animation: companion-scan calc(2.4s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-blinks.companion-loop-working .companion-eyes {
+  animation:
+    companion-scan calc(2.4s * var(--companion-tempo)) ease-in-out infinite,
+    companion-blink var(--companion-blink-every, 5s) linear infinite;
+}
+@keyframes companion-scan {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  25% {
+    translate: -3px 0;
+  }
+  75% {
+    translate: 3px 0;
+  }
+}
+.companion-loop-working .companion-dot {
+  animation: companion-pulse calc(1.05s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-loop-working .companion-dot:nth-child(2) {
+  animation-delay: calc(0.35s * var(--companion-tempo));
+}
+.companion-loop-working .companion-dot:nth-child(3) {
+  animation-delay: calc(0.7s * var(--companion-tempo));
+}
+@keyframes companion-pulse {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 0.35;
+  }
+  30% {
+    scale: 1.35;
+    opacity: 1;
+  }
+}
+
+/* question: a bounce every couple of seconds with a small second one, the "?" wiggling, a blink. */
+.companion-loop-question .companion-body {
+  animation: companion-bounce calc(2.4s * var(--companion-tempo)) ease-out infinite;
+}
+@keyframes companion-bounce {
+  0%,
+  40%,
+  100% {
+    translate: 0 0;
+  }
+  10% {
+    translate: 0 -6px;
+  }
+  20% {
+    translate: 0 0;
+  }
+  27% {
+    translate: 0 -2px;
+  }
+  33% {
+    translate: 0 0;
+  }
+}
+.companion-loop-question .companion-mark {
+  animation: companion-wiggle calc(2.4s * var(--companion-tempo)) ease-in-out infinite;
+}
+@keyframes companion-wiggle {
+  0%,
+  30%,
+  100% {
+    rotate: 0deg;
+  }
+  8% {
+    rotate: -12deg;
+  }
+  16% {
+    rotate: 10deg;
+  }
+  24% {
+    rotate: -5deg;
+  }
+}
+.companion-loop-question .companion-eyes {
+  animation: companion-blink calc(2.4s * var(--companion-tempo)) linear infinite;
+}
+/* At 32px: only a small bounce every few seconds (and the eyes' scan while working). */
+.companion-loop-small.companion-loop-question .companion-body {
+  animation: companion-bounce-small calc(3.6s * var(--companion-tempo)) ease-out infinite;
+}
+.companion-loop-small.companion-loop-question .companion-eyes {
+  animation: none;
+}
+.companion-loop-small.companion-loop-working .companion-body {
+  animation: none;
+}
+@keyframes companion-bounce-small {
+  0%,
+  20%,
+  100% {
+    translate: 0 0;
+  }
+  8% {
+    translate: 0 -4px;
+  }
+}
+
+/* done: squash, jump, land, the confetti popping out; three times, then the happy eyes stay. */
+.companion-loop-done .companion-body {
+  animation: companion-done-jump 0.9s ease-in-out 3;
+}
+@keyframes companion-done-jump {
+  0%,
+  100% {
+    scale: 1 1;
+    translate: 0 0;
+  }
+  15% {
+    scale: 1.08 0.9;
+    translate: 0 0;
+  }
+  45% {
+    scale: 0.96 1.05;
+    translate: 0 -10px;
+  }
+  75% {
+    scale: 1.05 0.95;
+    translate: 0 0;
+  }
+}
+.companion-loop-done .companion-confetti {
+  animation: companion-confetti 0.9s ease-out 3;
+}
+@keyframes companion-confetti {
+  0% {
+    scale: 0.2;
+    translate: 0 10px;
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    scale: 1;
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+/* error: one quick shake for a new error, then only the smoke rising and fading. */
+.companion-shake .companion-body {
+  animation: companion-shake 0.45s ease-in-out 1;
+}
+@keyframes companion-shake {
+  20%,
+  60% {
+    translate: -3px 0;
+  }
+  40%,
+  80% {
+    translate: 3px 0;
+  }
+}
+.companion-loop-error .companion-smoke {
+  animation: companion-smoke calc(2.6s * var(--companion-tempo)) ease-out infinite;
+}
+.companion-loop-error .companion-smoke:nth-child(2) {
+  animation-delay: calc(1.3s * var(--companion-tempo));
+}
+@keyframes companion-smoke {
+  0% {
+    translate: 0 6px;
+    scale: 0.7;
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    translate: 2px -10px;
+    scale: 1.15;
+    opacity: 0;
+  }
+}
+
+/* looking: the magnifier sweeping sideways, the eyes following it. */
+.companion-loop-looking .companion-magnifier,
+.companion-loop-looking .companion-eyes {
+  animation: companion-sweep calc(2.8s * var(--companion-tempo)) ease-in-out infinite;
+}
+.companion-loop-looking .companion-magnifier {
+  --companion-sweep: 14px;
+}
+.companion-loop-looking .companion-eyes {
+  --companion-sweep: 3px;
+}
+@keyframes companion-sweep {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: calc(-1 * var(--companion-sweep)) 0;
+  }
+}
+
+/* The moments (Lively): a stretch, looking away, dozing off. A hop is `companion-hop`. */
 .companion-stretch {
   animation: companion-stretch 600ms ease-in-out;
 }
@@ -1149,8 +1417,31 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 .companion-away .companion-face .companion-eyes {
   transform: translateX(-5px);
 }
+.companion-doze .companion-face .companion-eyes {
+  animation: companion-doze 2.5s ease-in forwards;
+}
+@keyframes companion-doze {
+  to {
+    scale: 1 0.12;
+  }
+}
+/* The corner peek rises from below. */
+.companion-peek-rise {
+  animation: companion-peek-rise 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes companion-peek-rise {
+  from {
+    translate: 0 24px;
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .companion-stretch {
-    animation: none;
+  :is(.companion-hop, .companion-stretch, .companion-peek-rise),
+  :is(.companion-loop, .companion-blinks, .companion-shake, .companion-doze) :is(.companion-body, .companion-eyes, .companion-sign *) {
+    animation: none !important;
+  }
+  .companion-face .companion-eyes {
+    transition: none;
   }
 }

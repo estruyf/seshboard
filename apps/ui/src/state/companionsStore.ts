@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { NamedCompanion } from '@seshboard/protocol/client';
+import { moveRailPin, pinToRail, railPinned, unpinFromRail, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { engineConnection } from '../engine/connection.ts';
 import { useProjects } from './projectsStore.ts';
@@ -28,6 +28,9 @@ interface CompanionsState {
   /** The last little moment asked of each companion's face (its own page plays it, at most one every few minutes). */
   moments: ReadonlyMap<string, { kind: 'stretch' | 'hop' | 'away'; at: number }>;
   moment(id: string, kind: 'stretch' | 'hop' | 'away'): void;
+  /** The companion a fourth pin asks room on the rail for (the dialog that picks which one goes). */
+  makingRoom: string | null;
+  setMakingRoom(id: string | null): void;
 }
 
 export const useCompanions = create<CompanionsState>()((set) => ({
@@ -37,6 +40,8 @@ export const useCompanions = create<CompanionsState>()((set) => ({
   starting: new Set(),
   focus: null,
   moments: new Map(),
+  makingRoom: null,
+  setMakingRoom: (makingRoom) => set({ makingRoom }),
   moment: (id, kind) => set((s) => ({ moments: new Map(s.moments).set(id, { kind, at: Date.now() }) })),
   setFocus: (focus) => set({ focus }),
   set: (companions) => {
@@ -99,4 +104,34 @@ export async function openCompanion(id: string, focus = false): Promise<void> {
 export function editCompanion(id: string): void {
   useCompanions.getState().setFocus(id);
   useSessions.getState().openSettings('companions');
+}
+
+/** The ids pinned to the rail now, in order. */
+export const railPins = (): string[] => railPinned(useCompanions.getState().companions).map((c) => c.id);
+
+/** Saves which companions are pinned to the rail, in order; says so when it fails. */
+async function saveRailPins(ids: string[]): Promise<void> {
+  const connection = engineConnection.getSnapshot();
+  if (connection.status !== 'connected') return;
+  try {
+    await connection.client.call('companions.setRailPins', { ids });
+  } catch (error) {
+    toast(`Could not change the rail: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Pin to rail: at the end; with three pinned already, the dialog asks which one makes room (`replacing` then says). */
+export function pinCompanion(id: string, replacing?: string): void {
+  const next = pinToRail(railPins(), id, replacing);
+  if (!next) return useCompanions.getState().setMakingRoom(id);
+  void saveRailPins(next);
+}
+
+export function unpinCompanion(id: string): void {
+  void saveRailPins(unpinFromRail(railPins(), id));
+}
+
+/** Moves a pinned companion to place `to` on the rail. */
+export function moveRailCompanion(id: string, to: number): void {
+  void saveRailPins(moveRailPin(railPins(), id, to));
 }

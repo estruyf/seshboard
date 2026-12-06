@@ -5674,6 +5674,14 @@ export function createEngine(options: EngineOptions): Engine {
       }
       return {};
     },
+    'companions.setRailPins': ({ ids }) => {
+      try {
+        companions.setRailPins(ids);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
+    },
     'companions.setPaused': ({ id, paused }) => {
       companions.setPaused(id, paused);
       return {};

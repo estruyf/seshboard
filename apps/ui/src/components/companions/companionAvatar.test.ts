@@ -1,8 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CompanionAvatarView } from './CompanionAvatarView.tsx';
-import { mayHaveMoment, motionClasses, MOMENT_GAP_MS, nextBlinkMs, pupilShift } from './companionMotion.ts';
+import { afterAnimation, companionPace, DOZE_AFTER_MS, loopState, mayHaveMoment, MomentScheduler, motionClasses, motionMode, MOMENT_GAP_MS, MOMENT_MS, nextBlinkMs, PlayedOnce, pupilShift, SLOW_AFTER_MS, type MomentKind } from './companionMotion.ts';
 
 const nova = { name: 'Nova', appearance: 'face' as const, body: 'blob' as const, color: 'violet' as const };
 const render = (props: Partial<Parameters<typeof CompanionAvatarView>[0]>) => renderToStaticMarkup(createElement(CompanionAvatarView, { companion: nova, state: 'idle', size: 32, dark: false, ...props }));
@@ -42,10 +42,64 @@ describe('CompanionAvatarView', () => {
 });
 
 describe('companion motion', () => {
-  it('renders no animation classes with reduced motion', () => {
-    expect(motionClasses({ reduced: true, hopping: true, blinking: true, moment: 'hop' })).toBe('');
-    expect(render({ motion: motionClasses({ reduced: true, hopping: true, blinking: true }) })).not.toMatch(/companion-(hop|blink|stretch|away)/);
-    expect(motionClasses({ reduced: false, hopping: true, blinking: false })).toBe('companion-hop');
+  it('is Off with reduced motion, whatever the setting', () => {
+    expect(motionMode('lively', true)).toBe('off');
+    expect(motionMode('calm', true)).toBe('off');
+    expect(motionMode('lively', false)).toBe('lively');
+    expect(motionMode(undefined, false)).toBe('lively');
+  });
+
+  it('renders no animation classes when Off or with reduced motion', () => {
+    const everything = { hopping: true, blinks: true, moment: 'hop' as const, loop: 'working' as const, size: 96 as const, shake: true };
+    expect(motionClasses({ mode: 'off', ...everything })).toBe('');
+    expect(motionClasses({ mode: motionMode('lively', true), ...everything })).toBe('');
+    expect(render({ motion: motionClasses({ mode: motionMode('lively', true), ...everything }) })).not.toMatch(/companion-(hop|blink|loop|stretch|away|shake|doze)/);
+    expect(loopState({ mode: 'off', state: 'working', size: 96, loop: true })).toBeNull();
+  });
+
+  it('plays only the hop (and the blink on its page) when Calm: nothing loops, no moments', () => {
+    expect(loopState({ mode: 'calm', state: 'question', size: 96, loop: true })).toBeNull();
+    expect(motionClasses({ mode: 'calm', hopping: true, moment: 'stretch', loop: 'question', size: 96, shake: true })).toBe('companion-hop');
+    expect(motionClasses({ mode: 'calm', hopping: false, blinks: true })).toBe('companion-blinks');
+  });
+
+  it('loops every state from 64px when Lively, and at 32px only working and question', () => {
+    for (const state of ['idle', 'working', 'question', 'done', 'error', 'looking'] as const) {
+      expect(loopState({ mode: 'lively', state, size: 96, loop: true })).toBe(state);
+      expect(loopState({ mode: 'lively', state, size: 32, loop: true })).toBe(state === 'working' || state === 'question' ? state : null);
+      expect(loopState({ mode: 'lively', state, size: 24, loop: true })).toBeNull();
+      expect(loopState({ mode: 'lively', state, size: 96, loop: false })).toBeNull();
+    }
+    expect(motionClasses({ mode: 'lively', hopping: false, loop: 'question', size: 32 })).toBe('companion-loop companion-loop-question companion-loop-small');
+    expect(render({ state: 'working', size: 96, motion: motionClasses({ mode: 'lively', hopping: false, loop: 'working', size: 96 }) })).toContain('companion-loop-working');
+  });
+
+  it('stops done after its three plays and shakes once per new error', () => {
+    // styles.css plays done's jump three times; its end settles the face, and it stays settled for that done.
+    expect(afterAnimation('companion-done-jump')).toBe('settle');
+    expect(afterAnimation('companion-shake')).toBe('shaken');
+    expect(afterAnimation('companion-breathe')).toBeNull();
+    expect(loopState({ mode: 'lively', state: 'done', size: 96, loop: true, settled: true })).toBeNull();
+    const played = new PlayedOnce();
+    played.seen('Nova', 'done');
+    expect(played.has('Nova', 'done')).toBe(false);
+    played.mark('Nova', 'done');
+    played.seen('Nova', 'done');
+    expect(played.has('Nova', 'done')).toBe(true);
+    // A new error after another state shakes again; the same error drawn again does not.
+    played.seen('Nova', 'error');
+    played.mark('Nova', 'error');
+    played.seen('Nova', 'error');
+    expect(played.has('Nova', 'error')).toBe(true);
+    played.seen('Nova', 'idle');
+    played.seen('Nova', 'error');
+    expect(played.has('Nova', 'error')).toBe(false);
+  });
+
+  it('pauses the loops when the window is not focused and slows them after 30 seconds without input', () => {
+    expect(companionPace({ focused: false, lastInputAt: 0, now: 0 })).toBe('paused');
+    expect(companionPace({ focused: true, lastInputAt: 0, now: SLOW_AFTER_MS - 1 })).toBe('normal');
+    expect(companionPace({ focused: true, lastInputAt: 0, now: SLOW_AFTER_MS })).toBe('slow');
   });
 
   it('blinks every 4 to 7 seconds, turns its pupils 2 at most, and has a moment every few minutes, never while it asks or failed', () => {
@@ -57,5 +111,41 @@ describe('companion motion', () => {
     expect(mayHaveMoment('idle', 1, MOMENT_GAP_MS)).toBe(false);
     expect(mayHaveMoment('question', 0, MOMENT_GAP_MS)).toBe(false);
     expect(mayHaveMoment('error', 0, MOMENT_GAP_MS)).toBe(false);
+  });
+});
+
+describe('moments', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('plays one at a time, at most one every few minutes, never during a question or an error', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const shown: Array<MomentKind | null> = [];
+    const moments = new MomentScheduler((kind) => shown.push(kind));
+    expect(moments.request('hop', 'idle')).toBe(true);
+    expect(shown).toEqual(['hop']);
+    vi.advanceTimersByTime(MOMENT_MS.hop);
+    expect(shown).toEqual(['hop', null]);
+    expect(moments.request('stretch', 'idle')).toBe(false);
+    vi.advanceTimersByTime(MOMENT_GAP_MS);
+    expect(moments.request('stretch', 'question')).toBe(false);
+    expect(moments.request('away', 'error')).toBe(false);
+    expect(moments.request('away', 'working')).toBe(true);
+    moments.dispose();
+  });
+
+  it('dozes off after a long idle and wakes on another state', () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const shown: Array<MomentKind | null> = [];
+    const moments = new MomentScheduler((kind) => shown.push(kind));
+    moments.state('idle');
+    vi.advanceTimersByTime(DOZE_AFTER_MS - 1);
+    expect(shown).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(shown).toEqual(['doze']);
+    moments.state('working');
+    expect(shown).toEqual(['doze', null]);
+    vi.advanceTimersByTime(DOZE_AFTER_MS * 2);
+    expect(shown).toEqual(['doze', null]);
+    moments.dispose();
   });
 });

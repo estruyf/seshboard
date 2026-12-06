@@ -62,3 +62,21 @@ describe('CompanionStore: faces', () => {
     expect(db.prepare("SELECT body, color FROM companions WHERE id = 'old1'").get()).toEqual({ body: 'screen', color: 'violet' });
   });
 });
+
+describe('CompanionStore: pinned to the rail', () => {
+  it('leaves a new companion unpinned, keeps the pin order, and unpins on delete', () => {
+    const { store } = open();
+    const companions = store();
+    for (const [id, name] of [['a', 'Nova'], ['b', 'Atlas'], ['c', 'Juno']] as const) companions.add(id, fields(name));
+    expect(companions.list().map((c) => c.railPin)).toEqual([null, null, null]);
+    companions.setRailPins(['c', 'a']);
+    expect(store().list().map((c) => [c.id, c.railPin])).toEqual([['a', 1], ['b', null], ['c', 0]]);
+    // Reordered: the same pins, another order; the ones left out are unpinned.
+    companions.setRailPins(['a', 'b']);
+    expect(store().list().map((c) => c.railPin)).toEqual([0, 1, null]);
+    companions.remove('a');
+    companions.add('a', fields('Nova'));
+    expect(store().get('a')?.railPin).toBeNull();
+    expect(store().get('b')?.railPin).toBe(1);
+  });
+});

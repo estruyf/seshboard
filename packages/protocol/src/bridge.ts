@@ -348,6 +348,9 @@ export type ColorScheme = "system" | "light" | "dark";
 export type SidebarStyle = "large" | "standard" | "compact";
 /** Tool calls in a conversation: one summary line per run (click for the steps), or every step. */
 export type ToolActivity = "summary" | "steps";
+/** Settings › Companions: "Animations" (#424). The system's Reduce motion always means Off. */
+export type CompanionAnimations = "lively" | "calm" | "off";
+export const COMPANION_ANIMATIONS: readonly CompanionAnimations[] = ["lively", "calm", "off"];
 /** How a conversation shows Claude's work: finished turns with less to read, or everything as written. */
 export type ConversationView = "skim" | "full";
 /** Settings › Conversation, "Under each reply": what a finished turn's line shows after the reply's actions. */
@@ -405,8 +408,10 @@ export * from "./canvasPrefs.ts";
 
 export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "triggers", "activity", "canvases", "browser", "projects", "computers", "running"] as const;
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
-/** A place on the nav rail: one of its items, or one of your canvases on it by its id (`~name`). */
-export type NavRailSlot = NavRailItem | `~${string}`;
+/** A place on the nav rail: one of its items, one of your canvases on it by its id (`~name`), or a companion pinned to it (`@id`). */
+export type NavRailSlot = NavRailItem | `~${string}` | `@${string}`;
+/** A companion's place on the nav rail: `@` and its id. */
+export const RAIL_COMPANION_SLOT = /^@[A-Za-z0-9-]{1,64}$/;
 /** An editor id as `editors.list` gives it, for `railApps`. */
 const RAIL_APP_ID = /^[a-z0-9-]{1,40}$/;
 const RAIL_APPS_MAX = 20;
@@ -566,6 +571,11 @@ export interface Preferences {
    * (comments faint), and diffs strike removed lines through and put added lines in bold, in every theme. On by default.
    */
   codeHighlighting: boolean;
+  /**
+   * Settings › Companions: "Animations". Lively: each state of a companion's face has its own loop, and it has
+   * little moments; Calm: one hop on a change of state and a blink on its page; Off: still faces. Lively by default.
+   */
+  companionAnimations: CompanionAnimations;
   /** Settings › Theme: "Project colours". Off, project tiles and letters show in grey. On by default. */
   projectColors: boolean;
   /**
@@ -862,6 +872,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidePanelOnNewSession: false,
   minimalMode: false,
   codeHighlighting: true,
+  companionAnimations: "lively",
   projectColors: true,
   fileIconTheme: "",
   confirmQuit: true,
@@ -1087,6 +1098,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.sidePanelOnNewSession === "boolean") out.sidePanelOnNewSession = raw.sidePanelOnNewSession;
   if (typeof raw.minimalMode === "boolean") out.minimalMode = raw.minimalMode;
   if (typeof raw.codeHighlighting === "boolean") out.codeHighlighting = raw.codeHighlighting;
+  if (oneOf(COMPANION_ANIMATIONS, raw.companionAnimations)) out.companionAnimations = raw.companionAnimations;
   if (typeof raw.projectColors === "boolean") out.projectColors = raw.projectColors;
   if (typeof raw.fileIconTheme === "string" && raw.fileIconTheme.length <= 500) out.fileIconTheme = raw.fileIconTheme.trim();
   if (typeof raw.confirmQuit === "boolean") out.confirmQuit = raw.confirmQuit;
@@ -1210,7 +1222,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.navRailHidden = NAV_RAIL_ITEMS.filter((item) => (raw.navRailHidden as unknown[]).includes(item));
   // Every item once, as railOrder: the ones the list leaves out (an item added later) go where they are by default.
   if (Array.isArray(raw.navRailOrder)) {
-    const slot = (value: unknown): value is NavRailSlot => typeof value === "string" && ((NAV_RAIL_ITEMS as readonly string[]).includes(value) || (CANVAS_ID.test(value) && isMyCanvas(value)));
+    const slot = (value: unknown): value is NavRailSlot => typeof value === "string" && ((NAV_RAIL_ITEMS as readonly string[]).includes(value) || (CANVAS_ID.test(value) && isMyCanvas(value)) || RAIL_COMPANION_SLOT.test(value));
     const known = [...new Set((raw.navRailOrder as unknown[]).filter(slot))].slice(0, NAV_RAIL_ITEMS.length + 30);
     // A missing item goes at its own place; Canvases, which came later, right after Activity, wherever you moved it.
     out.navRailOrder = NAV_RAIL_ITEMS.reduce<NavRailSlot[]>((order, item) => {

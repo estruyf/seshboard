@@ -9,7 +9,7 @@ import { NAV_RAIL_ITEMS, type NavRailItem, type NavRailSlot } from '@seshboard/p
  * A row of the rail between New session and Settings: an item, one of your canvases, the short line after Home, or the
  * space that pushes the rest down.
  */
-export type NavRailEntry = { kind: 'item'; id: NavRailItem } | { kind: 'canvas'; id: `~${string}` } | { kind: 'divider' } | { kind: 'spacer' };
+export type NavRailEntry = { kind: 'item'; id: NavRailItem } | { kind: 'canvas'; id: `~${string}` } | { kind: 'companion'; id: `@${string}` } | { kind: 'divider' } | { kind: 'spacer' };
 
 /** The items that apply now: Browser while it is turned on, Computers with Remote or a paired computer, Running with the focus limit, Canvases with a canvas of yours on. */
 export type NavRailAvailable = Record<'browser' | 'computers' | 'running', boolean> & { canvases?: boolean };
@@ -36,6 +36,23 @@ export function withCanvases(order: readonly NavRailSlot[], canvases: readonly s
   return [...kept.slice(0, at), ...loose, ...kept.slice(at)];
 }
 
+/** Whether a place on the rail is a companion pinned to it (`@id`). */
+export const isCompanionSlot = (slot: NavRailSlot): slot is `@${string}` => slot.startsWith('@');
+
+/**
+ * `order` with the pinned companions (`@id`, in pin order) in it: each where you dragged it, or, without a place yet,
+ * right under Sessions after the companions already there (at the top without Sessions). Companions no longer pinned
+ * are left out.
+ */
+export function withCompanions(order: readonly NavRailSlot[], companions: readonly string[]): NavRailSlot[] {
+  const kept = order.filter((slot) => !isCompanionSlot(slot) || companions.includes(slot));
+  const loose = companions.filter((id) => !kept.includes(id as NavRailSlot)) as NavRailSlot[];
+  if (!loose.length) return kept;
+  let at = kept.indexOf('sessions') + 1;
+  while (at > 0 && at < kept.length && isCompanionSlot(kept[at]!)) at++;
+  return [...kept.slice(0, at), ...loose, ...kept.slice(at)];
+}
+
 /** Where the bottom group starts in `slots`: the last run of Projects, Computers and Running (the length without one). */
 export function bottomStart(slots: readonly NavRailSlot[]): number {
   let bottom = slots.length;
@@ -48,23 +65,23 @@ export function bottomStart(slots: readonly NavRailSlot[]): number {
  * don't apply. A line follows Home while a view comes right after it; the space sits above the bottom group (`bottomStart`,
  * at the end without one).
  */
-export function navRailEntries(available: NavRailAvailable, hidden: readonly NavRailItem[] = [], order: readonly NavRailSlot[] = NAV_RAIL_ITEMS, canvases: readonly string[] = []): NavRailEntry[] {
+export function navRailEntries(available: NavRailAvailable, hidden: readonly NavRailItem[] = [], order: readonly NavRailSlot[] = NAV_RAIL_ITEMS, canvases: readonly string[] = [], companions: readonly string[] = []): NavRailEntry[] {
   const applies = (id: NavRailItem) => (id === 'browser' || id === 'computers' || id === 'running' ? available[id] : id === 'canvases' ? available.canvases === true : true);
-  const shown = withCanvases(order, canvases).filter((id) => isCanvasSlot(id) || (applies(id) && !hidden.includes(id)));
+  const shown = withCompanions(withCanvases(order, canvases), companions).filter((id) => isCanvasSlot(id) || isCompanionSlot(id) || (applies(id as NavRailItem) && !hidden.includes(id as NavRailItem)));
   const bottom = bottomStart(shown);
   const entries: NavRailEntry[] = [];
   shown.forEach((id, i) => {
     if (i === bottom) entries.push({ kind: 'spacer' });
-    entries.push(isCanvasSlot(id) ? { kind: 'canvas', id } : { kind: 'item', id });
+    entries.push(isCanvasSlot(id) ? { kind: 'canvas', id } : isCompanionSlot(id) ? { kind: 'companion', id } : { kind: 'item', id });
     const next = shown[i + 1];
-    if (id === 'home' && i + 1 < bottom && next !== undefined && (isCanvasSlot(next) || VIEWS.includes(next))) entries.push({ kind: 'divider' });
+    if (id === 'home' && i + 1 < bottom && next !== undefined && (isCanvasSlot(next) || isCompanionSlot(next) || VIEWS.includes(next as NavRailItem))) entries.push({ kind: 'divider' });
   });
   if (bottom === shown.length) entries.push({ kind: 'spacer' });
   return entries;
 }
 
 /** The items and canvases the rail lists, in order (no lines or space). */
-export const navRailIds = (entries: readonly NavRailEntry[]): NavRailSlot[] => entries.flatMap((entry) => (entry.kind === 'item' || entry.kind === 'canvas' ? [entry.id] : []));
+export const navRailIds = (entries: readonly NavRailEntry[]): NavRailSlot[] => entries.flatMap((entry) => (entry.kind === 'item' || entry.kind === 'canvas' || entry.kind === 'companion' ? [entry.id] : []));
 
 /** What the panel can list, each with its item on the rail (Settings too). */
 export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'triggers' | 'activity' | 'settings' | 'running' | 'canvases';

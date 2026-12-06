@@ -1339,4 +1339,9 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX companion_looks_companion ON companion_looks (companion_id, at);
   `,
+  // v87: a companion pinned to the nav rail (#424): its place there (0 first), null while it isn't. Companions made
+  // before stay unpinned. A user choice: it survives a cache rebuild with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN rail_pin INTEGER;
+  `,
 ];

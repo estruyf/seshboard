@@ -39,6 +39,7 @@ import {
   lookPrompt,
   MAX_SUGGESTION,
   nextLook,
+  RAIL_PIN_LIMIT,
   startedSuggestionMessage,
   SUGGESTIONS_PER_LOOK,
   suggestionNote,
@@ -247,6 +248,8 @@ export class Companions {
       color: c.color,
       voice: c.voice,
       persona: c.persona,
+      pinnedToRail: c.railPin !== null,
+      railOrder: c.railPin,
     }));
   }
 
@@ -322,6 +325,15 @@ export class Companions {
     if ('error' in checked) throw new Error(checked.error);
     this.deps.store.rename(id, checked.name);
     if (checked.name !== companion.name && companion.sessionId) this.deps.retitle?.(companion.sessionId, companion.name, checked.name);
+    this.deps.changed();
+  }
+
+  /** Pins companions to the nav rail, in this order (at most `RAIL_PIN_LIMIT`); the others are unpinned. */
+  setRailPins(ids: readonly string[]): void {
+    const unique = [...new Set(ids)];
+    if (unique.length > RAIL_PIN_LIMIT) throw new Error(`The rail has room for ${RAIL_PIN_LIMIT}.`);
+    if (unique.some((id) => !this.deps.store.get(id))) throw new Error('No such companion.');
+    this.deps.store.setRailPins(unique);
     this.deps.changed();
   }
 

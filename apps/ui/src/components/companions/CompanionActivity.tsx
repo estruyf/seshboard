@@ -54,13 +54,13 @@ function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; s
   const open_ = (id: string) => useSessions.getState().select(id);
   const Chevron = open ? ChevronDown : ChevronRight;
   const face = useAvatarState(companion);
-  const moment = useCompanionMoment(companion, activity.rows.filter((r) => r.state === 'done').length);
+  const moment = useCompanionMoment(companion);
   return (
     <section className="@container rounded-xl border border-border bg-card px-4 py-3 @max-[560px]:px-3" aria-label={`${companion.name}'s activity`} data-companion-activity={companion.name}>
       <div className="flex min-w-0 gap-3">
       {/* Its own page: its face at 96px, alive (it blinks and follows the cursor). Folded, it shrinks to 32. */}
       <span className="shrink-0" data-companion-page-avatar>
-        <CompanionAvatar companion={companion} state={face} size={open ? 96 : 32} alive moment={moment} />
+        <CompanionAvatar companion={companion} state={face} size={open ? 96 : 32} alive loop moment={moment} />
       </span>
       <div className="min-w-0 flex-1">
       <button type="button" className="flex w-full min-w-0 items-center gap-2 text-left" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-tooltip={open ? 'Hide the activity' : 'Show the activity'} data-companion-activity-toggle>

@@ -28,6 +28,8 @@ import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.ts
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
 import { useCompanionsSync } from './state/companionsStore.ts';
+import { useCompanionPace } from './components/companions/useCompanionFace.ts';
+import { RailRoomDialog } from './components/companions/RailCompanions.tsx';
 import { WhatsNewHost } from './components/whatsNew/WhatsNewDialog.tsx';
 import { RunTreeDialogs } from './components/pipelines/RunTreeDialogs.tsx';
 import { ClaudeInstallDialog } from './components/updates/ClaudeInstallDialog.tsx';
@@ -272,6 +274,7 @@ export function App() {
   usePipelinesSync();
   useOrchestratorSync();
   useCompanionsSync();
+  useCompanionPace();
   useCatchUpSync();
   useLooseEndsSync();
   useReminderClear();
@@ -374,6 +377,7 @@ export function App() {
       <SelectionMenu />
       <PaletteDialogs />
       <CompanionDialogHost />
+      <RailRoomDialog />
       {/* After the first launch setup, which has its own Welcome: the tour, or a release's highlights. */}
       {!setupOpen && <WhatsNewHost />}
       <QuickOpenHost />
