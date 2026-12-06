@@ -681,8 +681,8 @@ export class TriggerWatcher {
    * The first check after a trigger's active hours open again: with Skip (its own `afterPause`, else Triggers settings'
    * When turned on again) what changed while it was quiet is marked as seen, as after a pause. With Start the check
    * finds it, oldest first. Only the last quiet stretch (`lastQuiet`): what changed in a window the app was off for, or
-   * its checks failed in, still starts. Only once its source answered, so a check that fails leaves no Skip behind
-   * that the next stretch would widen; a new trigger seeds anyway.
+   * its checks failed in, still starts. Set before its source is read, so a check that fails (which records the
+   * check's time) keeps the Skip for the next one that reads it; a new trigger seeds anyway.
    */
   private afterQuiet(trigger: Trigger, now: number): void {
     const last = trigger.lastCheckedAt;
@@ -1018,6 +1018,8 @@ export class TriggerWatcher {
       this.pause(trigger, 'Folder not found');
       return;
     }
+    // Here, so every check (a pass's, the look-up's, Check now) gets it.
+    this.afterQuiet(trigger, at);
     const answer = await this.read(trigger);
     if (!answer.ok) {
       this.failed(trigger, answer, at);
@@ -1029,7 +1031,6 @@ export class TriggerWatcher {
       this.deps.log('info', `Triggers: “${trigger.name}” looked for the first time; ${items.length} there now, marked as seen`);
       return;
     }
-    this.afterQuiet(trigger, at);
     const read = await this.findNew(trigger, items, branch);
     if (!read.ok) {
       this.failed(trigger, read, at);

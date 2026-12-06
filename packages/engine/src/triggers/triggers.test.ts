@@ -2884,6 +2884,27 @@ describe("a trigger's own active hours", () => {
     expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#1']);
   });
 
+  it('keeps the Skip when the first check after its hours open fails', async () => {
+    const w = world();
+    const day = (offset: number) => (new Date(w.now()).getDay() + offset) % 7;
+    const midnight = new Date(w.now()).setHours(0, 0, 0, 0);
+    w.setNow(midnight + (17 * 60 + 50) * MINUTE);
+    const t = w.save({ ...issues, afterPause: 'skip', intervalMinutes: 15, activeHours: { days: [day(0), day(1)], from: '09:00', to: '18:00' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(midnight + 20 * 60 * MINUTE).toISOString() })));
+    // 09:00 tomorrow: gh is signed out, so the check fails (and records its time).
+    w.fake.write((s) => (s.fail = 'signed-out'));
+    w.setNow(midnight + DAY + 9 * 60 * MINUTE);
+    await w.tick(0);
+    expect(w.store.get(t.id)!.failures).toBe(1);
+    w.fake.write((s) => {
+      s.fail = null;
+      s.issues!.push(issue(2, { updatedAt: new Date(midnight + DAY + (9 * 60 + 5) * MINUTE).toISOString() }));
+    });
+    await w.tick(15 * MINUTE);
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#2']);
+  });
+
   it('skips what came in outside Triggers settings\' active hours too, for a trigger set to skip', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ activeHours: allDay(w, 0) });
