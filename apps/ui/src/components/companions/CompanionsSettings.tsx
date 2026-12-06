@@ -12,6 +12,7 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 
 const CHOICES: Array<{ value: RuleChoice; label: string }> = [
@@ -142,12 +143,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             </Radio>
           </RadioGroup>
           {!all && (
-            <div className="ml-6 flex flex-col gap-1">
-              {projects.map((p) => (
-                <Checkbox key={p.root} checked={picked.includes(p.root)} onChange={(on) => setPicked((cur) => (on ? [...cur, p.root] : cur.filter((r) => r !== p.root)))}>
-                  {p.name}
-                </Checkbox>
-              ))}
+            <div className="ml-6">
+              <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-settings-project-picker': true }} />
             </div>
           )}
         </div>

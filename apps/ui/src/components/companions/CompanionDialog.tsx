@@ -4,7 +4,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { Button } from '../ui/Button.tsx';
-import { Checkbox } from '../ui/Checkbox.tsx';
+import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
@@ -65,7 +65,6 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
     }
   };
 
-  const toggle = (root: string, on: boolean) => setPicked((current) => (on ? [...current, root] : current.filter((r) => r !== root)));
 
   return (
     <Dialog
@@ -124,13 +123,12 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
             </Radio>
           </RadioGroup>
           {!all && (
-            <div className="ml-6 flex max-h-48 flex-col gap-1 overflow-y-auto" data-companion-project-list>
-              {projects.length === 0 && <p className="text-meta text-muted">Add a project first.</p>}
-              {projects.map((p) => (
-                <Checkbox key={p.root} checked={picked.includes(p.root)} onChange={(on) => toggle(p.root, on)} dataAttrs={{ 'data-companion-project': p.root }}>
-                  {p.name}
-                </Checkbox>
-              ))}
+            <div className="ml-6 flex flex-col gap-1" data-companion-project-list>
+              {projects.length === 0 ? (
+                <p className="text-meta text-muted">Add a project first.</p>
+              ) : (
+                <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-project-picker': true }} />
+              )}
               {noProjects && projects.length > 0 && <p className="text-meta text-error">Pick at least one.</p>}
             </div>
           )}
