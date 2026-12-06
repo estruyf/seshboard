@@ -207,14 +207,13 @@ export class SyncService {
   }
 
   /**
-   * Before a session starts: other devices' changes, when the last pull is over two minutes old. It waits three seconds
-   * at most, so a slow network never holds a session back; the sync goes on after.
+   * Other devices' changes, pulled in the background when the last pull is over two minutes old: when New session opens,
+   * so they are usually in before Start, and again at Start. Nothing waits for it: a pull over SSH takes seconds, and
+   * Start used to sit greyed out for them.
    */
-  async beforeSession(): Promise<void> {
-    if (!this.o.state.backend() || this.now - this.lastPullAt < 120_000) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([this.syncNow('session'), new Promise((resolve) => (timer = setTimeout(resolve, 3_000)))]);
-    clearTimeout(timer);
+  pullSoon(): void {
+    if (!this.o.state.backend() || this.closed || this.running || this.now - this.lastPullAt < 120_000) return;
+    void this.syncNow('session').catch(() => {});
   }
 
   /** Runs a sync now; one already running gets one more after it. */

@@ -86,6 +86,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **New sessions start at once again with device sync on.** Start waited up to three seconds for sync to pull your other devices' changes, so it stayed greyed out before the session opened. Sync now pulls while you write the prompt, and Start no longer waits for it.
 - **Ignore in Settings › Sync › Projects.** With Show all on, a project you ignore now says "ignored on this device" and loses its Ignore button. Before, it looked as if Ignore did nothing. Clone here and Locate… still link it later.
 - **A project tag stays a pill.** A project picked with **@** in New session stays a pill when you go to another tab and come back. Before, it turned into plain text.
 - **Search finds the name you typed first.** In Quick start, the command palette and the project pickers, a name that contains what you typed as one piece now comes before one where the letters are spread out. Typing "int" lists intranet before moth-in-the-machine.

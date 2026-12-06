@@ -3862,8 +3862,8 @@ export function createEngine(options: EngineOptions): Engine {
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
   const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null } = {}) => {
-    // Another device's new settings, skills and memory, before Claude Code reads them (a few seconds at most).
-    await sync.service.beforeSession().catch(() => {});
+    // Another device's new settings, skills and memory: pulled in the background, never waited for (New session pulled already).
+    sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
     if (params.orchestrator && questions.contains(params.cwd)) throw new RpcError('INVALID', 'A quick question can\'t be an orchestrator');
     const orchestratorRoot = params.orchestrator ? resolver.resolve(params.cwd).root : null;
@@ -5352,6 +5352,8 @@ export function createEngine(options: EngineOptions): Engine {
     'mcpApp.resource': async ({ sessionId, server, uri, callId }) => ({ contents: (await hosts.mcpAppResource(sessionId, server, uri, callId)) as never[] }),
     'mcpApp.callTool': async ({ sessionId, server, tool, arguments: args, confirmed }) => (await hosts.mcpAppCall(sessionId, server, tool, args, confirmed)) as never,
     'session.prewarm': ({ cwd, profileId, effort }) => {
+      // Other devices' changes come in while you write the prompt, so Start needn't wait for them.
+      sync.service.pullSoon();
       if (questions.contains(cwd)) questions.ensure();
       const profile = profileId && profiles.has(profileId) ? profileId : folderProfile(cwd);
       if (statSafe(cwd)?.isDirectory()) void hosts.prewarm(cwd, profile, effort).catch((error: Error) => log('debug', `Pre-warm failed: ${error.message}`));
