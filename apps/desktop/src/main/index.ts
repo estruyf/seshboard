@@ -14762,7 +14762,7 @@ async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The editor's After a pause or time off: a trigger starts on Use the default, Skip it is saved and read back from the
+ * The editor's After a pause, time off or quiet hours: a trigger starts on Use the default, Skip it is saved and read back from the
  * engine, and the editor opens again with Limits unfolded on Skip it.
  */
 async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
@@ -19206,7 +19206,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
   await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
   await step('triggers: Undo after a save puts the prompt back, History… lists the versions and Restore this version brings an earlier prompt back, then Undo', () => runTriggerHistoryStep(win), { timeoutMs: 60_000 });
-  await step('triggers switches: the editor\'s After a pause or time off saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s After a pause, time off or quiet hours saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s When may it run? saves a trigger\'s own hours and opens for them', () => runTriggerActiveHoursStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
