@@ -33,6 +33,7 @@ import {
   type SessionStartAsk,
   type SessionSummary,
   type StartedChild,
+  type AgentLinkInfo,
   type StartSessionArgs,
   type WorkerEnd,
   type WorkerLine,
@@ -43,6 +44,7 @@ import type { OrchestratorStore, StoredWorker } from './orchestratorStore.ts';
 import { RemoteTurns } from './remoteTurns.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from './agentWaits.ts';
 import type { AgentOutbox } from './agentOutbox.ts';
+import type { AgentLinks } from './agentLinks.ts';
 import { bringsLines, findComputer, matchProject, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
 
 /** A profile a started session can run with: Claude Code's or another provider's (Copilot, Codex). */
@@ -59,6 +61,8 @@ export interface OrchestratorAgent {
 /** Everything the orchestrator needs from the engine, so tests run it without Claude Code. */
 export interface OrchestratorDeps {
   store: OrchestratorStore;
+  /** Which sessions may message each other: those one started, and those you or an agent linked (#419). */
+  links: AgentLinks;
   session(id: string): (Pick<SessionSummary, 'projectRoot' | 'profileId'> & { title?: string }) | null;
   defaults(projectRoot: string): ProjectDefaults;
   /** A profile's defaults, which a started session takes where its project sets none. */
@@ -148,13 +152,6 @@ export class Orchestrator {
    * restart such a session still starts, but not under the one that asked.
    */
   private readonly childItems = new Map<string, Child>();
-  /**
-   * Sessions other sessions started, by id: under which and with what title. Sent with the orchestrators, so a window
-   * nests one under its session while it starts, before its transcript (and so its summary's parent) exists. In memory:
-   * after a restart the summary says it (and a session that reported back stops reporting: shortcut, persist it when
-   * someone misses it).
-   */
-  private readonly started = new Map<string, Child>();
   /** The turns that end on paired computers, for the sessions there that report back. */
   private readonly remoteTurns = new RemoteTurns();
   /** Sessions that wait for another's turn to end (message_session with `wait`, wait_for_session). */
@@ -205,11 +202,50 @@ export class Orchestrator {
     return null;
   }
 
-  /** Every orchestrator with what it started, for the windows. */
-  /** The sessions other sessions started (start_session on their `seshboard` server), oldest first. */
+  /**
+   * The sessions other sessions started (start_session on their `seshboard` server), oldest first. Sent with the
+   * orchestrators, so a window nests one under its session while it starts, before its transcript (and so its
+   * summary's parent) exists.
+   */
   startedChildren(): StartedChild[] {
-    return [...this.started].map(([sessionId, { parentId, title }]) => ({ sessionId, parentId, title }));
+    return this.deps.links.all().flatMap((l) => (l.kind === 'started' ? [{ sessionId: l.peerSessionId, parentId: l.sessionId, title: l.peerTitle }] : []));
   }
+
+  /** The links you or an agent made between sessions (#419), for the chip in their headers. */
+  linkInfos(): AgentLinkInfo[] {
+    return this.deps.links.all().flatMap(({ id, sessionId, peerSessionId, peerTitle, peerComputerId, kind, direction, paused, createdBy }) => (kind === 'link' ? [{ id, sessionId, peerSessionId, peerTitle, peerComputerId, kind, direction, paused, createdBy }] : []));
+  }
+
+  /**
+   * Links two sessions here so they may message each other (#419): from the ⋯ menu (`you`) or link_session, after its
+   * card (`agent`). The link they already have when they have one.
+   */
+  link(sessionId: string, peerSessionId: string, peerTitle: string, createdBy: 'you' | 'agent'): AgentLinkInfo {
+    if (sessionId === peerSessionId) throw new Error('A session can’t link with itself.');
+    const link = this.deps.links.add({ sessionId, peerSessionId, peerTitle: peerTitle.slice(0, 200), kind: 'link', createdBy });
+    this.deps.log('info', `Orchestrator: ${sessionId} linked with ${peerSessionId} (${createdBy})`);
+    this.deps.changed();
+    return this.linkInfos().find((l) => l.id === link.id) ?? { ...link };
+  }
+
+  /** The link between two sessions (either end), for unlink_session. */
+  linkBetween(sessionId: string, peerSessionId: string): AgentLinkInfo | null {
+    const found = this.deps.links.between(sessionId, peerSessionId);
+    if (found?.link.kind !== 'link') return null;
+    // Seen from its peer end, the other session is the row's own.
+    return { ...this.linkInfos().find((l) => l.id === found.link.id)!, peerTitle: found.reversed ? this.agentOf(peerSessionId).title : found.link.peerTitle };
+  }
+
+  /** Pauses or resumes a link: while paused, neither side may message the other. */
+  pauseLink(id: number, paused: boolean): void {
+    if (this.deps.links.setPaused(id, paused)) this.deps.changed();
+  }
+
+  unlink(id: number): void {
+    if (this.deps.links.remove(id)) this.deps.changed();
+  }
+
+  /** Every orchestrator with what it started, for the windows. */
 
   infos(): OrchestratorInfo[] {
     return this.deps.store.list().map((o) => ({
@@ -248,11 +284,12 @@ export class Orchestrator {
   }
 
   /**
-   * message_session for a session that is not an orchestrator (#419): only to a session it started, as an agent
-   * message (`writeAgentMessage`), so it isn't read as yours. No card: its start had one.
+   * message_session for a session that is not an orchestrator (#419): only to a session it started, that started it,
+   * or that it is linked with, as an agent message (`writeAgentMessage`), so it isn't read as yours. No card: its start
+   * or link had one.
    */
   async messageChild(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const child = this.childOf(sessionId, args.session);
+    const child = this.peerOf(sessionId, args.session);
     if ('error' in child) return fail(child.error);
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) return fail('message_session needs a text.');
@@ -262,9 +299,9 @@ export class Orchestrator {
     return this.deliver(sessionId, child.id, child.title, route, args);
   }
 
-  /** wait_for_session: waits until a session it started ends its turn, then its brief; at once when it isn't working. */
+  /** wait_for_session: waits until a session it may message ends its turn, then its brief; at once when it isn't working. */
   async waitFor(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const child = this.childOf(sessionId, args.session);
+    const child = this.peerOf(sessionId, args.session);
     if ('error' in child) return fail(child.error);
     if (this.waits.deadlock(sessionId, child.id)) return fail(`"${child.title}" is waiting for your reply. Finish your turn to answer it.`);
     const remote = parseRemoteKey(child.id);
@@ -277,13 +314,17 @@ export class Orchestrator {
     return { text: await this.deps.brief(sessionId, child.id, child.title) };
   }
 
-  /** A session `sessionId` started here, by the id message_session and wait_for_session were given. */
-  private childOf(sessionId: string, session: unknown): { id: string; title: string } | { error: string } {
+  /**
+   * A session `sessionId` may message and wait for, by the id message_session and wait_for_session were given: one it
+   * started, the one that started it, or one it is linked with (`AgentLinks.allows`).
+   */
+  private peerOf(sessionId: string, session: unknown): { id: string; title: string } | { error: string } {
     const id = typeof session === 'string' ? session.trim() : '';
-    if (!id) return { error: 'Give the session’s id, as start_session returned it.' };
-    const child = this.started.get(id);
-    if (!child || child.parentId !== sessionId) return { error: 'You can only message and wait for a session you started. read_session reads the others.' };
-    return { id, title: child.title };
+    if (!id) return { error: 'Give the session’s id, as start_session or link_session returned it.' };
+    const allowed = this.deps.links.allows(sessionId, id);
+    if (!allowed) return { error: 'You can only message and wait for a session you started, that started you, or that you are linked with. read_session reads the others; link_session links one.' };
+    if ('error' in allowed) return allowed;
+    return { id, title: allowed.reversed ? this.agentOf(id).title : allowed.link.peerTitle };
   }
 
   /**
@@ -673,7 +714,7 @@ export class Orchestrator {
       this.deps.changed();
       return { text: `Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs with that computer’s limits. Seshboard tells you when it finishes, fails or waits for the user.` };
     }
-    this.started.set(key, { parentId, title: args.title, reportBack: args.reportBack === true });
+    this.deps.links.add({ sessionId: parentId, peerSessionId: key, peerComputerId: computer.id, peerTitle: args.title, kind: 'started', createdBy: 'agent', reportBack: args.reportBack === true });
     this.deps.changed();
     return { text: `The user allowed it. Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here.${reportsText(args.reportBack)}` };
   }
@@ -716,7 +757,7 @@ export class Orchestrator {
 
   /** A session another one started: under it in the sidebar, and in what the windows hear, so it shows there now. */
   child(sessionId: string, parentId: string, title: string, reportBack = false): void {
-    this.started.set(sessionId, { parentId, title, reportBack });
+    this.deps.links.add({ sessionId: parentId, peerSessionId: sessionId, peerTitle: title, kind: 'started', createdBy: 'agent', reportBack });
     this.deps.setParent(sessionId, parentId);
     this.deps.changed();
   }
@@ -753,7 +794,7 @@ export class Orchestrator {
   sessionRemoved(sessionId: string): void {
     const own = this.deps.store.get(sessionId) !== null;
     if (own) this.deps.store.remove(sessionId);
-    const child = this.started.delete(sessionId);
+    const child = this.deps.links.removeSession(sessionId);
     if (this.deps.store.workerRemoved(sessionId) || own || child) this.deps.changed();
   }
 
@@ -782,8 +823,8 @@ export class Orchestrator {
   private reportsTo(sessionId: string): { parentId: string; title: string } | null {
     const orchestratorId = this.deps.store.orchestratorOf(sessionId);
     if (orchestratorId) return { parentId: orchestratorId, title: this.deps.store.workersOf(orchestratorId).find((w) => w.sessionId === sessionId)?.title ?? 'A session' };
-    const child = this.started.get(sessionId);
-    return child?.reportBack ? { parentId: child.parentId, title: child.title } : null;
+    const child = this.deps.links.startedBy(sessionId);
+    return child?.reportBack ? { parentId: child.sessionId, title: child.peerTitle } : null;
   }
 
   /**

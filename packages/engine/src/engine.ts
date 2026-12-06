@@ -239,6 +239,7 @@ import { RemoteHub } from './remote/remoteHub.ts';
 import { deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
+import { AgentLinks } from './orchestrator/agentLinks.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -1532,7 +1533,7 @@ export function createEngine(options: EngineOptions): Engine {
   // The orchestrator (docs/orchestrator.md): a session that hands work to other sessions. Its tools reach this bridge
   // from whatever agent runs it; a start goes through the same holds as a scheduled run.
   const orchestratorStore = new OrchestratorStore(cache.db);
-  const orchestratorsChanged = () => broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren() });
+  const orchestratorsChanged = () => broadcast('orchestrator.changed', { orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() });
   /** The profiles a session can start with, the project's own first: Claude Code's, and providers that can start sessions. */
   const orchestratorAgents = (projectRoot: string): OrchestratorAgent[] => {
     const startable = new Set<string>(providerCatalog(providerOptions).filter((p) => p.canStart).map((p) => p.id));
@@ -1549,6 +1550,7 @@ export function createEngine(options: EngineOptions): Engine {
   const agentAccess = new AgentAccess(cache.db);
   const orchestrator = new Orchestrator({
     store: orchestratorStore,
+    links: new AgentLinks(cache.db),
     // A session started a moment ago may not be listed yet: its folder's project, from the host that runs it.
     session: (id) => sessions.get(id) ?? hostSession(id),
     defaults: (root) => projects.defaultsOf(root),
@@ -1692,6 +1694,11 @@ export function createEngine(options: EngineOptions): Engine {
     readOn: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
     messageChild: (sessionId, args) => orchestrator.messageChild(sessionId, args),
     waitFor: (sessionId, args) => orchestrator.waitFor(sessionId, args),
+    links: {
+      link: (sessionId, peerSessionId, peerTitle) => orchestrator.link(sessionId, peerSessionId, peerTitle, 'agent'),
+      between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
+      unlink: (id) => orchestrator.unlink(id),
+    },
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
     queueChild: (parentId, draft, title) => orchestrator.queueChild(parentId, draft, title),
     findSessions,
@@ -5172,7 +5179,15 @@ export function createEngine(options: EngineOptions): Engine {
       if (item.autoStart && item.waitFor.kind === 'slot') autoStarter?.armForLimit(item.id);
       return { item };
     },
-    'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: orchestrator.startedChildren() }),
+    'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() }),
+    'agentLinks.create': ({ sessionId, peerSessionId }) => {
+      const [own, peer] = [sessions.get(sessionId), sessions.get(peerSessionId)];
+      if (!own || !peer) throw new RpcError('NOT_FOUND', 'That session is gone');
+      if (!own.projectRoot || own.projectRoot !== peer.projectRoot) throw new RpcError('INVALID', 'Only sessions of the same project can be linked');
+      return { link: orchestrator.link(sessionId, peerSessionId, peer.title, 'you') };
+    },
+    'agentLinks.update': ({ id, paused }) => (orchestrator.pauseLink(id, paused), {}),
+    'agentLinks.remove': ({ id }) => (orchestrator.unlink(id), {}),
     'later.start': async ({ id }) => {
       const item = later.get(id);
       if (!item) throw new RpcError('NOT_FOUND', 'That item is no longer in the queue');

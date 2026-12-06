@@ -50,15 +50,25 @@ describe('AgentWaits', () => {
 });
 
 describe('MessageLimits', () => {
-  it('stops a sender after so many messages without the user, until the user prompts it', () => {
+  it('stops a pair after so many messages without the user, until the user prompts either of them', () => {
     const limits = new MessageLimits();
     for (let i = 0; i < MESSAGES_WITHOUT_YOU; i++) limits.record('a', 'b');
     expect(limits.refusal('a', 'b', 'Fix')).toMatch(/without a prompt from the user/);
     expect(limits.refusal('a', 'c', 'Other')).toBeNull();
-    limits.prompted('b');
+    limits.prompted('c');
     expect(limits.refusal('a', 'b', 'Fix')).not.toBeNull();
-    limits.prompted('a');
+    limits.prompted('b');
     expect(limits.refusal('a', 'b', 'Fix')).toBeNull();
+  });
+
+  it('counts both ways of a pair together (#419: linked sessions)', () => {
+    const limits = new MessageLimits();
+    for (let i = 0; i < MESSAGES_WITHOUT_YOU / 2; i++) {
+      limits.record('a', 'b');
+      limits.record('b', 'a');
+    }
+    expect(limits.refusal('a', 'b', 'Fix')).not.toBeNull();
+    expect(limits.refusal('b', 'a', 'Fix')).not.toBeNull();
   });
 
   it('keeps to so many an hour', () => {

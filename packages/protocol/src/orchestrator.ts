@@ -241,6 +241,25 @@ export interface StartedChild {
   title: string;
 }
 
+/**
+ * An agent link (#419): two sessions that may message and wait for each other with message_session and
+ * wait_for_session. `started`: one started the other. `link`: you or an agent linked two sessions (link_session, or
+ * Link with a session… in the ⋯ menu). `direction` is from `sessionId`'s side.
+ */
+export interface AgentLinkInfo {
+  id: number;
+  sessionId: string;
+  /** The peer: its id here, or `remote:<computer>:<id>` for one on a paired computer. */
+  peerSessionId: string;
+  peerTitle: string;
+  /** The paired computer the peer runs on; null for this computer. */
+  peerComputerId: string | null;
+  kind: 'started' | 'link';
+  direction: 'both' | 'out' | 'in';
+  paused: boolean;
+  createdBy: 'you' | 'agent';
+}
+
 /** Where a started session stands, as the overview groups them. */
 export type WorkerState = 'waiting' | 'working' | 'queued' | 'review' | 'idle';
 

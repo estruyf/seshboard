@@ -70,6 +70,12 @@ export interface SessionToolsDeps {
   /** message_session and wait_for_session (#419), for the sessions it started. */
   messageChild(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   waitFor(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+  /** Agent links (#419 phase 3), which the orchestrator module keeps: link_session after its card, unlink_session. */
+  links: {
+    link(sessionId: string, peerSessionId: string, peerTitle: string): { id: number };
+    between(sessionId: string, peerSessionId: string): { id: number; peerTitle: string } | null;
+    unlink(id: number): void;
+  };
   /** What a start in the project runs with, as start_session plans it; or why it can't. */
   draftFor(sessionId: string, args: StartSessionArgs): { draft: LaterDraft } | { error: string };
   /** Queues a start that waits for the usage limit, under the session; the item's id. */
@@ -191,6 +197,10 @@ export class SessionTools {
         return this.deps.messageChild(sessionId, args);
       case 'wait_for_session':
         return this.deps.waitFor(sessionId, args);
+      case 'link_session':
+        return this.linkSession(sessionId, args);
+      case 'unlink_session':
+        return Promise.resolve(this.unlinkSession(sessionId, args));
       case 'read_session':
         return this.readSession(sessionId, args);
       case 'notify_me':
@@ -570,6 +580,40 @@ export class SessionTools {
     const prompt = `${brief}\n\nThis continues an earlier session, linked here for reference:\n${writeStub(session.title, sessionId)}`;
     const id = await this.deps.handOff(sessionId, cwd, prompt, title, session.profileId);
     return { text: `The user allowed it. The work goes on in session ${id}, "${title}". Stop here: tell the user in one line that the next session has it.` };
+  }
+
+  // --- Agent links (#419) ------------------------------------------------------------------------------------------
+
+  /** link_session: another session of this project here, on a card; then the two may message each other. */
+  private async linkSession(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const session = this.session(sessionId);
+    const peerId = typeof args.session === 'string' ? args.session.trim() : '';
+    if (!peerId) return fail('link_session needs the other session’s id, from find_sessions.');
+    if (peerId === sessionId) return fail('That is this session.');
+    // shortcut: links across computers come with the remote contract's links.create (#419 phase 3, PR 2).
+    if (parseRemoteKey(peerId)) return fail('Links with a session on another computer are not there yet. Link a session on this computer.');
+    const peer = this.deps.session(peerId);
+    if (!peer) return fail('No session with that id here. find_sessions has their ids.');
+    if (peer.projectRoot !== session.projectRoot) return fail('You can only link a session of this project.');
+    const title = (typeof args.title === 'string' && args.title.trim()) || peer.title;
+    if (this.deps.links.between(sessionId, peerId)) return { text: `This session is already linked with "${title}" (${peerId}). message_session and wait_for_session work with it.` };
+    const answer = await this.ask(sessionId, 'link_session', args, {
+      title: `wants to link this session with ${peer.title}`,
+      description: 'So the two can message each other and wait for each other’s replies. You can pause or remove the link from the chip in either header.',
+      card: simpleCard('link', 'Link', [['Session', peer.title]]),
+    });
+    if (!answer.allowed) return DENIED('link these sessions', answer);
+    this.deps.links.link(sessionId, peerId, title);
+    return { text: `The user allowed it. This session and "${title}" (${peerId}) are linked: either can message the other with message_session and wait for it with wait_for_session. Messages between you count toward one limit, both ways together.` };
+  }
+
+  /** unlink_session: no card, since it only takes a permission away. */
+  private unlinkSession(sessionId: string, args: Record<string, unknown>): OrchestratorToolResult {
+    const peerId = typeof args.session === 'string' ? args.session.trim() : '';
+    const link = peerId ? this.deps.links.between(sessionId, peerId) : null;
+    if (!link) return fail('This session is not linked with that one.');
+    this.deps.links.unlink(link.id);
+    return { text: `Unlinked from "${link.peerTitle}". Neither session can message the other now.` };
   }
 
   // --- Pipelines ---------------------------------------------------------------------------------------------------

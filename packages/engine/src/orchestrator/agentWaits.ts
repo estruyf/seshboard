@@ -6,6 +6,9 @@ import type { CatchUp, WorkerEnd } from '@seshboard/protocol';
  */
 const node = (sessionId: string): string => /^remote:[^:]+:(.+)$/.exec(sessionId)?.[1] ?? sessionId;
 
+/** A pair of sessions, the same whichever sends: the limits count both ways together. */
+const pairKey = (a: string, b: string): string => [a, b].sort().join('\n');
+
 /** How a wait for another session's turn ended. */
 export type WaitEnd = { end: WorkerEnd; card: CatchUp | null } | { end: 'timeout' | 'cancelled'; card: null };
 
@@ -89,8 +92,9 @@ export const MESSAGES_PER_HOUR = 20;
 export const MESSAGES_WITHOUT_YOU = 8;
 
 /**
- * Limits on agents messaging each other, so two of them can't talk in circles on your tokens: per sender and target,
- * `MESSAGES_PER_HOUR` an hour and `MESSAGES_WITHOUT_YOU` until you prompt the sender. In memory.
+ * Limits on agents messaging each other, so two of them can't talk in circles on your tokens: per pair of sessions,
+ * both ways together (#419: linked sessions message each other), `MESSAGES_PER_HOUR` an hour and
+ * `MESSAGES_WITHOUT_YOU` until you prompt either of them. In memory.
  */
 export class MessageLimits {
   private readonly sent = new Map<string, number[]>();
@@ -104,24 +108,24 @@ export class MessageLimits {
 
   /** Why `from` may not message `to` now, as a sentence for the agent; null when it may. */
   refusal(from: string, to: string, title: string): string | null {
-    const key = `${from}\n${to}`;
+    const key = pairKey(from, to);
     const { perHour, withoutYou } = this.limits();
-    if ((this.sinceYou.get(key) ?? 0) >= withoutYou) return `You sent "${title}" ${withoutYou} messages without a prompt from the user in between, which is the most. Tell the user where things stand and wait for them.`;
+    if ((this.sinceYou.get(key) ?? 0) >= withoutYou) return `You and "${title}" sent each other ${withoutYou} messages without a prompt from the user in between, which is the most. Tell the user where things stand and wait for them.`;
     const hour = this.recent(key);
-    if (hour.length >= perHour) return `You sent "${title}" ${perHour} messages in the last hour, which is the most. Tell the user, and try again later.`;
+    if (hour.length >= perHour) return `You and "${title}" sent each other ${perHour} messages in the last hour, which is the most. Tell the user, and try again later.`;
     return null;
   }
 
   /** `from` sent `to` a message. */
   record(from: string, to: string): void {
-    const key = `${from}\n${to}`;
+    const key = pairKey(from, to);
     this.sent.set(key, [...this.recent(key), this.now()]);
     this.sinceYou.set(key, (this.sinceYou.get(key) ?? 0) + 1);
   }
 
-  /** You prompted `sessionId`: the count without you starts again for what it sends. */
+  /** You prompted `sessionId`: the count without you starts again for every pair it is in. */
   prompted(sessionId: string): void {
-    for (const key of this.sinceYou.keys()) if (key.startsWith(`${sessionId}\n`)) this.sinceYou.delete(key);
+    for (const key of this.sinceYou.keys()) if (key.split('\n').includes(sessionId)) this.sinceYou.delete(key);
   }
 
   private recent(key: string): number[] {

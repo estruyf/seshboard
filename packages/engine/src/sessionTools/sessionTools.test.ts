@@ -61,6 +61,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     'limits.state': () => ({ limits: [], resumes: [], gaveUp: [] }),
     'worktrees.remove': ({ items }) => ({ results: items.map((i: { path: string }) => ({ path: i.path, ok: true, code: null, error: null })) }),
   };
+  const linked: Array<{ id: number; sessionId: string; peerSessionId: string; peerTitle: string }> = [];
   const tools = new SessionTools({
     session: (id) => (id === 'elsewhere' ? { projectRoot: OTHER, cwd: OTHER, profileId: null, title: 'Elsewhere' } : { projectRoot: ROOT, cwd: `${ROOT}/.claude/worktrees/w1`, profileId: 'default', title: id === 'old' ? 'Old work' : 'This one' }),
     projects: () => [
@@ -80,6 +81,11 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     readOn: async (_s, computer, id) => ({ text: `read ${id} on ${computer}` }),
     messageChild: async (_s, args) => ({ text: `message ${String(args.session)}` }),
     waitFor: async (_s, args) => ({ text: `wait ${String(args.session)}` }),
+    links: {
+      link: (sessionId, peerSessionId, peerTitle) => (linked.push({ id: linked.length + 1, sessionId, peerSessionId, peerTitle }), { id: linked.length }),
+      between: (a, b) => linked.find((l) => (l.sessionId === a && l.peerSessionId === b) || (l.sessionId === b && l.peerSessionId === a)) ?? null,
+      unlink: (id) => void linked.splice(linked.findIndex((l) => l.id === id), 1),
+    },
     draftFor: (_id, args) => ({ draft: { cwd: ROOT, prompt: args.prompt, workspace: 'worktree', permissionMode: 'acceptEdits', model: args.model } }),
     queueChild: () => 'item-1',
     findSessions: async (_root, query) => (query === 'auth' ? [{ id: 'old', title: 'Old work', updatedAt: now - 86_400_000 }] : []),
@@ -117,7 +123,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -451,6 +457,31 @@ describe('the helpers', () => {
 });
 
 const savedCanvases: Array<{ id: string; settings: unknown }> = [];
+
+describe('link_session and unlink_session (#419)', () => {
+  it('links another session of the project after a card, and unlinks it without one', async () => {
+    const { tools, asks, linked } = setup();
+    const result = await tools.run('s1', 'link_session', { session: 'old' });
+    expect(asks[0]).toMatchObject({ title: 'wants to link this session with Old work', card: { kind: 'link' } });
+    expect(result.text).toContain('are linked');
+    expect(linked).toEqual([{ id: 1, sessionId: 's1', peerSessionId: 'old', peerTitle: 'Old work' }]);
+    expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('already linked');
+    expect(asks).toHaveLength(1);
+    expect((await tools.run('old', 'unlink_session', { session: 's1' })).text).toContain('Unlinked');
+    expect(linked).toEqual([]);
+    expect((await tools.run('old', 'unlink_session', { session: 's1' })).error).toBe(true);
+  });
+
+  it('refuses a session of another project, on another computer, or a card the user denied', async () => {
+    const { tools, asks, linked, answer } = setup();
+    expect((await tools.run('s1', 'link_session', { session: 'elsewhere' })).text).toContain('of this project');
+    expect((await tools.run('s1', 'link_session', { session: 'remote:c1:x' })).error).toBe(true);
+    expect(asks).toEqual([]);
+    answer({ allowed: false });
+    expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('did not link');
+    expect(linked).toEqual([]);
+  });
+});
 
 describe('canvases', () => {
   it('lists the project\'s canvases, with the actions of the open ones', async () => {

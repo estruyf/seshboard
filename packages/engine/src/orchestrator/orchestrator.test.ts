@@ -8,6 +8,7 @@ import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestratorStore.ts';
 import { AgentOutbox } from './agentOutbox.ts';
+import { AgentLinks } from './agentLinks.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -31,7 +32,8 @@ const card = (state: CatchUp['state'], did: string[] = [], need = ''): CatchUp =
   ({ sessionId: 's', turnId: 't', generatedAt: 0, source: 'fallback', state, ask: '', did, skipped: [], need: { kind: 'none', title: need, text: need }, signals: { tests: null, diff: null, outOfScope: [], scope: null, plan: null }, reviewMinutes: 1 }) as unknown as CatchUp;
 
 function setup(overrides: Partial<OrchestratorDeps> = {}) {
-  const { store } = tempStore();
+  const { store, cache } = tempStore();
+  const links = new AgentLinks(cache.db);
   const started: Array<{ draft: LaterDraft; title: string; instructions: string | null }> = [];
   const queued: LaterDraft[] = [];
   const sent: Array<{ sessionId: string; text: string }> = [];
@@ -42,8 +44,9 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
   let defaults = {} as ProjectDefaults;
   const profileDefaults = new Map<string, ProfileDefaults>();
   let changes = 0;
-  const orchestrator = new Orchestrator({
+  const deps: OrchestratorDeps = {
     store,
+    links,
     session: () => ({ projectRoot: ROOT, profileId: 'default' }),
     defaults: () => defaults,
     profileDefaults: (id) => profileDefaults.get(id) ?? ({} as ProfileDefaults),
@@ -64,9 +67,10 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
     changed: () => void changes++,
     log: () => {},
     ...overrides,
-  });
+  };
+  const orchestrator = new Orchestrator(deps);
   orchestrator.mark('orc', ROOT);
-  return { orchestrator, store, started, queued, sent, parents, asks, answer: (value: boolean) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
+  return { orchestrator, deps, links, store, started, queued, sent, parents, asks, answer: (value: boolean) => (answer = value), status, changes: () => changes, setDefaults: (d: Partial<ProjectDefaults>) => (defaults = d as ProjectDefaults), setProfileDefaults: (id: string, d: Partial<ProfileDefaults>) => void profileDefaults.set(id, d as ProfileDefaults) };
 }
 
 describe('Orchestrator: start_session', () => {
@@ -303,6 +307,69 @@ describe('Orchestrator: its sessions', () => {
     orchestrator.sessionRemoved('orc');
     expect(orchestrator.isOrchestrator('orc')).toBe(false);
     expect(store.orchestratorOf('worker-2')).toBeNull();
+  });
+});
+
+describe('Orchestrator: agent links (#419 phase 3)', () => {
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('keeps a started session across a restart: it still reports back, and both may message each other', async () => {
+    const { orchestrator, deps, sent } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });
+    const restarted = new Orchestrator(deps);
+    expect(restarted.startedChildren()).toEqual([{ sessionId: 'worker-1', parentId: 'plain', title: 'Fix login' }]);
+    restarted.turnEnded('worker-1', 'clean', card('finished'));
+    expect(sent.map((m) => m.sessionId)).toEqual(['plain']);
+    expect((await restarted.messageChild('plain', { session: 'worker-1', text: 'q' })).text).toContain('Sent to "Fix login"');
+    // The started session asks the one that started it (decision 4).
+    expect((await restarted.messageChild('worker-1', { session: 'plain', text: 'Which branch?' })).text).toContain('Sent to');
+    expect(parseAgentMessage(sent.at(-1)!.text)).toMatchObject({ sessionId: 'worker-1', text: 'Which branch?' });
+    // Started sessions are not links: no chip.
+    expect(restarted.linkInfos()).toEqual([]);
+  });
+
+  it('lets two linked sessions message and wait for each other, until it is paused or removed', async () => {
+    const { orchestrator, sent, status } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: 'default', title: id === 'a' ? 'Windows side' : 'Mac side' }) });
+    expect(await orchestrator.messageChild('a', { session: 'b', text: 'x' })).toMatchObject({ error: true });
+    const link = orchestrator.link('a', 'b', 'Mac side', 'you');
+    expect(orchestrator.linkInfos()).toEqual([{ id: link.id, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, kind: 'link', direction: 'both', paused: false, createdBy: 'you' }]);
+    expect((await orchestrator.messageChild('a', { session: 'b', text: 'ping' })).text).toContain('Sent to "Mac side"');
+    expect((await orchestrator.messageChild('b', { session: 'a', text: 'pong' })).text).toContain('Sent to "Windows side"');
+    expect(sent.map((m) => m.sessionId)).toEqual(['b', 'a']);
+    status.set('a', 'idle');
+    expect((await orchestrator.waitFor('b', { session: 'a' })).text).toBe('brief of Windows side (a)');
+    expect(orchestrator.linkBetween('b', 'a')).toMatchObject({ id: link.id, peerTitle: 'Windows side' });
+    orchestrator.pauseLink(link.id, true);
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('paused') });
+    orchestrator.pauseLink(link.id, false);
+    expect((await orchestrator.messageChild('b', { session: 'a', text: 'x' })).text).toContain('Sent to');
+    orchestrator.unlink(link.id);
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'x' })).toMatchObject({ error: true });
+    expect(() => orchestrator.link('a', 'a', 'x', 'you')).toThrow();
+  });
+
+  it('refuses a wait back that could never end, and counts the limit both ways', async () => {
+    const { orchestrator } = setup({ messageLimits: () => ({ perHour: 20, withoutYou: 3 }) });
+    orchestrator.link('a', 'b', 'B', 'agent');
+    const waiting = orchestrator.messageChild('a', { session: 'b', text: 'Ready?', wait: true });
+    await tick();
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'Are you?', wait: true })).toMatchObject({ error: true, text: expect.stringContaining('is waiting for your reply') });
+    orchestrator.turnEnded('b', 'clean', card('finished'));
+    await waiting;
+    // The refused wait didn't count: one each way so far, then a third.
+    await orchestrator.messageChild('b', { session: 'a', text: 'two' });
+    await orchestrator.messageChild('a', { session: 'b', text: 'three' });
+    expect(await orchestrator.messageChild('b', { session: 'a', text: 'four' })).toMatchObject({ error: true, text: expect.stringContaining('sent each other 3 messages') });
+    orchestrator.prompted('a');
+    expect((await orchestrator.messageChild('b', { session: 'a', text: 'four' })).text).toContain('Sent to');
+  });
+
+  it('drops a deleted session’s links from both ends', () => {
+    const { orchestrator, links } = setup();
+    orchestrator.link('a', 'b', 'B', 'you');
+    orchestrator.child('c', 'b', 'C');
+    orchestrator.sessionRemoved('b');
+    expect(links.all()).toEqual([]);
   });
 });
 

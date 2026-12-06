@@ -1242,4 +1242,25 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX agent_outbox_computer ON agent_outbox (computer_id, id);
   `,
+  // v84: Agents across computers, phase 3 (#419): agent links. A session here and a peer (here, or on a paired
+  // computer) that may message each other: a session another one started (`started`) or two you or an agent linked
+  // (`link`). Your choices and what nothing else has (a started session keeps reporting back after a restart): keep them.
+  `
+  CREATE TABLE agent_links (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id       TEXT NOT NULL,
+    peer_computer_id TEXT,
+    peer_device_id   TEXT,
+    peer_session_id  TEXT NOT NULL,
+    peer_title       TEXT NOT NULL,
+    kind             TEXT NOT NULL,
+    direction        TEXT NOT NULL,
+    report_back      INTEGER NOT NULL DEFAULT 0,
+    paused           INTEGER NOT NULL DEFAULT 0,
+    created_by       TEXT NOT NULL,
+    created_at       INTEGER NOT NULL
+  );
+  CREATE INDEX agent_links_session ON agent_links (session_id);
+  CREATE INDEX agent_links_peer ON agent_links (peer_session_id);
+  `,
 ];

@@ -169,6 +169,18 @@ const OrchestratorInfoSchema = z.object({
 });
 /** A session another session started (`StartedChild`): it goes under that session in the sidebar from the start. */
 const StartedChildSchema = z.object({ sessionId: z.string(), parentId: z.string(), title: z.string().max(MAX_WORKER_TITLE) });
+/** An agent link (`AgentLinkInfo`, #419): two sessions that may message each other. */
+const AgentLinkSchema = z.object({
+  id: z.number().int(),
+  sessionId: z.string(),
+  peerSessionId: z.string(),
+  peerTitle: z.string(),
+  peerComputerId: z.string().nullable(),
+  kind: z.enum(['started', 'link']),
+  direction: z.enum(['both', 'out', 'in']),
+  paused: z.boolean(),
+  createdBy: z.enum(['you', 'agent']),
+});
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);
 const Prompt = z.string().max(MAX_PROMPT_LENGTH);
@@ -1638,7 +1650,12 @@ export const contract = {
      * brief of the run before your text, and its sub-sessions go under that session.
      */
     /** The orchestrators (docs/orchestrator.md) and the sessions each started. */
-    'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }) },
+    'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }) },
+    /** Links two sessions of a project here so their agents may message each other (Link with a session…, #419). No card: you asked. */
+    'agentLinks.create': { params: z.object({ sessionId: z.string().min(1), peerSessionId: z.string().min(1) }), result: z.object({ link: AgentLinkSchema }) },
+    /** Pauses or resumes an agent link: while paused, neither side may message the other. */
+    'agentLinks.update': { params: z.object({ id: z.number().int(), paused: z.boolean() }), result: z.object({}) },
+    'agentLinks.remove': { params: z.object({ id: z.number().int() }), result: z.object({}) },
     'runs.write': { params: z.object({ runId: z.string().min(1).max(100), text: z.string().min(1).max(MAX_PROMPT_LENGTH) }), result: z.object({ sessionId: z.string() }) },
 
     // --- Device sync (docs/device-sync.md) ------------------------------------------------------------------------
@@ -2200,7 +2217,7 @@ export const contract = {
     'triggers.notice': z.object({ notices: z.array(TriggerNotice) }),
     /** Pipelines were saved, deleted or imported: the built-ins and yours. */
     /** An orchestrator was started, or one started, queued or lost a session. */
-    'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional() }),
+    'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),
