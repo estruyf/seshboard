@@ -263,6 +263,42 @@ describe('more repeat options (Europe/Brussels)', () => {
   });
 });
 
+describe('repeat during the day (Europe/Brussels)', () => {
+  beforeAll(() => useZone('Europe/Brussels'));
+  // Sunday 6 December 2026, 10:00.
+  const NOW = local(2026, 12, 6, 10);
+  const inbox: ScheduleRule = { kind: 'weekdays', time: '09:00', repeatDuring: { everyMinutes: 120, until: '17:00' } };
+
+  it('runs at its time, then every so often up to and with its until time, on the days it runs', () => {
+    expect(runs(inbox, NOW, 6)).toEqual(['2026-12-07 09:00', '2026-12-07 11:00', '2026-12-07 13:00', '2026-12-07 15:00', '2026-12-07 17:00', '2026-12-08 09:00']);
+    expect(runs(inbox, local(2026, 12, 7, 12), 2)).toEqual(['2026-12-07 13:00', '2026-12-07 15:00']);
+    expect(runsBetween(inbox, local(2026, 12, 7, 10), local(2026, 12, 7, 16)).map(clock)).toEqual(['2026-12-07 11:00', '2026-12-07 13:00', '2026-12-07 15:00']);
+  });
+
+  it('runs once when two of its times fall in the hour DST skips', () => {
+    // 29 March 2026: 02:00 to 03:00 doesn't exist in Brussels.
+    const night: ScheduleRule = { kind: 'daily', time: '01:30', repeatDuring: { everyMinutes: 30, until: '03:30' } };
+    expect(runs(night, local(2026, 3, 29, 0), 5)).toEqual(['2026-03-29 01:30', '2026-03-29 03:00', '2026-03-29 03:30', '2026-03-30 01:30', '2026-03-30 02:00']);
+  });
+
+  it('counts each run of the day toward an end after a number of runs', () => {
+    expect(runs({ ...inbox, ends: { kind: 'after', runs: 3 } }, NOW, 10)).toEqual(['2026-12-07 09:00', '2026-12-07 11:00', '2026-12-07 13:00']);
+    expect(runsLeft({ ...inbox, ends: { kind: 'after', runs: 3, done: 1 } })).toBe(2);
+  });
+
+  it('says it in words, needs an until time after the first run, and keeps an after count when it changes', () => {
+    expect(describeRule(inbox)).toBe('Weekdays at 09:00, every 2 hours until 17:00');
+    expect(describeRule({ kind: 'daily', time: '09:00', repeatDuring: { everyMinutes: 60, until: '12:00' }, ends: { kind: 'after', runs: 6 } })).toBe('Every day at 09:00, every hour until 12:00, 6 times');
+    expect(describeRule({ kind: 'daily', time: '09:00', repeatDuring: { everyMinutes: 30, until: '10:00' } })).toBe('Every day at 09:00, every 30 minutes until 10:00');
+    expect(ruleProblem({ ...inbox, repeatDuring: { everyMinutes: 120, until: '08:00' } })).toBe('Pick an until time after the first run.');
+    expect(ruleProblem({ ...inbox, repeatDuring: { everyMinutes: 5, until: '17:00' } })).toBe('Pick every 15 minutes to 6 hours.');
+    expect(ruleProblem({ kind: 'once', date: '2026-12-08', time: '09:00', repeatDuring: { everyMinutes: 60, until: '12:00' } })).toBe('A one-time schedule runs once.');
+    const saved: ScheduleRule = { ...inbox, ends: { kind: 'after', runs: 3, done: 1 } };
+    expect(carryDone({ ...inbox, repeatDuring: { everyMinutes: 60, until: '17:00' }, ends: { kind: 'after', runs: 3 } }, saved).ends).toEqual({ kind: 'after', runs: 3, done: 1 });
+    expect(ScheduleRuleSchema.safeParse(inbox).success).toBe(true);
+  });
+});
+
 describe('upcomingRuns and pastRuns (Europe/Brussels)', () => {
   beforeAll(() => useZone('Europe/Brussels'));
   type Item = Parameters<typeof upcomingRuns>[0][number];

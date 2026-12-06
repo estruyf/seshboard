@@ -65,7 +65,7 @@ describe('schedule rows', () => {
 
 describe('the schedule dialog', () => {
   it('starts on Monday to Friday at 08:00 with today as the week day and month day', () => {
-    expect(newForm('Standup', NOW)).toEqual({ name: 'Standup', repeat: 'weekdays', days: [1], every: 1, from: '2026-10-19', keepFrom: false, monthMode: 'day', monthDay: '19', nth: 1, weekday: 'workday', date: '2026-10-19', time: '08:00', ends: 'never', endDate: '2026-11-19', endRuns: 10, missed: 'run' });
+    expect(newForm('Standup', NOW)).toEqual({ name: 'Standup', repeat: 'weekdays', days: [1], every: 1, from: '2026-10-19', keepFrom: false, monthMode: 'day', monthDay: '19', nth: 1, weekday: 'workday', date: '2026-10-19', time: '08:00', during: false, duringEvery: 120, duringUntil: '17:00', ends: 'never', endDate: '2026-11-19', endRuns: 10, missed: 'run' });
   });
 
   it('makes the new rules from its fields, and reads them back', () => {
@@ -75,7 +75,11 @@ describe('the schedule dialog', () => {
     const nth = ruleOf({ ...form, repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
     expect(nth).toEqual({ kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00', ends: { kind: 'after', runs: 6 } });
     expect(ruleOf({ ...form, repeat: 'daily', ends: 'date', endDate: '2027-06-30' })).toEqual({ kind: 'daily', time: '10:00', ends: { kind: 'date', date: '2027-06-30' } });
-    // Once never ends.
+    const inbox = ruleOf({ ...form, repeat: 'weekdays', time: '09:00', during: true, duringEvery: 60, duringUntil: '12:00' });
+    expect(inbox).toEqual({ kind: 'weekdays', time: '09:00', repeatDuring: { everyMinutes: 60, until: '12:00' } });
+    expect(formOf({ name: 'Inbox', rule: inbox, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW)).toMatchObject({ during: true, duringEvery: 60, duringUntil: '12:00' });
+    // Once never ends, and runs once.
+    expect(ruleOf({ ...form, repeat: 'once', during: true })).toEqual({ kind: 'once', date: form.date, time: '10:00' });
     expect(ruleOf({ ...form, repeat: 'once', ends: 'after' })).toEqual({ kind: 'once', date: form.date, time: '10:00' });
     const back = formOf({ name: 'Report', rule: nth, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW);
     expect(back).toMatchObject({ repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });

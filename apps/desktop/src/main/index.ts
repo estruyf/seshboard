@@ -13689,7 +13689,8 @@ async function runQueueAutoStartStep(win: BrowserWindow): Promise<string> {
 
 /**
  * The schedule dialog's new repeat options, without saving: Every month on the first working day, then After 10 runs,
- * reads back in words with its next runs; Every 2 weeks shows its start date. Escape closes it, nothing is saved.
+ * reads back in words with its next runs; Every 2 weeks shows its start date; Repeat during the day adds every 2 hours
+ * until 17:00. Escape closes it, nothing is saved.
  */
 async function runScheduleRepeatOptionsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -13716,9 +13717,12 @@ async function runScheduleRepeatOptionsStep(win: BrowserWindow): Promise<string>
     await js("[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].find((o) => o.textContent.trim() === '2 weeks').click()");
     if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-from]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('Every 2 weeks on ')`, 2_000))) return `Every 2 weeks reads "${await said()}" or shows no start date`;
     const weekly = await said();
+    await js(`document.querySelector('${dialog} [data-schedule-during]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-during-until]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').includes(', every 2 hours until 17:00')`, 2_000))) return `Repeat during the day reads "${await said()}"`;
+    const during = await said();
     pressKey(win, 'Escape');
     if (!(await waitInPage(win, `!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close the dialog';
-    return `ok: "${monthly}"; "${weekly}"; nothing saved`;
+    return `ok: "${monthly}"; "${weekly}"; "${during}"; nothing saved`;
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -19233,7 +19237,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.
   await step('triggers switches: all triggers off for an hour (header, banner, rows, rail), Undo, Change… and Undo, Turn on asks and Skip it turns them on', () => runTriggersSwitchStep(win), { timeoutMs: 60_000 });
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
-  await step('schedules: the dialog\'s new repeat options read back in words (first working day, 10 times, every 2 weeks)', () => runScheduleRepeatOptionsStep(win), { timeoutMs: 30_000 });
+  await step('schedules: the dialog\'s new repeat options read back in words (first working day, 10 times, every 2 weeks, during the day)', () => runScheduleRepeatOptionsStep(win), { timeoutMs: 30_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
   await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });

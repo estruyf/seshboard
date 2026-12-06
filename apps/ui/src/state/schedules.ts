@@ -94,6 +94,10 @@ export interface ScheduleForm {
   monthDay: string;
   nth: number;
   weekday: number | 'workday';
+  /** More runs during the day: every `duringEvery` minutes, up to and with `duringUntil`. */
+  during: boolean;
+  duringEvery: number;
+  duringUntil: string;
   /** When it stops: never, after its runs on `endDate`, or after `endRuns` runs. */
   ends: 'never' | 'date' | 'after';
   endDate: string;
@@ -118,7 +122,7 @@ export function inOneHour(now: number): Pick<ScheduleForm, 'date' | 'time'> {
 export function newForm(name: string, now: number): ScheduleForm {
   const today = new Date(now);
   const inAMonth = new Date(today.getFullYear(), today.getMonth() + 1, today.getDate());
-  return { name, repeat: 'weekdays', days: [today.getDay()], every: 1, from: dateOf(today), keepFrom: false, monthMode: 'day', monthDay: String(today.getDate()), nth: 1, weekday: 'workday', date: inOneHour(now).date, time: '08:00', ends: 'never', endDate: dateOf(inAMonth), endRuns: 10, missed: 'run' };
+  return { name, repeat: 'weekdays', days: [today.getDay()], every: 1, from: dateOf(today), keepFrom: false, monthMode: 'day', monthDay: String(today.getDate()), nth: 1, weekday: 'workday', date: inOneHour(now).date, time: '08:00', during: false, duringEvery: 120, duringUntil: '17:00', ends: 'never', endDate: dateOf(inAMonth), endRuns: 10, missed: 'run' };
 }
 
 /** A schedule's fields, to change it. */
@@ -138,6 +142,9 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
     weekday: rule.kind === 'monthlyNth' ? rule.weekday : base.weekday,
     date: rule.kind === 'once' ? rule.date : base.date,
     time: rule.time,
+    during: !!rule.repeatDuring,
+    duringEvery: rule.repeatDuring?.everyMinutes ?? base.duringEvery,
+    duringUntil: rule.repeatDuring?.until ?? base.duringUntil,
     ends: rule.ends?.kind ?? 'never',
     endDate: rule.ends?.kind === 'date' ? rule.ends.date : base.endDate,
     endRuns: rule.ends?.kind === 'after' ? rule.ends.runs : base.endRuns,
@@ -148,19 +155,20 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
 /** The rule the fields make. An `after` end's count (`done`) is the engine's: it keeps the saved one. */
 export function ruleOf(form: ScheduleForm): ScheduleRule {
   if (form.repeat === 'once') return { kind: 'once', date: form.date, time: form.time };
+  const during = form.during ? { repeatDuring: { everyMinutes: form.duringEvery, until: form.duringUntil } } : {};
   const ends = form.ends === 'date' ? { ends: { kind: 'date' as const, date: form.endDate } } : form.ends === 'after' ? { ends: { kind: 'after' as const, runs: form.endRuns } } : {};
   switch (form.repeat) {
     case 'daily':
-      return { kind: 'daily', time: form.time, ...ends };
+      return { kind: 'daily', time: form.time, ...during, ...ends };
     case 'weekdays':
-      return { kind: 'weekdays', time: form.time, ...ends };
+      return { kind: 'weekdays', time: form.time, ...during, ...ends };
     case 'weekly':
       // Every week from today needs no start date: it is left out, as before, unless the saved rule had one.
-      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), ...(form.every > 1 ? { every: form.every } : {}), ...(form.every > 1 || form.keepFrom ? { from: form.from } : {}), time: form.time, ...ends };
+      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), ...(form.every > 1 ? { every: form.every } : {}), ...(form.every > 1 || form.keepFrom ? { from: form.from } : {}), time: form.time, ...during, ...ends };
     case 'monthly':
-      if (form.monthMode === 'nth') return { kind: 'monthlyNth', nth: form.nth, weekday: form.weekday, time: form.time, ...ends };
-      if (form.monthMode === 'last') return { kind: 'monthly', day: -1, time: form.time, ...ends };
-      return { kind: 'monthly', day: /^\d{1,2}$/.test(form.monthDay.trim()) ? Number(form.monthDay.trim()) : NaN, time: form.time, ...ends };
+      if (form.monthMode === 'nth') return { kind: 'monthlyNth', nth: form.nth, weekday: form.weekday, time: form.time, ...during, ...ends };
+      if (form.monthMode === 'last') return { kind: 'monthly', day: -1, time: form.time, ...during, ...ends };
+      return { kind: 'monthly', day: /^\d{1,2}$/.test(form.monthDay.trim()) ? Number(form.monthDay.trim()) : NaN, time: form.time, ...during, ...ends };
   }
 }
 

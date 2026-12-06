@@ -12,6 +12,7 @@ import { saveSchedule } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
+import { Checkbox } from '../ui/Checkbox.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
@@ -33,6 +34,7 @@ const NTH_OPTIONS = [
   { value: '-1', label: 'last' },
 ];
 const WEEKDAY_OPTIONS = [{ value: 'workday', label: 'working day' }, ...WEEK_ORDER.map((d) => ({ value: String(d), label: DAY_NAMES[d] }))];
+const DURING_EVERY = [15, 30, 60, 120, 180, 360].map((m) => ({ value: String(m), label: m < 60 ? `${m} minutes` : m === 60 ? 'hour' : `${m / 60} hours` }));
 const ENDS: Array<{ value: ScheduleForm['ends']; label: string }> = [
   { value: 'never', label: 'Never' },
   { value: 'date', label: 'On a date' },
@@ -250,6 +252,26 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
             )}
           </div>
         </Row>
+
+        {form.repeat !== 'once' && (
+          <Row label="During the day" labelId={`${id}-during`}>
+            <div className="flex min-h-7 flex-wrap items-center gap-2">
+              <Checkbox checked={form.during} onChange={(during) => update({ during })} dataAttrs={{ 'data-schedule-during': true }}>
+                <span className="text-ui text-text">Repeat during the day</span>
+              </Checkbox>
+              {form.during && (
+                <>
+                  <span className="text-ui text-muted">every</span>
+                  <Select<string> label="Every" className={CHIP} value={String(form.duringEvery)} onChange={(v) => update({ duringEvery: Number(v) })} options={DURING_EVERY} dataAttrs={{ 'data-schedule-during-every': true }} />
+                  <label htmlFor={`${id}-until`} className="text-ui text-muted">
+                    until
+                  </label>
+                  <input id={`${id}-until`} type="time" value={form.duringUntil} onChange={(e) => update({ duringUntil: e.target.value })} className={`w-32 ${FIELD}`} data-schedule-during-until />
+                </>
+              )}
+            </div>
+          </Row>
+        )}
 
         <Row label="If missed" labelId={`${id}-missed`}>
           <RadioGroup label="If missed" className="grid gap-1.5">

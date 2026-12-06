@@ -24,8 +24,14 @@ export type ScheduleRepeat =
  */
 export type ScheduleEnds = { kind: 'date'; date: string } | { kind: 'after'; runs: number; done?: number };
 
-/** A schedule's rule: the days, the local time as `HH:MM` (24-hour), and when it ends (never, when left out). */
-export type ScheduleRule = ScheduleRepeat & { time: string; ends?: ScheduleEnds };
+/** Runs again during the day: every `everyMinutes` (15 to 360) after the rule's time, up to and with `until` (`HH:MM`). */
+export type ScheduleDuring = { everyMinutes: number; until: string };
+
+/**
+ * A schedule's rule: the days, the local time as `HH:MM` (24-hour), more runs during the day (none, when left out; not
+ * for once), and when it ends (never, when left out).
+ */
+export type ScheduleRule = ScheduleRepeat & { time: string; repeatDuring?: ScheduleDuring; ends?: ScheduleEnds };
 
 /** What a schedule does with runs that were due while Seshboard was closed or the computer slept. */
 export type ScheduleMissed = 'run' | 'skip';
@@ -84,6 +90,14 @@ export function ruleProblem(rule: ScheduleRule): string | null {
   if (rule.kind === 'monthlyNth') {
     if (![1, 2, 3, 4, -1].includes(rule.nth)) return 'Pick the first to fourth, or the last.';
     if (rule.weekday !== 'workday' && (!Number.isInteger(rule.weekday) || rule.weekday < 0 || rule.weekday > 6)) return 'Pick a day of the week.';
+  }
+  if (rule.repeatDuring) {
+    if (rule.kind === 'once') return 'A one-time schedule runs once.';
+    const { everyMinutes, until } = rule.repeatDuring;
+    if (!Number.isInteger(everyMinutes) || everyMinutes < 15 || everyMinutes > 360) return 'Pick every 15 minutes to 6 hours.';
+    const end = parseTime(until);
+    const start = parseTime(rule.time)!;
+    if (!end || end.hours * 60 + end.minutes <= start.hours * 60 + start.minutes) return 'Pick an until time after the first run.';
   }
   if (rule.ends) {
     if (rule.kind === 'once') return 'A one-time schedule has no end.';
@@ -192,10 +206,25 @@ export function nextRuns(rule: ScheduleRule, from: number | Date, count: number,
     const day = new Date(first.getFullYear(), first.getMonth(), first.getDate() + offset);
     const [y, m, d] = [day.getFullYear(), day.getMonth(), day.getDate()];
     if (!runsOn(rule, y, m, d)) continue;
-    const at = localMoment(y, m, d, time.hours, time.minutes);
-    if (end !== null && at > end) break;
-    if (at > after) out.push(new Date(at));
+    for (const minutes of dayTimes(rule, time)) {
+      const at = localMoment(y, m, d, Math.floor(minutes / 60), minutes % 60);
+      if (end !== null && at > end) return out;
+      // Two times in a DST gap land on the same moment, the jump: it runs once.
+      if (at > after && at > (out[out.length - 1]?.getTime() ?? -Infinity)) out.push(new Date(at));
+      if (out.length >= count) return out;
+    }
   }
+  return out;
+}
+
+/** A day's run times in minutes after midnight: the rule's time, then every `everyMinutes` up to and with `until`. */
+function dayTimes(rule: ScheduleRule, time: { hours: number; minutes: number }): number[] {
+  const first = time.hours * 60 + time.minutes;
+  const during = rule.repeatDuring;
+  const until = during ? parseTime(during.until) : null;
+  if (!during || !until) return [first];
+  const out: number[] = [];
+  for (let m = first; m <= until.hours * 60 + until.minutes; m += during.everyMinutes) out.push(m);
   return out;
 }
 
@@ -267,7 +296,15 @@ function endsWords(ends: ScheduleEnds | undefined): string {
  * working day at 09:00", with its end (", 6 times").
  */
 export function describe(rule: ScheduleRule): string {
-  return describeRepeat(rule) + endsWords(rule.ends);
+  return describeRepeat(rule) + duringWords(rule.repeatDuring) + endsWords(rule.ends);
+}
+
+/** More runs during the day, in words after the rule: ", every 2 hours until 17:00"; empty when there are none. */
+function duringWords(during: ScheduleDuring | undefined): string {
+  if (!during) return '';
+  const m = during.everyMinutes;
+  const every = m === 60 ? 'every hour' : m % 60 === 0 ? `every ${m / 60} hours` : `every ${m} minutes`;
+  return `, ${every} until ${during.until}`;
 }
 
 function describeRepeat(rule: ScheduleRule): string {

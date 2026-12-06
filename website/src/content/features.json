@@ -4183,7 +4183,7 @@
     },
     {
       "id": "feature:schedule-dialog",
-      "name": "Schedule a session dialog: Name, Repeat (every 1 to 4 weeks from a start date; a day, the last day, or the nth or last weekday or working day of the month), At, If missed, Ends (never, on a date, after a number of runs), Next runs, Runs with",
+      "name": "Schedule a session dialog: Name, Repeat (every 1 to 4 weeks from a start date; a day, the last day, or the nth or last weekday or working day of the month), At, During the day (every 15 minutes to 6 hours until a time), If missed, Ends (never, on a date, after a number of runs), Next runs, Runs with",
       "page": "new-session/schedules"
     },
     {
