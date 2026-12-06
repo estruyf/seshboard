@@ -25,29 +25,6 @@ describe('cache database', () => {
     cache.close();
   });
 
-  it('puts a development database of the companions branch (its own v85 to v87) back on the shared numbering, keeping its companions', () => {
-    const path = join(tempDir(), 'cache.sqlite');
-    const db = new DatabaseSync(path);
-    for (const step of migrations.slice(0, 84)) db.exec(step);
-    // The branch's own v85 to v87, as they were: the companions tables without the later columns, then two of them.
-    db.exec("CREATE TABLE companions (id TEXT PRIMARY KEY, name TEXT NOT NULL, profile_id TEXT, model TEXT, effort TEXT, instructions TEXT NOT NULL DEFAULT '', session_id TEXT, paused INTEGER NOT NULL DEFAULT 0, look_json TEXT, look_since INTEGER, last_look_at INTEGER, created_at INTEGER NOT NULL)");
-    db.exec('CREATE TABLE companion_looks (id INTEGER PRIMARY KEY AUTOINCREMENT, companion_id TEXT NOT NULL, at INTEGER NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, suggestions INTEGER NOT NULL DEFAULT 0, error TEXT)');
-    db.exec('ALTER TABLE companion_looks ADD COLUMN tokens_unknown INTEGER NOT NULL DEFAULT 0');
-    db.exec("ALTER TABLE companions ADD COLUMN appearance TEXT NOT NULL DEFAULT 'face'");
-    db.exec("INSERT INTO companions (id, name, created_at) VALUES ('c1', 'Nova', 1)");
-    db.exec('PRAGMA user_version = 87');
-    db.close();
-    const cache = openCacheDatabase(path);
-    expect(cache.fallback).toBeNull();
-    expect(schemaVersion(cache.db)).toBe(migrations.length);
-    const columns = (table: string) => (cache.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
-    expect(columns('triggers')).toContain('active_hours');
-    expect(columns('companions')).toEqual(expect.arrayContaining(['appearance', 'body', 'color', 'voice', 'persona']));
-    expect(columns('companion_suggestions').length).toBeGreaterThan(0);
-    expect(cache.db.prepare("SELECT name, persona FROM companions WHERE id = 'c1'").get()).toEqual({ name: 'Nova', persona: '' });
-    cache.close();
-  });
-
   it('reopens an existing database without re-running migrations', () => {
     const path = join(tempDir(), 'cache.sqlite');
     const first = openCacheDatabase(path);

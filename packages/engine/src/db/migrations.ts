@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite';
 /**
  * Schema migrations for the cache database, applied in order and tracked with
  * `PRAGMA user_version`. The cache is never the source of truth (that is
@@ -1275,10 +1274,9 @@ export const migrations: readonly string[] = [
   // the sessions it started (`kind`: a worker, an orchestrator, or one of its own), for "Started by"; `companion_rules`
   // your Ask, Allow or Block per tool and project ('' for all projects); `companion_suggestions` what its looks suggested
   // and your answers; `companion_looks` each look's tokens (`tokens_unknown`: its agent reported none). Your choices and
-  // what nothing else has: they survive a cache rebuild. `IF NOT EXISTS` throughout, for a development database from
-  // before this was one migration (`repairCompanionsBranch`).
+  // what nothing else has: they survive a cache rebuild.
   `
-  CREATE TABLE IF NOT EXISTS companions (
+  CREATE TABLE companions (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
     profile_id   TEXT,
@@ -1297,12 +1295,12 @@ export const migrations: readonly string[] = [
     voice        TEXT NOT NULL DEFAULT 'calm',
     persona      TEXT NOT NULL DEFAULT ''
   );
-  CREATE TABLE IF NOT EXISTS companion_projects (
+  CREATE TABLE companion_projects (
     companion_id TEXT NOT NULL,
     project_root TEXT NOT NULL,
     PRIMARY KEY (companion_id, project_root)
   );
-  CREATE TABLE IF NOT EXISTS companion_sessions (
+  CREATE TABLE companion_sessions (
     companion_id TEXT NOT NULL,
     session_id   TEXT NOT NULL,
     project_root TEXT NOT NULL,
@@ -1311,8 +1309,8 @@ export const migrations: readonly string[] = [
     started_at   INTEGER NOT NULL,
     PRIMARY KEY (companion_id, session_id)
   );
-  CREATE INDEX IF NOT EXISTS companion_sessions_session ON companion_sessions (session_id);
-  CREATE TABLE IF NOT EXISTS companion_rules (
+  CREATE INDEX companion_sessions_session ON companion_sessions (session_id);
+  CREATE TABLE companion_rules (
     companion_id    TEXT NOT NULL,
     project_root    TEXT NOT NULL DEFAULT '',
     tool            TEXT NOT NULL,
@@ -1320,7 +1318,7 @@ export const migrations: readonly string[] = [
     last_applied_at INTEGER,
     PRIMARY KEY (companion_id, project_root, tool)
   );
-  CREATE TABLE IF NOT EXISTS companion_suggestions (
+  CREATE TABLE companion_suggestions (
     id           TEXT PRIMARY KEY,
     companion_id TEXT NOT NULL,
     project_root TEXT,
@@ -1329,8 +1327,8 @@ export const migrations: readonly string[] = [
     created_at   INTEGER NOT NULL,
     answered_at  INTEGER
   );
-  CREATE INDEX IF NOT EXISTS companion_suggestions_companion ON companion_suggestions (companion_id, created_at);
-  CREATE TABLE IF NOT EXISTS companion_looks (
+  CREATE INDEX companion_suggestions_companion ON companion_suggestions (companion_id, created_at);
+  CREATE TABLE companion_looks (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     companion_id   TEXT NOT NULL,
     at             INTEGER NOT NULL,
@@ -1339,46 +1337,6 @@ export const migrations: readonly string[] = [
     suggestions    INTEGER NOT NULL DEFAULT 0,
     error          TEXT
   );
-  CREATE INDEX IF NOT EXISTS companion_looks_companion ON companion_looks (companion_id, at);
+  CREATE INDEX companion_looks_companion ON companion_looks (companion_id, at);
   `,
 ];
-
-/**
- * The version every build shares before the companions branch (#424) numbered its own migrations: v84. While it was
- * being built, that branch put the companions tables at v85 to v88; `dev` then took v85 for a trigger's active hours,
- * and the branch folded its four into one, v86. A development database that ran the branch's v85 to v88 says
- * `user_version` 85 to 88 but has no `triggers.active_hours`: it would skip dev's v85, or be taken for a newer build.
- */
-const BEFORE_COMPANIONS = 84;
-
-/**
- * Puts a development database of the companions branch (#424) back on the shared numbering, keeping its companions:
- * the columns its later migrations would have added are added where missing, and its version goes back to v84, so
- * dev's v85 runs and v86 finds the companions tables there (`IF NOT EXISTS`). Only a database that has `companions`
- * but no `triggers.active_hours`, at v85 to v88; anything else is left alone. Runs before the migrations, in their
- * transaction's place: nothing is dropped.
- */
-export function repairCompanionsBranch(db: DatabaseSync): boolean {
-  const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  if (version <= BEFORE_COMPANIONS || version > BEFORE_COMPANIONS + 4) return false;
-  const columns = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
-  if (columns('companions').size === 0 || columns('triggers').has('active_hours')) return false;
-  const missing: Array<[string, string, string]> = [
-    ['companion_looks', 'tokens_unknown', 'INTEGER NOT NULL DEFAULT 0'],
-    ['companions', 'appearance', "TEXT NOT NULL DEFAULT 'face'"],
-    ['companions', 'body', 'TEXT'],
-    ['companions', 'color', 'TEXT'],
-    ['companions', 'voice', "TEXT NOT NULL DEFAULT 'calm'"],
-    ['companions', 'persona', "TEXT NOT NULL DEFAULT ''"],
-  ];
-  db.exec('BEGIN');
-  try {
-    for (const [table, column, type] of missing) if (columns(table).size && !columns(table).has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
-    db.exec(`PRAGMA user_version = ${BEFORE_COMPANIONS}`);
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-  return true;
-}
