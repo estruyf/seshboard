@@ -1646,7 +1646,7 @@ function LocalNewSession() {
             </div>
           )}
 
-          {!fromLater && <PromptChips root={cwd && !question ? cwd : null} draftKey={draftKey} />}
+          {!fromLater && <PromptChips root={cwd && !question ? cwd : null} draftKey={draftKey} spaced={tagging || (projectTagsIntro && !fromSchedule)} />}
 
           {projectTagsIntro && !fromLater && !fromSchedule && <ProjectTagsIntro />}
           {/* Project tags on: what @ and # add here, and, before a project is picked, what a message without one is. */}
