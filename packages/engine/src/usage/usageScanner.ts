@@ -166,9 +166,14 @@ export class UsageScanner {
     };
     const previous = this.running ?? Promise.resolve(false);
     const next = previous.catch(() => false).then(run);
-    this.running = next.finally(() => {
-      if (this.running === next) this.running = null;
-    });
+    // The caller hears of a failure through `next`; the chain kept for the next scan must not reject unheard (a scan
+    // the engine's close cut short would otherwise end as an unhandled rejection).
+    const kept: Promise<boolean> = next
+      .catch(() => false)
+      .finally(() => {
+        if (this.running === kept) this.running = null;
+      });
+    this.running = kept;
     return next;
   }
 

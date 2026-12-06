@@ -19144,6 +19144,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
         };
       },
       host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
+      note: (text) => console.log(`[smoke] ${text}`),
       vibeProfile: () => {
         // Only the demo's made-up Vibe answers for a profile: elsewhere the step never adds one.
         if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return null;

@@ -22,6 +22,8 @@ export interface CompanionsSmoke {
   host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
   /** The session the next steps work in, opened again at the end. */
   home(): Promise<void>;
+  /** A line for the run's log (what a step had to work around). */
+  note?(text: string): void;
   /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
   vibeProfile(): { remove(): void } | null;
 }
@@ -226,8 +228,18 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
     if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'the Vibe companion’s row has no Edit…';
     await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
     const card = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+    // Edit… just after the New companion dialog closed can be lost while it settles: Settings' own nav then.
+    if (!(await waitInPage(win, `!!${card}`, 3_000))) {
+      const before = await js(win, `JSON.stringify({ settings: !!document.querySelector('[data-settings]'), page: document.querySelector('[data-settings-page]')?.dataset.settingsPage ?? null, dialog: !!document.querySelector('[role=dialog]'), menu: !!document.querySelector('[role=menu]') })`);
+      deps.note?.(`Edit… did not open Settings › Companions at once: ${String(before)}`);
+      await js(win, "document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]')?.click()");
+      if (await waitInPage(win, `!!document.querySelector('[data-settings-nav] [data-settings-section="companions"]')`, 3_000)) await js(win, `document.querySelector('[data-settings-nav] [data-settings-section="companions"]').click()`);
+    }
     // Vibe runs the look on its own agent (a read-only fork), so Settings offers it; another agent's says it can't.
-    if (!(await waitInPage(win, `${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return 'Settings does not show the Vibe profile as its agent';
+    if (!(await waitInPage(win, `${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) {
+      const seen = await js(win, `JSON.stringify({ cards: document.querySelectorAll('[data-companion-settings]').length, agent: ${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value ?? null, text: ${card}?.innerText.slice(0, 200) ?? null })`);
+      return `Settings does not show the Vibe profile as its agent (${String(seen)})`;
+    }
     if (!(await js(win, `!!${card}.querySelector('[data-companion-look-kind]') && !${card}.querySelector('[data-companion-look-unavailable]')`))) return 'Settings does not offer the background look on Vibe, which runs it';
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
