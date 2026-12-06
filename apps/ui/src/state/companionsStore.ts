@@ -12,6 +12,8 @@ import { toast } from './toastStore.ts';
 
 interface CompanionsState {
   companions: NamedCompanion[];
+  /** The engine's list has arrived once (before, an empty list says nothing). */
+  loaded: boolean;
   /** New companion (`'new'`) or Edit of one (its id), while that dialog is open. */
   editing: 'new' | string | null;
   /** Companions whose session is starting now (its row shows it, a second click waits). */
@@ -26,11 +28,12 @@ interface CompanionsState {
 
 export const useCompanions = create<CompanionsState>()((set) => ({
   companions: [],
+  loaded: false,
   editing: null,
   starting: new Set(),
   focus: null,
   setFocus: (focus) => set({ focus }),
-  set: (companions) => set({ companions }),
+  set: (companions) => set({ companions, loaded: true }),
   edit: (editing) => set({ editing }),
   setStarting: (id, on) =>
     set((s) => {

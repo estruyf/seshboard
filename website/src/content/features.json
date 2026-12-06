@@ -6052,6 +6052,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companions-intro",
+      "name": "A card in the sidebar after the update says you can make your own companion; New companion opens the dialog, and it goes for good once dismissed or once you have a companion",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-address",
       "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions, and a toast opens its chat",
       "page": "sessions/orchestrator"

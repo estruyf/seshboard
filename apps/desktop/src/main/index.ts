@@ -193,7 +193,7 @@ const preferences = new PreferencesStore(join(app.getPath('userData'), 'preferen
 // of the screenshots (the smoke step that checks it asks for it), and so does the browser's card. The browser starts
 // off, so the web preview steps check the local-only preview; the browser's own steps turn it on.
 // The first launch setup stays closed too (its own steps open it); a driven profile reopened later keeps its own mark.
-if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', projectTagsIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
+if (scripted) preferences.update({ sessionScope: 'all', githubStar: 'done', browserIntro: 'done', companionsIntro: 'done', projectTagsIntro: 'done', browserEnabled: false, setupCompletedAt: preferences.get().setupCompletedAt ?? 0 });
 
 /** Built-in and imported themes; a change (an import, an edited file) goes to every window. */
 const themes = new ThemeStore(join(app.getPath('userData'), 'themes'), BUILT_IN_THEMES, (state) => {
@@ -19145,6 +19145,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       },
       host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
       note: (text) => console.log(`[smoke] ${text}`),
+      setPrefs: (patch) => updatePreferences(patch),
       vibeProfile: () => {
         // Only the demo's made-up Vibe answers for a profile: elsewhere the step never adds one.
         if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return null;

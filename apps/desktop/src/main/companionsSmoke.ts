@@ -22,6 +22,8 @@ export interface CompanionsSmoke {
   host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
   /** The session the next steps work in, opened again at the end. */
   home(): Promise<void>;
+  /** Sets preferences (the companions card in the sidebar). */
+  setPrefs(patch: { companionsIntro?: 'ask' | 'done' }): void;
   /** A line for the run's log (what a step had to work around). */
   note?(text: string): void;
   /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
@@ -59,6 +61,15 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
   let vibeId = '';
   let vibeFolder = '';
   try {
+    // The card about companions in the sidebar (shown until a companion exists): its action opens New companion.
+    deps.setPrefs({ companionsIntro: 'ask' });
+    const intro = `document.querySelector('[data-companions-intro]')`;
+    if (!(await waitInPage(win, `!!${intro}`, 5_000))) return 'no card about companions in the sidebar';
+    await deps.shot('companions-intro.png');
+    await js(win, `${intro}.querySelector('[data-companions-intro-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]') && !${intro}`, 3_000))) return 'the companions card did not open New companion and go';
+    await js(win, `[...document.querySelectorAll('[data-companion-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]')`, 3_000))) return 'Cancel did not close New companion';
     if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open its dialog';
     const suggested = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-name]').value`)) as string;
@@ -67,6 +78,25 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').disabled`, 2_000))) return 'a name with a space did not disable Create';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
     await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
+    // Only the ones I pick: a dropdown with a search field, its picks summed up on the button. Then back to All.
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="pick"]').click()`);
+    const picker = `document.querySelector('[data-companion-dialog] [data-companion-project-picker]')`;
+    if (!(await waitInPage(win, `!!${picker}`, 3_000))) return 'Only the ones I pick shows no project picker';
+    await js(win, `${picker}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-project-multi-search]')`, 3_000))) return 'the project picker has no search field';
+    // The search finds a project by its name: the last one listed, which then is the first left.
+    const rows = `[...document.querySelectorAll('[data-prompt-project]')]`;
+    const listed = (await js(win, `${rows}.map((r) => [r.dataset.promptProject, r.innerText.trim()])`)) as Array<[string, string]>;
+    if (listed.length < 2) return `the project picker lists ${listed.length} projects`;
+    const [pickedRoot, projectName] = listed.at(-1)!;
+    await setFieldValue(win, '[data-project-multi-search]', projectName);
+    if (!(await waitInPage(win, `${rows}.length < ${listed.length} && ${rows}[0].dataset.promptProject === ${JSON.stringify(pickedRoot)}`, 3_000))) return `searching the picker for ${projectName} left ${String(await js(win, `JSON.stringify(${rows}.map((r) => r.innerText.trim()))`))}`;
+    await js(win, `${rows}[0].click()`);
+    if (!(await waitInPage(win, `${picker}.innerText.includes(${JSON.stringify(projectName)})`, 3_000))) return `the picker's button says ${JSON.stringify(await js(win, `${picker}.innerText`))} after a pick`;
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog]')`, 1_000))) return 'Escape in the project picker closed New companion';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="all"]').click()`);
     await deps.shot('companion-new.png');
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create did not close the dialog and show the companion in the sidebar';
@@ -182,7 +212,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; the project picker searched and picked; New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');

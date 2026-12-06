@@ -73,6 +73,7 @@ import { useSync } from '../../state/syncStore.ts';
 import { SyncFooterState } from '../sync/SyncNotices.tsx';
 import { StarOnGithub } from './StarOnGithub.tsx';
 import { BrowserIntro } from './BrowserIntro.tsx';
+import { CompanionsIntro } from './CompanionsIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
 import { ComputerChip, useComputerTint } from '../computers/ComputerChip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -1795,6 +1796,7 @@ export function Sidebar() {
       )}
 
       <BrowserIntro />
+      <CompanionsIntro />
       <StarOnGithub sessions={all.length} />
       </div>
 
