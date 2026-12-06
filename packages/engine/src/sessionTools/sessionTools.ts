@@ -749,6 +749,8 @@ export class SessionTools {
     const state = await this.deps.call('triggers.list', {});
     const triggers = state.triggers.filter((t) => t.projectRoot === project.root);
     if (!triggers.length) return { text: `${project.name} has no triggers. save_trigger saves one; repo_info first.` };
+    // Paused, or a switch above it off: it doesn't check when its hours open either.
+    const runs = (t: Trigger) => !t.paused && state.settings.switch.on && (state.projectSwitches.find((p) => p.root === t.projectRoot)?.switch.on ?? true);
     const out = triggers.map((t) => ({
       id: t.id,
       name: t.name,
@@ -760,7 +762,7 @@ export class SessionTools {
       afterPause: t.afterPause,
       // Its own hours (null: Triggers settings' or any time), and when it checks again if it is outside them now.
       activeHours: t.activeHours,
-      quietUntil: quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()),
+      quietUntil: runs(t) ? quietWords(quietUntil(t, state.settings.activeHours, this.deps.now()), this.deps.now()) : null,
       // A copy (Duplicate to…): the trigger it came from, so an agent leaves the link alone.
       copiedFrom: t.copiedFrom ? { triggerId: t.copiedFrom.triggerId, at: t.copiedFrom.at } : null,
       paused: t.paused,

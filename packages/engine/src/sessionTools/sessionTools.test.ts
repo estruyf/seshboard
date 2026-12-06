@@ -42,7 +42,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
-    'triggers.list': () => ({ triggers, events: [], sessions: [], settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value }) }),
+    'triggers.list': () => ({ triggers, events: [], sessions: [], projectSwitches: [], settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value }) }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
       triggers.push(saved);
@@ -371,6 +371,20 @@ describe('the other saves', () => {
     triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
     const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
     expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
+  });
+
+  it('lists its own hours, and when it checks again only for one that runs', async () => {
+    const { tools, triggers } = setup();
+    // The whole of the day after tomorrow: quiet now.
+    const hours = { days: [(new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay() + 2) % 7], from: '00:00', to: '00:00' };
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', activeHours: hours };
+    triggers.push({ ...base, id: 'on', name: 'On', paused: false } as unknown as Trigger, { ...base, id: 'off', name: 'Paused', paused: true } as unknown as Trigger);
+    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    expect(listed.map((t) => [t.id, t.activeHours, typeof t.quietUntil])).toEqual([
+      ['on', hours, 'string'],
+      ['off', hours, 'object'],
+    ]);
+    expect(listed[1]!.quietUntil).toBeNull();
   });
 
   it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {
