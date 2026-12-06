@@ -1677,9 +1677,11 @@ export function createEngine(options: EngineOptions): Engine {
     lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
     engineKey: () => remote?.engineKey() ?? null,
     computerByKey: (key) => {
-      const id = computers?.idByEngineKey(key);
-      return id ? (orchestratorComputers().find((c) => c.id === id) ?? null) : null;
+      const found = computers?.idByEngineKey(key);
+      const computer = found ? orchestratorComputers().find((c) => c.id === found.id) : undefined;
+      return computer && found ? { ...computer, deviceId: found.deviceId } : null;
     },
+    agentsMayFrom: (deviceId, projectRoot) => remote?.agentsMayFrom(deviceId, projectRoot, 'message') ?? false,
     outbox: new AgentOutbox(cache.db),
     messageLimits: () => {
       const settings = remote?.status().settings;

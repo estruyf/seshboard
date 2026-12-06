@@ -481,7 +481,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'catchup.get') return { catchUp: card('finished', ['Registered the callback']) };
         if (method === 'session.message') return {};
         if (method === 'sessions.list') return { sessions: [{ id: 'r9', title: 'Mac side', projectId: '0000000000000a02', updatedAt: 5 }, { id: 'r8', title: 'Site work', projectId: '0000000000000a01', updatedAt: 6 }] };
-        if (method === 'links.create') return overrides.linked ?? { direction: 'both' };
+        if (method === 'links.create') return overrides.linked ?? { direction: 'both', deviceId: 'dev-here' };
         if (method === 'links.update' || method === 'links.remove') return {};
         if (method === 'session.reply') return { reply: 'myapp://auth/callback' };
         if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
@@ -598,7 +598,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { computers, calls, localProject } = remote({ features: ['agents'] });
     const { orchestrator } = setup({ computers, localProject, agentsOut: () => READ });
     const found = await orchestrator.findOn('plain', 'mystic', 'login', 10);
-    expect(found.text).toContain('- remote:c1:r9 "Login fix" (2026-12-05 09:30): Registered the callback');
+    expect(found.text).toContain('- remote:c1:r9 "Login fix" (2026-12-05 09:30 UTC): Registered the callback');
     expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'sessions.find', params: { projectId: '0000000000000a02', query: 'login', limit: 10, agent: { sessionId: 'plain', title: 'A session' } } });
     expect((await orchestrator.readOn('plain', 'c1', 'r9')).text).toMatch(/^Brief of r9\n\nThis is a session on mystic\./);
     expect(calls.at(-1)!.params).toEqual({ sessionId: 'r9', agent: { sessionId: 'plain', title: 'A session' } });
@@ -741,7 +741,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       const one = setup({ computers: there.computers, localProject: there.localProject, agentsOut: () => MESSAGE });
       expect((await one.orchestrator.linkOn('plain', 'remote:c1:r9', 'agent')).direction).toBe('out');
       expect(there.calls.find((c) => c.method === 'links.create')!.params).toMatchObject({ agent: { sessionId: 'plain' } });
-      const back = remote({ features: LINKS, linked: { direction: 'both' } });
+      const back = remote({ features: LINKS, linked: { direction: 'both', deviceId: 'dev-here' } });
       const read = setup({ computers: back.computers, localProject: back.localProject, agentsOut: () => READ });
       expect((await read.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).direction).toBe('in');
       expect(await read.orchestrator.messageChild('plain', { session: 'remote:c1:r9', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
@@ -750,6 +750,18 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       await expect(neither.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).rejects.toThrow('can’t message this computer back');
       expect(none.calls.at(-1)).toMatchObject({ method: 'links.remove', params: { sessionId: 'r9', peerSessionId: 'plain' } });
       expect(neither.orchestrator.linkInfos()).toEqual([]);
+    });
+
+    it('keeps the way back only when this computer lets agents there message here (finding F)', async () => {
+      const both = remote({ features: LINKS, linked: { direction: 'both', deviceId: 'dev-here' } });
+      const asked: string[] = [];
+      const readHere = setup({ computers: both.computers, localProject: both.localProject, agentsOut: () => MESSAGE, agentsMayFrom: (deviceId) => (asked.push(deviceId), false) });
+      expect((await readHere.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).direction).toBe('out');
+      expect(asked).toEqual(['dev-here']);
+      // Neither way: this computer at Read for that computer, and that computer not letting agents here message there.
+      const none = remote({ features: LINKS, linked: { direction: 'out', deviceId: 'dev-here' } });
+      const neither = setup({ computers: none.computers, localProject: none.localProject, agentsOut: () => MESSAGE, agentsMayFrom: () => false });
+      await expect(neither.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).rejects.toThrow('can’t message this computer back');
     });
 
     it('refuses a session of another project there, or a computer that can’t link', async () => {
@@ -769,9 +781,9 @@ describe('Orchestrator: a session that asks to start one on another computer', (
 
     it('keeps its own row of a link made there, which way it reaches back, and follows a pause or an unlink', async () => {
       const { computers, localProject } = remote({ features: LINKS });
-      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, computerByKey: (key) => (key === 'KEY' ? computers.list()[0]! : null) });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, computerByKey: (key) => (key === 'KEY' ? { ...computers.list()[0]!, deviceId: 'me-there' } : null) });
       const peer = { sessionId: 'w1', title: 'Windows side', engineKey: 'KEY' };
-      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer, inAllowed: true, createdBy: 'you' })).toBe('both');
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer, inAllowed: true, createdBy: 'you' })).toEqual({ direction: 'both', deviceId: 'me-there' });
       expect(orchestrator.linkInfos()).toMatchObject([{ sessionId: 'plain', peerSessionId: 'remote:c1:w1', peerComputerId: 'c1', peerDeviceId: 'dev1', direction: 'both' }]);
       expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev1')).toBe(true);
       expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev2')).toBe(false);
@@ -782,7 +794,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       orchestrator.linkChangedFromAfar('dev1', 'plain', 'w1', 'removed');
       expect(orchestrator.linkInfos()).toEqual([]);
       // A computer this one can't reach: only messages from there.
-      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w2', title: 'Elsewhere' }, inAllowed: true, createdBy: 'agent' })).toBe('in');
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w2', title: 'Elsewhere' }, inAllowed: true, createdBy: 'agent' })).toEqual({ direction: 'in' });
       expect(orchestrator.linkedFromAfar('plain', 'w2', 'dev1')).toBe(true);
       expect(await orchestrator.messageChild('plain', { session: 'w2', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
       expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w3', title: 'No' }, inAllowed: false, createdBy: 'you' })).toBeNull();

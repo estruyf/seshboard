@@ -85,9 +85,10 @@ export class ComputerHub {
   }
 
   /** The id of the paired computer with this Remote key (base64url), for a link another computer made (#419); null when none. */
-  idByEngineKey(engineKey: string): string | null {
+  idByEngineKey(engineKey: string): { id: string; deviceId: string } | null {
     const key = fromBase64Url(engineKey);
-    return key ? (this.store.find(key)?.id ?? null) : null;
+    const computer = key ? this.store.find(key) : null;
+    return computer ? { id: computer.id, deviceId: computer.deviceId } : null;
   }
 
   status(): ComputersStatus {

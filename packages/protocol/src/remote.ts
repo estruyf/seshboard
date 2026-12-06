@@ -765,7 +765,8 @@ export const remoteContract = {
      */
     'links.create': {
       params: z.object({ sessionId: SessionId, peer: z.object({ sessionId: SessionId, title: z.string().max(200), engineKey: z.string().max(200).optional() }), agent: RemoteAgentOrigin.optional() }),
-      result: z.object({ direction: z.enum(['both', 'in', 'out']) }),
+      /** `deviceId`: the id the calling computer gave this one, so it can check its own policy for messages back. */
+      result: z.object({ direction: z.enum(['both', 'in', 'out']), deviceId: z.string().max(200).optional() }),
     },
     /**
      * The calling computer just paired with this one and asks to be paired back (#419 phase 4): this computer pairs with

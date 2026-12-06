@@ -298,7 +298,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
         calls.push(`link ${args.sessionId} with ${args.peer.sessionId}: ${args.inAllowed ? 'in' : 'refused'} by ${args.createdBy}`);
         if (!args.inAllowed) return null;
         linked.add(`${args.sessionId}\n${args.peer.sessionId}`);
-        return 'in';
+        return { direction: 'in' };
       },
       changed: (_deviceId, sessionId, peerId, change) => {
         calls.push(`link ${sessionId} with ${peerId}: ${change === 'removed' ? 'removed' : `paused ${change.paused}`}`);
@@ -684,6 +684,10 @@ describe('Remote hub', () => {
     await expect(remote.call('links.create', { sessionId: 'nope', peer })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
     expect(await remote.call('links.create', { sessionId: SESSION, peer, agent: { sessionId: 'w1', title: 'Windows side' } })).toEqual({ direction: 'in' });
+    // A session the list leaves out (not started in Seshboard here) can be linked and messaged too (finding D).
+    expect(await remote.call('links.create', { sessionId: HIDDEN, peer })).toEqual({ direction: 'in' });
+    await remote.call('session.message', { sessionId: HIDDEN, text: 'Hello', agent: peer });
+    expect(calls.at(-1)).toContain(`agent message to ${HIDDEN}`);
     expect(calls).toContain(`link ${SESSION} with w1: in by agent`);
     // Linked, not started by it: its messages and replies come through.
     const message = { sessionId: SESSION, text: 'Ready?', agent: peer };
