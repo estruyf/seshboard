@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw } from 'lucide-react';
 import { AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
+import { useRemote } from '../../state/remoteStore.ts';
+import { AgentsStrip } from '../remote/AgentsStrip.tsx';
+import { applies, incomingOf } from './computerAccess.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useUpdates } from '../../state/updatesStore.ts';
@@ -75,6 +78,13 @@ export function ComputerRow({
   const here: HereUpdate | null = hereState ? { version: hereState.currentVersion, availableVersion: hereState.availableVersion, channel: hereState.channel } : null;
   const update = rowUpdate({ computer, here, ask, updatedTo, now: Date.now() });
   const name = computer.name;
+  // Both ways on one tile (#419): the paired device it is here, by what it said, carries what its agents may do here.
+  const remote = useRemote((s) => s.status);
+  const incoming = incomingOf(computer, new Set((remote?.devices ?? []).map((d) => d.id)));
+  const device = incoming.kind === 'joined' ? (remote?.devices.find((d) => d.id === incoming.deviceId) ?? null) : null;
+  const [editingIn, setEditingIn] = useState(false);
+  const [askingBack, setAskingBack] = useState(false);
+  const stale = computer.state !== 'connected' ? ' (last known)' : '';
   /** Who works there, for the panel: from its last list, asked for when there is none yet. */
   const [working, setWorking] = useState<string | null>(null);
 
@@ -187,6 +197,8 @@ export function ComputerRow({
                 onSave={(next) => {
                   setRenaming(false);
                   onChange({ name: next });
+                  // One name for both halves: the paired device it is here too.
+                  if (device) void client.call('remote.rename', { deviceId: device.id, name: next || computer.ownName }).catch((e: Error) => onError(e.message));
                 }}
               />
             ) : (
@@ -244,6 +256,25 @@ export function ComputerRow({
             {NOTIFY_LABEL[computer.notify]}
             <ChevronDown size={11} aria-hidden className="text-faint" />
           </Button>
+          <Button size="sm" variant="quiet" onClick={() => useComputers.getState().openPage(computer.id)} data-computer-open>
+            Open
+          </Button>
+          <Button
+            ref={moreButton}
+            size="sm"
+            variant="quiet"
+            iconOnly
+            icon={<MoreHorizontal size={14} aria-hidden />}
+            aria-label={`More for ${name}`}
+            aria-haspopup="menu"
+            aria-expanded={!!more.at}
+            onClick={(event) => (more.at ? more.close() : more.openBelow(event.currentTarget))}
+            data-computer-more
+          />
+        </span>
+      </div>
+      <div className="grid gap-1 px-4 pb-2.5 pl-11 text-meta text-muted" data-computer-access>
+        <AccessLine label={`Agents here on ${name}`} theirs={computer.peer ? `${name} allows: ${AGENT_LEVEL_LABEL[computer.peer.in]}${stale}` : null} applied={applies(agents, computer.peer?.in)} mine={agents}>
           <Button
             ref={agentsButton}
             size="sm"
@@ -262,33 +293,78 @@ export function ComputerRow({
             {AGENT_LEVEL_LABEL[agents]}
             <ChevronDown size={11} aria-hidden className="text-faint" />
           </Button>
-          <Button size="sm" variant="quiet" onClick={() => useComputers.getState().openPage(computer.id)} data-computer-open>
-            Open
-          </Button>
-          <Button
-            ref={moreButton}
-            size="sm"
-            variant="quiet"
-            iconOnly
-            icon={<MoreHorizontal size={14} aria-hidden />}
-            aria-label={`More for ${name}`}
-            aria-haspopup="menu"
-            aria-expanded={!!more.at}
-            onClick={(event) => (more.at ? more.close() : more.openBelow(event.currentTarget))}
-            data-computer-more
-          />
-        </span>
+        </AccessLine>
+        {incoming.kind === 'joined' && device?.agents ? (
+          <AccessLine label={`Agents on ${name} here`} theirs={computer.peer?.out ? `${name} lets its agents: ${AGENT_LEVEL_LABEL[computer.peer.out]}${stale}` : null} applied={applies(device.agents.level, computer.peer?.out)} mine={device.agents.level}>
+            <Button
+              size="sm"
+              variant="quiet"
+              icon={<Bot size={13} aria-hidden />}
+              aria-expanded={editingIn}
+              aria-label={`What agents on ${name} may do here: ${AGENT_LEVEL_LABEL[device.agents.level]}${agentsOff ? ', but agents across computers are off' : ''}`}
+              data-tooltip={agentsOff ? 'Agents across computers are off. Turn them on above.' : 'What its agents may do here: level, projects and highest mode'}
+              onClick={() => setEditingIn((open) => !open)}
+              className={agentsOff ? 'opacity-55' : undefined}
+              data-remote-agents={device.agents.level}
+              data-agents-off={agentsOff || undefined}
+            >
+              {AGENT_LEVEL_LABEL[device.agents.level]}
+              <ChevronDown size={11} aria-hidden className="text-faint" />
+            </Button>
+          </AccessLine>
+        ) : (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1" data-computer-incoming={incoming.kind}>
+            {incoming.kind === 'oneWay' && (
+              <>
+                <span>{name} can’t reach this computer, so its agents can’t work here.</span>
+                <Button
+                  size="sm"
+                  aria-busy={askingBack || undefined}
+                  disabled={askingBack || computer.state !== 'connected' || !remote?.address}
+                  data-tooltip={!remote?.address ? 'Turn Remote on here first' : undefined}
+                  onClick={() => {
+                    setAskingBack(true);
+                    void client
+                      .call('computers.pairBack', { id: computer.id })
+                      .then(() => toast(`${name} asks to reach this computer. Click Allow when it shows.`))
+                      .catch((e: Error) => onError(e.message))
+                      .finally(() => setAskingBack(false));
+                  }}
+                  data-computer-pair-back
+                >
+                  {askingBack ? 'Asking…' : 'Let it reach this computer'}
+                </Button>
+              </>
+            )}
+            {incoming.kind === 'older' && <span>{name} runs an older Seshboard, so what its agents may do here stays under Paired devices until you update it.</span>}
+            {incoming.kind === 'unknown' && <span>What {name} allows shows once it connects.</span>}
+          </p>
+        )}
       </div>
+      {editingIn && device?.agents && (
+        <AgentsStrip
+          name={name}
+          policy={device.agents}
+          projects={remote?.agentProjects ?? []}
+          enabled={!agentsOff}
+          onChange={(policy) => void client.call('remote.setAgents', { deviceId: device.id, policy }).catch((e: Error) => onError(e.message))}
+          onClose={() => setEditingIn(false)}
+        />
+      )}
       {asking && working && <UpdatePanel name={name} working={working} onIdle={() => install('idle')} onNow={() => install('now')} onCancel={() => setAsking(false)} />}
       {removing && (
         <ConfirmStrip
-          question={`Remove ${name}? Its sessions leave this computer. To pair again, paste a new link.`}
+          question={device ? `Remove ${name}? Its sessions leave this computer, and it can no longer reach this one. To pair again, paste a new link.` : `Remove ${name}? Its sessions leave this computer. To pair again, paste a new link.`}
           action="Remove"
           returnTo={moreButton}
           onCancel={() => setRemoving(false)}
           onConfirm={() => {
             setRemoving(false);
-            void client.call('computers.forget', { id: computer.id }).catch((e: Error) => onError(e.message));
+            // Both halves go: this computer stops reaching it, and it can no longer reach this one.
+            void client
+              .call('computers.forget', { id: computer.id })
+              .then(() => device && client.call('remote.revoke', { deviceId: device.id }))
+              .catch((e: Error) => onError(e.message));
           }}
         />
       )}
@@ -424,6 +500,24 @@ function ColourStrip({ computer, onPick, onClose }: { computer: Computer; onPick
       <Button size="sm" onClick={onClose}>
         Done
       </Button>
+    </div>
+  );
+}
+
+/** One way of a computer's tile (#419): what it is, your level, the other computer's, and what applies. */
+function AccessLine({ label, theirs, applied, mine, children }: { label: string; theirs: string | null; applied: AgentLevel | null; mine: AgentLevel; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5" data-computer-way={label}>
+      <span className="w-40 shrink-0 text-text/85 @max-[640px]:w-auto">{label}</span>
+      {children}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span>{theirs ?? 'Its side: unknown'}</span>
+        {applied && (
+          <span className={`font-medium whitespace-nowrap ${applied === mine ? 'text-text' : 'text-caution'}`} data-computer-applies={applied}>
+            {AGENT_LEVEL_LABEL[applied]} applies
+          </span>
+        )}
+      </span>
     </div>
   );
 }

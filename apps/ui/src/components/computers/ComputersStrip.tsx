@@ -377,6 +377,19 @@ function ScopeMenu({
         Mine: started from {here}, or that you sent a message to from here.{hiddenLine}
       </p>
       <div aria-hidden className="mx-0.5 my-1.5 h-px bg-border" />
+      {/* Its page: state, what each side lets agents do, linked sessions and recent ones (#419). */}
+      <button
+        type="button"
+        onClick={() => {
+          onClose();
+          useComputers.getState().openPage(computer.id);
+        }}
+        className="flex items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-ui text-text hover:bg-border/45"
+        data-computer-open-page
+      >
+        <Monitor size={12} aria-hidden className="shrink-0 text-muted" />
+        <span className="flex-1">Open page</span>
+      </button>
       <button
         type="button"
         onClick={() => {

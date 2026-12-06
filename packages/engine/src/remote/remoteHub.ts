@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
+  type AgentLevel,
   agentName,
   agentRefusal,
   capMode,
@@ -326,6 +327,11 @@ export interface RemoteHubOptions {
    * one), or null; with `waits`, the asking session's wait is kept so a wait back is refused.
    */
   agentWaits?(agentSessionId: string, sessionId: string, waits: boolean): string | null;
+  /**
+   * The paired computer with this Remote key (Other computers here), as `agents.policy` tells it: the id it gave this
+   * computer, and what agents here may do there. Null when it isn't under Other computers here.
+   */
+  peerByKey?(engineKey: string): { deviceId: string; out: AgentLevel } | null;
   /** Pairs this computer with another that asked (`pair.back`, #419 phase 4): false when it is paired already. Left out: refused. */
   pairBack?(link: string): Promise<boolean>;
   /** Agent links with sessions on the calling computer (#419 phase 3), which the orchestrator keeps. Left out: refused. */
@@ -1568,7 +1574,11 @@ export class RemoteHub {
         this.checkSession(sessionId);
         return { catchUp: remoteCatchUp(this.options.catchUp(sessionId)) };
       },
-      'agents.policy': () => this.agentPolicy(device),
+      'agents.policy': ({ engineKey }) => {
+        const policy = this.agentPolicy(device);
+        const peer = engineKey && device.kind === 'computer' ? this.options.peerByKey?.(engineKey) : null;
+        return peer ? { ...policy, deviceId: peer.deviceId, out: peer.out } : policy;
+      },
       'sessions.find': async ({ projectId, query, limit, agent }) => {
         const project = this.project(projectId);
         this.checkAgent(device, agent, 'read', projectId);

@@ -63,6 +63,12 @@ export const Computer = z.object({
   features: z.array(z.string()),
   /** Seshboard's updater there (`REMOTE_FEATURE_UPDATE`), while connected; null before it said, or from an older version. */
   update: RemoteAppUpdate.nullable().default(null),
+  /**
+   * What it said about agents (#419, `REMOTE_FEATURE_AGENTS_PEER`), kept while it is away: which of this computer's
+   * paired devices it is (`deviceId`, null when it doesn't reach this one), what it lets agents here do there (`in`),
+   * and what its own agents may do here by its setting (`out`, null when it doesn't reach this one). Null before it said.
+   */
+  peer: z.object({ deviceId: z.string().nullable(), in: z.enum(AGENT_LEVELS), out: z.enum(AGENT_LEVELS).nullable() }).nullable().optional(),
   /** When it was last connected, while it is not ("Last seen 2h ago"); null while connected, or not since this app started. */
   lastSeen: z.number().nullable(),
   /**

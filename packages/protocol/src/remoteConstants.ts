@@ -142,6 +142,13 @@ export const REMOTE_FEATURE_AGENT_LINKS = 'agents.links';
 export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
 
 /**
+ * In `hello`'s `features`: `agents.policy` takes `engineKey` (#419 follow-up), and answers which of its paired
+ * devices the calling computer is (`deviceId`) and what its own agents may do there (`out`), so Settings › Remote
+ * shows each computer once, with both directions.
+ */
+export const REMOTE_FEATURE_AGENTS_PEER = 'agents.peer';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

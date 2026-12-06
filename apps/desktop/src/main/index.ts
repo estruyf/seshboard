@@ -6850,6 +6850,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   await click('[data-computers-strip] [data-computer-menu-button]');
   if (!(await waitInPage(win, `document.querySelector('[data-computer-scope-menu] [role=radiogroup][aria-label="Sessions in the sidebar"]') && /others? (is|are) hidden/.test(document.querySelector('[data-computer-scope-menu] [data-computer-scope-line]')?.innerText ?? '')`, 3_000))) return `the chip’s menu has no Mine / All or does not say how many are hidden (${await js("document.querySelector('[data-computer-scope-menu]')?.innerText.replace(/\\s+/g, ' ')")})`;
   await shot(win, 'computers-scope-menu.png');
+  // Its page opens from here too (#419 follow-up).
+  if (!(await js("Boolean(document.querySelector('[data-computer-scope-menu] [data-computer-open-page]'))"))) return 'the chip’s menu has no Open page';
   await click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
   if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(scopeChip('all'))})`, 5_000))) return 'All in the chip’s menu did not take';
   pressKey(win, 'Escape');

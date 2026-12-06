@@ -727,8 +727,15 @@ export const remoteContract = {
     },
     /** The catch-up of a session's last turn, without paths outside its project. */
     'catchup.get': { params: z.object({ sessionId: SessionId }), result: z.object({ catchUp: CatchUp.nullable() }) },
-    /** What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. */
-    'agents.policy': { params: z.object({}), result: RemoteAgentPolicy },
+    /**
+     * What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. With `engineKey` (the calling
+     * computer's Remote key, `REMOTE_FEATURE_AGENTS_PEER`) and the caller under Other computers here: `deviceId`, the
+     * id the caller gave this computer (its device id for this one), and `out`, what agents here may do there.
+     */
+    'agents.policy': {
+      params: z.object({ engineKey: z.string().max(200).optional() }),
+      result: RemoteAgentPolicy.extend({ deviceId: z.string().max(200).optional(), out: z.enum(AGENT_LEVELS).optional() }),
+    },
     /**
      * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
      * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.
