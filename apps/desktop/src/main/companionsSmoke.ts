@@ -82,6 +82,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').disabled`, 2_000))) return 'a name with a space did not disable Create';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
     await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-persona]', 'A patient senior engineer who likes small steps.');
     // Only the ones I pick: a dropdown with a search field, its picks summed up on the button. Then back to All.
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="pick"]').click()`);
     const picker = `document.querySelector('[data-companion-dialog] [data-companion-project-picker]')`;
@@ -110,6 +111,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     ownId = started.sessionId;
     ownFolder = started.cwd;
     if (!started.appendSystem?.includes(`You are ${name}`) || !started.appendSystem.includes('Keep pull requests small.') || !started.appendSystem.includes(project.path)) return 'the companion’s session did not get its role, instructions and projects';
+    if (!started.appendSystem.includes('Your persona, from the user: A patient senior engineer who likes small steps.')) return 'the companion’s session did not get its persona';
     // Its own session sits in its row, not in the list.
     if (await js(win, `!!document.querySelector('[data-session-list] [data-session-id="${ownId}"]')`)) return 'the companion’s own session shows in the session list too';
     await js(win, `${row}.click()`);
@@ -271,7 +273,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');

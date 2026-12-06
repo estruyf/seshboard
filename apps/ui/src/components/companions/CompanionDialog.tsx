@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
-import { firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, companionNameError, suggestCompanionName, type Effort, type NamedCompanion } from '@seshboard/protocol/client';
+import { firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, companionNameError, suggestCompanionName, type Effort, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -37,6 +37,7 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
   const [picked, setPicked] = useState<string[]>(companion?.projects ?? []);
   const [profileId, setProfileId] = useState(companion?.profileId ?? BUILTIN_PROFILE_ID);
   const [instructions, setInstructions] = useState(companion?.instructions ?? '');
+  const [persona, setPersona] = useState(companion?.persona ?? '');
   const agent = useCompanionAgent(profileId, '', companion?.profileId ?? null);
   const otherBodies = useOtherBodies(companion?.id ?? null);
   // A new companion starts as a playful face with the first body and colour no other companion has.
@@ -58,7 +59,7 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
     if (!client) return setError('Not connected to the engine');
     setBusy(true);
     setError(null);
-    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, ...keptChoices(companion, profileId), instructions, ...lookDraft(look, companion?.voice ?? 'calm') };
+    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, ...keptChoices(companion, profileId), instructions, persona, ...lookDraft(look, companion?.voice ?? 'calm') };
     try {
       if (companion) {
         await client.call('companions.update', { id: companion.id, draft });
@@ -161,6 +162,26 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
         <div className="flex flex-col gap-1.5">
           <span className="text-ui font-medium text-text">Look</span>
           <LookRadios name={name} look={look} onChange={setLook} others={otherBodies} />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`${id}-persona`} className="text-ui font-medium text-text">
+            Persona <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <textarea
+            id={`${id}-persona`}
+            value={persona}
+            maxLength={MAX_COMPANION_PERSONA}
+            onChange={(e) => setPersona(e.target.value)}
+            rows={2}
+            aria-describedby={`${id}-persona-hint`}
+            placeholder="A patient senior engineer who explains trade-offs and likes small steps."
+            className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`}
+            data-companion-persona
+          />
+          <p id={`${id}-persona-hint`} className="text-meta text-muted">
+            Who it is: how it writes and the angle it takes, never what it may do. It reads it when its chat starts or resumes.
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">

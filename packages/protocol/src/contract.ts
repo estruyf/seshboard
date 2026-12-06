@@ -62,7 +62,7 @@ import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitP
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
-import { MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOLS } from './companions.ts';
+import { MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOLS } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
@@ -219,6 +219,7 @@ const NamedCompanionSchema = z.object({
   body: z.enum(COMPANION_BODIES),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
   voice: z.enum(COMPANION_VOICES),
+  persona: z.string().max(MAX_COMPANION_PERSONA),
 });
 /** What New companion and Edit save; the engine checks the name against the others. */
 const CompanionDraftSchema = z.object({
@@ -232,6 +233,7 @@ const CompanionDraftSchema = z.object({
   body: z.enum(COMPANION_BODIES).nullable().optional(),
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]).nullable().optional(),
   voice: z.enum(COMPANION_VOICES).optional(),
+  persona: z.string().max(MAX_COMPANION_PERSONA).optional(),
 });
 const AppStateKey = z.string().min(1).max(200);
 const SessionId = z.string().min(1).max(200);

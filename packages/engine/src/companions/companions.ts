@@ -9,7 +9,7 @@ import {
   companionNameError,
   companionSystemText,
   isSameOrInside,
-  MAX_COMPANION_INSTRUCTIONS,
+  MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
   findInNotes,
   indexLine,
   NOTE_FILE_MAX,
@@ -181,8 +181,9 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
   const nameError = companionNameError(name, taken);
   if (nameError) return { error: nameError };
   if (draft.instructions.length > MAX_COMPANION_INSTRUCTIONS) return { error: `Instructions have at most ${MAX_COMPANION_INSTRUCTIONS} characters.` };
+  if ((draft.persona ?? '').length > MAX_COMPANION_PERSONA) return { error: `A persona has at most ${MAX_COMPANION_PERSONA} characters.` };
   const projects = draft.projects === null ? null : [...new Set(draft.projects)];
-  return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim() };
+  return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}) };
 }
 
 /**
@@ -245,6 +246,7 @@ export class Companions {
       body: c.body,
       color: c.color,
       voice: c.voice,
+      persona: c.persona,
     }));
   }
 
@@ -392,7 +394,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */

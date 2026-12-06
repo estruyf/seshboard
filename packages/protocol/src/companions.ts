@@ -14,6 +14,8 @@ import { NOTE_FILE_MAX, NOTE_FILES_MAX, NOTES_INDEX_MAX } from './companionNotes
 export const MAX_COMPANION_NAME = 24;
 /** The longest instructions you give a companion, as Orchestrator instructions are per project. */
 export const MAX_COMPANION_INSTRUCTIONS = 16_000;
+/** The most a companion's persona (who it is, in a few lines) may hold. */
+export const MAX_COMPANION_PERSONA = 2_000;
 /** Names New companion suggests, in order: the first one not taken. */
 export const COMPANION_NAME_SUGGESTIONS = ['Nova', 'Atlas', 'Juno', 'Orion', 'Iris', 'Vega', 'Lyra', 'Milo', 'Rhea', 'Sol'] as const;
 /** The folder in Seshboard's home folder (`seshboardHome()`) that holds one folder per companion. */
@@ -72,6 +74,8 @@ export interface NamedCompanion {
   body: CompanionBody;
   color: CompanionColor;
   voice: CompanionVoice;
+  /** Who it is, in the user's words; empty: none. */
+  persona: string;
 }
 
 /** What New companion and its menu's Edit save. */
@@ -90,6 +94,8 @@ export interface CompanionDraft {
   color?: CompanionColor | null;
   /** How it writes its own messages; Calm by default. */
   voice?: CompanionVoice;
+  /** Who it is, in a few lines of the user's (at most `MAX_COMPANION_PERSONA`); empty by default. */
+  persona?: string;
 }
 
 /** Why a name can't be a companion's (empty, too long, `@` or a space, taken); null when it can. */
@@ -146,7 +152,7 @@ export function companionMessageFrom(text: string, session: { title: string } | 
 export const COMPANION_GREETING = 'You were just set up in Seshboard. Say hello in one or two sentences: your name, and which projects you reach. Do not call any tools.';
 
 /** What goes after the agent's own system prompt in a companion's session: who it is, what it reaches, your instructions and its notes. */
-export function companionSystemText(c: { name: string; projects: ReadonlyArray<{ name: string; root: string }>; allProjects: boolean; instructions: string; notes: string; notesPath: string; voice?: CompanionVoice }): string {
+export function companionSystemText(c: { name: string; projects: ReadonlyArray<{ name: string; root: string }>; allProjects: boolean; instructions: string; notes: string; notesPath: string; voice?: CompanionVoice; persona?: string }): string {
   const reach = c.projects.length ? c.projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : '- none yet: the user adds projects in Seshboard';
   const lines = [
     `You are ${c.name}, a companion in Seshboard. You stay across many jobs and work across the user's projects. You coordinate work; you do not do it yourself.`,
@@ -157,6 +163,10 @@ export function companionSystemText(c: { name: string; projects: ReadonlyArray<{
     `- Keep your notes, so the next job starts from what you learnt: one topic file each in your notes folder (projects/acme-store.md, people/…, decisions/…), with write_notes, which keeps a one-line summary of each in your index (${c.notesPath}). Only the index comes with each start: read_notes reads a file by its path, find_notes searches them all. The user reads and edits them too.`,
     '- Keep replies short: what you started, what finished, what waits for the user.',
   ];
+  // Its persona: who it is, in the user's words, after its role and before the instructions. Like the voice, it shapes
+  // how it writes and the angle it takes, never its rules, tools or limits.
+  const persona = c.persona?.trim();
+  if (persona) lines.push(`Your persona, from the user: ${persona}\nIt shapes how you write and the angle you take, never your rules, your tools or your limits.`);
   // Its voice: one line on how it writes its own messages (Calm adds none). It never changes what it does.
   const voice = c.voice ? voiceLine(c.voice) : null;
   if (voice) lines.push(voice);

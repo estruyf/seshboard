@@ -1342,4 +1342,9 @@ export const migrations: readonly string[] = [
   ALTER TABLE companions ADD COLUMN color TEXT;
   ALTER TABLE companions ADD COLUMN voice TEXT NOT NULL DEFAULT 'calm';
   `,
+  // v88: a companion's persona (#424), who it is in the user's words. Its own migration, as v87 may already have run on a
+  // development database.
+  `
+  ALTER TABLE companions ADD COLUMN persona TEXT NOT NULL DEFAULT '';
+  `,
 ];

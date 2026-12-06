@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -82,6 +82,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [instructions, setInstructions] = useState(companion.instructions);
   const [look, setLook] = useState<LookChoice>({ appearance: companion.appearance, body: companion.body, color: companion.color });
   const [voice, setVoice] = useState<CompanionVoice>(companion.voice);
+  const [persona, setPersona] = useState(companion.persona);
   const otherBodies = useOtherBodies(companion.id);
   // Its face as it is now, with its sign, in the look picked below.
   const face = useAvatarState(companion);
@@ -107,7 +108,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     look.appearance !== companion.appearance ||
     look.body !== companion.body ||
     look.color !== companion.color ||
-    voice !== companion.voice;
+    voice !== companion.voice ||
+    persona.trim() !== companion.persona;
   const canSave = changed && !busy && !nameError && (all || picked.length > 0);
 
   const save = async () => {
@@ -115,7 +117,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setBusy(true);
     setError(null);
     try {
-      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, ...lookDraft(look, voice) } });
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, persona, ...lookDraft(look, voice) } });
       toast(`Saved ${name.trim()}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -183,6 +185,16 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         <div className="flex flex-wrap items-center gap-2" data-companion-settings-body-voice>
           {showsBody(look.appearance) && <BodySelect value={look.body} onChange={(body) => setLook({ ...look, body })} others={otherBodies} />}
           <VoiceSelect value={voice} onChange={setVoice} />
+        </div>
+
+        <label htmlFor={`${id}-persona`} className="pt-1 text-ui text-text">
+          Persona
+        </label>
+        <div className="flex flex-col gap-1">
+          <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} aria-describedby={`${id}-persona-hint`} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />
+          <p id={`${id}-persona-hint`} className="text-meta text-muted">
+            How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.
+          </p>
         </div>
 
         <span className="pt-1 text-ui text-text">Model</span>

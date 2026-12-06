@@ -36,6 +36,15 @@ describe('CompanionStore: faces', () => {
     expect(store().get('a')).toMatchObject({ appearance: 'initial', body: 'mushroom', color: 'green', voice: 'terse' });
   });
 
+  it('keeps its persona, empty by default, across an edit that leaves it out', () => {
+    const { store } = open();
+    const companions = store();
+    expect(companions.add('a', fields('Nova')).persona).toBe('');
+    companions.update('a', { ...fields('Nova'), persona: 'A patient senior engineer.' });
+    companions.update('a', fields('Nova'));
+    expect(store().get('a')?.persona).toBe('A patient senior engineer.');
+  });
+
   it('reads a voice this version no longer has (Dramatic, from a development database) as Calm', () => {
     const { db, store } = open();
     db.prepare("INSERT INTO companions (id, name, instructions, created_at, voice) VALUES ('d', 'Nova', '', 1, 'dramatic')").run();

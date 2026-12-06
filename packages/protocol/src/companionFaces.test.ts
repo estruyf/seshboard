@@ -47,6 +47,24 @@ describe('companion faces: the model', () => {
   });
 });
 
+describe('a companion’s persona', () => {
+  const base = { name: 'Nova', projects: [], allProjects: true, instructions: 'Branch from dev.', notes: '', notesPath: '/n/notes.md' };
+  it('adds nothing when empty', () => {
+    expect(companionSystemText({ ...base, persona: '  ' })).toBe(companionSystemText(base));
+  });
+
+  it('comes as one block after the role and before the instructions, and works with the voice', () => {
+    const text = companionSystemText({ ...base, persona: 'A patient senior engineer who likes small steps.', voice: 'terse' });
+    const blocks = text.split('\n\n');
+    const persona = blocks.findIndex((b) => b.startsWith('Your persona, from the user: A patient senior engineer who likes small steps.'));
+    expect(persona).toBeGreaterThan(0);
+    expect(blocks[persona]).toContain('never your rules, your tools or your limits');
+    expect(persona).toBeLessThan(blocks.findIndex((b) => b.startsWith('Instructions from the user:')));
+    expect(text).toContain(voiceLine('terse')!);
+    expect(blocks.length).toBe(companionSystemText(base).split('\n\n').length + 2);
+  });
+});
+
 describe('companion faces: the state', () => {
   const none: AvatarSignals = { question: false, error: false, working: false, looking: false, done: false };
   it('picks one state by priority: question, error, working, looking, done, idle', () => {
