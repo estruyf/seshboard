@@ -130,6 +130,12 @@ export const REMOTE_FEATURE_AGENTS = 'agents';
 export const REMOTE_FEATURE_AGENT_MESSAGES = 'agents.messages';
 
 /**
+ * In `hello`'s `features`: `links.create`, `links.update` and `links.remove` answer (#419 phase 3), so a session on
+ * another computer can be linked with one here, and `session.message` and `session.reply` take a linked session.
+ */
+export const REMOTE_FEATURE_AGENT_LINKS = 'agents.links';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

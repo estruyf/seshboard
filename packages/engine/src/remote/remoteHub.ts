@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  toBase64Url,
   agentName,
   agentRefusal,
   capMode,
@@ -323,6 +324,14 @@ export interface RemoteHubOptions {
    * one), or null; with `waits`, the asking session's wait is kept so a wait back is refused.
    */
   agentWaits?(agentSessionId: string, sessionId: string, waits: boolean): string | null;
+  /** Agent links with sessions on the calling computer (#419 phase 3), which the orchestrator keeps. Left out: refused. */
+  agentLinks?: {
+    /** Stores this computer's row of a link the calling computer made; which way it works from here, or null when neither. */
+    create(args: { sessionId: string; deviceId: string; peer: { sessionId: string; title: string; engineKey?: string }; inAllowed: boolean; createdBy: 'you' | 'agent' }): 'both' | 'in' | 'out' | null;
+    changed(deviceId: string, sessionId: string, peerId: string, change: { paused: boolean } | 'removed'): void;
+    /** The session `peerId` on the calling computer may message `sessionId` here by their link. */
+    allows(sessionId: string, peerId: string, deviceId: string): boolean;
+  };
   /** Ask about this session, as on the computer: the answer comes through `askEvent`. */
   ask(sessionId: string, question: string, threadId: string | undefined, replaces: string | undefined): { threadId: string; id: string; at: number };
   askThreads(sessionId: string): AskThreadList;
@@ -536,6 +545,11 @@ export class RemoteHub {
     if (!changes || this.tunnelState.state !== 'running' || !this.address) return false;
     const seen = this.devices.list().flatMap((device) => (device.lastAddress ? [device.lastAddress] : []));
     return seen.length > 0 && !seen.includes(this.address);
+  }
+
+  /** This computer's Remote key (base64url) once Remote is on, so another computer can tell it from its Other computers (#419). */
+  engineKey(): string | null {
+    return this.identity ? toBase64Url(this.identity.publicKey) : null;
   }
 
   /** Changes Settings › Remote and starts, restarts or stops the server and the tunnel to match. */
@@ -1119,15 +1133,23 @@ export class RemoteHub {
 
   /**
    * A session an agent on `device` may message (#419): listed, in a project the policy allows at Message, and started
-   * here by that very session (`remote_session_origins`). Links between sessions it didn't start come later.
+   * here by that very session (`remote_session_origins`) or linked with it (`agent_links`, phase 3).
    */
   private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): RemoteSession {
     const listed = this.list().sessions.find((s) => s.id === sessionId);
     if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
     this.checkAgent(device, agent, 'message', listed.projectId);
     const origin = this.origins.agentOf(sessionId);
-    if (origin?.deviceId !== device.id || origin.agentSessionId !== agent.sessionId) throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session, so you can’t message it.`);
+    const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
+    if (!started && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
     return listed;
+  }
+
+  /** The link methods (#419 phase 3), for Seshboard on another computer only. */
+  private agentLinks(device: RemoteDevice): NonNullable<RemoteHubOptions['agentLinks']> {
+    if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can link sessions');
+    if (!this.options.agentLinks) throw new RpcError('UNSUPPORTED', 'This computer can’t link sessions');
+    return this.options.agentLinks;
   }
 
   /** A phone may only touch the sessions it can see in its list. */
@@ -1515,6 +1537,31 @@ export class RemoteHub {
         if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
         await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
         this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
+        return {};
+      },
+      'links.create': ({ sessionId, peer, agent }) => {
+        const links = this.agentLinks(device);
+        const listed = this.list().sessions.find((s) => s.id === sessionId);
+        if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
+        // Messages from there need the Message level here, for a person's link as for an agent's.
+        const policy = this.agentPolicy(device);
+        const name = this.options.computerName?.() ?? computerName();
+        const refused = agentRefusal(policy, 'message', listed.projectId, policy.enabled, name);
+        const direction = links.create({ sessionId, deviceId: device.id, peer, inAllowed: refused === null, createdBy: agent ? 'agent' : 'you' });
+        if (!direction) {
+          this.log('info', `Remote: refused a link of "${listed.title}" with "${peer.title}" on ${device.name}: ${refused}`);
+          throw new RpcError('FORBIDDEN', `${refused} And ${name} can’t message that computer back.`);
+        }
+        this.log('info', `Remote: ${agent ? `"${agent.title}"` : 'a person'} on ${device.name} linked "${listed.title}" with "${peer.title}" (${direction} from here)`);
+        return { direction };
+      },
+      'links.update': ({ sessionId, peerSessionId, paused }) => {
+        this.agentLinks(device).changed(device.id, sessionId, peerSessionId, { paused });
+        return {};
+      },
+      'links.remove': ({ sessionId, peerSessionId }) => {
+        this.agentLinks(device).changed(device.id, sessionId, peerSessionId, 'removed');
+        this.log('info', `Remote: ${device.name} unlinked ${sessionId} from ${peerSessionId}`);
         return {};
       },
       'session.reply': async ({ sessionId, agent }) => {

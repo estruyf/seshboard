@@ -4,6 +4,7 @@ import {
   lowerLevel,
   REMOTE_FEATURE_AGENTS,
   REMOTE_FEATURE_AGENT_MESSAGES,
+  REMOTE_FEATURE_AGENT_LINKS,
   type AgentLevel,
   type AgentNeed,
   type RemoteAgentOrigin,
@@ -44,7 +45,7 @@ import type { OrchestratorStore, StoredWorker } from './orchestratorStore.ts';
 import { RemoteTurns } from './remoteTurns.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from './agentWaits.ts';
 import type { AgentOutbox } from './agentOutbox.ts';
-import type { AgentLinks } from './agentLinks.ts';
+import type { AgentLink, AgentLinks } from './agentLinks.ts';
 import { bringsLines, findComputer, matchProject, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
 
 /** A profile a started session can run with: Claude Code's or another provider's (Copilot, Codex). */
@@ -116,6 +117,10 @@ export interface OrchestratorDeps {
   lastReply?(sessionId: string): Promise<string | null>;
   /** What agents here may do on a paired computer (#419), with the switch over all computers. Left out: the default. */
   agentsOut?(computerId: string): RemoteAgentPolicy;
+  /** This computer's Remote key (base64url), so a computer a link goes to can tell whether it reaches this one back. */
+  engineKey?(): string | null;
+  /** The paired computer (Other computers) whose Remote key this is, for a link another computer made. */
+  computerByKey?(engineKey: string): PairedComputer | null;
 }
 
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
@@ -213,7 +218,7 @@ export class Orchestrator {
 
   /** The links you or an agent made between sessions (#419), for the chip in their headers. */
   linkInfos(): AgentLinkInfo[] {
-    return this.deps.links.all().flatMap(({ id, sessionId, peerSessionId, peerTitle, peerComputerId, kind, direction, paused, createdBy }) => (kind === 'link' ? [{ id, sessionId, peerSessionId, peerTitle, peerComputerId, kind, direction, paused, createdBy }] : []));
+    return this.deps.links.all().flatMap(({ id, sessionId, peerSessionId, peerTitle, peerComputerId, peerDeviceId, kind, direction, paused, createdBy }) => (kind === 'link' ? [{ id, sessionId, peerSessionId, peerTitle, peerComputerId, peerDeviceId, kind, direction, paused, createdBy }] : []));
   }
 
   /**
@@ -236,13 +241,135 @@ export class Orchestrator {
     return { ...this.linkInfos().find((l) => l.id === found.link.id)!, peerTitle: found.reversed ? this.agentOf(peerSessionId).title : found.link.peerTitle };
   }
 
-  /** Pauses or resumes a link: while paused, neither side may message the other. */
+  /** Pauses or resumes a link: while paused, neither side may message the other. The other computer's row too. */
   pauseLink(id: number, paused: boolean): void {
-    if (this.deps.links.setPaused(id, paused)) this.deps.changed();
+    const link = this.deps.links.all().find((l) => l.id === id);
+    if (!link || !this.deps.links.setPaused(id, paused)) return;
+    this.tellPeer(link, 'links.update', { paused });
+    this.deps.changed();
   }
 
   unlink(id: number): void {
-    if (this.deps.links.remove(id)) this.deps.changed();
+    const link = this.deps.links.all().find((l) => l.id === id);
+    if (!link || !this.deps.links.remove(id)) return;
+    this.tellPeer(link, 'links.remove', {});
+    this.deps.changed();
+  }
+
+  /** A link's other end on a computer this one reaches, told of a pause or an unlink. Best effort: each side enforces its own row. */
+  private tellPeer(link: AgentLink, method: 'links.update' | 'links.remove', params: Record<string, unknown>): void {
+    const computer = link.peerComputerId ? this.deps.computers?.list().find((c) => c.id === link.peerComputerId && c.connected && c.features?.includes(REMOTE_FEATURE_AGENT_LINKS)) : null;
+    if (!computer) return;
+    void this.deps.computers!.call(computer.id, method, { sessionId: link.peerRawId, peerSessionId: link.sessionId, ...params }).catch((error: Error) => this.deps.log('warn', `Orchestrator: ${computer.name} did not take ${method} for ${link.peerRawId}: ${error.message}`));
+  }
+
+  /**
+   * A session on another computer this one may link with: connected, taking links, in this project there (matched by
+   * repository, as start_session's `computer`). Its title and computer, or why not.
+   */
+  async remotePeer(sessionId: string, peerKey: string): Promise<{ computer: PairedComputer; title: string } | { error: string }> {
+    const remote = parseRemoteKey(peerKey);
+    const computer = remote ? this.deps.computers?.list().find((c) => c.id === remote.computerId) : null;
+    if (!remote || !computer) return { error: 'No paired computer has that session.' };
+    if (!computer.connected) return { error: `${computer.name} is not connected now. Try again when it is back.` };
+    if (!computer.features?.includes(REMOTE_FEATURE_AGENT_LINKS)) return { error: `${computer.name} runs an older Seshboard that can’t link sessions. The user updates it first.` };
+    const root = this.deps.session(sessionId)?.projectRoot;
+    const local = root && this.deps.localProject ? await this.deps.localProject(root) : null;
+    if (!local) return { error: 'Seshboard can’t tell which project this is on another computer.' };
+    const match = await this.projectOn(computer, local).catch(() => null);
+    if (!match) return { error: `${computer.name} does not have this project (${local.repos[0] ?? local.name}).` };
+    const { sessions } = (await this.deps.computers!.call(computer.id, 'sessions.list', {})) as { sessions: Array<{ id: string; title: string; projectId: string }> };
+    const peer = sessions.find((s) => s.id === remote.sessionId);
+    if (!peer) return { error: `${computer.name} has no such session.` };
+    if (peer.projectId !== match.project.id) return { error: 'You can only link a session of this project.' };
+    return { computer, title: peer.title };
+  }
+
+  /**
+   * Links a session here with one on another computer (#419 phase 3): that computer stores its own row (`links.create`)
+   * and says which way it lets the link work; this one keeps what both allow. The link they already have when they
+   * have one. Throws with a sentence when neither way works.
+   */
+  async linkOn(sessionId: string, peerKey: string, createdBy: 'you' | 'agent'): Promise<AgentLinkInfo> {
+    const existing = this.deps.links.between(sessionId, peerKey);
+    if (existing?.link.kind === 'link') return this.linkInfos().find((l) => l.id === existing.link.id)!;
+    const peer = await this.remotePeer(sessionId, peerKey);
+    if ('error' in peer) throw new Error(peer.error);
+    const { computer, title } = peer;
+    const remoteId = parseRemoteKey(peerKey)!.sessionId;
+    const engineKey = this.deps.engineKey?.() ?? null;
+    const { direction: theirs } = (await this.deps.computers!.call(computer.id, 'links.create', {
+      sessionId: remoteId,
+      peer: { sessionId, title: this.agentOf(sessionId).title, ...(engineKey ? { engineKey } : {}) },
+      ...(createdBy === 'agent' ? { agent: this.agentOf(sessionId) } : {}),
+    })) as { direction: AgentLinkInfo['direction'] };
+    // Their `in` is a message from here to there, which this computer must allow too; their `out` comes back here.
+    const out = theirs !== 'out' && !this.refusedOut(computer, 'message');
+    const back = theirs !== 'in';
+    const direction = out && back ? 'both' : out ? 'out' : back ? 'in' : null;
+    if (!direction) {
+      void this.deps.computers!.call(computer.id, 'links.remove', { sessionId: remoteId, peerSessionId: sessionId }).catch(() => {});
+      throw new Error(`Agents here may not message sessions on ${computer.name}, and ${computer.name} can’t message this computer back.`);
+    }
+    const link = this.deps.links.add({ sessionId, peerSessionId: peerKey, peerComputerId: computer.id, peerTitle: title.slice(0, 200), kind: 'link', direction, createdBy });
+    this.deps.log('info', `Orchestrator: ${sessionId} linked with "${title}" on ${computer.name} (${createdBy}, ${direction})`);
+    this.deps.changed();
+    return this.linkInfos().find((l) => l.id === link.id)!;
+  }
+
+  /**
+   * Another computer linked one of its sessions with `sessionId` here (`links.create`): this computer's own row, which
+   * way it works from here (`in`: that session may message this one, as the policy for agents on `deviceId` allows;
+   * `out`: this one may message it, when it is under Other computers here and agents here may message it), or null
+   * when neither.
+   */
+  linkFromAfar(args: { sessionId: string; deviceId: string; peer: { sessionId: string; title: string; engineKey?: string }; inAllowed: boolean; createdBy: 'you' | 'agent' }): AgentLinkInfo['direction'] | null {
+    const computer = args.peer.engineKey ? (this.deps.computerByKey?.(args.peer.engineKey) ?? null) : null;
+    const out = computer !== null && !this.refusedOut(computer, 'message');
+    const direction = args.inAllowed && out ? 'both' : args.inAllowed ? 'in' : out ? 'out' : null;
+    if (!direction) return null;
+    // Linked again from there: its new direction replaces the old row.
+    const old = this.deps.links.fromAfar(args.sessionId, args.peer.sessionId, args.deviceId);
+    if (old) this.deps.links.remove(old.id);
+    const peerSessionId = computer ? remoteSessionKey(computer.id, args.peer.sessionId) : args.peer.sessionId;
+    this.deps.links.add({ sessionId: args.sessionId, peerSessionId, peerComputerId: computer?.id ?? null, peerDeviceId: args.deviceId, peerTitle: args.peer.title.slice(0, 200) || 'A session', kind: 'link', direction, createdBy: args.createdBy });
+    this.deps.changed();
+    return direction;
+  }
+
+  /** The other computer paused, resumed or removed its row of a link: this one's row follows. */
+  linkChangedFromAfar(deviceId: string, sessionId: string, peerId: string, change: { paused: boolean } | 'removed'): void {
+    const link = this.deps.links.fromAfar(sessionId, peerId, deviceId);
+    if (!link) return;
+    const changed = change === 'removed' ? this.deps.links.remove(link.id) : this.deps.links.setPaused(link.id, change.paused);
+    if (changed) this.deps.changed();
+  }
+
+  /** A session on another computer (`peerId` there, calling as `deviceId`) may message `sessionId` here by their link. */
+  linkedFromAfar(sessionId: string, peerId: string, deviceId: string): boolean {
+    const link = this.deps.links.fromAfar(sessionId, peerId, deviceId);
+    return !!link && link.kind === 'link' && !link.paused && link.direction !== 'out';
+  }
+
+  /** The sessions Link with a session… offers on the connected computers that take links: this project's there. */
+  async linkCandidates(sessionId: string): Promise<Array<{ id: string; title: string; updatedAt: number; computer: string }>> {
+    const root = this.deps.session(sessionId)?.projectRoot;
+    const local = root && this.deps.localProject ? await this.deps.localProject(root) : null;
+    const computers = (this.deps.computers?.list() ?? []).filter((c) => c.connected && c.features?.includes(REMOTE_FEATURE_AGENT_LINKS));
+    if (!local || !computers.length) return [];
+    const lists = await Promise.all(
+      computers.map(async (computer) => {
+        try {
+          const match = await this.projectOn(computer, local);
+          if (!match) return [];
+          const { sessions } = (await this.deps.computers!.call(computer.id, 'sessions.list', {})) as { sessions: Array<{ id: string; title: string; projectId: string; updatedAt: number }> };
+          return sessions.filter((s) => s.projectId === match.project.id).map((s) => ({ id: remoteSessionKey(computer.id, s.id), title: s.title, updatedAt: s.updatedAt, computer: computer.name }));
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return lists.flat().sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
   /** Every orchestrator with what it started, for the windows. */
@@ -324,7 +451,8 @@ export class Orchestrator {
     const allowed = this.deps.links.allows(sessionId, id);
     if (!allowed) return { error: 'You can only message and wait for a session you started, that started you, or that you are linked with. read_session reads the others; link_session links one.' };
     if ('error' in allowed) return allowed;
-    return { id, title: allowed.reversed ? this.agentOf(id).title : allowed.link.peerTitle };
+    // A peer on another computer by its key, however the agent named it.
+    return allowed.reversed ? { id, title: this.agentOf(id).title } : { id: allowed.link.peerSessionId, title: allowed.link.peerTitle };
   }
 
   /**

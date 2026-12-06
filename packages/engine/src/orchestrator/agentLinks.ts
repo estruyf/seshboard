@@ -4,8 +4,8 @@ import { remoteSessionKey } from './remoteStart.ts';
 
 /** A row of `agent_links` (#419): a session here and a peer it may message, and that may message it. */
 export interface AgentLink extends AgentLinkInfo {
-  /** That computer as a device here (it reaches us), for links across computers; null on one computer. */
-  peerDeviceId: string | null;
+  /** The peer's own id on its computer (`peerSessionId` without the `remote:` key), as its agent messages give it. */
+  peerRawId: string;
   /** The peer sends this session a Session update when its turn ends (`report_back` on a start). */
   reportBack: boolean;
   createdAt: number;
@@ -61,6 +61,7 @@ export class AgentLinks {
       peerComputerId: r.peer_computer_id,
       peerDeviceId: r.peer_device_id,
       peerSessionId: peerKey({ peerComputerId: r.peer_computer_id, peerSessionId: r.peer_session_id }),
+      peerRawId: r.peer_session_id,
       peerTitle: r.peer_title,
       kind: r.kind,
       direction: r.direction,
@@ -83,10 +84,13 @@ export class AgentLinks {
     return this.all().at(-1)!;
   }
 
-  /** The link between two sessions, from either end, and whether `from` is its peer end (`reversed`). */
+  /**
+   * The link between two sessions, from either end, and whether `from` is its peer end (`reversed`). A peer on another
+   * computer matches by its key or by its own id, as an agent message from it names it.
+   */
   between(from: string, to: string): { link: AgentLink; reversed: boolean } | null {
     for (const link of this.all()) {
-      if (link.sessionId === from && link.peerSessionId === to) return { link, reversed: false };
+      if (link.sessionId === from && (link.peerSessionId === to || link.peerRawId === to)) return { link, reversed: false };
       if (link.sessionId === to && link.peerSessionId === from) return { link, reversed: true };
     }
     return null;
@@ -100,6 +104,15 @@ export class AgentLinks {
     if (link.paused) return { error: 'The link with that session is paused. The user resumes it from the chip in the session’s header.' };
     if (link.direction !== 'both' && link.direction !== (reversed ? 'in' : 'out')) return { error: 'The link with that session works only the other way: it may message you, not you it.' };
     return found;
+  }
+
+  /**
+   * The link of `sessionId` here with `peerId` on another computer, as that computer calls about it (`deviceId`: the
+   * device it is paired as here). A row this computer made itself doesn't know that device, so the ids decide; they are
+   * unique.
+   */
+  fromAfar(sessionId: string, peerId: string, deviceId: string): AgentLink | null {
+    return this.all().find((l) => l.sessionId === sessionId && l.peerRawId === peerId && (l.peerComputerId !== null || l.peerDeviceId !== null) && (l.peerDeviceId === null || l.peerDeviceId === deviceId)) ?? null;
   }
 
   /** The session that started `sessionId`, with its title there. */

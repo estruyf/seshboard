@@ -2213,7 +2213,7 @@
     },
     {
       "id": "feature:agent-links",
-      "name": "Link two sessions so their agents may message and wait for each other, from the ⋯ menu or when Claude asks; the header chip pauses or removes the link",
+      "name": "Link two sessions, here or on a paired computer, so their agents may message and wait for each other, from the ⋯ menu or when Claude asks; the header chip pauses or removes the link",
       "page": "other-computers"
     },
     {

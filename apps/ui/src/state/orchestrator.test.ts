@@ -117,7 +117,7 @@ describe('the sessions that were started, for the sidebar tree', () => {
 });
 
 describe('agent links (#419)', () => {
-  const link = { id: 1, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, kind: 'link' as const, direction: 'both' as const, paused: false, createdBy: 'you' as const };
+  const link = { id: 1, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, peerDeviceId: null, kind: 'link' as const, direction: 'both' as const, paused: false, createdBy: 'you' as const };
 
   it('finds a session’s links from either end', () => {
     expect(linksOf([link], 'a')).toEqual([{ link, otherId: 'b', otherTitle: 'Mac side' }]);

@@ -72,7 +72,10 @@ export interface SessionToolsDeps {
   waitFor(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   /** Agent links (#419 phase 3), which the orchestrator module keeps: link_session after its card, unlink_session. */
   links: {
-    link(sessionId: string, peerSessionId: string, peerTitle: string): { id: number };
+    /** Links the two; a peer on another computer (`remote:` key) through that computer, which may refuse (throws). */
+    link(sessionId: string, peerSessionId: string, peerTitle: string): Promise<{ id: number; direction: 'both' | 'out' | 'in' }>;
+    /** A session on another computer it may link with: its title and computer, or why not. */
+    remotePeer(sessionId: string, peerKey: string): Promise<{ title: string; computer: string } | { error: string }>;
     between(sessionId: string, peerSessionId: string): { id: number; peerTitle: string } | null;
     unlink(id: number): void;
   };
@@ -590,21 +593,35 @@ export class SessionTools {
     const peerId = typeof args.session === 'string' ? args.session.trim() : '';
     if (!peerId) return fail('link_session needs the other session’s id, from find_sessions.');
     if (peerId === sessionId) return fail('That is this session.');
-    // shortcut: links across computers come with the remote contract's links.create (#419 phase 3, PR 2).
-    if (parseRemoteKey(peerId)) return fail('Links with a session on another computer are not there yet. Link a session on this computer.');
-    const peer = this.deps.session(peerId);
-    if (!peer) return fail('No session with that id here. find_sessions has their ids.');
-    if (peer.projectRoot !== session.projectRoot) return fail('You can only link a session of this project.');
+    // Here, or on another computer (an id from find_sessions with computer), in this project either way.
+    let peer: { title: string; computer: string | null };
+    if (parseRemoteKey(peerId)) {
+      const there = await this.deps.links.remotePeer(sessionId, peerId);
+      if ('error' in there) return fail(there.error);
+      peer = there;
+    } else {
+      const here = this.deps.session(peerId);
+      if (!here) return fail('No session with that id here. find_sessions has their ids.');
+      if (here.projectRoot !== session.projectRoot) return fail('You can only link a session of this project.');
+      peer = { title: here.title, computer: null };
+    }
     const title = (typeof args.title === 'string' && args.title.trim()) || peer.title;
     if (this.deps.links.between(sessionId, peerId)) return { text: `This session is already linked with "${title}" (${peerId}). message_session and wait_for_session work with it.` };
+    const on = peer.computer ? ` on ${peer.computer}` : '';
     const answer = await this.ask(sessionId, 'link_session', args, {
-      title: `wants to link this session with ${peer.title}`,
+      title: `wants to link this session with ${peer.title}${on}`,
       description: 'So the two can message each other and wait for each other’s replies. You can pause or remove the link from the chip in either header.',
-      card: simpleCard('link', 'Link', [['Session', peer.title]]),
+      card: simpleCard('link', 'Link', [['Session', peer.title], ...(peer.computer ? [['Computer', peer.computer] as [string, string]] : [])]),
     });
     if (!answer.allowed) return DENIED('link these sessions', answer);
-    this.deps.links.link(sessionId, peerId, title);
-    return { text: `The user allowed it. This session and "${title}" (${peerId}) are linked: either can message the other with message_session and wait for it with wait_for_session. Messages between you count toward one limit, both ways together.` };
+    let direction: 'both' | 'out' | 'in';
+    try {
+      ({ direction } = await this.deps.links.link(sessionId, peerId, title));
+    } catch (error) {
+      return fail(`The user allowed it, but the link could not be made: ${(error as Error).message}`);
+    }
+    const how = direction === 'both' ? 'either can message the other with message_session and wait for it with wait_for_session' : direction === 'out' ? `you can message it with message_session, but it can’t message you: ${peer.computer} doesn’t reach this computer` : `it can message you, but you can’t message it: agents here may not message sessions on ${peer.computer}`;
+    return { text: `The user allowed it. This session and "${title}"${on} (${peerId}) are linked: ${how}. Messages between you count toward one limit, both ways together.` };
   }
 
   /** unlink_session: no card, since it only takes a permission away. */

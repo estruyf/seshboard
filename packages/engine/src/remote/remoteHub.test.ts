@@ -135,6 +135,8 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
+  /** Agent links the fake orchestrator keeps: `<session here>\n<session there>`. */
+  const linked = new Set<string>();
   /** How often the triggers list was built for a phone. */
   let automationReads = 0;
   /** How each session stands with its usage limit. */
@@ -289,6 +291,19 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
     lastReply: async () => 'myapp://auth/callback',
+    agentLinks: {
+      create: (args) => {
+        calls.push(`link ${args.sessionId} with ${args.peer.sessionId}: ${args.inAllowed ? 'in' : 'refused'} by ${args.createdBy}`);
+        if (!args.inAllowed) return null;
+        linked.add(`${args.sessionId}\n${args.peer.sessionId}`);
+        return 'in';
+      },
+      changed: (_deviceId, sessionId, peerId, change) => {
+        calls.push(`link ${sessionId} with ${peerId}: ${change === 'removed' ? 'removed' : `paused ${change.paused}`}`);
+        if (change === 'removed') linked.delete(`${sessionId}\n${peerId}`);
+      },
+      allows: (sessionId, peerId) => linked.has(`${sessionId}\n${peerId}`),
+    },
     agentWaits: (agentSessionId, sessionId, waits) => (calls.push(`waits ${agentSessionId} ${sessionId} ${waits}`), agentSessionId === 'stuck' ? 'That session is waiting for your reply. Finish your turn to answer it.' : null),
     ask: (sessionId, question, threadId) => (calls.push(`ask ${sessionId} ${question} ${threadId ?? 'new'}`), { threadId: threadId ?? 't1', id: `q${calls.length}`, at: 5 }),
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
@@ -644,6 +659,33 @@ describe('Remote hub', () => {
     hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
     await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('may not message sessions') });
     await expect(remote.call('session.reply', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('links a session here with one on a computer, as far as the policy allows, and takes its messages then (#419 phase 3)', async () => {
+    const { hub, db, port, on, calls } = await setup();
+    await on();
+    const paired = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    const peer = { sessionId: 'w1', title: 'Windows side' };
+    // A phone can't link.
+    await expect(paired.remote.call('links.create', { sessionId: SESSION, peer })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('Only Seshboard on another computer') });
+    db.prepare("UPDATE remote_devices SET kind = 'computer' WHERE id = ?").run(device.id);
+    const { remote } = await paired.reconnect();
+    hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
+    await expect(remote.call('links.create', { sessionId: SESSION, peer })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('can’t message that computer back') });
+    await expect(remote.call('links.create', { sessionId: 'nope', peer })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    expect(await remote.call('links.create', { sessionId: SESSION, peer, agent: { sessionId: 'w1', title: 'Windows side' } })).toEqual({ direction: 'in' });
+    expect(calls).toContain(`link ${SESSION} with w1: in by agent`);
+    // Linked, not started by it: its messages and replies come through.
+    const message = { sessionId: SESSION, text: 'Ready?', agent: peer };
+    await remote.call('session.message', message);
+    expect(calls.at(-1)).toContain(`agent message to ${SESSION}`);
+    expect(await remote.call('session.reply', { sessionId: SESSION, agent: peer })).toEqual({ reply: 'myapp://auth/callback' });
+    await remote.call('links.update', { sessionId: SESSION, peerSessionId: 'w1', paused: true });
+    await remote.call('links.remove', { sessionId: SESSION, peerSessionId: 'w1' });
+    expect(calls.slice(-2)).toEqual([`link ${SESSION} with w1: paused true`, `link ${SESSION} with w1: removed`]);
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('isn’t linked with it') });
   });
 
   it('turns agents across computers off for someone who had already paired a computer, and leaves it on otherwise (#419)', async () => {

@@ -332,7 +332,7 @@ describe('Orchestrator: agent links (#419 phase 3)', () => {
     const { orchestrator, sent, status } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: 'default', title: id === 'a' ? 'Windows side' : 'Mac side' }) });
     expect(await orchestrator.messageChild('a', { session: 'b', text: 'x' })).toMatchObject({ error: true });
     const link = orchestrator.link('a', 'b', 'Mac side', 'you');
-    expect(orchestrator.linkInfos()).toEqual([{ id: link.id, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, kind: 'link', direction: 'both', paused: false, createdBy: 'you' }]);
+    expect(orchestrator.linkInfos()).toEqual([{ id: link.id, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, peerDeviceId: null, kind: 'link', direction: 'both', paused: false, createdBy: 'you' }]);
     expect((await orchestrator.messageChild('a', { session: 'b', text: 'ping' })).text).toContain('Sent to "Mac side"');
     expect((await orchestrator.messageChild('b', { session: 'a', text: 'pong' })).text).toContain('Sent to "Windows side"');
     expect(sent.map((m) => m.sessionId)).toEqual(['b', 'a']);
@@ -453,7 +453,7 @@ describe('Orchestrator: a session that asks to start another', () => {
 
 describe('Orchestrator: a session that asks to start one on another computer', () => {
   const PROJECTS = { projects: [{ id: '0000000000000a01', name: 'site', repo: 'me/site' }, { id: '0000000000000a02', name: 'Work app', repo: 'me/app' }] };
-  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown } = {}) {
+  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown; linked?: unknown } = {}) {
     const calls: Array<{ computerId: string; method: string; params: unknown }> = [];
     const computers = {
       list: () => [
@@ -480,6 +480,9 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'sessions.find') return { sessions: [{ id: 'r9', title: 'Login fix', updatedAt: Date.UTC(2026, 11, 5, 9, 30), did: 'Registered the callback' }] };
         if (method === 'catchup.get') return { catchUp: card('finished', ['Registered the callback']) };
         if (method === 'session.message') return {};
+        if (method === 'sessions.list') return { sessions: [{ id: 'r9', title: 'Mac side', projectId: '0000000000000a02', updatedAt: 5 }, { id: 'r8', title: 'Site work', projectId: '0000000000000a01', updatedAt: 6 }] };
+        if (method === 'links.create') return overrides.linked ?? { direction: 'both' };
+        if (method === 'links.update' || method === 'links.remove') return {};
         if (method === 'session.reply') return { reply: 'myapp://auth/callback' };
         if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
         throw new Error(`unexpected ${method}`);
@@ -704,6 +707,78 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(calls).toEqual([]);
     const old = remote();
     expect(await setup({ computers: old.computers, localProject: old.localProject, agentsOut: () => READ }).orchestrator.readOn('plain', 'mystic', 'r9')).toMatchObject({ error: true, text: expect.stringContaining('older Seshboard') });
+  });
+
+  describe('agent links across computers (#419 phase 3)', () => {
+    const LINKS = ['agents', 'agents.messages', 'agents.links'];
+    const MESSAGE = { ...READ, level: 'message' } as const;
+
+    it('links with a session there both ways, and messages it by its key or its own id', async () => {
+      const { computers, calls, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, engineKey: () => 'KEY' });
+      const link = await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      expect(calls.find((c) => c.method === 'links.create')).toEqual({ computerId: 'c1', method: 'links.create', params: { sessionId: 'r9', peer: { sessionId: 'plain', title: 'A session', engineKey: 'KEY' } } });
+      expect(link).toMatchObject({ sessionId: 'plain', peerSessionId: 'remote:c1:r9', peerTitle: 'Mac side', peerComputerId: 'c1', direction: 'both', createdBy: 'you' });
+      expect((await orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).id).toBe(link.id);
+      expect((await orchestrator.messageChild('plain', { session: 'r9', text: 'ping' })).text).toContain('Sent to "Mac side"');
+      expect(calls.at(-1)).toMatchObject({ method: 'session.message', params: { sessionId: 'r9', text: 'ping', agent: { sessionId: 'plain' } } });
+      orchestrator.pauseLink(link.id, true);
+      expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'links.update', params: { sessionId: 'r9', peerSessionId: 'plain', paused: true } });
+      orchestrator.unlink(link.id);
+      expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'links.remove', params: { sessionId: 'r9', peerSessionId: 'plain' } });
+    });
+
+    it('keeps only the way both computers allow, and refuses when neither', async () => {
+      const there = remote({ features: LINKS, linked: { direction: 'in' } });
+      const one = setup({ computers: there.computers, localProject: there.localProject, agentsOut: () => MESSAGE });
+      expect((await one.orchestrator.linkOn('plain', 'remote:c1:r9', 'agent')).direction).toBe('out');
+      expect(there.calls.find((c) => c.method === 'links.create')!.params).toMatchObject({ agent: { sessionId: 'plain' } });
+      const back = remote({ features: LINKS, linked: { direction: 'both' } });
+      const read = setup({ computers: back.computers, localProject: back.localProject, agentsOut: () => READ });
+      expect((await read.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).direction).toBe('in');
+      expect(await read.orchestrator.messageChild('plain', { session: 'remote:c1:r9', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
+      const none = remote({ features: LINKS, linked: { direction: 'in' } });
+      const neither = setup({ computers: none.computers, localProject: none.localProject, agentsOut: () => READ });
+      await expect(neither.orchestrator.linkOn('plain', 'remote:c1:r9', 'you')).rejects.toThrow('can’t message this computer back');
+      expect(none.calls.at(-1)).toMatchObject({ method: 'links.remove', params: { sessionId: 'r9', peerSessionId: 'plain' } });
+      expect(neither.orchestrator.linkInfos()).toEqual([]);
+    });
+
+    it('refuses a session of another project there, or a computer that can’t link', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });
+      expect(await orchestrator.remotePeer('plain', 'remote:c1:r8')).toEqual({ error: 'You can only link a session of this project.' });
+      expect(await orchestrator.remotePeer('plain', 'remote:c2:r1')).toEqual({ error: expect.stringContaining('Windows box is not connected') });
+      const old = remote({ features: ['agents', 'agents.messages'] });
+      expect(await setup({ computers: old.computers, localProject: old.localProject }).orchestrator.remotePeer('plain', 'remote:c1:r9')).toEqual({ error: expect.stringContaining('older Seshboard') });
+    });
+
+    it('offers this project’s sessions on the computers that take links', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject });
+      expect(await orchestrator.linkCandidates('plain')).toEqual([{ id: 'remote:c1:r9', title: 'Mac side', updatedAt: 5, computer: 'mystic' }]);
+    });
+
+    it('keeps its own row of a link made there, which way it reaches back, and follows a pause or an unlink', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, computerByKey: (key) => (key === 'KEY' ? computers.list()[0]! : null) });
+      const peer = { sessionId: 'w1', title: 'Windows side', engineKey: 'KEY' };
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer, inAllowed: true, createdBy: 'you' })).toBe('both');
+      expect(orchestrator.linkInfos()).toMatchObject([{ sessionId: 'plain', peerSessionId: 'remote:c1:w1', peerComputerId: 'c1', peerDeviceId: 'dev1', direction: 'both' }]);
+      expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev1')).toBe(true);
+      expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev2')).toBe(false);
+      // Its agent names the session by its own id.
+      expect((await orchestrator.messageChild('plain', { session: 'w1', text: 'pong' })).text).toContain('Sent to "Windows side"');
+      orchestrator.linkChangedFromAfar('dev1', 'plain', 'w1', { paused: true });
+      expect(orchestrator.linkedFromAfar('plain', 'w1', 'dev1')).toBe(false);
+      orchestrator.linkChangedFromAfar('dev1', 'plain', 'w1', 'removed');
+      expect(orchestrator.linkInfos()).toEqual([]);
+      // A computer this one can't reach: only messages from there.
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w2', title: 'Elsewhere' }, inAllowed: true, createdBy: 'agent' })).toBe('in');
+      expect(orchestrator.linkedFromAfar('plain', 'w2', 'dev1')).toBe(true);
+      expect(await orchestrator.messageChild('plain', { session: 'w2', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w3', title: 'No' }, inAllowed: false, createdBy: 'you' })).toBeNull();
+    });
   });
 });
 

@@ -25,7 +25,7 @@ describe('AgentLinks', () => {
     const link = links.add({ sessionId: 'a', peerSessionId: 'b', peerTitle: 'B', kind: 'link', createdBy: 'you' });
     expect(links.add({ sessionId: 'b', peerSessionId: 'a', peerTitle: 'A', kind: 'link', createdBy: 'agent' }).id).toBe(link.id);
     const again = new AgentLinks(db);
-    expect(again.all()).toEqual([{ id: link.id, sessionId: 'a', peerComputerId: null, peerDeviceId: null, peerSessionId: 'b', peerTitle: 'B', kind: 'link', direction: 'both', reportBack: false, paused: false, createdBy: 'you', createdAt: 5 }]);
+    expect(again.all()).toEqual([{ id: link.id, sessionId: 'a', peerComputerId: null, peerDeviceId: null, peerSessionId: 'b', peerRawId: 'b', peerTitle: 'B', kind: 'link', direction: 'both', reportBack: false, paused: false, createdBy: 'you', createdAt: 5 }]);
     expect(again.between('b', 'a')).toMatchObject({ reversed: true });
     expect(again.between('a', 'c')).toBeNull();
   });

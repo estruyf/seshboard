@@ -82,7 +82,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     messageChild: async (_s, args) => ({ text: `message ${String(args.session)}` }),
     waitFor: async (_s, args) => ({ text: `wait ${String(args.session)}` }),
     links: {
-      link: (sessionId, peerSessionId, peerTitle) => (linked.push({ id: linked.length + 1, sessionId, peerSessionId, peerTitle }), { id: linked.length }),
+      link: async (sessionId, peerSessionId, peerTitle) => (linked.push({ id: linked.length + 1, sessionId, peerSessionId, peerTitle }), { id: linked.length, direction: peerSessionId.startsWith('remote:') ? 'out' : 'both' }),
+      remotePeer: async (_sessionId, key) => (key === 'remote:c1:r9' ? { title: 'Mac side', computer: 'mystic' } : { error: 'mystic has no such session.' }),
       between: (a, b) => linked.find((l) => (l.sessionId === a && l.peerSessionId === b) || (l.sessionId === b && l.peerSessionId === a)) ?? null,
       unlink: (id) => void linked.splice(linked.findIndex((l) => l.id === id), 1),
     },
@@ -472,10 +473,19 @@ describe('link_session and unlink_session (#419)', () => {
     expect((await tools.run('old', 'unlink_session', { session: 's1' })).error).toBe(true);
   });
 
-  it('refuses a session of another project, on another computer, or a card the user denied', async () => {
+  it('links a session on another computer, naming the computer on the card, and says which way it works', async () => {
+    const { tools, asks, linked } = setup();
+    const result = await tools.run('s1', 'link_session', { session: 'remote:c1:r9' });
+    expect(asks[0]).toMatchObject({ title: 'wants to link this session with Mac side on mystic' });
+    expect(asks[0]!.card.lines.map((l) => l.text)).toEqual(['Session', 'Computer']);
+    expect(result.text).toContain('you can message it with message_session, but it can’t message you');
+    expect(linked).toMatchObject([{ sessionId: 's1', peerSessionId: 'remote:c1:r9', peerTitle: 'Mac side' }]);
+  });
+
+  it('refuses a session of another project, one another computer doesn’t have, or a card the user denied', async () => {
     const { tools, asks, linked, answer } = setup();
     expect((await tools.run('s1', 'link_session', { session: 'elsewhere' })).text).toContain('of this project');
-    expect((await tools.run('s1', 'link_session', { session: 'remote:c1:x' })).error).toBe(true);
+    expect((await tools.run('s1', 'link_session', { session: 'remote:c1:x' })).text).toBe('mystic has no such session.');
     expect(asks).toEqual([]);
     answer({ allowed: false });
     expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('did not link');

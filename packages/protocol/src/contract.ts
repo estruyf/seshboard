@@ -176,6 +176,7 @@ const AgentLinkSchema = z.object({
   peerSessionId: z.string(),
   peerTitle: z.string(),
   peerComputerId: z.string().nullable(),
+  peerDeviceId: z.string().nullable(),
   kind: z.enum(['started', 'link']),
   direction: z.enum(['both', 'out', 'in']),
   paused: z.boolean(),
@@ -1651,7 +1652,15 @@ export const contract = {
      */
     /** The orchestrators (docs/orchestrator.md) and the sessions each started. */
     'orchestrator.list': { params: z.object({}), result: z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }) },
-    /** Links two sessions of a project here so their agents may message each other (Link with a session…, #419). No card: you asked. */
+    /**
+     * The sessions Link with a session… offers on the connected computers that take links: this project's there, newest
+     * first, keyed `remote:<computer>:<id>`. This computer's own the window has already.
+     */
+    'agentLinks.candidates': { params: z.object({ sessionId: z.string().min(1) }), result: z.object({ sessions: z.array(z.object({ id: z.string(), title: z.string(), updatedAt: z.number(), computer: z.string() })) }) },
+    /**
+     * Links two sessions of a project so their agents may message each other (Link with a session…, #419), here or with
+     * one on a paired computer (`remote:<computer>:<id>`). No card: you asked.
+     */
     'agentLinks.create': { params: z.object({ sessionId: z.string().min(1), peerSessionId: z.string().min(1) }), result: z.object({ link: AgentLinkSchema }) },
     /** Pauses or resumes an agent link: while paused, neither side may message the other. */
     'agentLinks.update': { params: z.object({ id: z.number().int(), paused: z.boolean() }), result: z.object({}) },

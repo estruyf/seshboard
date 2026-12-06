@@ -252,8 +252,10 @@ export interface AgentLinkInfo {
   /** The peer: its id here, or `remote:<computer>:<id>` for one on a paired computer. */
   peerSessionId: string;
   peerTitle: string;
-  /** The paired computer the peer runs on; null for this computer. */
+  /** The paired computer the peer runs on, as this one reaches it; null for this computer, or one it can't reach. */
   peerComputerId: string | null;
+  /** The peer's computer as a device paired here (it linked from there); null when it is on this computer. */
+  peerDeviceId: string | null;
   kind: 'started' | 'link';
   direction: 'both' | 'out' | 'in';
   paused: boolean;

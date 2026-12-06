@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  fromBase64Url,
   type AgentLevel,
   keyPairFromSecret,
   parseRemoteLink,
@@ -79,6 +80,12 @@ export class ComputerHub {
     this.pairingAbort?.abort();
     for (const { link } of this.links.values()) link.stop();
     this.links.clear();
+  }
+
+  /** The id of the paired computer with this Remote key (base64url), for a link another computer made (#419); null when none. */
+  idByEngineKey(engineKey: string): string | null {
+    const key = fromBase64Url(engineKey);
+    return key ? (this.store.find(key)?.id ?? null) : null;
   }
 
   status(): ComputersStatus {

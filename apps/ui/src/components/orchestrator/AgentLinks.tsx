@@ -1,9 +1,11 @@
 import { Link2, Pause, Play, SquareArrowOutUpRight, Unlink } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentLinkInfo } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { linkCandidates, linksOf } from '../../state/orchestrator.ts';
 import { useOrchestrators } from '../../state/orchestratorStore.ts';
+import { useComputers } from '../../state/computersStore.ts';
+import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { agoText } from '../../lib/format.ts';
@@ -25,7 +27,14 @@ export function AgentLinkChips({ sessionId }: { sessionId: string }) {
 }
 
 function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; otherId: string; fallback: string | null }) {
-  const title = useSessions((s) => s.sessions.get(otherId)?.title) ?? fallback ?? 'a session';
+  // A peer on a paired computer: its title from that computer's list, and the computer's name after it.
+  const remote = parseRemoteRowId(otherId);
+  const local = useSessions((s) => s.sessions.get(otherId)?.title);
+  const there = useComputers((s) => (remote ? s.lists.get(remote.computerId)?.sessions.find((x) => x.id === remote.sessionId)?.title : undefined));
+  const computer = useComputers((s) => (remote ? s.status?.computers.find((c) => c.id === remote.computerId)?.name : undefined)) ?? (link.peerDeviceId ? 'another computer' : null);
+  const title = `${local ?? there ?? fallback ?? 'a session'}${computer ? ` on ${computer}` : ''}`;
+  const open = () => (remote ? useComputers.getState().openSession(remote) : useSessions.getState().select(otherId));
+  const oneWay = link.direction === 'both' ? '' : link.direction === 'out' ? ' (it can’t message this one back)' : ' (this one can’t message it)';
   const menu = useMenu();
   const ref = useRef<HTMLButtonElement>(null);
   const connection = useEngineConnection();
@@ -40,7 +49,7 @@ function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; other
         onClick={() => (menu.at ? menu.close() : menu.openBelow(ref.current!))}
         aria-haspopup="menu"
         aria-expanded={menu.at !== null}
-        data-tooltip={link.paused ? 'Paused: neither session may message the other' : 'The agents of both sessions may message each other'}
+        data-tooltip={link.paused ? 'Paused: neither session may message the other' : `The agents of both sessions may message each other${oneWay}`}
         data-agent-link={link.id}
         data-agent-link-paused={link.paused || undefined}
       >
@@ -58,7 +67,7 @@ function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; other
           anchor={ref}
           onClose={menu.close}
           entries={[
-            { label: 'Open', icon: <SquareArrowOutUpRight size={13} />, onSelect: () => useSessions.getState().select(otherId), data: { 'data-agent-link-open': true } },
+            { label: 'Open', icon: <SquareArrowOutUpRight size={13} />, disabled: !remote && local === undefined, onSelect: open, data: { 'data-agent-link-open': true } },
             link.paused
               ? { label: 'Resume', icon: <Play size={12} />, disabled: !client, onSelect: () => act('resume the link', () => client?.call('agentLinks.update', { id: link.id, paused: false })), data: { 'data-agent-link-pause': true } }
               : { label: 'Pause', icon: <Pause size={12} />, disabled: !client, onSelect: () => act('pause the link', () => client?.call('agentLinks.update', { id: link.id, paused: true })), data: { 'data-agent-link-pause': true } },
@@ -81,7 +90,23 @@ export function LinkSessionDialog({ sessionId, onClose }: { sessionId: string; o
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const candidates = useMemo(() => (projectRoot ? linkCandidates(sessions.values(), sessionId, projectRoot, links, query).slice(0, 50) : []), [sessions, sessionId, projectRoot, links, query]);
+  // This project's sessions on the connected computers that take links, asked once.
+  const [remote, setRemote] = useState<Array<{ id: string; title: string; updatedAt: number; computer: string; projectRoot: string }>>([]);
+  useEffect(() => {
+    if (!client || !projectRoot) return;
+    let current = true;
+    client.call('agentLinks.candidates', { sessionId }).then(
+      ({ sessions }) => current && setRemote(sessions.map((s) => ({ ...s, projectRoot }))),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, sessionId, projectRoot]);
+  const candidates = useMemo(
+    () => (projectRoot ? linkCandidates<{ id: string; title: string; updatedAt: number; projectRoot: string; computer?: string }>([...sessions.values(), ...remote], sessionId, projectRoot, links, query).slice(0, 50) : []),
+    [sessions, remote, sessionId, projectRoot, links, query],
+  );
 
   const pick = async (peerSessionId: string) => {
     if (busy || !client) return;
@@ -115,6 +140,7 @@ export function LinkSessionDialog({ sessionId, onClose }: { sessionId: string; o
               <li key={s.id}>
                 <button type="button" className="flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui hover:bg-border/45 disabled:opacity-60" disabled={busy !== null} onClick={() => void pick(s.id)} data-link-session-option={s.id}>
                   <span className="min-w-0 flex-1 truncate">{busy === s.id ? 'Linking…' : s.title}</span>
+                  {s.computer && <span className="shrink-0 text-meta text-remote">{s.computer}</span>}
                   <span className="shrink-0 text-meta text-faint">{agoText(s.updatedAt)}</span>
                 </button>
               </li>

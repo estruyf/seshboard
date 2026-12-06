@@ -723,7 +723,7 @@ export const remoteContract = {
      */
     'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
     /**
-     * A message from an agent on the calling computer to a session it started here: written as an agent message
+     * A message from an agent on the calling computer to a session it started or is linked with here: written as an agent message
      * (`writeAgentMessage`, with the calling computer's name) and queued in its Up next. Needs the Message level for
      * its project. With `REMOTE_FEATURE_AGENT_MESSAGES`.
      */
@@ -737,8 +737,24 @@ export const remoteContract = {
       }),
       result: z.object({}),
     },
-    /** The last reply of a session the calling computer's agent started here, as `session.message` checks. With `REMOTE_FEATURE_AGENT_MESSAGES`. */
+    /** The last reply of a session the calling computer's agent started or is linked with here, as `session.message` checks. With `REMOTE_FEATURE_AGENT_MESSAGES`. */
     'session.reply': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ reply: z.string().nullable() }) },
+    /**
+     * Links a session here with one on the calling computer (#419 phase 3), so their agents may message each other:
+     * this computer keeps its own row of the link and enforces it. `peer.engineKey` is the calling computer's Remote
+     * key, so this computer can tell whether it has it under Other computers and can message it back. `agent`: an
+     * agent asked (link_session), else a person. Answers which way the link works from here: `in` (the peer may message
+     * this session), `out` (this session may message the peer) or `both`. Refused when neither. With
+     * `REMOTE_FEATURE_AGENT_LINKS`.
+     */
+    'links.create': {
+      params: z.object({ sessionId: SessionId, peer: z.object({ sessionId: SessionId, title: z.string().max(200), engineKey: z.string().max(200).optional() }), agent: RemoteAgentOrigin.optional() }),
+      result: z.object({ direction: z.enum(['both', 'in', 'out']) }),
+    },
+    /** Pauses or resumes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
+    'links.update': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId, paused: z.boolean() }), result: z.object({}) },
+    /** Removes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
+    'links.remove': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId }), result: z.object({}) },
     /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),

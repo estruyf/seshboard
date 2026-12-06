@@ -240,6 +240,7 @@ import { deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
+import { parseRemoteKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
@@ -1548,6 +1549,8 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeOrchestratorLog = join(options.dataDir, 'smoke-orchestrator.jsonl');
   /** What agents here may do on each paired computer (#419); the remote hub keeps the other direction. */
   const agentAccess = new AgentAccess(cache.db);
+  /** The paired computers as the orchestrator sees them. */
+  const orchestratorComputers = () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
   const orchestrator = new Orchestrator({
     store: orchestratorStore,
     links: new AgentLinks(cache.db),
@@ -1618,7 +1621,7 @@ export function createEngine(options: EngineOptions): Engine {
     log,
     // `computers` is set up later on; until then, and without Remote, there are none.
     computers: {
-      list: () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] })),
+      list: () => orchestratorComputers(),
       call: (computerId, method, params) => requireComputers().call(computerId, method, params),
       next: (computerId, name, match, timeoutMs) =>
         new Promise((resolve) => {
@@ -1646,6 +1649,11 @@ export function createEngine(options: EngineOptions): Engine {
         })
       ).allowed,
     lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+    engineKey: () => remote?.engineKey() ?? null,
+    computerByKey: (key) => {
+      const id = computers?.idByEngineKey(key);
+      return id ? (orchestratorComputers().find((c) => c.id === id) ?? null) : null;
+    },
     outbox: new AgentOutbox(cache.db),
     messageLimits: () => {
       const settings = remote?.status().settings;
@@ -1695,7 +1703,11 @@ export function createEngine(options: EngineOptions): Engine {
     messageChild: (sessionId, args) => orchestrator.messageChild(sessionId, args),
     waitFor: (sessionId, args) => orchestrator.waitFor(sessionId, args),
     links: {
-      link: (sessionId, peerSessionId, peerTitle) => orchestrator.link(sessionId, peerSessionId, peerTitle, 'agent'),
+      link: async (sessionId, peerSessionId, peerTitle) => (parseRemoteKey(peerSessionId) ? orchestrator.linkOn(sessionId, peerSessionId, 'agent') : orchestrator.link(sessionId, peerSessionId, peerTitle, 'agent')),
+      remotePeer: async (sessionId, peerKey) => {
+        const peer = await orchestrator.remotePeer(sessionId, peerKey).catch((error: Error) => ({ error: error.message }));
+        return 'error' in peer ? peer : { title: peer.title, computer: peer.computer.name };
+      },
       between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
       unlink: (id) => orchestrator.unlink(id),
     },
@@ -3851,6 +3863,11 @@ export function createEngine(options: EngineOptions): Engine {
       },
       lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
       agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
+      agentLinks: {
+        create: (args) => orchestrator.linkFromAfar(args),
+        changed: (deviceId, sessionId, peerId, change) => orchestrator.linkChangedFromAfar(deviceId, sessionId, peerId, change),
+        allows: (sessionId, peerId, deviceId) => orchestrator.linkedFromAfar(sessionId, peerId, deviceId),
+      },
       changes: async (sessionId) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) return null;
@@ -5180,7 +5197,15 @@ export function createEngine(options: EngineOptions): Engine {
       return { item };
     },
     'orchestrator.list': () => ({ orchestrators: orchestrator.infos(), started: orchestrator.startedChildren(), links: orchestrator.linkInfos() }),
-    'agentLinks.create': ({ sessionId, peerSessionId }) => {
+    'agentLinks.candidates': async ({ sessionId }) => ({ sessions: await orchestrator.linkCandidates(sessionId) }),
+    'agentLinks.create': async ({ sessionId, peerSessionId }) => {
+      if (parseRemoteKey(peerSessionId)) {
+        try {
+          return { link: await orchestrator.linkOn(sessionId, peerSessionId, 'you') };
+        } catch (error) {
+          throw new RpcError('INVALID', (error as Error).message);
+        }
+      }
       const [own, peer] = [sessions.get(sessionId), sessions.get(peerSessionId)];
       if (!own || !peer) throw new RpcError('NOT_FOUND', 'That session is gone');
       if (!own.projectRoot || own.projectRoot !== peer.projectRoot) throw new RpcError('INVALID', 'Only sessions of the same project can be linked');
