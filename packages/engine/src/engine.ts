@@ -3922,6 +3922,12 @@ export function createEngine(options: EngineOptions): Engine {
       },
       lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
       agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
+      peerByKey: (key) => {
+        const found = computers?.idByEngineKey(key);
+        if (!found || !computers) return null;
+        // What agents here may do there: its level, or nothing while the switch over all computers is off.
+        return { deviceId: found.deviceId, out: remote?.status().settings.agents === false ? 'off' : computers.outLevel(found.id) };
+      },
       pairBack: async (link) => {
         if (!computers) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
         return computers.pairBack(link);
@@ -3996,6 +4002,7 @@ export function createEngine(options: EngineOptions): Engine {
       db: cache.db,
       onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
+      engineKey: () => remote?.engineKey() ?? null,
       onStatus: (status) => {
         broadcast('computers.changed', status);
         // A computer that connected gets the agents' messages that waited for it (#419).
@@ -6174,6 +6181,13 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'computers.cancelPairing': () => {
       computers?.cancelPairing();
+      return {};
+    },
+    'computers.refreshPeers': () => (computers?.refreshPeers(), {}),
+    'computers.pairBack': async ({ id }) => {
+      const computer = computers?.status().computers.find((c) => c.id === id);
+      if (!computer || computer.state !== 'connected') throw new RpcError('NOT_FOUND', 'That computer isn’t connected now');
+      await askPairBack(computer.id, computer.name, computer.features);
       return {};
     },
     'computers.forget': ({ id }) => {

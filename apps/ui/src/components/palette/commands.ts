@@ -344,6 +344,8 @@ export interface PaletteApi {
   newSessionOn(computerId: string): void;
   /** The sidebar shows only that computer's sessions (the Computers filter). */
   showOnlyComputer(computerId: string): void;
+  /** A paired computer's page: its state, what each side lets agents do, linked and recent sessions. */
+  openComputer(computerId: string): void;
   /** Starts a queued item (through the focus limit's gate). */
   startQueued(id: string): void;
 }
@@ -1289,7 +1291,7 @@ export function projectCommands(ctx: PaletteContext): PaletteCommand[] {
   }));
 }
 
-/** For each connected computer: "New session on <name>…" (New session with it picked in Run on) and "Show only <name>". */
+/** For each connected computer: "New session on <name>…" (New session with it picked in Run on), "Show only <name>" and "Show <name>" (its page). */
 export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
   return ctx.computers.flatMap((computer) => [
     {
@@ -1309,6 +1311,15 @@ export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
       keywords: 'filter sidebar sessions computer remote',
       when: always,
       run: (api: PaletteApi) => api.showOnlyComputer(computer.id),
+    },
+    {
+      id: `show-computer:${computer.id}`,
+      title: `Show ${computer.name}`,
+      group: 'general' as const,
+      icon: Monitor,
+      keywords: 'page computer remote other machine linked sessions agents',
+      when: always,
+      run: (api: PaletteApi) => api.openComputer(computer.id),
     },
   ]);
 }

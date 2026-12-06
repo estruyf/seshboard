@@ -287,6 +287,7 @@ const PREFIX_PLANS: ReadonlyArray<readonly [string, Plan]> = [
   ['project:', 'main'],
   ['new-session-on:', 'hide'],
   ['show-only:', 'hide'],
+  ['show-computer:', 'hide'],
 ];
 
 /** The plan of a command, or null when nobody has decided on it yet. */

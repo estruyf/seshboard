@@ -421,6 +421,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openNewSession: () => useSessions.getState().openNewSession(),
     openToSchedule: () => openToSchedule(),
     newSessionOn: (computerId) => newSessionOn(computerId),
+    openComputer: (computerId) => useComputers.getState().openPage(computerId),
     showOnlyComputer: (computerId) => {
       const computers = useComputers.getState().status?.computers ?? [];
       useComputers.getState().setHidden(onlySource([THIS_COMPUTER, ...computers.map((c) => c.id)], computerId));

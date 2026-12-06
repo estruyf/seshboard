@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Each computer once in Settings › Remote.** A computer you paired both ways shows on one row under Other computers, with what agents may do both ways, what that computer allows, and what applies. Remove takes both away, and Rename names both. A computer that can't reach this one offers "Let it reach this computer". Its page now opens from its chip's menu and from the palette ("Show <computer>").
 - **Sessions know their links.** Claude can list the sessions it may message, which way each link works and whether it is paused. A session started from another computer can now message the session that started it, and shows "Started by …" under its header, with Open when that session can open here.
 - **Pair both ways in one go.** When you pair with another computer under Settings › Remote › Other computers, "Also let it reach this computer" (ticked at first) has that computer pair back with this one, so agents can message both ways. Click Allow here when it asks. It needs Remote on here.
 - **Hand off to another computer.** When Claude's context is nearly full, it can now go on in a fresh session on a paired computer, in the same project there, if you ask for it.

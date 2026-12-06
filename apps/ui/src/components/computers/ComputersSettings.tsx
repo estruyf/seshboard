@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link2 } from 'lucide-react';
 import type { AgentLevel, ComputerColor, ComputerNotify } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -30,6 +30,8 @@ export function ComputersSettings() {
   const [pairBack, setPairBack] = useState(true);
   const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // What each computer allows may have changed there since it connected: ask again when this opens (#419).
+  useEffect(() => void client?.call('computers.refreshPeers', {}).catch(() => {}), [client]);
   if (!status || !client) return <p className="text-ui text-muted">Checking…</p>;
   if (!status.available) return <Notice>Other computers aren't available in this build of Seshboard.</Notice>;
   const { pairing, computers } = status;

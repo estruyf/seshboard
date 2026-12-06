@@ -15,6 +15,8 @@ import { useFlash } from '../ui/useFlash.ts';
 import { LinkDialog, PairDialog } from './PairDialog.tsx';
 import { ConfirmStrip, ConnectedNow, ListRow, RenameField } from './RemoteRows.tsx';
 import { AgentsStrip } from './AgentsStrip.tsx';
+import { useComputers } from '../../state/computersStore.ts';
+import { joinedDevices } from '../computers/computerAccess.ts';
 import { AGENT_LEVEL_LABEL } from './agentsText.ts';
 import { addressCanChange, connectionLine, remoteStatusView, type StatusAction, type StatusTone, type StatusView } from './remoteStatusView.ts';
 import { remoteAge, TUNNELS } from './remoteText.ts';
@@ -299,6 +301,7 @@ function LimitField({ label, value, max, attr, onSave }: { label: string; value:
 // Paired devices
 
 const DEVICE_ICON = { phone: Smartphone, browser: Laptop, computer: Laptop } as const;
+const NO_COMPUTERS: never[] = [];
 
 function Devices({ status, client, onPair, onError }: { status: RemoteStatus; client: Client | null; onPair(): void; onError(message: string): void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -306,7 +309,10 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
   const [agentsOf, setAgentsOf] = useState<string | null>(null);
   const revokeButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const connected = new Set(status.connections.map((c) => c.deviceId));
-  const { devices } = status;
+  // A computer that says which device it is shows on its tile under Other computers (#419): here only the rest.
+  const computers = useComputers((s) => s.status?.computers ?? NO_COMPUTERS);
+  const joined = joinedDevices(computers, new Set(status.devices.map((d) => d.id)));
+  const devices = status.devices.filter((d) => !joined.has(d.id));
 
   return (
     <div className="grid gap-2" data-remote-devices>
@@ -351,6 +357,8 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                   <>
                     {connected.has(device.id) ? <ConnectedNow /> : device.lastSeenAt ? `last connected ${remoteAge(device.lastSeenAt)}` : 'not connected yet'}
                     {` · paired ${remoteAge(device.createdAt)}`}
+                    {/* A computer not joined to a tile: it runs an older Seshboard, or this computer doesn't reach it. */}
+                    {device.kind === 'computer' && ' · not with a computer under Other computers'}
                   </>
                 }
                 actions={

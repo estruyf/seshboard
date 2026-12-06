@@ -293,6 +293,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     lastReply: async () => 'myapp://auth/callback',
     ...(options.links ? { links: () => options.links! } : {}),
     pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
+    peerByKey: (key) => (key === 'KEY-B' ? { deviceId: 'dev-there', out: 'read' } : null),
     agentLinks: {
       create: (args) => {
         calls.push(`link ${args.sessionId} with ${args.peer.sessionId}: ${args.inAllowed ? 'in' : 'refused'} by ${args.createdBy}`);
@@ -698,6 +699,19 @@ describe('Remote hub', () => {
     await remote.call('links.remove', { sessionId: SESSION, peerSessionId: 'w1' });
     expect(calls.slice(-2)).toEqual([`link ${SESSION} with w1: paused true`, `link ${SESSION} with w1: removed`]);
     await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('isn’t linked with it') });
+  });
+
+  it('tells a computer which device it is here, and the way back, by its Remote key (#419)', async () => {
+    const { hub, db, port, on } = await setup();
+    await on();
+    const paired = await pair(hub, port);
+    // A phone gets the plain policy, key or not.
+    expect(await paired.remote.call('agents.policy', { engineKey: 'KEY-B' })).not.toHaveProperty('deviceId');
+    db.prepare("UPDATE remote_devices SET kind = 'computer' WHERE id = ?").run(hub.status().devices[0]!.id);
+    const { remote } = await paired.reconnect();
+    expect(await remote.call('agents.policy', { engineKey: 'KEY-B' })).toMatchObject({ deviceId: 'dev-there', out: 'read', level: 'start' });
+    expect(await remote.call('agents.policy', { engineKey: 'other' })).not.toHaveProperty('deviceId');
+    expect(await remote.call('agents.policy', {})).not.toHaveProperty('deviceId');
   });
 
   it('pairs back with a computer that asks, and refuses a phone (#419 phase 4)', async () => {

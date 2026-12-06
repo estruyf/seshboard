@@ -1342,6 +1342,16 @@
       "page": "other-computers"
     },
     {
+      "id": "palette:show-computer:*",
+      "name": "Show <computer>: its page",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:computer-tiles",
+      "name": "Each paired computer once in Settings › Remote: what agents may do both ways, the other computer's own setting, and what applies",
+      "page": "other-computers"
+    },
+    {
       "id": "palette:use-saved-prompt",
       "name": "Use saved prompt…",
       "page": "sessions/saved-prompts"
