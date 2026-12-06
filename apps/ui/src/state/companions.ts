@@ -1,4 +1,4 @@
-import { isSameOrInside, parseCompanionAddress, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, isSameOrInside, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 
 /*
@@ -114,3 +114,23 @@ export function companionActivity(
   const parts = [count('working') ? `${count('working')} working` : null, questions.length ? `${questions.length} waiting for you` : null, count('failed') ? `${count('failed')} failed` : null].filter(Boolean);
   return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
 }
+
+/**
+ * A companion's face now (#424), from what is known already: its own session's row (needs you, running, failed,
+ * finished and unread), the sessions it started, whether its session is starting, and its background look (running, or
+ * its last one failed). One state by `avatarState`'s priority. Done clears as its session's unread does, when you open it.
+ */
+export function companionAvatarState(companion: Pick<NamedCompanion, 'sessionId' | 'started' | 'looking' | 'looks'>, statusOf: (sessionId: string) => RowStatus | undefined, starting = false): AvatarState {
+  const own = companion.sessionId ? statusOf(companion.sessionId) : undefined;
+  const started = companion.started.map((s) => statusOf(s.sessionId));
+  return avatarState({
+    question: own === 'needs-you' || started.includes('needs-you'),
+    error: own === 'error' || !!companion.looks[0]?.error,
+    working: starting || own === 'running' || started.some((s) => s === 'running' || s === 'background'),
+    looking: companion.looking,
+    done: own === 'unread',
+  });
+}
+
+/** The face an Activity entry shows: the state that entry stands for, not the companion's now. */
+export const ACTIVITY_AVATAR: Record<ActivityState, AvatarState> = { working: 'working', waiting: 'question', done: 'done', failed: 'error' };

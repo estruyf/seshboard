@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
-import { companionActivity, companionAddressIn, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import type { RowStatus } from './sidebarRows.ts';
+import { companionActivity, companionAddressIn, companionAvatarState, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
 
 describe('companions in the UI', () => {
   it('tells a companion’s sessions from the others by their folder', () => {
@@ -70,5 +71,24 @@ describe('companionOfFolder and companionEntries', () => {
     expect(companionOfFolder('/work/app', companions)).toBeNull();
     expect(companionOfFolder(null, companions)).toBeNull();
     expect(companionEntries(companions)).toEqual([expect.objectContaining({ root: '/home/.seshboard/companions/83c78fba', name: 'Nova', added: false, sessionCount: 0 })]);
+  });
+});
+
+describe('companionAvatarState', () => {
+  const nova = { sessionId: 'own', started: [{ sessionId: 'w1' }, { sessionId: 'w2' }], looking: false, looks: [] as Array<{ error: string | null }> } as never;
+  const states = (map: Record<string, RowStatus>) => (id: string) => map[id];
+  it('takes the face from its sessions and its look, by priority', () => {
+    expect(companionAvatarState(nova, states({ own: 'idle' }))).toBe('idle');
+    expect(companionAvatarState(nova, states({ own: 'unread' }))).toBe('done');
+    expect(companionAvatarState({ ...(nova as object), looking: true } as never, states({ own: 'unread' }))).toBe('looking');
+    expect(companionAvatarState(nova, states({ own: 'unread', w1: 'running' }))).toBe('working');
+    expect(companionAvatarState(nova, states({ own: 'idle' }), true)).toBe('working');
+    expect(companionAvatarState({ ...(nova as object), looks: [{ error: 'Timed out' }] } as never, states({ w1: 'running' }))).toBe('error');
+    expect(companionAvatarState(nova, states({ own: 'error', w2: 'needs-you' }))).toBe('question');
+  });
+
+  it('clears done once its session is read, as unread does', () => {
+    expect(companionAvatarState(nova, states({ own: 'unread' }))).toBe('done');
+    expect(companionAvatarState(nova, states({ own: 'idle' }))).toBe('idle');
   });
 });

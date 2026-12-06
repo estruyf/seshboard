@@ -216,9 +216,11 @@ const bowlDome = (p: FacePaint) =>
  * 64px and up), or at 24px and less the visor head every body shares, so it still reads when it is tiny.
  */
 export function faceSvgContent(body: CompanionBody, state: AvatarState | 'default', size: AvatarSize, paint: FacePaint): string {
-  if (size <= 24) return `<circle cx="60" cy="60" r="58" fill="${paint.main}"/><rect x="16" y="40" width="88" height="40" rx="20" fill="${VISOR}"/>${eyesSvg(state, 60, 60, 18, GLOW, 1.5)}`;
+  // The eyes in a group of their own (`companion-eyes`), so the page can blink them and turn them toward the cursor.
+  const group = (eyes: string, cx: number, cy: number) => `<g class="companion-eyes" style="transform-origin:${cx}px ${cy}px">${eyes}</g>`;
+  if (size <= 24) return `<circle cx="60" cy="60" r="58" fill="${paint.main}"/><rect x="16" y="40" width="88" height="40" rx="20" fill="${VISOR}"/>${group(eyesSvg(state, 60, 60, 18, GLOW, 1.5), 60, 60)}`;
   const { svg, eyes } = bodyParts(body, paint);
-  const face = `${svg}${eyesSvg(state, eyes.cx, eyes.cy, eyes.s, eyes.c)}${body === 'bowl' ? bowlDome(paint) : ''}`;
+  const face = `${svg}${group(eyesSvg(state, eyes.cx, eyes.cy, eyes.s, eyes.c), eyes.cx, eyes.cy)}${body === 'bowl' ? bowlDome(paint) : ''}`;
   return size >= 64 && state !== 'default' ? `${face}${signSvg(state, paint.main)}` : face;
 }
 
