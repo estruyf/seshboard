@@ -50,7 +50,7 @@ export function ScheduleRow({ schedule, now, menus, project = true }: { schedule
         <span className="truncate text-body text-text">{schedule.name}</span>
         <span className="flex min-w-0 items-center gap-1 text-meta text-faint">
           {project && <Repeat size={11} className="shrink-0" aria-hidden />}
-          <span className="shrink-0">{describe(schedule.rule)}</span>
+          <span className="min-w-0 truncate">{describe(schedule.rule)}</span>
           {last && (
             <>
               <span aria-hidden>·</span>

@@ -266,6 +266,13 @@ describe('the other saves', () => {
     expect(asks[0]!.card.lines[0]).toMatchObject({ text: 'Runs' });
     expect(asks[0]!.card.blocks).toEqual([{ label: 'Prompt', text: 'Review open pull requests' }]);
     expect(schedules[0]).toMatchObject({ name: 'Morning review', draft: { cwd: ROOT } });
+    // The new repeat options reach the card in words.
+    await tools.run('s1', 'save_schedule', { schedule: { name: 'Release notes', rule: { kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00', ends: { kind: 'after', runs: 6 } }, draft: { prompt: 'Draft the release notes' } } });
+    expect(asks[1]!.card.lines[0]).toMatchObject({ text: 'Runs', detail: 'On the last Friday at 10:00, 6 times' });
+    // So does a repeat during the day, and it is saved as sent.
+    await tools.run('s1', 'save_schedule', { schedule: { name: 'Inbox', rule: { kind: 'weekdays', time: '09:00', repeatDuring: { everyMinutes: 120, until: '17:00' } }, draft: { prompt: 'Triage the inbox' } } });
+    expect(asks[2]!.card.lines[0]).toMatchObject({ text: 'Runs', detail: 'Weekdays at 09:00, every 2 hours until 17:00' });
+    expect(schedules[2]).toMatchObject({ name: 'Inbox', rule: { repeatDuring: { everyMinutes: 120, until: '17:00' } } });
   });
 
   it('shows an action’s command in full', async () => {

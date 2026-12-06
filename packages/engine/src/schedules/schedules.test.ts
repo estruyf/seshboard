@@ -68,6 +68,28 @@ describe('schedule store', () => {
     expect(again.list().map((s) => s.name)).toEqual(['Standup summary']);
   });
 
+  it('keeps the count of an end after a number of runs through edits, and never takes a count from the caller', () => {
+    const store = new ScheduleStore(openDb(cachePath()));
+    const rule = { kind: 'daily' as const, time: '08:00', ends: { kind: 'after' as const, runs: 3, done: 2 } };
+    // A new end starts at 0, whatever was sent.
+    const saved = store.save(schedule({ rule }));
+    expect(saved.rule.ends).toEqual({ kind: 'after', runs: 3 });
+    store.addDone(saved.id);
+    store.addDone(saved.id);
+    expect(store.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 3, done: 2 });
+    // A new time and a higher number keep the runs that happened.
+    expect(store.save({ ...schedule({ rule: { ...rule, time: '09:00', ends: { kind: 'after', runs: 5 } } }), id: saved.id }).rule.ends).toEqual({ kind: 'after', runs: 5, done: 2 });
+    expect(store.save({ ...schedule({ rule: { ...rule, ends: { kind: 'after', runs: 5, done: 0 } } }), id: saved.id }).rule.ends).toEqual({ kind: 'after', runs: 5, done: 2 });
+    // Without an end, nothing to count.
+    const open = store.save(schedule());
+    store.addDone(open.id);
+    expect(store.get(open.id)!.rule).toEqual({ kind: 'daily', time: '08:00' });
+    // Undo of a delete puts the count back as it was.
+    const gone = store.get(saved.id)!;
+    store.remove(saved.id);
+    expect(store.restore(gone).rule.ends).toEqual({ kind: 'after', runs: 5, done: 2 });
+  });
+
   it('refuses a week without days', () => {
     const store = new ScheduleStore(openDb(cachePath()));
     expect(() => store.save(schedule({ rule: { kind: 'weekly', days: [], time: '08:00' } }))).toThrow(/at least one day/);
@@ -379,6 +401,65 @@ describe('scheduler', () => {
     expect(w.store.get(saved.id)).toMatchObject({ paused: true, pausedReason: 'Folder not found', lastRun: { result: 'failed', reason: 'Folder not found' } });
     await w.advanceTo(local(10, 20, 8, 1));
     expect(w.batches).toHaveLength(1);
+    w.scheduler.close();
+  });
+
+  it('ends after its number of started runs; a paused stretch, Run now and a busy skip use none up', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const saved = w.store.save(schedule({ rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2 } } }));
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 8, 1));
+    expect(w.store.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 2, done: 1 });
+    // Paused for three days: no runs, and none used up.
+    w.store.setPaused(saved.id, true);
+    await w.advanceTo(local(10, 22, 9));
+    w.store.setPaused(saved.id, false);
+    w.scheduler.rearm();
+    // Run now doesn't count.
+    await w.scheduler.runNow(saved.id);
+    expect(w.store.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 2, done: 1 });
+    // The last run is still working at 08:00: skipped, not counted.
+    w.states.set('run-2', 'working');
+    await w.advanceTo(local(10, 23, 8, 1));
+    expect(w.store.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 2, done: 1 });
+    w.states.clear();
+    await w.advanceTo(local(10, 24, 8, 1));
+    expect(w.store.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 2, done: 2 });
+    expect(w.started.map((s) => s.title)).toEqual(['Review open pull requests · Mon 19 Oct', 'Review open pull requests · Thu 22 Oct', 'Review open pull requests · Sat 24 Oct']);
+    // Ended: nothing more, and it isn't removed like a one-time schedule.
+    await w.advanceTo(local(10, 30, 9));
+    expect(w.started).toHaveLength(3);
+    expect(w.scheduler.nextDue()).toBeNull();
+    expect(w.store.get(saved.id)).not.toBeNull();
+    w.scheduler.close();
+  });
+
+  it('counts a missed run that runs once as one run', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const saved = w.store.save(schedule({ rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2 } } }));
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 7, 30));
+    w.sleepUntil(local(10, 22, 10));
+    w.scheduler.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.started.map((s) => s.title)).toEqual(['Review open pull requests · Thu 22 Oct']);
+    expect(w.store.get(saved.id)!.rule.ends).toEqual({ kind: 'after', runs: 2, done: 1 });
+    w.scheduler.close();
+  });
+
+  it('runs a missed slot of a repeat during the day once, at its latest time', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const saved = w.store.save(schedule({ rule: { kind: 'daily', time: '08:00', repeatDuring: { everyMinutes: 60, until: '12:00' } } }));
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 7, 30));
+    // Asleep from before 08:00 to 11:30: 08:00 to 11:00 came due.
+    w.sleepUntil(local(10, 19, 11, 30));
+    w.scheduler.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.started).toHaveLength(1);
+    expect(w.store.get(saved.id)!.lastRun).toMatchObject({ result: 'started', at: local(10, 19, 11) });
+    await w.advanceTo(local(10, 19, 12, 1));
+    expect(w.started).toHaveLength(2);
     w.scheduler.close();
   });
 
