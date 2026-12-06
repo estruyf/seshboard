@@ -1835,7 +1835,8 @@ export const contract = {
      * A link copied from another computer's Pair a device: pairs with it (the progress and the code to compare come
      * with `computers.changed`). A link from Reconnect a paired device tells a paired computer's new address.
      */
-    'computers.add': { params: z.object({ link: z.string().trim().min(1).max(2_000) }), result: z.object({}) },
+    /** `pairBack`: once paired, ask that computer to pair with this one too (#419 phase 4), which waits for Allow here. */
+    'computers.add': { params: z.object({ link: z.string().trim().min(1).max(2_000), pairBack: z.boolean().optional() }), result: z.object({}) },
     /** Stops pairing (the other computer's question goes away with the connection). */
     'computers.cancelPairing': { params: z.object({}), result: z.object({}) },
     /** Forgets a paired computer here (that computer still lists this one until you revoke it there). */

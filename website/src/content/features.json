@@ -2212,6 +2212,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:pair-both-ways",
+      "name": "Pair both ways in one go: \"Also let it reach this computer\" has the other computer pair back, which you allow here",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:agent-links",
       "name": "Link two sessions, here or on a paired computer, so their agents may message and wait for each other, from the ⋯ menu or when Claude asks; the header chip pauses or removes the link",
       "page": "other-computers"

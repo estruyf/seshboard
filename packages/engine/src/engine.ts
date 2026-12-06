@@ -137,7 +137,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { originRemote } from './canvas/originRemote.ts';
-import { canvasIdleMs, isPaused, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { canvasIdleMs, isPaused, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
 import { GithubService } from './git/github.ts';
@@ -628,6 +628,20 @@ export function createEngine(options: EngineOptions): Engine {
   const holding = () => isPaused(dndUntil, Date.now());
   /** Other computers this app paired with, when this engine can keep a key for them. */
   let computers: ComputerHub | null = null;
+  /** Computers just paired with "Also let it reach this computer", asked to pair back once connected (#419 phase 4). */
+  const pairBackWanted = new Set<string>();
+  /** Asks a computer this one just paired with to pair back, with a pair link of this computer's; that waits for Allow here. */
+  const askPairBack = async (computerId: string, name: string, features: readonly string[]) => {
+    try {
+      if (!features.includes(REMOTE_FEATURE_PAIR_BACK)) throw new Error('it runs an older Seshboard');
+      if (!remote || !computers) throw new Error('Remote is off here');
+      const { url } = remote.startPairing();
+      const { started } = (await computers.call(computerId, 'pair.back', { link: url })) as { started: boolean };
+      log('info', `Other computers: asked ${name} to pair back${started ? '' : ', which it is already'}`);
+    } catch (error) {
+      log('warn', `Other computers: could not ask ${name} to pair back: ${(error as Error).message}`);
+    }
+  };
   /** The tools wait for another computer's events (a clone's progress) here. */
   const computerEventWaiters = new Set<(event: ComputerEvent) => void>();
   /** The sidebar's scope in the window that reported focus last, so a phone lists what the sidebar lists. */
@@ -3881,6 +3895,10 @@ export function createEngine(options: EngineOptions): Engine {
       },
       lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
       agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
+      pairBack: async (link) => {
+        if (!computers) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
+        return computers.pairBack(link);
+      },
       agentLinks: {
         create: (args) => orchestrator.linkFromAfar(args),
         changed: (deviceId, sessionId, peerId, change) => orchestrator.linkChangedFromAfar(deviceId, sessionId, peerId, change),
@@ -3949,11 +3967,14 @@ export function createEngine(options: EngineOptions): Engine {
   if (options.remote?.deviceKey) {
     computers = new ComputerHub({
       db: cache.db,
+      onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
       onStatus: (status) => {
         broadcast('computers.changed', status);
         // A computer that connected gets the agents' messages that waited for it (#419).
         for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
+        // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
+        for (const computer of status.computers) if (computer.state === 'connected' && pairBackWanted.delete(computer.id)) void askPairBack(computer.id, computer.name, computer.features ?? []);
       },
       onEvent: (event) => {
         broadcast('computers.event', event);
@@ -6119,8 +6140,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'computers.status': () => computers?.status() ?? { available: false, computers: [], pairing: null },
-    'computers.add': async ({ link }) => {
-      await requireComputers().add(link);
+    'computers.add': async ({ link, pairBack }) => {
+      await requireComputers().add(link, { pairBack: pairBack === true });
       return {};
     },
     'computers.cancelPairing': () => {

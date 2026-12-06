@@ -80,6 +80,7 @@ export const COMPUTER_METHODS = [
   'links.create',
   'links.update',
   'links.remove',
+  'pair.back',
   'changes.get',
   'changes.diff',
   'changes.commit',

@@ -29,6 +29,8 @@ import { CLOSE } from './remoteServer.ts';
 
 export interface ComputerHubOptions {
   db: DatabaseSync;
+  /** A pairing asked to pair back finished (`add` with `pairBack`): the engine asks that computer once it is connected. */
+  onPaired?(computerId: string): void;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -97,7 +99,7 @@ export class ComputerHub {
    * this returns (`computers.changed` has the code, then the computer or why it failed); a connect link (Show the
    * address to paired phones) moves a paired computer to its new address.
    */
-  async add(text: string): Promise<void> {
+  async add(text: string, options: { pairBack?: boolean } = {}): Promise<void> {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
     if (!link) throw new RpcError('INVALID_LINK', 'That isn’t a link from Seshboard. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
@@ -141,6 +143,8 @@ export class ComputerHub {
         this.links.get(computer.id)?.link.stop();
         this.links.delete(computer.id);
         this.pairing = null;
+        // Paired: it can be asked to pair back once it is connected (#419 phase 4).
+        if (options.pairBack) this.options.onPaired?.(computer.id);
         this.connect(computer, device);
         this.changed();
       },
@@ -150,6 +154,18 @@ export class ComputerHub {
         this.setPairing({ state: 'failed', code: null, message: pairingMessage(error) });
       },
     );
+  }
+
+  /**
+   * Another computer that paired with this one asks to be paired back (`pair.back`, #419 phase 4): pairs with its link,
+   * unless that computer is here already. Allow is still clicked there.
+   */
+  async pairBack(text: string): Promise<boolean> {
+    const hash = text.indexOf('#');
+    const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
+    if (link?.kind === 'pair' && this.store.find(link.enginePublicKey)) return false;
+    await this.add(text);
+    return true;
   }
 
   /** Stops pairing, or clears what a failed one said. */

@@ -767,6 +767,12 @@ export const remoteContract = {
       params: z.object({ sessionId: SessionId, peer: z.object({ sessionId: SessionId, title: z.string().max(200), engineKey: z.string().max(200).optional() }), agent: RemoteAgentOrigin.optional() }),
       result: z.object({ direction: z.enum(['both', 'in', 'out']) }),
     },
+    /**
+     * The calling computer just paired with this one and asks to be paired back (#419 phase 4): this computer pairs with
+     * its pair link, which then waits for Allow there. `started` is false when this computer has it already. From
+     * Seshboard on another computer only. With `REMOTE_FEATURE_PAIR_BACK`.
+     */
+    'pair.back': { params: z.object({ link: z.string().trim().min(1).max(2_000) }), result: z.object({ started: z.boolean() }) },
     /** Pauses or resumes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */
     'links.update': { params: z.object({ sessionId: SessionId, peerSessionId: SessionId, paused: z.boolean() }), result: z.object({}) },
     /** Removes this computer's row of a link with the calling computer. Best effort. With `REMOTE_FEATURE_AGENT_LINKS`. */

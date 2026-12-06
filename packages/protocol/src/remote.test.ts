@@ -32,6 +32,7 @@ describe('the remote contracts', () => {
       'links.remove',
       'links.update',
       'options.get',
+      'pair.back',
       'pipelines.list',
       'pipelines.run',
       'projects.branches',

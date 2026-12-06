@@ -326,6 +326,8 @@ export interface RemoteHubOptions {
    * one), or null; with `waits`, the asking session's wait is kept so a wait back is refused.
    */
   agentWaits?(agentSessionId: string, sessionId: string, waits: boolean): string | null;
+  /** Pairs this computer with another that asked (`pair.back`, #419 phase 4): false when it is paired already. Left out: refused. */
+  pairBack?(link: string): Promise<boolean>;
   /** Agent links with sessions on the calling computer (#419 phase 3), which the orchestrator keeps. Left out: refused. */
   agentLinks?: {
     /** Stores this computer's row of a link the calling computer made; which way it works from here, or null when neither. */
@@ -1557,6 +1559,13 @@ export class RemoteHub {
         }
         this.log('info', `Remote: ${agent ? `"${agent.title}"` : 'a person'} on ${device.name} linked "${listed.title}" with "${peer.title}" (${direction} from here)`);
         return { direction };
+      },
+      'pair.back': async ({ link }) => {
+        if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can ask to be paired back');
+        if (!this.options.pairBack) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
+        const started = await this.options.pairBack(link);
+        this.log('info', `Remote: ${device.name} asked to be paired back${started ? '' : ', which it is already'}`);
+        return { started };
       },
       'links.update': ({ sessionId, peerSessionId, paused }) => {
         this.agentLinks(device).changed(device.id, sessionId, peerSessionId, { paused });
