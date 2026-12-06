@@ -85,6 +85,17 @@ export function noMcpConfig(servers: readonly string[], skip: ReadonlySet<string
   return { features: { apps: false, hooks: false, plugins: false }, ...(Object.keys(mcp).length ? { mcp_servers: mcp } : {}) };
 }
 
+/**
+ * Codex asking to approve a call to one of Seshboard's own MCP servers (`mcpServer/elicitation/request` marked
+ * `codex_approval_kind: mcp_tool_call`, from a server this session was given). Checked against codex-rs 0.167/0.174.
+ */
+export function ownToolApproval(request: ServerRequest, servers: Record<string, unknown> | undefined): boolean {
+  if (request.method !== 'mcpServer/elicitation/request' || !servers) return false;
+  const params = obj(request.params);
+  const server = str(params.serverName);
+  return !!server && Object.hasOwn(servers, server) && obj(params._meta).codex_approval_kind === 'mcp_tool_call';
+}
+
 /** How long a call to one of Seshboard's own MCP servers may take in Codex: it can wait on a card until you answer. */
 export const OWN_TOOL_TIMEOUT_SEC = 3600;
 
@@ -479,7 +490,10 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         };
         // Seshboard's own servers (Visuals in replies) join the ones in Codex's config, for this thread. Their calls can
         // wait on a card of Seshboard's (a browser site, a session to start) longer than Codex's 60 seconds per call.
-        const own = config.mcpServers && Object.keys(config.mcpServers).length ? { config: { mcp_servers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { ...server, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC }])) } } : {};
+        // Codex asks before any MCP tool without a read-only hint (`default_tools_approval_mode` `auto`), as an
+        // elicitation the driver refuses: their tools are approved here, as Claude Code's `allowedTools` has them,
+        // since what saves or starts asks on Seshboard's own card. Other servers keep Codex's own approvals.
+        const own = config.mcpServers && Object.keys(config.mcpServers).length ? { config: { mcp_servers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { ...server, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' }])) } } : {};
         const response = config.readOnly ? await withoutMcp(config.cwd, (noMcp) => request({ config: noMcp })) : await request(own);
         threadModel = response.model ?? threadModel;
         loaded = true;
@@ -539,6 +553,9 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         },
         request(request, signal) {
           const requestId = codexCardId(threadId, request.id);
+          // An approval Codex still asks for one of Seshboard's own tools (an older Codex, a config that overrides
+          // the mode): accepted, as the mode above means. Any other elicitation is refused, as before.
+          if (ownToolApproval(request, config.mcpServers)) return Promise.resolve({ action: 'accept', content: null, _meta: null });
           let card: Omit<PermissionRequest, 'sessionId'> | null;
           try {
             // A file change's card shows its diff, from the item as it is now.
