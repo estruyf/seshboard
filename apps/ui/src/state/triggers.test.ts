@@ -220,6 +220,14 @@ describe('the editor’s sections', () => {
     expect(problemSection(form({ start: 'pipeline', pipelineId: null, name: '' }))).toBe('start');
     expect(problemSection(form({ name: '' }))).toBe('name');
   });
+
+  it('asks for a different from and to, unless it is All day', () => {
+    expect(formProblem(form({ activeHours: { days: [1], from: '09:00', to: '09:00' } }))).toBe('Pick a different from and to, or All day.');
+    expect(problemSection(form({ activeHours: { days: [1], from: '09:00', to: '09:00' } }))).toBe('hours');
+    expect(formProblem(form({ activeHours: { days: [1], from: '00:00', to: '00:00' } }))).toBeNull();
+    // A problem earlier in the form comes first.
+    expect(problemSection(form({ name: '', activeHours: { days: [1], from: '09:00', to: '09:00' } }))).toBe('name');
+  });
 });
 
 describe('a trigger that starts a pipeline', () => {

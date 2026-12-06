@@ -326,8 +326,12 @@ export function formProblem(form: TriggerForm): string | null {
   if (form.kind === 'issues' && form.which !== 'label' && !form.assignee.trim()) return 'Pick who the issues are assigned to.';
   if (form.kind === 'reviews' && form.which !== 'label' && !form.assignee.trim()) return 'Pick whose review the pull requests ask for.';
   if (stateLabelsUnnamed(form)) return 'Give every state label a name.';
-  return triggerProblem({ name: form.name, prompt: form.prompt, source: formSource(form), draft: { permissionMode: form.permissionMode }, start: formStart(form) });
+  return triggerProblem({ name: form.name, prompt: form.prompt, source: formSource(form), draft: { permissionMode: form.permissionMode }, start: formStart(form) }) ?? (hoursUnclear(form) ? HOURS_PROBLEM : null);
 }
+
+const HOURS_PROBLEM = 'Pick a different from and to, or All day.';
+/** Own hours that start and end at the same time other than All day (00:00 to 00:00), which reads as the whole day. */
+const hoursUnclear = (form: Pick<TriggerForm, 'activeHours'>) => !!form.activeHours && form.activeHours.from === form.activeHours.to && form.activeHours.from !== '00:00';
 
 /** Whether state labels are on with one of the source's labels left without a name. */
 const stateLabelsUnnamed = (form: Pick<TriggerForm, 'kind' | 'stateLabels'>) => hasStateLabels(form.kind) && form.stateLabels.on && stateLabelKeys(form.kind).some((key) => !form.stateLabels[key].trim());
@@ -432,7 +436,9 @@ export const sectionNumber = (kind: TriggerForm['kind'], section: TriggerSection
 
 /** Which section the form's problem (`formProblem`) is in, or `name` for the title; null when there is none. */
 export function problemSection(form: TriggerForm): TriggerSection | 'name' | null {
-  if (!formProblem(form)) return null;
+  const problem = formProblem(form);
+  if (!problem) return null;
+  if (problem === HOURS_PROBLEM) return 'hours';
   const issues = form.kind === 'issues';
   const filtered = issues || form.kind === 'reviews';
   if (filtered && ((form.which !== 'assignee' && !form.label.trim()) || (form.which !== 'label' && !form.assignee.trim()))) return 'which';

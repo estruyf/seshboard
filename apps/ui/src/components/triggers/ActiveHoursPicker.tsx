@@ -19,10 +19,11 @@ export const WORK_HOURS: ActiveHours = { days: [1, 2, 3, 4, 5], from: '09:00', t
 
 /**
  * The days of the week and a window: what a trigger's own active hours are. The last day can't be unpicked (a window
- * needs one), and All day is from and to at the same time, which the engine reads as the whole day.
+ * needs one), and All day is 00:00 to 00:00, which the engine reads as the whole day. Another from equal to to is
+ * a problem the editor names (`formProblem`), so typing a To that matches From doesn't lock the fields.
  */
 export function ActiveHoursPicker({ hours, onChange, hook }: { hours: ActiveHours; onChange(hours: ActiveHours): void; hook: string }) {
-  const allDay = hours.from === hours.to;
+  const allDay = hours.from === '00:00' && hours.to === '00:00';
   return (
     <div className="grid gap-2">
       <SegmentedControl<string>
