@@ -1,4 +1,7 @@
 import { startAfter } from '../../state/startAfterStore.ts';
+import { RELEASES, welcome } from '../whatsNew/content.ts';
+import { whatsNewOnRequest } from '../whatsNew/whatsNew.ts';
+import { useWhatsNew } from '../../state/whatsNewStore.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { listNames, shellCommandStatus } from '../general/shellCommand.ts';
 import type { EngineClient } from '../../engine/connection.ts';
@@ -125,6 +128,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     showSearch: () => useOverlay.getState().show('search'),
     showMemorySearch: () => useOverlay.getState().searchMemory(),
     showShortcuts: () => useOverlay.getState().show('shortcuts'),
+    showWhatsNew: () => useWhatsNew.getState().open(whatsNewOnRequest(window.seshboard?.appInfo.version ?? '0.0.0', RELEASES, welcome())),
     showUnsent: () => openUnsentList(),
     openSettings: (section) => useSessions.getState().openSettings(section),
     manageSessions: (options) => openSessionManager(options),
