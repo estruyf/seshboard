@@ -15,7 +15,7 @@ import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { COLOR_PATTERN } from './color.ts';
-import { AutomationSwitch } from './triggerSchema.ts';
+import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
@@ -522,6 +522,8 @@ export const RemoteTrigger = z.object({
   held: z.enum(['all', 'project']).nullable(),
   /** Outside its active hours: when it checks again. Left out by a computer from before active hours. */
   quietUntil: z.number().nullable().optional(),
+  /** Its own active hours, shown read-only; null: Triggers settings' or any time. Left out by a computer from before them. */
+  activeHours: ActiveHours.nullable().optional(),
 });
 export type RemoteTrigger = z.infer<typeof RemoteTrigger>;
 

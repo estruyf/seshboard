@@ -85,6 +85,9 @@ describe("the phone's triggers", () => {
     const tomorrow = { days: [(new Date(now).getDay() + 1) % 7], from: '00:00', to: '00:00' };
     expect(remoteAutomation({ ...input([trigger({ activeHours: tomorrow })]), now }).triggers[0]!.quietUntil).toBe(Date.parse('2026-10-21T00:00:00'));
     expect(remoteAutomation({ ...input([trigger()]), now }).triggers[0]!.quietUntil).toBeNull();
+    // Its own hours go along, for the phone to show.
+    expect(remoteAutomation(input([trigger({ activeHours: tomorrow })])).triggers[0]!.activeHours).toEqual(tomorrow);
+    expect(remoteAutomation(input([trigger()])).triggers[0]!.activeHours).toBeNull();
   });
 
   it('always fits the contract: a long name is cut and a long list is capped', () => {

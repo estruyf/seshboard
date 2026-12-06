@@ -1,4 +1,4 @@
-import { backOnLine, needsYouReason, pausedByImport, triggerHoldLine, untilClock, type RemoteAutomation, type RemoteTrigger } from '@seshboard/protocol/remote-client';
+import { backOnLine, describeHours, needsYouReason, pausedByImport, triggerHoldLine, untilClock, type RemoteAutomation, type RemoteTrigger } from '@seshboard/protocol/remote-client';
 
 // The phone's page for triggers and schedules (`automation.*`): what a row says, how the list is ordered, and the lines
 // under the two switches. Without React, so they are tested on their own. The words are the computer's own
@@ -22,6 +22,8 @@ export interface TriggerRow {
    * show what it starts, so that is checked on the computer. The computer refuses it too.
    */
   canResume: boolean;
+  /** Its own active hours in words ("Mon to Fri, 09:00 to 18:00"), read-only; null without them. */
+  hours: string | null;
 }
 
 /** The rows: what needs you first, then by project and name. */
@@ -36,6 +38,7 @@ export function triggerRows(triggers: readonly RemoteTrigger[], now: number): Tr
       paused: t.paused,
       held: !t.paused && t.held !== null,
       canResume: !pausedByImport(t),
+      hours: t.activeHours ? describeHours(t.activeHours) : null,
     }),
   );
   return rows.sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || a.project.localeCompare(b.project) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

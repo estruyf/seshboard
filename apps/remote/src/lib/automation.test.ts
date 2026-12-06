@@ -18,6 +18,11 @@ describe('the phone page for triggers', () => {
     expect(row).toMatchObject({ why: 'Quiet until 18:00', needsYou: false });
   });
 
+  it('shows a trigger\'s own hours, read-only', () => {
+    const [own, none, old] = triggerRows([trigger({ id: 'a', activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' } }), trigger({ id: 'b', activeHours: null }), trigger({ id: 'c' })], NOW);
+    expect([own!.hours, none!.hours, old!.hours]).toEqual(['Mon to Fri, 09:00 to 18:00', null, null]);
+  });
+
   it('says what is wrong with one that is not paused but fails', () => {
     const [row] = triggerRows([trigger({ failures: 2, lastError: 'gh: not found.' })], NOW);
     expect(row).toMatchObject({ why: 'The last 2 checks failed: gh: not found', needsYou: true });

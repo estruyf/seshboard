@@ -75,6 +75,7 @@ export function remoteAutomation(input: AutomationInput): RemoteAutomation {
       blockedUntil: trigger.blockedUntil,
       held: !input.settings.switch.on ? ('all' as const) : off.has(trigger.projectRoot) ? ('project' as const) : null,
       quietUntil: input.now === undefined ? null : quietUntil(trigger, input.settings.activeHours ?? null, input.now),
+      activeHours: trigger.activeHours ?? null,
     })),
     triggersSwitch: input.settings.switch,
     schedulesSwitch: input.schedulesSwitch,
