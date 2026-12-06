@@ -227,6 +227,7 @@ import { ClaudeUpdater, type ClaudeUpdaterOptions } from './system/claudeUpdater
 import { ProviderUpdates } from './providers/providerUpdates.ts';
 import { normaliseMessage } from './claude/transcript.ts';
 import { SessionIndex } from './sessions/sessionIndex.ts';
+import { lastCustomTitle } from './sessions/customTitle.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settings/settingsTransfer.ts';
 import { TerminalManager, type SpawnPty } from './terminals/terminalManager.ts';
 import { TranscriptHub } from './sessions/transcriptHub.ts';
@@ -1445,6 +1446,7 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      retitle(sessionId);
       autoStarter?.turnEnded(sessionId, outcome);
       triggerWatcher?.turnEnded(sessionId, outcome);
       looseEnds?.turnEnded(sessions.get(sessionId)?.projectRoot ?? null);
@@ -1740,6 +1742,7 @@ export function createEngine(options: EngineOptions): Engine {
       },
       between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
       list: (sessionId) => orchestrator.linksText(sessionId),
+      startedPair: (sessionId, peerSessionId) => orchestrator.startedPair(sessionId, peerSessionId),
       unlink: (id) => orchestrator.unlink(id),
     },
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),
@@ -2600,6 +2603,25 @@ export function createEngine(options: EngineOptions): Engine {
    * write it to: a new session has none until Claude Code writes its first message.
    */
   const pendingTitles = new Map<string, string>();
+  /**
+   * A title Seshboard or you gave a session, lost to Claude Code's AI titles in the part of the transcript the SDK reads
+   * (#419: a session started on this computer by another one kept its title for one turn): written again at the end of
+   * a turn, once Claude Code has written its own. Nothing to do while the SDK still sees it.
+   */
+  const retitle = (sessionId: string) => {
+    setTimeout(() => {
+      void (async () => {
+        await sessions.reread(sessionId);
+        const path = sessions.pathFor(sessionId);
+        const kept = path ? lastCustomTitle(path)?.replace(/\s+/g, ' ').trim() : null;
+        const shown = sessions.get(sessionId)?.title.replace(/…$/, '');
+        if (!kept || shown === undefined || kept.startsWith(shown)) return;
+        await renameSession(sessionId, kept);
+        await sessions.reread(sessionId);
+        log('info', `Kept the title of ${sessionId}: "${kept}"`);
+      })().catch((error: Error) => log('warn', `Could not keep the title of ${sessionId}: ${error.message}`));
+    }, 3_000).unref?.();
+  };
   const applyTitles = (ids: readonly string[]) => {
     for (const id of ids) {
       const title = pendingTitles.get(id);

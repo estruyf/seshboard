@@ -88,6 +88,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       between: (a, b) => linked.find((l) => (l.sessionId === a && l.peerSessionId === b) || (l.sessionId === b && l.peerSessionId === a)) ?? null,
       unlink: (id) => void linked.splice(linked.findIndex((l) => l.id === id), 1),
       list: (sessionId) => `links of ${sessionId}`,
+      startedPair: (_s, peer) => peer === 'kid',
     },
     draftFor: (_id, args) => ({ draft: { cwd: ROOT, prompt: args.prompt, workspace: 'worktree', permissionMode: 'acceptEdits', model: args.model } }),
     queueChild: () => 'item-1',
@@ -480,6 +481,9 @@ describe('link_session and unlink_session (#419)', () => {
     expect(linked).toEqual([{ id: 1, sessionId: 's1', peerSessionId: 'old', peerTitle: 'Old work' }]);
     expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('already linked');
     expect((await tools.run('s1', 'list_links', {})).text).toBe('links of s1');
+    // A session it started needs no link, and gets no card (finding K).
+    expect((await tools.run('s1', 'link_session', { session: 'kid' })).text).toContain('No link is needed');
+    expect(asks).toHaveLength(1);
     expect(asks).toHaveLength(1);
     expect((await tools.run('old', 'unlink_session', { session: 's1' })).text).toContain('Unlinked');
     expect(linked).toEqual([]);

@@ -80,6 +80,8 @@ export interface SessionToolsDeps {
     between(sessionId: string, peerSessionId: string): { id: number; peerTitle: string } | null;
     /** list_links' answer: the sessions this one may message, and how. */
     list(sessionId: string): string;
+    /** One of the two started the other: they can already message each other, so no link is needed. */
+    startedPair(sessionId: string, peerSessionId: string): boolean;
     unlink(id: number): void;
   };
   /** What a start in the project runs with, as start_session plans it; or why it can't. */
@@ -607,6 +609,7 @@ export class SessionTools {
     const peerId = typeof args.session === 'string' ? args.session.trim() : '';
     if (!peerId) return fail('link_session needs the other session’s id, from find_sessions.');
     if (peerId === sessionId) return fail('That is this session.');
+    if (this.deps.links.startedPair(sessionId, peerId)) return { text: 'One of these sessions started the other, so they can already message each other both ways with message_session. No link is needed.' };
     // Here, or on another computer (an id from find_sessions with computer), in this project either way.
     let peer: { title: string; computer: string | null };
     if (parseRemoteKey(peerId)) {

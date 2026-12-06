@@ -147,6 +147,8 @@ interface Child {
   title: string;
   reportBack?: boolean;
 }
+/** Why two sessions where one started the other need no link: they can already message each other both ways. */
+const STARTED_PAIR = 'One of these sessions started the other, so they can already message each other both ways. No link is needed.';
 /** A session on another computer, as `remoteSessionKey` writes it. */
 const isRemoteKey = (sessionId: string) => sessionId.startsWith('remote:');
 const prWord = (pr: Pick<WorktreePullRequest, 'number' | 'state' | 'url'>) => `#${pr.number} ${pr.state}, ${pr.url}`;
@@ -231,10 +233,16 @@ export class Orchestrator {
    */
   link(sessionId: string, peerSessionId: string, peerTitle: string, createdBy: 'you' | 'agent'): AgentLinkInfo {
     if (sessionId === peerSessionId) throw new Error('A session can’t link with itself.');
+    if (this.deps.links.between(sessionId, peerSessionId)?.link.kind === 'started') throw new Error(STARTED_PAIR);
     const link = this.deps.links.add({ sessionId, peerSessionId, peerTitle: peerTitle.slice(0, 200), kind: 'link', createdBy });
     this.deps.log('info', `Orchestrator: ${sessionId} linked with ${peerSessionId} (${createdBy})`);
     this.deps.changed();
     return this.linkInfos().find((l) => l.id === link.id) ?? { ...link };
+  }
+
+  /** One of the two started the other (here, or from another computer): they need no link to message each other. */
+  startedPair(sessionId: string, peerSessionId: string): boolean {
+    return this.deps.links.between(sessionId, peerSessionId)?.link.kind === 'started' || this.deps.starterOf?.(sessionId)?.agentSessionId === (parseRemoteKey(peerSessionId)?.sessionId ?? peerSessionId);
   }
 
   /** The link between two sessions (either end), for unlink_session. */
@@ -310,6 +318,7 @@ export class Orchestrator {
   async linkOn(sessionId: string, peerKey: string, createdBy: 'you' | 'agent'): Promise<AgentLinkInfo> {
     const existing = this.deps.links.between(sessionId, peerKey);
     if (existing?.link.kind === 'link') return this.linkInfos().find((l) => l.id === existing.link.id)!;
+    if (existing?.link.kind === 'started' || this.deps.starterOf?.(sessionId)?.agentSessionId === parseRemoteKey(peerKey)?.sessionId) throw new Error(STARTED_PAIR);
     const peer = await this.remotePeer(sessionId, peerKey);
     if ('error' in peer) throw new Error(peer.error);
     const { computer, title } = peer;
@@ -347,8 +356,10 @@ export class Orchestrator {
     const out = computer !== null && !this.refusedOut(computer, 'message');
     const direction = args.inAllowed && out ? 'both' : args.inAllowed ? 'in' : out ? 'out' : null;
     if (!direction) return null;
-    // Linked again from there: its new direction replaces the old row.
+    // Linked again from there: its new direction replaces the old row. A session one started can already message the
+    // other both ways, so that row stays as it is.
     const old = this.deps.links.fromAfar(args.sessionId, args.peer.sessionId, args.deviceId);
+    if (old?.kind === 'started') return { direction: 'both', ...(computer?.deviceId ? { deviceId: computer.deviceId } : {}) };
     if (old) this.deps.links.remove(old.id);
     const peerSessionId = computer ? remoteSessionKey(computer.id, args.peer.sessionId) : args.peer.sessionId;
     this.deps.links.add({ sessionId: args.sessionId, peerSessionId, peerComputerId: computer?.id ?? null, peerDeviceId: args.deviceId, peerTitle: args.peer.title.slice(0, 200) || 'A session', kind: 'link', direction, createdBy: args.createdBy });

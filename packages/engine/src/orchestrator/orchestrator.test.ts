@@ -838,6 +838,21 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       expect(orchestrator.linksText('kid')).toContain('- plain "A session": it started you.');
     });
 
+    it('needs no link between a session and one it started, here, there or from there (finding K)', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator, links } = setup({ computers, localProject, agentsOut: () => MESSAGE, starterOf: (id) => (id === 'here' ? { agentSessionId: 'r9', title: 'Win side', device: 'mystic' } : null) });
+      await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      await expect(orchestrator.linkOn('plain', 'remote:c1:remote-1', 'agent')).rejects.toThrow('No link is needed');
+      await expect(orchestrator.linkOn('here', 'remote:c1:r9', 'agent')).rejects.toThrow('No link is needed');
+      orchestrator.child('kid', 'plain', 'Kid');
+      expect(() => orchestrator.link('plain', 'kid', 'Kid', 'you')).toThrow('No link is needed');
+      expect(orchestrator.startedPair('kid', 'plain')).toBe(true);
+      expect(orchestrator.startedPair('here', 'r9')).toBe(true);
+      // Linked from there with a session this one started: its started row stays.
+      expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'remote-1', title: 'W' }, inAllowed: true, createdBy: 'agent' })).toEqual({ direction: 'both' });
+      expect(links.all().filter((l) => l.kind === 'link')).toEqual([]);
+    });
+
     it('says which sessions are linked across computers, for keeping this computer awake while they work', async () => {
       const { computers, localProject } = remote({ features: LINKS });
       const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });
