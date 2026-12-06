@@ -26,6 +26,18 @@ describe('AgentWaits', () => {
     expect(await late).toEqual({ end: 'timeout', card: null });
   });
 
+  it('sees a wait across computers by the session’s id, whatever the computer is called (#419)', () => {
+    const waits = new AgentWaits();
+    // Here R waits on L there, known here as c1; L's computer tells us L waits on R, without knowing c1.
+    void waits.wait('r', 'remote:c1:l', 60_000);
+    expect(waits.deadlock('remote:?:l', 'r')).toBe(true);
+    const other = new AgentWaits();
+    other.hold('remote:?:l', 'r', 60_000);
+    expect(other.deadlock('r', 'remote:c1:l')).toBe(true);
+    other.ended('r', 'finished', null);
+    expect(other.deadlock('r', 'remote:c1:l')).toBe(false);
+  });
+
   it('sees a wait that could never end, through every wait', () => {
     const waits = new AgentWaits();
     void waits.wait('a', 'b', 60_000);

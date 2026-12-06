@@ -239,6 +239,7 @@ import { RemoteHub } from './remote/remoteHub.ts';
 import { deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
+import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
@@ -1644,6 +1645,10 @@ export function createEngine(options: EngineOptions): Engine {
       ).allowed,
     lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
     outbox: new AgentOutbox(cache.db),
+    messageLimits: () => {
+      const settings = remote?.status().settings;
+      return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
+    },
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
@@ -3838,6 +3843,7 @@ export function createEngine(options: EngineOptions): Engine {
         sessions.wake(sessionId);
       },
       lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+      agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
       changes: async (sessionId) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) return null;

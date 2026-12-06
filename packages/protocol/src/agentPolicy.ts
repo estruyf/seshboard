@@ -16,8 +16,8 @@ export type AgentLevel = (typeof AGENT_LEVELS)[number];
 /** What an agent's call needs. */
 export type AgentNeed = Exclude<AgentLevel, 'off'>;
 
-/** The modes a policy can cap a started session at. */
-export const AGENT_MODE_CAPS = ['default', 'acceptEdits', 'auto'] as const satisfies readonly PermissionMode[];
+/** The modes a policy can cap a started session at; `none`: the mode it would get there anyway (never bypass). */
+export const AGENT_MODE_CAPS = ['none', 'default', 'acceptEdits', 'auto'] as const;
 export type AgentModeCap = (typeof AGENT_MODE_CAPS)[number];
 
 export interface AgentPolicy {
@@ -28,8 +28,8 @@ export interface AgentPolicy {
   modeCap: AgentModeCap;
 }
 
-/** A computer nobody set a policy for: what agents could do before #419 (start), at most Accept edits. */
-export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'acceptEdits' };
+/** A computer nobody set a policy for: what agents could do before #419 (start), in the mode the session would get there. */
+export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none' };
 
 const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 
@@ -56,7 +56,9 @@ const MODE_RANK: Record<PermissionMode, number> = { plan: 0, default: 0, dontAsk
 
 /** The mode a session an agent starts runs with: its own, or the cap when that goes further. */
 export function capMode(mode: PermissionMode, cap: AgentModeCap): PermissionMode {
-  return MODE_RANK[mode] > MODE_RANK[cap] ? cap : mode;
+  // No cap still never bypasses for an agent on another computer: the closest that runs without you is Auto.
+  const top = cap === 'none' ? 'auto' : cap;
+  return MODE_RANK[mode] > MODE_RANK[top] ? top : mode;
 }
 
 /** "Started by" for a session an agent on another computer started: the asking session and that computer. */

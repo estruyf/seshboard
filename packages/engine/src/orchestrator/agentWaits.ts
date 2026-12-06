@@ -1,5 +1,11 @@
 import type { CatchUp, WorkerEnd } from '@seshboard/protocol';
 
+/**
+ * A session as the wait graph sees it: a session on another computer (`remote:<computer>:<id>`) by its id alone, since
+ * the computer that asks knows its peer by another id than the one it is known by there, and session ids are unique.
+ */
+const node = (sessionId: string): string => /^remote:[^:]+:(.+)$/.exec(sessionId)?.[1] ?? sessionId;
+
 /** How a wait for another session's turn ended. */
 export type WaitEnd = { end: WorkerEnd; card: CatchUp | null } | { end: 'timeout' | 'cancelled'; card: null };
 
@@ -18,6 +24,14 @@ interface Wait {
 export class AgentWaits {
   private readonly waits = new Set<Wait>();
 
+  /**
+   * A session on another computer waits for `to` here (`session.message` with `waits`, #419): kept only so a wait back
+   * from `to` is refused as a deadlock. Ends at `to`'s turn end or the timeout.
+   */
+  hold(from: string, to: string, timeoutMs: number): void {
+    void this.wait(from, to, timeoutMs);
+  }
+
   /** `from` waits for `to`'s next turn end, at most `timeoutMs`. */
   wait(from: string, to: string, timeoutMs: number): Promise<WaitEnd> {
     return new Promise((resolve) => {
@@ -30,8 +44,8 @@ export class AgentWaits {
   ended(sessionId: string, end: WorkerEnd | 'stopped', card: CatchUp | null): Set<string> {
     const heard = new Set<string>();
     for (const wait of [...this.waits]) {
-      if (wait.from === sessionId) this.finish(wait, { end: 'cancelled', card: null });
-      else if (wait.to === sessionId && end !== 'stopped') {
+      if (node(wait.from) === node(sessionId)) this.finish(wait, { end: 'cancelled', card: null });
+      else if (node(wait.to) === node(sessionId) && end !== 'stopped') {
         heard.add(wait.from);
         this.finish(wait, { end, card });
       }
@@ -41,7 +55,7 @@ export class AgentWaits {
 
   /** Someone waits for `sessionId`'s turn to end. */
   waitedOn(sessionId: string): boolean {
-    for (const wait of this.waits) if (wait.to === sessionId) return true;
+    for (const wait of this.waits) if (node(wait.to) === node(sessionId)) return true;
     return false;
   }
 
@@ -51,13 +65,13 @@ export class AgentWaits {
    */
   deadlock(from: string, to: string): boolean {
     const seen = new Set<string>();
-    const next = [to];
+    const next = [node(to)];
     while (next.length) {
       const id = next.pop()!;
-      if (id === from) return true;
+      if (id === node(from)) return true;
       if (seen.has(id)) continue;
       seen.add(id);
-      for (const wait of this.waits) if (wait.from === id) next.push(wait.to);
+      for (const wait of this.waits) if (node(wait.from) === id) next.push(node(wait.to));
     }
     return false;
   }
@@ -82,14 +96,19 @@ export class MessageLimits {
   private readonly sent = new Map<string, number[]>();
   private readonly sinceYou = new Map<string, number>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    /** The two limits, read on each message so a change in Settings › Remote counts at once. */
+    private readonly limits: () => { perHour: number; withoutYou: number } = () => ({ perHour: MESSAGES_PER_HOUR, withoutYou: MESSAGES_WITHOUT_YOU }),
+  ) {}
 
   /** Why `from` may not message `to` now, as a sentence for the agent; null when it may. */
   refusal(from: string, to: string, title: string): string | null {
     const key = `${from}\n${to}`;
-    if ((this.sinceYou.get(key) ?? 0) >= MESSAGES_WITHOUT_YOU) return `You sent "${title}" ${MESSAGES_WITHOUT_YOU} messages without a prompt from the user in between, which is the most. Tell the user where things stand and wait for them.`;
+    const { perHour, withoutYou } = this.limits();
+    if ((this.sinceYou.get(key) ?? 0) >= withoutYou) return `You sent "${title}" ${withoutYou} messages without a prompt from the user in between, which is the most. Tell the user where things stand and wait for them.`;
     const hour = this.recent(key);
-    if (hour.length >= MESSAGES_PER_HOUR) return `You sent "${title}" ${MESSAGES_PER_HOUR} messages in the last hour, which is the most. Tell the user, and try again later.`;
+    if (hour.length >= perHour) return `You sent "${title}" ${perHour} messages in the last hour, which is the most. Tell the user, and try again later.`;
     return null;
   }
 

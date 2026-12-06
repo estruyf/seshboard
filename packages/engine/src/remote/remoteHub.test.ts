@@ -37,6 +37,7 @@ import type { RemoteAppUpdate, RemoteLimitStanding, TranscriptUpdate } from '@se
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
+import { DeviceStore } from './devices.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines } from './remoteHub.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
@@ -109,7 +110,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean } } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean } } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -168,6 +169,8 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   const fromDevice: RemoteFromDevice[] = [];
   const runs = options.runs ?? [];
   const ran: Array<Parameters<RemotePipelines['run']>[0]> = [];
+  // A computer paired before this version (#419): agents across computers start off.
+  if (options.pairedComputer) new DeviceStore(cache.db).add('Studio Mac', new Uint8Array(32).fill(3), 'computer');
   const hub = new RemoteHub({
     db: cache.db,
     appState,
@@ -286,6 +289,7 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
     lastReply: async () => 'myapp://auth/callback',
+    agentWaits: (agentSessionId, sessionId, waits) => (calls.push(`waits ${agentSessionId} ${sessionId} ${waits}`), agentSessionId === 'stuck' ? 'That session is waiting for your reply. Finish your turn to answer it.' : null),
     ask: (sessionId, question, threadId) => (calls.push(`ask ${sessionId} ${question} ${threadId ?? 'new'}`), { threadId: threadId ?? 't1', id: `q${calls.length}`, at: 5 }),
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
     changes: async () => listChanges(repo, 'uncommitted'),
@@ -569,8 +573,11 @@ describe('Remote hub', () => {
     const agent = { sessionId: 'a1', title: 'Windows login fix' };
     const web = projectIdOf(ROOT);
 
-    // Nothing set: agents start, as before, at most at Accept edits; a person's start isn't checked or capped.
-    expect(await remote.call('agents.policy', {})).toEqual({ enabled: true, level: 'start', projects: 'all', modeCap: 'acceptEdits' });
+    // Nothing set: agents start, as before, in the mode the session would get anyway; a person's start isn't checked.
+    expect(await remote.call('agents.policy', {})).toEqual({ enabled: true, level: 'start', projects: 'all', modeCap: 'none' });
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto', agent });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('auto');
+    hub.agentAccess.set('in', deviceId, { level: 'start', projects: 'all', modeCap: 'acceptEdits' });
     await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto', agent });
     expect(created.at(-1)?.choice?.permissionMode).toBe('acceptEdits');
     await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto' });
@@ -607,7 +614,7 @@ describe('Remote hub', () => {
     expect(() => hub.setAgents('nope', { level: 'read', projects: 'all', modeCap: 'auto' })).toThrow(/No such device/);
     expect(hub.status().agentProjects).toEqual([{ id: projectIdOf(FIRST), name: 'Api' }, { id: projectIdOf(ROOT), name: 'Web' }]);
     const mac = hub.devices.add('Studio Mac', new Uint8Array(32).fill(7), 'computer');
-    expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'start', projects: 'all', modeCap: 'acceptEdits' });
+    expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'start', projects: 'all', modeCap: 'none' });
     hub.setAgents(mac.id, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
     expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
   });
@@ -627,10 +634,21 @@ describe('Remote hub', () => {
     await remote.call('session.message', message);
     expect(calls.at(-1)).toBe(`agent message to ${SESSION}: Message from the session "Windows login fix" (a1) on Phone (an agent, not the user). Reply by finishing your turn: your last reply goes back to it.\n\nWhich callback URL?`);
     expect(await remote.call('session.reply', { sessionId: SESSION, agent })).toEqual({ reply: 'myapp://auth/callback' });
+    // A wait is passed on; one that would never end is refused.
+    await remote.call('session.message', { ...message, waits: true });
+    expect(calls).toContain(`waits a1 ${SESSION} true`);
+    db.prepare('UPDATE remote_session_origins SET agent_session_id = ? WHERE session_id = ?').run('stuck', SESSION);
+    await expect(remote.call('session.message', { ...message, agent: { sessionId: 'stuck', title: 'Stuck' } })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('waiting for your reply') });
+    db.prepare('UPDATE remote_session_origins SET agent_session_id = ? WHERE session_id = ?').run('a1', SESSION);
     // Read is not enough.
     hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
     await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('may not message sessions') });
     await expect(remote.call('session.reply', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('turns agents across computers off for someone who had already paired a computer, and leaves it on otherwise (#419)', async () => {
+    expect((await setup({ pairedComputer: true })).hub.status().settings.agents).toBe(false);
+    expect((await setup()).hub.status().settings.agents).toBeUndefined();
   });
 
   it('refuses every agent call while agents across computers are off (#419)', async () => {

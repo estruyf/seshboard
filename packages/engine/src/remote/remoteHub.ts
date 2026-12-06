@@ -318,6 +318,11 @@ export interface RemoteHubOptions {
   agentMessage?(sessionId: string, text: string): Promise<void>;
   /** A session's last reply (`session.reply`). */
   lastReply?(sessionId: string): Promise<string | null>;
+  /**
+   * An agent's message to `sessionId` (`session.message`): why it would deadlock (that session waits on the asking
+   * one), or null; with `waits`, the asking session's wait is kept so a wait back is refused.
+   */
+  agentWaits?(agentSessionId: string, sessionId: string, waits: boolean): string | null;
   /** Ask about this session, as on the computer: the answer comes through `askEvent`. */
   ask(sessionId: string, question: string, threadId: string | undefined, replaces: string | undefined): { threadId: string; id: string; at: number };
   askThreads(sessionId: string): AskThreadList;
@@ -462,6 +467,12 @@ export class RemoteHub {
     this.pairing = new Pairing(() => this.statusChanged());
     const saved = RemoteSettings.safeParse(options.appState.get(SETTINGS_KEY));
     this.settings = saved.success ? saved.data : DEFAULT_SETTINGS;
+    // Agents across computers came with #419: off for someone who had already paired computers, until they turn it on
+    // (the question after the update asks); on for everyone else, who has to pair a computer first anyway.
+    if (this.settings.agents === undefined && (this.devices.list().some((d) => d.kind === 'computer') || options.db.prepare('SELECT 1 FROM remote_computers LIMIT 1').get())) {
+      this.settings = { ...this.settings, agents: false };
+      options.appState.set(SETTINGS_KEY, this.settings);
+    }
     const theme = RemoteTheme.safeParse(options.appState.get(THEME_KEY));
     this.theme = theme.success ? theme.data : null;
     this.appUrl = options.appUrl ?? REMOTE_APP_URL;
@@ -1497,8 +1508,10 @@ export class RemoteHub {
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
       },
-      'session.message': async ({ sessionId, text, agent }) => {
+      'session.message': async ({ sessionId, text, agent, waits }) => {
         const listed = this.agentTarget(device, agent, sessionId);
+        const deadlock = this.options.agentWaits?.(agent.sessionId, sessionId, waits === true);
+        if (deadlock) throw new RpcError('FORBIDDEN', deadlock);
         if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
         await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
         this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);

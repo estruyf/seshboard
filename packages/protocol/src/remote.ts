@@ -727,7 +727,16 @@ export const remoteContract = {
      * (`writeAgentMessage`, with the calling computer's name) and queued in its Up next. Needs the Message level for
      * its project. With `REMOTE_FEATURE_AGENT_MESSAGES`.
      */
-    'session.message': { params: z.object({ sessionId: SessionId, text: Prompt, agent: RemoteAgentOrigin }), result: z.object({}) },
+    'session.message': {
+      params: z.object({
+        sessionId: SessionId,
+        text: Prompt,
+        agent: RemoteAgentOrigin,
+        /** The asking session waits for the reply: a wait back from the target is refused as a deadlock. */
+        waits: z.boolean().optional(),
+      }),
+      result: z.object({}),
+    },
     /** The last reply of a session the calling computer's agent started here, as `session.message` checks. With `REMOTE_FEATURE_AGENT_MESSAGES`. */
     'session.reply': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ reply: z.string().nullable() }) },
     /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
@@ -957,6 +966,10 @@ export const RemoteSettings = z.object({
   port: z.number().int().min(1024).max(65535),
   /** Agents across computers (#419): false turns agents' calls off both ways, for every paired computer. Left out: on. */
   agents: z.boolean().optional(),
+  /** The most messages one session sends another in an hour (`MESSAGES_PER_HOUR` when left out). */
+  agentMessagesPerHour: z.number().int().min(1).max(500).optional(),
+  /** The most messages one session sends another without a prompt of yours in between (`MESSAGES_WITHOUT_YOU`). */
+  agentMessagesWithoutYou: z.number().int().min(1).max(100).optional(),
 });
 export type RemoteSettings = z.infer<typeof RemoteSettings>;
 

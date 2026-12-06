@@ -11,4 +11,4 @@ export const AGENT_LEVEL_LABEL: Record<AgentLevel, string> = { off: 'Off', start
 export const agentLevelHint = (level: AgentLevel, where: string): string =>
   ({ off: `No agent calls ${where}`, start: `Start sessions ${where}`, read: `Start, find and read sessions ${where}`, message: `Start, read and message sessions ${where}` })[level];
 
-export const AGENT_MODE_LABEL: Record<AgentModeCap, string> = { default: 'Ask before edits', acceptEdits: 'Accept edits', auto: 'Auto' };
+export const AGENT_MODE_LABEL: Record<AgentModeCap, string> = { none: 'Its own default', default: 'Ask before edits', acceptEdits: 'Accept edits', auto: 'Auto' };

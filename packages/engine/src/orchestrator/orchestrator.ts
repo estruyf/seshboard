@@ -41,7 +41,7 @@ import {
 } from '@seshboard/protocol';
 import type { OrchestratorStore, StoredWorker } from './orchestratorStore.ts';
 import { RemoteTurns } from './remoteTurns.ts';
-import { AgentWaits, MessageLimits, type WaitEnd } from './agentWaits.ts';
+import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from './agentWaits.ts';
 import type { AgentOutbox } from './agentOutbox.ts';
 import { bringsLines, findComputer, matchProject, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
 
@@ -106,6 +106,8 @@ export interface OrchestratorDeps {
   localProject?(projectRoot: string): Promise<LocalProject>;
   /** Messages for a computer that isn't connected, sent when it connects. Left out: such a message is refused. */
   outbox?: AgentOutbox;
+  /** How many messages one session sends another (Settings › Remote). Left out: the defaults. */
+  messageLimits?(): { perHour: number; withoutYou: number };
   /** A session's last reply, for message_session's answer. Left out: none (tests). */
   lastReply?(sessionId: string): Promise<string | null>;
   /** What agents here may do on a paired computer (#419), with the switch over all computers. Left out: the default. */
@@ -157,7 +159,7 @@ export class Orchestrator {
   private readonly remoteTurns = new RemoteTurns();
   /** Sessions that wait for another's turn to end (message_session with `wait`, wait_for_session). */
   private readonly waits = new AgentWaits();
-  private readonly limits = new MessageLimits();
+  private readonly limits = new MessageLimits(Date.now, () => this.deps.messageLimits?.() ?? { perHour: MESSAGES_PER_HOUR, withoutYou: MESSAGES_WITHOUT_YOU });
   /** Computers whose outbox is being sent now, so a second status change doesn't send it twice. */
   private readonly flushing = new Set<string>();
 
@@ -238,7 +240,7 @@ export class Orchestrator {
         const text = typeof args.text === 'string' ? args.text.trim() : '';
         if (!text) return fail('message_session needs a text.');
         // Its own sessions here read what it sends as it wrote it, as before; another computer wraps it as an agent's.
-        const route = this.routeTo(orchestratorId, worker.sessionId!, worker.title, text);
+        const route = this.routeTo(orchestratorId, worker.sessionId!, worker.title, text, args.wait === true);
         if ('error' in route) return fail(route.error);
         return this.deliver(orchestratorId, worker.sessionId!, worker.title, route, args);
       }
@@ -255,7 +257,7 @@ export class Orchestrator {
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) return fail('message_session needs a text.');
     // Here it goes as an agent message; another computer writes that itself, with this computer's name.
-    const route = this.routeTo(sessionId, child.id, child.title, parseRemoteKey(child.id) ? text : writeAgentMessage({ sessionId, title: this.agentOf(sessionId).title, computer: null, text }));
+    const route = this.routeTo(sessionId, child.id, child.title, parseRemoteKey(child.id) ? text : writeAgentMessage({ sessionId, title: this.agentOf(sessionId).title, computer: null, text }), args.wait === true);
     if ('error' in route) return fail(route.error);
     return this.deliver(sessionId, child.id, child.title, route, args);
   }
@@ -288,7 +290,7 @@ export class Orchestrator {
    * How a message from `from` reaches `to`, and how its reply comes back: into its Up next here, or through
    * `session.message` and `session.reply` on its computer, where agents here may message (#419).
    */
-  private routeTo(from: string, to: string, title: string, text: string): Route | { error: string } {
+  private routeTo(from: string, to: string, title: string, text: string, wait: boolean): Route | { error: string } {
     const remote = parseRemoteKey(to);
     if (!remote) return { send: () => this.deps.send(to, text), reply: async () => (await this.deps.lastReply?.(to).catch(() => null)) ?? null };
     // Paired but not connected: it waits in the outbox, where this computer lets agents message it.
@@ -303,7 +305,7 @@ export class Orchestrator {
     if ('error' in reach) return reach;
     const call = (method: 'session.message' | 'session.reply', params: Record<string, unknown>) => this.deps.computers!.call(reach.computer.id, method, { sessionId: remote.sessionId, agent: this.agentOf(from), ...params });
     return {
-      send: async () => void (await call('session.message', { text })),
+      send: async () => void (await call('session.message', { text, ...(wait ? { waits: true } : {}) })),
       reply: async () => ((await call('session.reply', {}).catch(() => null)) as { reply?: string | null } | null)?.reply ?? null,
     };
   }
@@ -366,6 +368,17 @@ export class Orchestrator {
     } finally {
       this.flushing.delete(computerId);
     }
+  }
+
+  /**
+   * An agent on another computer messages `sessionId` here (`session.message`): why that would never end (this
+   * session waits on that one), or null. With `waits`, its wait is kept so a wait back from here is refused.
+   */
+  remoteWaits(agentSessionId: string, sessionId: string, waits: boolean): string | null {
+    const asker = `remote:?:${agentSessionId}`;
+    if (this.waits.deadlock(asker, sessionId)) return 'That session is waiting for your reply. Finish your turn to answer it.';
+    if (waits) this.waits.hold(asker, sessionId, 60 * 60_000);
+    return null;
   }
 
   /** You prompted a session: the messages it sends count from zero again (`MessageLimits`). */

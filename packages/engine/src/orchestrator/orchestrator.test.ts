@@ -230,6 +230,14 @@ describe('Orchestrator: its sessions', () => {
     expect((await orchestrator.messageChild('plain', { session: 'worker-1', text: 'again' })).text).toContain('Sent to');
   });
 
+  it('keeps to the message limits set in Settings › Remote (#419)', async () => {
+    const { orchestrator } = setup({ messageLimits: () => ({ perHour: 20, withoutYou: 2 }) });
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    await orchestrator.messageChild('plain', { session: 'worker-1', text: 'one' });
+    await orchestrator.messageChild('plain', { session: 'worker-1', text: 'two' });
+    expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: 'three' })).toMatchObject({ error: true, text: expect.stringContaining('2 messages without a prompt') });
+  });
+
   it('waits for a session it started, or reads it at once when it isn’t working (#419)', async () => {
     const { orchestrator, status } = setup();
     await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
@@ -556,7 +564,10 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
     const answer = orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Which callback URL?', wait: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' } } });
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' }, waits: true } });
+    // While it waits, the session there can't wait back on it: that would never end.
+    expect(orchestrator.remoteWaits('remote-1', 'plain', true)).toContain('waiting for your reply');
+    expect(orchestrator.remoteWaits('remote-9', 'plain', false)).toBeNull();
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'unread' }]);
     const { text } = await answer;
     expect(text).toContain('"Windows smoke" finished its turn.');

@@ -178,6 +178,7 @@ export function RemoteSettings() {
           attr="data-remote-agents-switch"
           onChange={(agents) => configure({ agents })}
         />
+        {settings.agents !== false && <AgentLimits settings={settings} configure={configure} />}
         <ComputersSettings />
       </section>
 
@@ -258,6 +259,39 @@ function AddressField({ address }: { address: string }) {
         {copied ? 'Copied' : 'Copy'}
       </Button>
     </div>
+  );
+}
+
+/**
+ * How many messages one session may send another (#419): in an hour, and without a prompt of yours in between. Saved
+ * on Enter or when the field loses focus; an empty or wrong value goes back to what was saved.
+ */
+function AgentLimits({ settings, configure }: { settings: Settings; configure(change: Partial<Settings>): void }) {
+  const row = (label: string, value: number, max: number, key: 'agentMessagesPerHour' | 'agentMessagesWithoutYou') => <LimitField key={key} label={label} value={value} max={max} attr={key} onSave={(next) => configure({ [key]: next })} />;
+  return (
+    <div className="grid gap-1.5" data-remote-agent-limits>
+      <p className="text-ui font-medium">Messages between sessions</p>
+      {row('At most this many an hour', settings.agentMessagesPerHour ?? 20, 500, 'agentMessagesPerHour')}
+      {row('At most this many before you write again', settings.agentMessagesWithoutYou ?? 8, 100, 'agentMessagesWithoutYou')}
+      <p className="text-meta text-muted">Per pair of sessions, so two agents can’t keep talking on your tokens. Past it, the agent tells you.</p>
+    </div>
+  );
+}
+
+function LimitField({ label, value, max, attr, onSave }: { label: string; value: number; max: number; attr: string; onSave(value: number): void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const save = () => {
+    const next = Number(draft);
+    if (Number.isInteger(next) && next >= 1 && next <= max) {
+      if (next !== value) onSave(next);
+    } else setDraft(String(value));
+  };
+  return (
+    <label className="flex items-center gap-2">
+      <input value={draft} inputMode="numeric" spellCheck={false} aria-label={label} onChange={(event) => setDraft(event.target.value)} onBlur={save} onKeyDown={(event) => event.key === 'Enter' && save()} className={`${field} max-w-16 flex-none`} {...{ [`data-${attr.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`]: true }} />
+      <span className="text-ui text-muted">{label}</span>
+    </label>
   );
 }
 

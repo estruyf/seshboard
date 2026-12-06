@@ -6604,6 +6604,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
   await click('[data-settings-section="remote"]');
   if (!(await waitInPage(win, "document.querySelector('[data-remote-agents-switch]')", 5_000))) return 'Other computers has no switch for agents across computers';
   if ((await js("document.querySelector('[data-remote-agents-switch]').getAttribute('aria-checked')")) !== 'true') return 'agents across computers start off';
+  if (!(await js("Boolean(document.querySelector('[data-remote-agent-limits] [data-agent-messages-per-hour]'))"))) return 'Other computers has no message limits';
   await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
   await click('[data-computers-add]');
   const row = '[data-computer][data-computer-state="connected"]';
@@ -6619,7 +6620,7 @@ async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string>
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="off"]')`, 5_000))) return 'the row does not say Off with agents across computers off';
     await click('[data-remote-agents-switch]');
     if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'the row did not go back to Read with the switch on';
-    return `ok: the switch on at first, the row's Agents menu has ${options}, Read stuck, the switch off showed Off and on again Read`;
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off showed Off and on again Read`;
   })();
   // Clean up: back to Start, the computer removed.
   await click(`${row} [data-computer-agents]`);

@@ -47,6 +47,9 @@ describe('capMode', () => {
     expect(capMode('dontAsk', 'default')).toBe('dontAsk');
     expect(capMode('acceptEdits', 'default')).toBe('default');
     expect(capMode('auto', 'auto')).toBe('auto');
+    // No cap: the session's own mode, but never bypass.
+    expect(capMode('acceptEdits', 'none')).toBe('acceptEdits');
+    expect(capMode('bypassPermissions', 'none')).toBe('auto');
   });
 });
 
