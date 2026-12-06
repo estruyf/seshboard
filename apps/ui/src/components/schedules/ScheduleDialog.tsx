@@ -1,13 +1,13 @@
 import { AlertTriangle, CalendarDays, Repeat } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
-import { carryDone, describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, runsLeft, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
+import { carryDone, describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
-import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, toggleDay, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
+import { formOf, formProblem, inOneHour, newForm, REPEAT_LABELS, ruleOf, runsNote, toggleDay, type RepeatKind, type ScheduleForm } from '../../state/schedules.ts';
 import { saveSchedule } from '../../state/schedulesStore.ts';
 import { EFFORT_LABEL } from '../newSession/route.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -78,8 +78,8 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
 
   // The runs an `after` end already had stay counted, as the engine keeps them at the save.
   const rule = carryDone(ruleOf(form), schedule?.rule);
-  const left = runsLeft(rule);
-  const problem = formProblem(form, Date.now());
+  const note = runsNote(rule);
+  const problem = formProblem(form, Date.now(), schedule?.rule);
   const runs = useMemo(() => (ruleProblem(rule) ? [] : nextRuns(rule, now, 3)), [JSON.stringify(rule), now]);
 
   const models = useHosts((s) => s.models);
@@ -278,7 +278,7 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
                 <div className="flex items-center gap-2">
                   <Stepper value={form.endRuns} min={1} max={999} onChange={(endRuns) => update({ endRuns })} label="Runs" less="Fewer runs" more="More runs" hook="schedule-end-runs" />
                   <span className="text-ui text-text">{form.endRuns === 1 ? 'run' : 'runs'}</span>
-                  {left !== null && left < form.endRuns && <span className="text-meta text-muted" data-schedule-runs-left>{left} left</span>}
+                  {note && <span className="text-meta text-muted" data-schedule-runs-left>{note}</span>}
                 </div>
               )}
             </div>

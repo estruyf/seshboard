@@ -164,8 +164,11 @@ export function ruleOf(form: ScheduleForm): ScheduleRule {
   }
 }
 
-/** Why the dialog can't save yet, in words; null when it can. */
-export function formProblem(form: ScheduleForm, now: number): string | null {
+/**
+ * Why the dialog can't save yet, in words; null when it can. `saved` is the rule being changed: an end date it already
+ * had may have passed (the schedule ended), and it still saves, to change its prompt or name.
+ */
+export function formProblem(form: ScheduleForm, now: number, saved?: ScheduleRule | null): string | null {
   if (!form.name.trim()) return 'Give it a name.';
   if (form.name.trim().length > 200) return 'Use a shorter name.';
   const rule = ruleOf(form);
@@ -173,8 +176,20 @@ export function formProblem(form: ScheduleForm, now: number): string | null {
   if (problem) return problem;
   // A run in the past would never happen.
   if (rule.kind === 'once' && nextRuns(rule, now, 1).length === 0) return 'Pick a time that is still to come.';
-  if (rule.ends && nextRuns(rule, now, 1).length === 0) return 'It ends before its next run.';
+  const keptDate = rule.ends?.kind === 'date' && saved?.ends?.kind === 'date' && saved.ends.date === rule.ends.date;
+  if (rule.ends?.kind === 'date' && !keptDate && nextRuns(rule, now, 1).length === 0) return 'It ends before its next run.';
   return null;
+}
+
+/**
+ * The note beside an end after a number of runs, from the rule with the runs it had (`carryDone`): "4 left", or that it
+ * ends at once when the number is at or below them. Null before any run.
+ */
+export function runsNote(rule: ScheduleRule): string | null {
+  const done = rule.ends?.kind === 'after' ? (rule.ends.done ?? 0) : 0;
+  if (rule.ends?.kind !== 'after' || done === 0) return null;
+  const left = rule.ends.runs - done;
+  return left > 0 ? `${left} left` : `It has already run ${done === 1 ? 'once' : `${done} times`}, so it ends now.`;
 }
 
 /** Turns a day of the week on or off. */

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { nextRuns, type Schedule, type ScheduleLastRun, type ScheduleRule } from '@seshboard/protocol/client';
-import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, toggleDay } from './schedules.ts';
+import { formOf, formProblem, inOneHour, lastRunLine, newForm, nextRunLine, ruleOf, scheduleLabel, runsNote, toggleDay } from './schedules.ts';
 
 const savedTz = process.env.TZ;
 beforeAll(() => {
@@ -80,6 +80,17 @@ describe('the schedule dialog', () => {
     const back = formOf({ name: 'Report', rule: nth, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW);
     expect(back).toMatchObject({ repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
     expect(formProblem({ ...form, repeat: 'daily', ends: 'date', endDate: '2026-10-18' }, NOW)).toBe('It ends before its next run.');
+  });
+
+  it('saves an ended schedule whose end date stays, and says when a lower number ends it at once', () => {
+    const rule: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-10-18' } };
+    const form = formOf(schedule({ rule }), NOW);
+    expect(formProblem({ ...form, name: 'Renamed' }, NOW, rule)).toBeNull();
+    expect(formProblem({ ...form, endDate: '2026-10-17' }, NOW, rule)).toBe('It ends before its next run.');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6, done: 2 } })).toBe('4 left');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2, done: 2 } })).toBe('It has already run 2 times, so it ends now.');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 1, done: 1 } })).toBe('It has already run once, so it ends now.');
+    expect(runsNote({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6 } })).toBeNull();
   });
 
   it('keeps a weekly rule\'s start date through an edit, also at every week', () => {
