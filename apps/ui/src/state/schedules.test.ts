@@ -104,7 +104,8 @@ describe('the schedule dialog', () => {
     expect(untilAfter('09:00', '17:00')).toBe('17:00');
     expect(untilAfter('18:00', '17:00')).toBe('20:00');
     expect(untilAfter('17:00', '17:00')).toBe('19:00');
-    expect(untilAfter('22:30', '17:00')).toBe('23:45');
+    expect(untilAfter('22:30', '17:00')).toBe('23:59');
+    expect(untilAfter('23:50', '17:00')).toBe('23:59');
   });
 
   it('keeps a weekly rule\'s start date through an edit, also at every week', () => {
