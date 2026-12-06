@@ -281,6 +281,30 @@ describe('repeat during the day (Europe/Brussels)', () => {
     expect(runs(night, local(2026, 3, 29, 0), 5)).toEqual(['2026-03-29 01:30', '2026-03-29 03:00', '2026-03-29 03:30', '2026-03-30 01:30', '2026-03-30 02:00']);
   });
 
+  it('runs each time once on the day DST falls back, the first time a clock time happens twice', () => {
+    // 25 October 2026: 02:00 to 03:00 happens twice in Brussels.
+    const night: ScheduleRule = { kind: 'daily', time: '01:30', repeatDuring: { everyMinutes: 30, until: '03:30' } };
+    const at = nextRuns(night, local(2026, 10, 25, 0), 5);
+    expect(at.map(clock)).toEqual(['2026-10-25 01:30', '2026-10-25 02:00', '2026-10-25 02:30', '2026-10-25 03:00', '2026-10-25 03:30']);
+    expect(at.map((d) => d.getTime() - at[0]!.getTime())).toEqual([0, 30, 60, 150, 180].map((m) => m * 60_000));
+  });
+
+  it('stops on its end date with runs during the day, and stops before an until the step skips over', () => {
+    expect(runs({ kind: 'daily', time: '09:00', repeatDuring: { everyMinutes: 240, until: '21:00' }, ends: { kind: 'date', date: '2026-12-07' } }, NOW, 10)).toEqual(['2026-12-06 13:00', '2026-12-06 17:00', '2026-12-06 21:00', '2026-12-07 09:00', '2026-12-07 13:00', '2026-12-07 17:00', '2026-12-07 21:00']);
+    expect(runs({ kind: 'daily', time: '09:00', repeatDuring: { everyMinutes: 90, until: '12:00' } }, local(2026, 12, 7), 4)).toEqual(['2026-12-07 09:00', '2026-12-07 10:30', '2026-12-07 12:00', '2026-12-08 09:00']);
+    expect(runs({ kind: 'daily', time: '09:00', repeatDuring: { everyMinutes: 120, until: '12:00' } }, local(2026, 12, 7), 3)).toEqual(['2026-12-07 09:00', '2026-12-07 11:00', '2026-12-08 09:00']);
+  });
+
+  it('shows every run of a 15-minute repeat in Upcoming, and finds the latest after a long sleep', () => {
+    const quarter: ScheduleRule = { kind: 'daily', time: '00:00', repeatDuring: { everyMinutes: 15, until: '23:45' } };
+    const item = { id: 'q', rule: quarter, paused: false, draft: { cwd: '/x' }, runs: [], skippedRuns: [], lastRun: null } as unknown as Parameters<typeof upcomingRuns>[0][number];
+    const from = local(2026, 12, 7);
+    // From midnight to the end of the seventh day after: eight days of 96, the first at midnight not counted.
+    expect(upcomingRuns([item], from, 7)).toHaveLength(8 * 96 - 1);
+    // Two months asleep: well past a thousand runs.
+    expect(latestRunBetween(quarter, local(2026, 10, 1), local(2026, 12, 6, 10, 7))?.getTime()).toBe(local(2026, 12, 6, 10));
+  });
+
   it('counts each run of the day toward an end after a number of runs', () => {
     expect(runs({ ...inbox, ends: { kind: 'after', runs: 3 } }, NOW, 10)).toEqual(['2026-12-07 09:00', '2026-12-07 11:00', '2026-12-07 13:00']);
     expect(runsLeft({ ...inbox, ends: { kind: 'after', runs: 3, done: 1 } })).toBe(2);

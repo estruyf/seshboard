@@ -228,18 +228,25 @@ function dayTimes(rule: ScheduleRule, time: { hours: number; minutes: number }):
   return out;
 }
 
-/** The runs in `(after, until]`, oldest first: the ones that were due between two moments. Capped at `limit`. */
-export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 1_000, skipped: readonly string[] = []): Date[] {
+/**
+ * The runs in `(after, until]`, oldest first: the ones that were due between two moments. Capped at `limit`: enough
+ * for a 15-minute repeat over half a year.
+ */
+export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 20_000, skipped: readonly string[] = []): Date[] {
   if (rule.ends?.kind === 'after' && skipped.length > 0) return ruleProblem(rule) ? [] : capLeft(runsBetween(withoutCount(rule), after, until, limit), rule, skipped);
   // An `after` end has only its runs left to give, from wherever it is asked.
   limit = Math.min(limit, runsLeft(rule) ?? Infinity);
   const out: Date[] = [];
   let from = after;
-  while (out.length < limit) {
-    const [next] = nextRuns(rule, from, 1);
-    if (!next || next.getTime() > until) break;
-    out.push(next);
-    from = next.getTime();
+  // In batches that double, so a short window walks a few days and a long one with many runs a day stays quick.
+  for (let batch = 16; out.length < limit; batch = Math.min(batch * 2, 4_096)) {
+    const runs = nextRuns(rule, from, Math.min(batch, limit - out.length));
+    if (!runs.length) break;
+    for (const run of runs) {
+      if (run.getTime() > until) return out;
+      out.push(run);
+    }
+    from = runs[runs.length - 1]!.getTime();
   }
   return out;
 }
@@ -358,7 +365,7 @@ export function ended(rule: ScheduleRule, now: number): boolean {
  * end with runs left gives it however many came due, since one run uses one; null when none came due.
  */
 export function latestRunBetween(rule: ScheduleRule, after: number, until: number): Date | null {
-  return runsBetween(rule.ends?.kind === 'after' && (runsLeft(rule) ?? 0) > 0 ? withoutCount(rule) : rule, after, until).at(-1) ?? null;
+  return runsBetween(rule.ends?.kind === 'after' && (runsLeft(rule) ?? 0) > 0 ? withoutCount(rule) : rule, after, until, Infinity).at(-1) ?? null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -469,7 +476,8 @@ export function upcomingRuns(schedules: readonly Listed[], from: number, days: n
   for (const schedule of schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    for (const at of runsBetween(schedule.rule, from, end - 1, (days + 1) * 4 + 64, schedule.skippedRuns)) {
+    // Room for a 15-minute repeat all day, every day of the window.
+    for (const at of runsBetween(schedule.rule, from, end - 1, (days + 1) * 96 + 64, schedule.skippedRuns)) {
       out.push({ scheduleId: schedule.id, at: at.getTime(), cwd: schedule.draft.cwd, skipped: skipped.has(at.toISOString()) });
     }
   }

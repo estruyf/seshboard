@@ -84,6 +84,9 @@ describe('the schedule dialog', () => {
     const back = formOf({ name: 'Report', rule: nth, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW);
     expect(back).toMatchObject({ repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
     expect(formProblem({ ...form, repeat: 'daily', ends: 'date', endDate: '2026-10-18' }, NOW)).toBe('It ends before its next run.');
+    // An until time at or before the first run can't be saved.
+    expect(formProblem({ ...form, repeat: 'daily', time: '17:00', during: true, duringUntil: '17:00' }, NOW)).toBe('Pick an until time after the first run.');
+    expect(formProblem({ ...form, repeat: 'daily', time: '18:00', during: true, duringUntil: '17:00' }, NOW)).toBe('Pick an until time after the first run.');
   });
 
   it('saves an ended schedule whose end date stays, and says when a lower number ends it at once', () => {

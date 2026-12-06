@@ -447,6 +447,22 @@ describe('scheduler', () => {
     w.scheduler.close();
   });
 
+  it('runs a missed slot of a repeat during the day once, at its latest time', async () => {
+    const w = world({ at: local(10, 19, 7) });
+    const saved = w.store.save(schedule({ rule: { kind: 'daily', time: '08:00', repeatDuring: { everyMinutes: 60, until: '12:00' } } }));
+    w.scheduler.start();
+    await w.advanceTo(local(10, 19, 7, 30));
+    // Asleep from before 08:00 to 11:30: 08:00 to 11:00 came due.
+    w.sleepUntil(local(10, 19, 11, 30));
+    w.scheduler.wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.started).toHaveLength(1);
+    expect(w.store.get(saved.id)!.lastRun).toMatchObject({ result: 'started', at: local(10, 19, 11) });
+    await w.advanceTo(local(10, 19, 12, 1));
+    expect(w.started).toHaveLength(2);
+    w.scheduler.close();
+  });
+
   it('runs now without moving the next run', async () => {
     const w = world({ at: local(10, 19, 7) });
     const saved = w.store.save(schedule());
