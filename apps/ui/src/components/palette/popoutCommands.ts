@@ -64,6 +64,8 @@ const PLANS: Record<string, Plan> = {
   'sync-now': 'here',
   'sync-setup': 'hide',
   'setup-again': 'hide',
+  // The dialog lives in the main window only.
+  'whats-new': 'hide',
   'memory-import-export': 'hide',
   'memory-paste': 'hide',
   'memory-copy-app': 'hide',

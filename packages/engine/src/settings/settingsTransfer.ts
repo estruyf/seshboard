@@ -81,7 +81,8 @@ export const CHOICE_KEYS: Record<string, string> = {
 
 /** Internal bookkeeping that has no label and no line in an import: sanitizing never returns it, the default carries it. */
 // The first launch setup's mark belongs to this computer: an import never sets it (it would reopen or hide the setup).
-type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt';
+// So do What's new's: which release it showed, and the welcome tour.
+type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt' | 'whatsNewSeen' | 'welcomeShown';
 
 const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, string> = {
   colorScheme: 'Appearance',
@@ -505,7 +506,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const current: Preferences = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
     const incoming = sanitizePreferences(file.preferences);
     for (const key of Object.keys(incoming) as Array<keyof Preferences>) {
-      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt') continue;
+      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt' || key === 'whatsNewSeen' || key === 'welcomeShown') continue;
       const value = incoming[key];
       if (same(current[key], value)) unchanged++;
       // A preference still at its default counts as never set: Merge fills it in.

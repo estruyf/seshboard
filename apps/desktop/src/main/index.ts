@@ -15955,6 +15955,32 @@ async function openPalette(win: BrowserWindow, keyCode: string, modifiers: Array
   return waitInPage(win, `${PALETTE_MODE} === ${JSON.stringify(mode)} && document.activeElement?.matches('[data-palette-input]')`, 3_000);
 }
 
+/**
+ * What's new: the palette's What's new opens the dialog (the welcome tour, since a development build has no release's
+ * highlights to show), one page at a time with its picture; → turns a page, Back goes back, and Done on the last page
+ * closes it and marks it seen.
+ */
+async function runWhatsNewStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const page = () => js("Number(document.querySelector('[data-whats-new-page]')?.dataset.whatsNewPage ?? 1)") as Promise<number>;
+  if (!(await runPaletteCommand(win, 'What’s new', 'whats-new'))) return 'the palette has no What’s new';
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new]')", 3_000))) return 'What’s new did not open';
+  const kind = (await js("document.querySelector('[data-whats-new]').dataset.whatsNew")) as string;
+  const total = (await js("Number(/of (\\d+)/.exec(document.querySelector('[data-whats-new-page]')?.textContent ?? '')?.[1] ?? 1)")) as number;
+  if (!(await waitInPage(win, "(() => { const img = document.querySelector('[data-whats-new] picture img'); return !!img && img.complete && img.naturalWidth > 0; })()", 3_000))) return 'the first page has no picture';
+  await shot(win, 'whats-new.png');
+  pressKey(win, 'Right');
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new-page]')?.dataset.whatsNewPage === '2'", 2_000))) return `→ did not turn the page (page ${await page()})`;
+  await js("document.querySelector('[data-whats-new-back]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new-page]')?.dataset.whatsNewPage === '1'", 2_000))) return 'Back did not go back';
+  for (let i = 1; i < total; i++) await js("document.querySelector('[data-whats-new-next=\"next\"]')?.click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new-next=\"done\"]')", 2_000))) return `the last page has no Done (page ${await page()} of ${total})`;
+  await js("document.querySelector('[data-whats-new-next=\"done\"]').click()");
+  if (!(await waitInPage(win, "!document.querySelector('[data-whats-new]')", 2_000))) return 'Done did not close it';
+  if (!(await until(() => preferences.get().whatsNewSeen === app.getVersion()))) return `Done did not mark ${app.getVersion()} seen (${String(preferences.get().whatsNewSeen)})`;
+  return `ok: the palette opened ${kind} with ${total} pages and a picture, → and Back turned pages, Done closed it and marked ${app.getVersion()} seen`;
+}
+
 /** Runs a palette command by typing its title and pressing Return: true once it ran (the palette closed). */
 async function runPaletteCommand(win: BrowserWindow, title: string, id: string): Promise<boolean> {
   if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return false;
@@ -18976,6 +19002,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('unsent messages', () => runUnsentStep(win));
   await step('search', () => runSearchStep(win));
   await step('command palette', () => runPaletteStep(win));
+  await step('what’s new: the palette opens it, pages turn, Done marks it seen', () => runWhatsNewStep(win));
   await step('catch-up: banner, strip, keys and Quickest to unblock', () => runCatchUpStep(win));
   await step('shortcuts sheet', () => runShortcutsStep(win));
   await step('tools', () => runToolsStep(win));

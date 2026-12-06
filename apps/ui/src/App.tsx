@@ -25,6 +25,7 @@ import { AddContextDialogHost } from './components/composer/AddContextDialog.tsx
 import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
+import { WhatsNewHost } from './components/whatsNew/WhatsNewDialog.tsx';
 import { RunTreeDialogs } from './components/pipelines/RunTreeDialogs.tsx';
 import { ClaudeInstallDialog } from './components/updates/ClaudeInstallDialog.tsx';
 import { SearchDialog } from './components/search/SearchDialog.tsx';
@@ -367,6 +368,8 @@ export function App() {
       {overlay === 'shortcuts' && <ShortcutsSheet />}
       <SelectionMenu />
       <PaletteDialogs />
+      {/* After the first launch setup, which has its own Welcome: the tour, or a release's highlights. */}
+      {!setupOpen && <WhatsNewHost />}
       <QuickOpenHost />
       <RunTreeDialogs />
       <FilePreviewDialog />

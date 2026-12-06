@@ -177,6 +177,8 @@ export interface PaletteApi {
   showMemorySearch(): void;
   /** The keyboard shortcuts sheet (⌘/). */
   showShortcuts(): void;
+  /** What's new: the newest release's highlights, or the welcome tour. */
+  showWhatsNew(): void;
   /** The Unsent messages list. */
   showUnsent(): void;
   openSettings(section?: SettingsSection): void;
@@ -698,6 +700,7 @@ export const COMMANDS: PaletteCommand[] = [
     run: (api) => api.manageSessions({ focus: 'delete' }),
   },
   { id: 'diagnostics', title: 'Engine diagnostics', group: 'general', icon: Activity, keywords: 'settings log version', when: always, run: (api) => api.openSettings('diagnostics') },
+  { id: 'whats-new', title: 'What’s new', group: 'general', icon: Sparkles, keywords: 'release notes highlights new features update welcome tour changelog', when: always, run: (api) => api.showWhatsNew() },
   { id: 'shortcuts', title: 'Keyboard shortcuts', group: 'general', shortcut: keysFor('shortcuts'), icon: Keyboard, keywords: 'help keys hotkeys cheat sheet', when: always, run: (api) => api.showShortcuts() },
   { id: 'focus-on', title: 'Focus limit: turn on', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit === null, run: (api) => api.setFocusLimit(true) },
   { id: 'focus-off', title: 'Focus limit: turn off', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit !== null, run: (api) => api.setFocusLimit(false) },
