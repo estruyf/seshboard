@@ -13,6 +13,11 @@ describe('the phone page for triggers', () => {
     expect(why).toEqual({ a: 'Off: all triggers are off', b: 'Off: triggers of this project are off', c: 'Paused', d: 'Paused by Seshboard: gh is signed out', e: null });
   });
 
+  it('says when a trigger outside its active hours checks again', () => {
+    const [row] = triggerRows([trigger({ quietUntil: new Date(2026, 11, 1, 18, 0).getTime() })], NOW);
+    expect(row).toMatchObject({ why: 'Quiet until 18:00', needsYou: false });
+  });
+
   it('says what is wrong with one that is not paused but fails', () => {
     const [row] = triggerRows([trigger({ failures: 2, lastError: 'gh: not found.' })], NOW);
     expect(row).toMatchObject({ why: 'The last 2 checks failed: gh: not found', needsYou: true });

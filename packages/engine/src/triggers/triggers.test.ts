@@ -2783,6 +2783,62 @@ describe("a trigger's own choice after a pause", () => {
   });
 });
 
+describe("a trigger's own active hours", () => {
+  const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
+  const DAY = 24 * 60 * MINUTE;
+  /** The whole of one local weekday, from the test's clock: 0 today, 1 tomorrow. */
+  const allDay = (w: ReturnType<typeof world>, offset: number) => ({ days: [(new Date(w.now()).getDay() + offset) % 7], from: '00:00', to: '00:00' });
+
+  it('follows its own hours instead of Triggers settings\'', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 1) });
+    const own = w.save({ ...issues, name: 'Own hours', activeHours: allDay(w, 0) });
+    const settings = w.save({ ...issues, name: 'Settings hours' });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    expect(w.store.eventsOf(own.id).map((e) => [e.event.key, e.event.status])).toEqual([['#1', 'started']]);
+    expect(w.store.get(settings.id)!.seededAt).toBeNull();
+  });
+
+  it('checks nothing outside its hours, and keeps them after a restart', async () => {
+    const w = world();
+    const t = w.save({ ...issues, activeHours: allDay(w, 1) });
+    w.fake.clearCalls();
+    await w.tick();
+    expect(w.fake.calls()).toEqual([]);
+    expect(w.store.get(t.id)!.activeHours).toEqual(allDay(w, 1));
+  });
+
+  for (const afterPause of ['start', 'skip'] as const) {
+    it(`when its hours open again, follows its choice after a pause (${afterPause})`, async () => {
+      const w = world();
+      const t = w.save({ ...issues, afterPause, activeHours: allDay(w, 0) });
+      await w.watcher.check();
+      // Tomorrow it is quiet: what comes in waits for the same weekday next week.
+      await w.tick(DAY);
+      w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+      await w.tick();
+      expect(w.started).toEqual([]);
+      await w.tick(6 * DAY);
+      expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(afterPause === 'start' ? ['#1'] : []);
+    });
+  }
+
+  it('skips what came in outside Triggers settings\' active hours too, for a trigger set to skip', async () => {
+    const w = world();
+    w.automation.saveTriggerSettings({ activeHours: allDay(w, 0) });
+    const t = w.save({ ...issues, afterPause: 'skip' });
+    await w.watcher.check();
+    await w.tick(DAY);
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick(6 * DAY);
+    w.fake.write((s) => s.issues!.push(issue(2, { updatedAt: new Date(w.now()).toISOString() })));
+    await w.tick();
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#2']);
+  });
+});
+
 describe('held back by a limit over all triggers', () => {
   const issues = { source: { kind: 'issues' as const, label: 'seshboard' } };
 

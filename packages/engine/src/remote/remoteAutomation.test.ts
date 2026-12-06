@@ -80,6 +80,11 @@ describe("the phone's triggers", () => {
     expect(remoteAutomation(input([trigger()], { projectSwitches })).triggers[0]!.held).toBe('project');
     expect(remoteAutomation(input([trigger()], { projectSwitches, settings: { switch: { on: false, offSince: 1, offUntil: null } } })).triggers[0]!.held).toBe('all');
     expect(remoteAutomation(input([trigger()])).triggers[0]!.held).toBeNull();
+    // Outside its own active hours (tomorrow's weekday, all day): when it checks again.
+    const now = Date.parse('2026-10-20T10:00:00');
+    const tomorrow = { days: [(new Date(now).getDay() + 1) % 7], from: '00:00', to: '00:00' };
+    expect(remoteAutomation({ ...input([trigger({ activeHours: tomorrow })]), now }).triggers[0]!.quietUntil).toBe(Date.parse('2026-10-21T00:00:00'));
+    expect(remoteAutomation({ ...input([trigger()]), now }).triggers[0]!.quietUntil).toBeNull();
   });
 
   it('always fits the contract: a long name is cut and a long list is capped', () => {

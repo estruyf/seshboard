@@ -310,6 +310,7 @@ describe('the other saves', () => {
       prompt: 'Fix {{event.title}}',
       waiting: 'none',
       afterPause: 'skip',
+      activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' },
       maxAtOnce: 5,
       maxWaiting: 4,
       intervalMinutes: 15,
@@ -323,7 +324,7 @@ describe('the other saves', () => {
     });
     triggers.push(saved);
     await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
-    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }, maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
     expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
     expect(asks[0]!.card.options).toEqual([]);
     expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });
@@ -338,6 +339,18 @@ describe('the other saves', () => {
     await save({ afterPause: 'skip' });
     await save({});
     expect([afterPause(0), afterPause(1), afterPause(2)]).toEqual(['does what the turn-on or Triggers settings say', null, null]);
+  });
+
+  it('shows a trigger’s own active hours on the save card, and a change of them, also back to none', async () => {
+    const { tools, asks, triggers } = setup();
+    const active = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'Active')?.detail ?? null;
+    const work = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    await tools.run('s1', 'save_trigger', { trigger: { name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', activeHours: work } });
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, activeHours: work } as unknown as Trigger);
+    const save = (extra: Record<string, unknown>) => tools.run('s1', 'save_trigger', { trigger: { id: 't1', ...extra } });
+    await save({});
+    await save({ activeHours: null });
+    expect([active(0), active(1), active(2)]).toEqual(['Mon to Fri, 09:00 to 18:00', null, 'any time, or as Triggers settings say']);
   });
 
   it('shows the priority of a new trigger that isn’t Normal, and a change of a saved one’s, also back to Normal', async () => {

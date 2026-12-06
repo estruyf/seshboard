@@ -6,7 +6,7 @@ import { fenceFor } from './contextBlocks.ts';
 import { stripFences, writeGithubContext } from './githubContext.ts';
 import { isSameOrInside } from './paths.ts';
 import type { Pipeline, PipelineRun } from './pipelineSchema.ts';
-import type { StateLabels, Trigger, TriggerEvent, TriggerEventKind, TriggerSource } from './triggerSchema.ts';
+import type { ActiveHours, StateLabels, Trigger, TriggerEvent, TriggerEventKind, TriggerSource } from './triggerSchema.ts';
 
 /** What Sync from… copies from an original to a copy: everything but the copy's own name, switch, priority, limits and state labels. */
 export type CopiedFields = Pick<Trigger, 'prompt' | 'source' | 'start' | 'draft' | 'assignOnPickUp' | 'doneWhenFinished'>;
@@ -891,7 +891,7 @@ const minutesOf = (time: string) => {
 };
 
 /**
- * Whether `now` (local time) is inside Triggers settings' active hours; null is always. A window that ends before it
+ * Whether `now` (local time) is inside active hours (a trigger's own or Triggers settings'); null is always. A window that ends before it
  * starts runs over midnight and belongs to the day it starts on; one that starts and ends at the same time is the
  * whole day. Days: 0 Sunday to 6 Saturday.
  */
@@ -906,6 +906,73 @@ export function inActiveHours(hours: { days: readonly number[]; from: string; to
   if (from < to) return hours.days.includes(day) && minutes >= from && minutes < to;
   if (minutes >= from) return hours.days.includes(day);
   return minutes < to && hours.days.includes((day + 6) % 7);
+}
+
+/** The active hours a trigger follows: its own, else Triggers settings' (null: any time). */
+export const triggerHours = (trigger: Pick<Trigger, 'activeHours'>, settings: ActiveHours | null): ActiveHours | null => trigger.activeHours ?? settings;
+
+type ActiveHoursLike = { days: readonly number[]; from: string; to: string };
+
+const MINUTE = 60_000;
+/** How far the walks below look: a little over a week covers every window. */
+const WEEK_MINUTES = 8 * 1440;
+
+/** The start of the minute `at` is in. */
+const minuteOf = (at: number) => Math.floor(at / MINUTE) * MINUTE;
+
+/**
+ * When the window next opens or closes after `now` (the first minute that differs from now's); null when it never
+ * changes (no hours, or every day all day). Walks by the minute so DST and windows over midnight need no special case.
+ */
+export function hoursChangeAt(hours: ActiveHoursLike | null, now: number): number | null {
+  if (!hours) return null;
+  const inside = inActiveHours(hours, now);
+  const start = minuteOf(now);
+  for (let i = 1; i <= WEEK_MINUTES; i++) {
+    const at = start + i * MINUTE;
+    if (inActiveHours(hours, at) !== inside) return at;
+  }
+  return null;
+}
+
+/**
+ * When the window last opened, if it was closed at some time after `since`: what came in while it was closed is what a
+ * Skip after quiet hours marks as seen. Null when it was open all the time since then, or is closed now.
+ */
+export function openedAfterQuiet(hours: ActiveHoursLike | null, since: number, now: number): number | null {
+  if (!hours || !inActiveHours(hours, now)) return null;
+  const start = minuteOf(now);
+  for (let i = 1; i <= WEEK_MINUTES; i++) {
+    const at = start - i * MINUTE;
+    if (at + MINUTE <= since) return null;
+    if (!inActiveHours(hours, at)) return at + MINUTE;
+  }
+  return null;
+}
+
+/** When a trigger outside its active hours checks again (they open); null while it is inside them, or has none. */
+export function quietUntil(trigger: Pick<Trigger, 'activeHours'>, settings: ActiveHours | null, now: number): number | null {
+  const hours = triggerHours(trigger, settings);
+  return inActiveHours(hours, now) ? null : hoursChangeAt(hours, now);
+}
+
+const DAY_WORDS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
+
+/** The hours in words: "Mon to Fri, 09:00 to 18:00", "Every day, all day", "Sat and Sun, 22:00 to 06:00". */
+export function describeHours(hours: ActiveHoursLike): string {
+  const picked = WEEK.filter((d) => hours.days.includes(d));
+  const first = WEEK.indexOf(picked[0] as (typeof WEEK)[number]);
+  const run = picked.length >= 3 && picked.every((d, i) => WEEK[first + i] === d);
+  const days =
+    picked.length === 7
+      ? 'Every day'
+      : run
+        ? `${DAY_WORDS[picked[0]!]} to ${DAY_WORDS[picked[picked.length - 1]!]}`
+        : picked.length <= 2
+          ? picked.map((d) => DAY_WORDS[d]).join(' and ')
+          : picked.map((d) => DAY_WORDS[d]).join(', ');
+  return `${days}, ${hours.from === hours.to ? 'all day' : `${hours.from} to ${hours.to}`}`;
 }
 
 /** The start of the local day `now` is in, for starts per day. */

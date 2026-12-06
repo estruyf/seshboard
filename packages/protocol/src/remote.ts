@@ -520,6 +520,8 @@ export const RemoteTrigger = z.object({
   lastError: z.string().max(300).nullable(),
   blockedUntil: z.number().nullable(),
   held: z.enum(['all', 'project']).nullable(),
+  /** Outside its active hours: when it checks again. Left out by a computer from before active hours. */
+  quietUntil: z.number().nullable().optional(),
 });
 export type RemoteTrigger = z.infer<typeof RemoteTrigger>;
 

@@ -7,7 +7,10 @@ import {
   eventKey,
   changedAt,
   effectiveMaxAtOnce,
+  hoursChangeAt,
   inActiveHours,
+  openedAfterQuiet,
+  triggerHours,
   localDayStart,
   eventPullRequest,
   eventRef,
@@ -46,6 +49,7 @@ import {
   type SeenState,
   type SourceItem,
   type Trigger,
+  type ActiveHours,
   type AutomationSwitch,
   type TriggerContext,
   type TriggerEvent,
@@ -143,7 +147,8 @@ interface Budget {
   highSlots: number;
   /** Starts left today. */
   startsLeft: number;
-  inHours: boolean;
+  /** Triggers settings' active hours; a trigger with its own follows those instead (`triggerHours`). */
+  hours: ActiveHours | null;
   usageGuard: number | null;
   /** Each account's usage guard answer, asked once a pass. */
   usage: Map<string, Promise<string | null>>;
@@ -500,7 +505,7 @@ export class TriggerWatcher {
   private heldByTriggers(trigger: Trigger): boolean {
     if (!this.runs(trigger)) return true;
     const settings = this.settings();
-    if (!inActiveHours(settings.activeHours, this.now())) return true;
+    if (!inActiveHours(triggerHours(trigger, settings.activeHours), this.now())) return true;
     if (settings.usageGuardPercent === null || !this.deps.usageAbove) return false;
     const known = this.usageAbove.get(usageKey(trigger));
     if (!known || this.now() - known.at >= USAGE_ASK_MS) this.askUsage(trigger, settings.usageGuardPercent);
@@ -651,7 +656,9 @@ export class TriggerWatcher {
       // Off (all triggers, its project's, or its own): no checks, no gh calls.
       if (!this.runs(trigger) || this.pipelineGone(trigger)) continue;
       // Outside active hours only Check now looks (what it finds waits for the window).
-      if (!forced && (!budget.inHours || !triggerDue(trigger, now))) continue;
+      const hours = triggerHours(trigger, budget.hours);
+      if (!forced && (!inActiveHours(hours, now) || !triggerDue(trigger, now))) continue;
+      this.afterQuiet(trigger, hours, now);
       checked.add(trigger.id);
       await this.checkOne(trigger, found);
     }
@@ -670,6 +677,21 @@ export class TriggerWatcher {
     // After the labels: a review's pull request says reviewed before its session's Done takes the working label off.
     this.finishDone();
     if (this.snapshot() !== before) this.deps.changed();
+  }
+
+  /**
+   * The first check after a trigger's active hours open again: with Skip (its own `afterPause`, else Triggers settings'
+   * When turned on again) what changed while it was quiet is marked as seen, as after a pause. With Start the check
+   * finds it, oldest first. Only when it was checked before the window closed: a new trigger seeds anyway.
+   */
+  private afterQuiet(trigger: Trigger, hours: ActiveHours | null, now: number): void {
+    const last = trigger.lastCheckedAt;
+    if (last === null || trigger.seededAt === null || !inActiveHours(hours, now)) return;
+    const opened = openedAfterQuiet(hours, last, now);
+    if (opened === null || resumeChoice(trigger, this.resumeChoice()) !== 'skip') return;
+    // From when it went quiet after its last check (or that check, when it already was quiet then) to when it opened.
+    const since = inActiveHours(hours, last) ? (hoursChangeAt(hours, last) ?? last) : last;
+    this.deps.store.skip(trigger.id, since, opened);
   }
 
   /** The one order of triggers and events (`triggerOrder`), with Triggers settings' project order. */
@@ -1184,7 +1206,7 @@ export class TriggerWatcher {
       const held = store.events().filter((e) => e.status === 'queued' && e.itemId && this.deps.queued(e.itemId) && (this.deps.queuedAt?.(e.itemId) ?? now) >= dayStart).length;
       startsLeft = Math.max(0, settings.maxStartsPerDay - store.startsSince(dayStart) - held);
     }
-    return { cap: settings.maxAtOnce, highSlots: settings.highSlots, startsLeft, inHours: inActiveHours(settings.activeHours, now), usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
+    return { cap: settings.maxAtOnce, highSlots: settings.highSlots, startsLeft, hours: settings.activeHours, usageGuard: settings.usageGuardPercent, usage: new Map(), told: new Set() };
   }
 
   /**
@@ -1195,7 +1217,7 @@ export class TriggerWatcher {
   private async allowance(trigger: Trigger): Promise<{ n: number; reason: string | null }> {
     const budget = this.budget;
     if (!budget) return { n: Infinity, reason: null };
-    if (!budget.inHours) return { n: 0, reason: 'waits: outside active hours' };
+    if (!inActiveHours(triggerHours(trigger, budget.hours), this.now())) return { n: 0, reason: 'waits: outside active hours' };
     if (budget.usageGuard !== null && this.deps.usageAbove) {
       const key = usageKey(trigger);
       let above = budget.usage.get(key);

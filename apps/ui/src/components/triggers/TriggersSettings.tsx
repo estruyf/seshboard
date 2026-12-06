@@ -133,7 +133,7 @@ export function TriggersSettings() {
             segments={WHEN_ON_AGAIN.map((c) => ({ ...c, data: { 'data-when-on-again': c.value } }))}
           />
         </Row>
-        <p className="pt-2 text-meta text-muted" data-when-on-again-note>A trigger with its own choice (After a pause or time off, in its Limits) follows that. When nobody can answer (a timed off ending, the phone, the menu bar, an agent), Ask starts what came in.</p>
+        <p className="pt-2 text-meta text-muted" data-when-on-again-note>A trigger with its own choice (After a pause, time off or quiet hours, in its Limits) follows that. When nobody can answer (a timed off ending, the phone, the menu bar, an agent), Ask starts what came in.</p>
       </Card>
 
       <Card title="Limits" hook="limits">
@@ -148,7 +148,7 @@ export function TriggersSettings() {
           onChange={(maxAtOnce) => save(capPatch(maxAtOnce, latest().highSlots))}
         />
         <OptionalLimit label="Most starts per day" detail="All triggers together, by the local day." value={settings.maxStartsPerDay} min={1} max={1000} fallback={20} hook="triggers-max-per-day" onChange={(maxStartsPerDay) => save({ maxStartsPerDay })} />
-        <Row label="Active hours" detail="Only check and start in this window.">
+        <Row label="Active hours" detail="Only check and start in this window. A trigger with its own hours, in its When may it run?, follows those.">
           {hours && (
             <>
               <SegmentedControl<string>

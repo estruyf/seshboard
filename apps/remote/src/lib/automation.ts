@@ -1,4 +1,4 @@
-import { backOnLine, needsYouReason, pausedByImport, triggerHoldLine, type RemoteAutomation, type RemoteTrigger } from '@seshboard/protocol/remote-client';
+import { backOnLine, needsYouReason, pausedByImport, triggerHoldLine, untilClock, type RemoteAutomation, type RemoteTrigger } from '@seshboard/protocol/remote-client';
 
 // The phone's page for triggers and schedules (`automation.*`): what a row says, how the list is ordered, and the lines
 // under the two switches. Without React, so they are tested on their own. The words are the computer's own
@@ -31,7 +31,7 @@ export function triggerRows(triggers: readonly RemoteTrigger[], now: number): Tr
       id: t.id,
       name: t.name,
       project: t.project,
-      why: triggerHoldLine(t, t.held) ?? needsYouReason(t, now),
+      why: triggerHoldLine(t, t.held) ?? needsYouReason(t, now) ?? (t.quietUntil ? `Quiet until ${untilClock(t.quietUntil, now)}` : null),
       needsYou: needsYouReason(t, now) !== null,
       paused: t.paused,
       held: !t.paused && t.held !== null,

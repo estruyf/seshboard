@@ -95,6 +95,14 @@ export type StateLabels = z.infer<typeof StateLabels>;
 export const TriggerAfterPause = z.enum(['default', 'start', 'skip']);
 export type TriggerAfterPause = z.infer<typeof TriggerAfterPause>;
 
+/** A window of the week in which triggers check and start. Days: 0 Sunday to 6 Saturday; times `HH:MM`, local. */
+export const ActiveHours = z.object({
+  days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+  from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+});
+export type ActiveHours = z.infer<typeof ActiveHours>;
+
 /** A trigger: starts a session in its project when its source has a new event. */
 export const Trigger = z.object({
   id: z.string().min(1).max(100),
@@ -124,6 +132,11 @@ export const Trigger = z.object({
    * Triggers settings, then oldest first. Travels with the trigger.
    */
   priority: z.enum(['high', 'normal', 'low']).default(TRIGGER_DEFAULTS.priority),
+  /**
+   * Its own window of the week: it checks and starts only inside it, and Triggers settings' active hours don't apply to
+   * it. Null: Triggers settings' active hours, if any, else any time.
+   */
+  activeHours: ActiveHours.nullable().default(null),
   /** How often its source is checked, in minutes. Due on the clock: every 5 minutes is :00, :05, :10… */
   intervalMinutes: z.number().int().min(TRIGGER_LIMITS.interval.min).max(TRIGGER_LIMITS.interval.max).default(TRIGGER_DEFAULTS.intervalMinutes),
   stateLabels: StateLabels.default(StateLabels.parse({})),
@@ -179,6 +192,12 @@ export const TriggerSave = Trigger.omit({
   id: z.string().min(1).max(100).optional(),
   /** Left out: a new trigger gets the default from Triggers settings, a changed one keeps its own. */
   waiting: z.enum(['list', 'none']).optional(),
+  /** Left out: a new trigger has none, a changed one keeps its own. */
+  activeHours: ActiveHours.nullable()
+    .optional()
+    .describe(
+      'Only check and start in this window of the week, local time: days 0 (Sunday) to 6 (Saturday), from and to as "HH:MM". A window that ends before it starts runs past midnight (22:00 to 06:00); from equal to to is the whole day. null: any time (or Triggers settings\' active hours). Leave out to keep what it has.',
+    ),
   /** Left out: a new trigger is Normal, a changed one keeps its own. */
   priority: z
     .enum(['high', 'normal', 'low'])
@@ -340,14 +359,6 @@ export type TurnOnChoice = z.infer<typeof TurnOnChoice>;
 /** A project's triggers switch, for a project that has one set. */
 export const ProjectTriggerSwitch = z.object({ root: AbsolutePath, switch: AutomationSwitch });
 export type ProjectTriggerSwitch = z.infer<typeof ProjectTriggerSwitch>;
-
-/** A window of the week in which triggers check and start. Days: 0 Sunday to 6 Saturday; times `HH:MM`, local. */
-export const ActiveHours = z.object({
-  days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
-  from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-});
-export type ActiveHours = z.infer<typeof ActiveHours>;
 
 /** Triggers settings: the global switch, the limits over all triggers, and what a new trigger starts with. */
 export const TriggerSettings = z.object({

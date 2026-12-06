@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { pausedByImport, type AutomationSwitch, type ProjectTriggerSwitch, type RemoteAutomation, type Trigger, type TriggerSettings } from '@seshboard/protocol';
+import { pausedByImport, quietUntil, type AutomationSwitch, type ProjectTriggerSwitch, type RemoteAutomation, type Trigger, type TriggerSettings } from '@seshboard/protocol';
 
 // What the phone is told about triggers and the switches (`automation.get`, `automation.changed`): built in one place, so
 // both always fit the contract (names and the list cut to its limits) and neither carries a folder.
@@ -47,7 +47,9 @@ export const phoneMayResume = (trigger: Pick<Trigger, 'paused' | 'pausedReason'>
 
 export interface AutomationInput {
   triggers: readonly Trigger[];
-  settings: Pick<TriggerSettings, 'switch'>;
+  settings: Pick<TriggerSettings, 'switch'> & Partial<Pick<TriggerSettings, 'activeHours'>>;
+  /** For when a trigger outside its active hours checks again; left out, the phone isn't told. */
+  now?: number;
   projectSwitches: readonly ProjectTriggerSwitch[];
   schedulesSwitch: AutomationSwitch;
   schedules: number;
@@ -72,6 +74,7 @@ export function remoteAutomation(input: AutomationInput): RemoteAutomation {
       lastError: say(trigger.lastError, REASON_MAX),
       blockedUntil: trigger.blockedUntil,
       held: !input.settings.switch.on ? ('all' as const) : off.has(trigger.projectRoot) ? ('project' as const) : null,
+      quietUntil: input.now === undefined ? null : quietUntil(trigger, input.settings.activeHours ?? null, input.now),
     })),
     triggersSwitch: input.settings.switch,
     schedulesSwitch: input.schedulesSwitch,

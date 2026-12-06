@@ -1,5 +1,10 @@
 import {
   DEFAULT_STATE_LABELS,
+  describeHours,
+  formatNext,
+  hoursChangeAt,
+  inActiveHours,
+  type ActiveHours,
   defaultTriggerName,
   effectiveMaxAtOnce,
   eventRef,
@@ -133,11 +138,13 @@ export interface TriggerForm {
   priority: TriggerPriority;
   /** What happens with what came in while it was off: Triggers settings' choice (`default`), or its own. */
   afterPause: TriggerAfterPause;
+  /** Its own window of the week; null: Triggers settings' active hours, or any time. */
+  activeHours: ActiveHours | null;
   intervalMinutes: number;
   paused: boolean;
 }
 
-/** The editor's After a pause or time off, in its order: the default first, which a new trigger starts on. */
+/** The editor's After a pause, time off or quiet hours, in its order: the default first, which a new trigger starts on. */
 export const AFTER_PAUSE_CHOICES: ReadonlyArray<{ value: TriggerAfterPause; label: string; detail: string }> = [
   { value: 'default', label: 'Use the default', detail: '' },
   { value: 'start', label: 'Start what came in', detail: 'Oldest first, within its limits, whatever the turn-on asks. Each item is looked at again before it starts.' },
@@ -216,6 +223,7 @@ export function newTriggerForm(
     maxWaiting: fresh.maxWaiting,
     priority: 'normal',
     afterPause: 'default',
+    activeHours: null,
     intervalMinutes: fresh.intervalMinutes,
     paused: false,
   };
@@ -260,6 +268,7 @@ export function triggerForm(trigger: Trigger): TriggerForm {
     maxWaiting: trigger.maxWaiting,
     priority: priorityOf(trigger),
     afterPause: trigger.afterPause ?? 'default',
+    activeHours: trigger.activeHours ?? null,
     intervalMinutes: trigger.intervalMinutes,
     paused: trigger.paused,
   };
@@ -343,6 +352,7 @@ export function formToSave(form: TriggerForm): TriggerSave {
     maxWaiting: clamp(form.maxWaiting, TRIGGER_LIMITS.waiting),
     priority: form.priority,
     afterPause: form.afterPause,
+    activeHours: form.activeHours,
     intervalMinutes: clamp(form.intervalMinutes, TRIGGER_LIMITS.interval),
     // State labels are for issues and reviews; Assign to me for a label alone, since with an assignee every issue has one.
     stateLabels: hasStateLabels(form.kind) ? form.stateLabels : { ...form.stateLabels, on: false },
@@ -414,10 +424,10 @@ export function triggerSummary(
 }
 
 /** The editor's sections, in order: issues and reviews triggers can do something on GitHub, CI's can't. */
-export type TriggerSection = 'when' | 'which' | 'github' | 'start' | 'limits';
-export const triggerSections = (kind: TriggerForm['kind']): TriggerSection[] => (hasStateLabels(kind) ? ['when', 'which', 'github', 'start', 'limits'] : ['when', 'which', 'start', 'limits']);
+export type TriggerSection = 'when' | 'which' | 'github' | 'start' | 'hours' | 'limits';
+export const triggerSections = (kind: TriggerForm['kind']): TriggerSection[] => (hasStateLabels(kind) ? ['when', 'which', 'github', 'start', 'hours', 'limits'] : ['when', 'which', 'start', 'hours', 'limits']);
 
-/** A section's number, by its place: CI's are 1 to 4. */
+/** A section's number, by its place: CI's are 1 to 5. */
 export const sectionNumber = (kind: TriggerForm['kind'], section: TriggerSection) => triggerSections(kind).indexOf(section) + 1;
 
 /** Which section the form's problem (`formProblem`) is in, or `name` for the title; null when there is none. */
@@ -432,9 +442,10 @@ export function problemSection(form: TriggerForm): TriggerSection | 'name' | nul
   return startProblem || form.name.trim() ? 'start' : 'name';
 }
 
-/** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, Limits at their defaults (After a pause on Use the default too). */
+/** Whether a section may show as one line: GitHub with nothing to do on the issue or pull request, When may it run? on Any time, Limits at their defaults (After a pause on Use the default too). */
 export function foldable(form: TriggerForm, section: TriggerSection): boolean {
   if (section === 'github') return hasStateLabels(form.kind) && !form.stateLabels.on && !(form.kind === 'issues' && form.which === 'label' && form.assignOnPickUp);
+  if (section === 'hours') return form.activeHours === null;
   if (section === 'limits') return formToSave(form).maxAtOnce === LIMIT_DEFAULTS.atOnce && form.waiting === 'none' && form.priority === 'normal' && form.afterPause === 'default';
   return false;
 }
@@ -464,6 +475,17 @@ export function limitsLine(form: Pick<TriggerForm, 'start' | 'workspace' | 'maxA
   const after = form.afterPause === 'skip' ? ', skips what came in after a pause' : form.afterPause === 'start' ? ', starts what came in after a pause' : '';
   return `${atOnce} ${unit} at once, ${rest}${form.priority && form.priority !== 'normal' ? `, ${PRIORITY_NAME[form.priority].toLowerCase()} priority` : ''}${after}`;
 }
+
+/** Whether a trigger's own hours let it run now, and when that changes: "Active now, quiet from today 18:00". */
+export function hoursStatus(hours: ActiveHours, now: number): string {
+  const change = hoursChangeAt(hours, now);
+  const when = change === null ? null : formatNext(change, now).replace(/^(Today|Tomorrow)/, (word) => word.toLowerCase());
+  if (inActiveHours(hours, now)) return when ? `Active now, quiet from ${when}.` : 'Active now, all the time.';
+  return when ? `Quiet now, active from ${when}.` : 'Never active.';
+}
+
+/** A folded When may it run?: Triggers settings' hours, which a trigger without its own follows, or any time. */
+export const hoursLine = (settings: ActiveHours | null): string => (settings ? `Same as Triggers settings: ${describeHours(settings)}` : 'Any time');
 
 /** The footer's line: what the first check does. */
 export const firstCheckLine = (kind: TriggerKind) =>

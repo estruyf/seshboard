@@ -1263,4 +1263,8 @@ export const migrations: readonly string[] = [
   CREATE INDEX agent_links_session ON agent_links (session_id);
   CREATE INDEX agent_links_peer ON agent_links (peer_session_id);
   `,
+  // v85: a trigger's own active hours (JSON `{ days, from, to }`), null for Triggers settings' hours or any time.
+  `
+  ALTER TABLE triggers ADD COLUMN active_hours TEXT;
+  `,
 ];

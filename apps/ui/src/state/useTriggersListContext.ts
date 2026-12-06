@@ -24,7 +24,7 @@ export function useTriggersListContext(now: number): ListContext {
   const projects = useProjects((s) => s.projects);
   return useMemo(
     () => ({
-      switches: { global: settings.switch, projects: projectSwitches },
+      switches: { global: settings.switch, projects: projectSwitches, hours: settings.activeHours },
       now,
       projectName: (root) => projects.get(root)?.name ?? basename(root),
       repoOf: (root) => repoInfo.get(root)?.repo ?? null,

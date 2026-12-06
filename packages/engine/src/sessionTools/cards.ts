@@ -1,4 +1,4 @@
-import { describe as describeRule, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type Trigger, type TriggerSave, type TriggerSettings } from '@seshboard/protocol';
+import { describe as describeRule, describeHours, effectiveMaxAtOnce, type ApprovalCard, type PipelineSave, type PipelineStep, type ProjectAction, type ScheduleRule, type Trigger, type TriggerSave, type TriggerSettings } from '@seshboard/protocol';
 
 /*
  * What an approval card shows for each kind of save or start (docs/seshboard-tools.md): a short preview, every prompt
@@ -168,6 +168,10 @@ export function triggerCard(
   const afterPauseBefore = before?.afterPause ?? null;
   const afterPause = trigger.afterPause ?? afterPauseBefore ?? 'default';
   if (afterPauseBefore === null ? afterPause !== 'default' : afterPause !== afterPauseBefore) lines.push(line('After a pause', AFTER_PAUSE_WORDS[afterPause]));
+  // A new one's own hours, or a change of a saved one's (back to none too). Left out of a change, they stay.
+  const hoursBefore = before?.activeHours ?? null;
+  const hours = trigger.activeHours === undefined ? hoursBefore : trigger.activeHours;
+  if (JSON.stringify(hours) !== JSON.stringify(hoursBefore)) lines.push(line('Active', hours ? describeHours(hours) : 'any time, or as Triggers settings say'));
   const wants = riskyParts(trigger);
   const had = riskyParts(before);
   const ask = (key: keyof typeof wants) => wants[key] && !had[key];

@@ -1,4 +1,4 @@
-import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerAfterPause, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
+import { backOnLine, dayDiff, triggerHoldLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pad2 as pad, pausedByImport, pausedBySeshboard, untilClock, type ActiveHours, type AutomationSwitch, type OffChoice, type ProjectTriggerSwitch, type Trigger, type TriggerAfterPause, type TriggerLookResult, type TriggerSettings, type TurnOnChoice } from '@seshboard/protocol/client';
 
 // The words and rules the Triggers view shares with the tray and the phone are in `packages/protocol/src/automationSwitch.ts`.
 export { backOnLine, MORNING_HOUR, needsYouReason, OFF_CHOICES, offUntilFor, pausedByImport, pausedBySeshboard, untilClock, type OffChoice };
@@ -39,6 +39,8 @@ export function capPatch(cap: number | null, highSlots: number): Pick<TriggerSet
 export interface SwitchState {
   global: AutomationSwitch;
   projects: readonly ProjectTriggerSwitch[];
+  /** Triggers settings' active hours, for a trigger without its own; left out where nobody reads them. */
+  hours?: ActiveHours | null;
 }
 
 /** A project's triggers switch; a project without one is on. */
