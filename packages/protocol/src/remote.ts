@@ -722,6 +722,14 @@ export const remoteContract = {
      * the Read level for its project. Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
      */
     'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
+    /**
+     * A message from an agent on the calling computer to a session it started here: written as an agent message
+     * (`writeAgentMessage`, with the calling computer's name) and queued in its Up next. Needs the Message level for
+     * its project. With `REMOTE_FEATURE_AGENT_MESSAGES`.
+     */
+    'session.message': { params: z.object({ sessionId: SessionId, text: Prompt, agent: RemoteAgentOrigin }), result: z.object({}) },
+    /** The last reply of a session the calling computer's agent started here, as `session.message` checks. With `REMOTE_FEATURE_AGENT_MESSAGES`. */
+    'session.reply': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ reply: z.string().nullable() }) },
     /** What changed in the session's checkout (its worktree when it has one), not committed yet. */
     'changes.get': {
       params: z.object({ sessionId: SessionId }),

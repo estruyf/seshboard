@@ -39,6 +39,12 @@ export class AgentWaits {
     return heard;
   }
 
+  /** Someone waits for `sessionId`'s turn to end. */
+  waitedOn(sessionId: string): boolean {
+    for (const wait of this.waits) if (wait.to === sessionId) return true;
+    return false;
+  }
+
   /**
    * Waiting on `to` would never end: `to` waits on `from` already, and `from`'s message would sit in its Up next
    * behind the open call. Followed through every wait, so a ring of three is caught too.

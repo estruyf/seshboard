@@ -15,6 +15,11 @@ export interface RemoteTurnEnd {
 export class RemoteTurns {
   private readonly seen = new Map<string, Map<string, CompanionStatus>>();
 
+  /** A session's status in its computer's last list; undefined before one came. */
+  status(computerId: string, sessionId: string): CompanionStatus | undefined {
+    return this.seen.get(computerId)?.get(sessionId);
+  }
+
   /** A computer's list, now: the turns of `watched` sessions that ended since the last list. */
   onList(computerId: string, sessions: ReadonlyArray<{ id: string; status: CompanionStatus }>, watched: (sessionId: string) => boolean): RemoteTurnEnd[] {
     const before = this.seen.get(computerId);

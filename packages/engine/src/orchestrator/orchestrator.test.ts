@@ -197,7 +197,7 @@ describe('Orchestrator: its sessions', () => {
     expect((await orchestrator.messageChild('plain', { session: 'worker-1', text: ' Which callback URL? ' })).text).toContain('Sent to "Fix login"');
     expect(parseAgentMessage(sent[0]!.text)).toEqual({ sessionId: 'plain', title: 'A session', computer: null, text: 'Which callback URL?' });
     expect(await orchestrator.messageChild('stranger', { session: 'worker-1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only message and wait for a session you started') });
-    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:r1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('another computer') });
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:r1', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only message and wait for a session you started') });
     expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: ' ' })).toMatchObject({ error: true });
   });
 
@@ -403,6 +403,8 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'agents.policy') return overrides.policy ?? { enabled: true, level: 'read', projects: 'all', modeCap: 'acceptEdits' };
         if (method === 'sessions.find') return { sessions: [{ id: 'r9', title: 'Login fix', updatedAt: Date.UTC(2026, 11, 5, 9, 30), did: 'Registered the callback' }] };
         if (method === 'catchup.get') return { catchUp: card('finished', ['Registered the callback']) };
+        if (method === 'session.message') return {};
+        if (method === 'session.reply') return { reply: 'myapp://auth/callback' };
         if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
         throw new Error(`unexpected ${method}`);
       },
@@ -544,6 +546,33 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
     await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'error' }]);
     expect(sent).toEqual([{ sessionId: 'orc', text: expect.stringContaining('"Windows smoke" (remote:c1:remote-1) failed.') }]);
+  });
+
+  it('messages a session it started there and waits for its reply there (#419)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents', 'agents.messages'] });
+    const { orchestrator, sent } = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic', report_back: true });
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'working' }]);
+    const answer = orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Which callback URL?', wait: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' } } });
+    await orchestrator.remoteListed('c1', [{ id: 'remote-1', status: 'unread' }]);
+    const { text } = await answer;
+    expect(text).toContain('"Windows smoke" finished its turn.');
+    expect(text).toContain('Its last reply:\n\nmyapp://auth/callback');
+    // The wait stood in for the Session update report_back would send.
+    expect(sent).toEqual([]);
+  });
+
+  it('refuses a message there below the Message level, or to a computer too old to take it (#419)', async () => {
+    const { computers, localProject } = remote({ features: ['agents', 'agents.messages'] });
+    const { orchestrator } = setup({ computers, localProject, agentsOut: () => READ });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'q' })).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not message sessions on mystic') });
+    const old = remote({ features: ['agents'] });
+    const second = setup({ computers: old.computers, localProject: old.localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await second.orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect(await second.orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'q' })).toMatchObject({ error: true, text: expect.stringContaining('can’t take messages from agents') });
   });
 
   it('refuses what this computer doesn’t allow, and a computer too old to share, before asking it (#419)', async () => {

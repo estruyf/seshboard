@@ -124,6 +124,12 @@ export const REMOTE_FEATURE_AUTOMATION = 'automation';
 export const REMOTE_FEATURE_AGENTS = 'agents';
 
 /**
+ * In `hello`'s `features`: `session.message` and `session.reply` answer (#419), so an agent on another computer can
+ * message a session it started here and read its reply, where the policy for agents allows Message.
+ */
+export const REMOTE_FEATURE_AGENT_MESSAGES = 'agents.messages';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

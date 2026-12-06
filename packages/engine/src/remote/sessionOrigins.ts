@@ -10,7 +10,7 @@ export const SESSION_ORIGINS_MAX = 2_000;
  * on this computer itself has none. An agent's start on another computer (#419) also keeps the session that asked.
  */
 export class SessionOrigins {
-  private readonly statements: Record<'all' | 'add' | 'trim', StatementSync>;
+  private readonly statements: Record<'all' | 'one' | 'add' | 'trim', StatementSync>;
 
   constructor(
     db: DatabaseSync,
@@ -18,6 +18,7 @@ export class SessionOrigins {
   ) {
     this.statements = {
       all: db.prepare('SELECT session_id, device_id, device_name, agent_title FROM remote_session_origins'),
+      one: db.prepare('SELECT device_id, agent_session_id FROM remote_session_origins WHERE session_id = ?'),
       add: db.prepare('INSERT OR REPLACE INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, ?, ?, ?)'),
       trim: db.prepare('DELETE FROM remote_session_origins WHERE rowid NOT IN (SELECT rowid FROM remote_session_origins ORDER BY started_at DESC, rowid DESC LIMIT ?)'),
     };
@@ -27,6 +28,12 @@ export class SessionOrigins {
   add(sessionId: string, device: { id: string; name: string }, agent?: { sessionId: string; title: string }): void {
     this.statements.add.run(sessionId, device.id, device.name, this.now(), agent?.sessionId ?? null, agent?.title ?? null);
     this.statements.trim.run(SESSION_ORIGINS_MAX);
+  }
+
+  /** The device that started a session from afar, and the session whose agent there asked for it (null: a person). */
+  agentOf(sessionId: string): { deviceId: string; agentSessionId: string | null } | null {
+    const row = this.statements.one.get(sessionId) as { device_id: string; agent_session_id: string | null } | undefined;
+    return row ? { deviceId: row.device_id, agentSessionId: row.agent_session_id } : null;
   }
 
   /**

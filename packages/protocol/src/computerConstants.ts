@@ -75,6 +75,8 @@ export const COMPUTER_METHODS = [
   'agents.policy',
   'sessions.find',
   'session.brief',
+  'session.message',
+  'session.reply',
   'changes.get',
   'changes.diff',
   'changes.commit',

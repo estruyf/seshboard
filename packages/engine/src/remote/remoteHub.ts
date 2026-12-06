@@ -8,6 +8,7 @@ import {
   type AgentPolicy,
   type RemoteAgentOrigin,
   type RemoteAgentPolicy,
+  writeAgentMessage,
   branchOfBase,
   isBranchBase,
   remoteBaseListed,
@@ -313,6 +314,10 @@ export interface RemoteHubOptions {
   findSessions?(root: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>>;
   /** A session's brief without its folder, as session linking writes it, for an agent on another computer (`session.brief`). */
   brief?(sessionId: string, label: string): Promise<string>;
+  /** Puts an agent's message in a session's Up next (`session.message`), as a message of its own, not a person's. */
+  agentMessage?(sessionId: string, text: string): Promise<void>;
+  /** A session's last reply (`session.reply`). */
+  lastReply?(sessionId: string): Promise<string | null>;
   /** Ask about this session, as on the computer: the answer comes through `askEvent`. */
   ask(sessionId: string, question: string, threadId: string | undefined, replaces: string | undefined): { threadId: string; id: string; at: number };
   askThreads(sessionId: string): AskThreadList;
@@ -1101,6 +1106,19 @@ export class RemoteHub {
     return policy;
   }
 
+  /**
+   * A session an agent on `device` may message (#419): listed, in a project the policy allows at Message, and started
+   * here by that very session (`remote_session_origins`). Links between sessions it didn't start come later.
+   */
+  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): RemoteSession {
+    const listed = this.list().sessions.find((s) => s.id === sessionId);
+    if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
+    this.checkAgent(device, agent, 'message', listed.projectId);
+    const origin = this.origins.agentOf(sessionId);
+    if (origin?.deviceId !== device.id || origin.agentSessionId !== agent.sessionId) throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session, so you can’t message it.`);
+    return listed;
+  }
+
   /** A phone may only touch the sessions it can see in its list. */
   private checkSession(sessionId: string): void {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
@@ -1478,6 +1496,17 @@ export class RemoteHub {
         const found = await this.options.findSessions(project.root, query || null, limit);
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
+      },
+      'session.message': async ({ sessionId, text, agent }) => {
+        const listed = this.agentTarget(device, agent, sessionId);
+        if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
+        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
+        this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
+        return {};
+      },
+      'session.reply': async ({ sessionId, agent }) => {
+        this.agentTarget(device, agent, sessionId);
+        return { reply: (await this.options.lastReply?.(sessionId).catch(() => null)) ?? null };
       },
       'session.brief': async ({ sessionId, agent }) => {
         // Only a session the list shows, in a project the policy allows.

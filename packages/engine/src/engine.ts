@@ -3830,6 +3830,12 @@ export function createEngine(options: EngineOptions): Engine {
       catchUp: (sessionId) => catchUp.get(sessionId),
       findSessions,
       brief: (sessionId, label) => links.briefElsewhere(label, sessionId),
+      agentMessage: async (sessionId, text) => {
+        // Queued as an agent's message: not a person's prompt, so it doesn't reset the target's message limits.
+        await hosts.send({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+        sessions.wake(sessionId);
+      },
+      lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
       changes: async (sessionId) => {
         const cwd = sessionCwd(sessionId);
         if (!cwd) return null;

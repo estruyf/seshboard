@@ -284,6 +284,8 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
     catchUp: () => card,
     findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
+    agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
+    lastReply: async () => 'myapp://auth/callback',
     ask: (sessionId, question, threadId) => (calls.push(`ask ${sessionId} ${question} ${threadId ?? 'new'}`), { threadId: threadId ?? 't1', id: `q${calls.length}`, at: 5 }),
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
     changes: async () => listChanges(repo, 'uncommitted'),
@@ -326,7 +328,7 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   });
   const port = await freePort();
   const on = (change: Partial<RemoteSettings> = {}) => hub.configure({ enabled: true, port, ...change });
-  return { hub, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
+  return { hub, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
@@ -608,6 +610,27 @@ describe('Remote hub', () => {
     expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'start', projects: 'all', modeCap: 'acceptEdits' });
     hub.setAgents(mac.id, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
     expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+  });
+
+  it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {
+    const { hub, db, port, on, calls } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    const message = { sessionId: SESSION, text: 'Which callback URL?', agent };
+    // Not started by that session yet: refused, whatever the level.
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('wasn’t started by your session') });
+    db.prepare('INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, 1, ?, ?)').run(SESSION, device.id, device.name, 'a1', 'Windows login fix');
+    await expect(remote.call('session.message', { ...message, agent: { sessionId: 'a2', title: 'Other' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await remote.call('session.message', message);
+    expect(calls.at(-1)).toBe(`agent message to ${SESSION}: Message from the session "Windows login fix" (a1) on Phone (an agent, not the user). Reply by finishing your turn: your last reply goes back to it.\n\nWhich callback URL?`);
+    expect(await remote.call('session.reply', { sessionId: SESSION, agent })).toEqual({ reply: 'myapp://auth/callback' });
+    // Read is not enough.
+    hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('may not message sessions') });
+    await expect(remote.call('session.reply', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
   });
 
   it('refuses every agent call while agents across computers are off (#419)', async () => {
