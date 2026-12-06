@@ -4188,7 +4188,7 @@
     },
     {
       "id": "feature:schedule-dialog",
-      "name": "Schedule a session dialog: Name, Repeat, At, If missed, Next runs, Runs with",
+      "name": "Schedule a session dialog: Name, Repeat (every 1 to 4 weeks from a start date; a day, the last day, or the nth or last weekday or working day of the month), At, During the day (every 15 minutes to 6 hours until a time), If missed, Ends (never, on a date, after a number of runs), Next runs, Runs with",
       "page": "new-session/schedules"
     },
     {
@@ -5717,6 +5717,11 @@
       "page": "projects/triggers"
     },
     {
+      "id": "feature:trigger-active-hours",
+      "name": "When may it run?: a trigger's own active hours (days of the week, from and to, all day or past midnight), used instead of Triggers settings' active hours, with Quiet until on its row and on the phone, and what came in while quiet following After a pause",
+      "page": "projects/triggers"
+    },
+    {
       "id": "feature:trigger-done-when-finished",
       "name": "Mark done when it finishes: a triggered session that ends without an error, or a pipeline run that is done, goes to Done instead of To review (and stops counting toward the focus limit), and its worktree lets the branch go",
       "page": "projects/triggers"
@@ -5853,7 +5858,7 @@
     },
     {
       "id": "feature:trigger-after-pause",
-      "name": "A trigger's own choice for what came in while it was off (After a pause or time off in the editor's Limits: Use the default, Start what came in, Skip it), shown in its card",
+      "name": "A trigger's own choice for what came in while it was off (After a pause, time off or quiet hours in the editor's Limits: Use the default, Start what came in, Skip it), shown in its card",
       "page": "projects/triggers"
     },
     {

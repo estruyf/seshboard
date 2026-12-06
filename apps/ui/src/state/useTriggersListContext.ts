@@ -24,7 +24,7 @@ export function useTriggersListContext(now: number): ListContext {
   const projects = useProjects((s) => s.projects);
   return useMemo(
     () => ({
-      switches: { global: settings.switch, projects: projectSwitches },
+      switches: { global: settings.switch, projects: projectSwitches, hours: settings.activeHours },
       now,
       projectName: (root) => projects.get(root)?.name ?? basename(root),
       repoOf: (root) => repoInfo.get(root)?.repo ?? null,
@@ -38,6 +38,6 @@ export function useTriggersListContext(now: number): ListContext {
       // A built-in hidden from the list still has a name.
       pipelineName: (id) => pipelines.find((p) => p.id === id)?.name ?? BUILT_IN_PIPELINES.find((p) => p.id === id)?.name ?? null,
     }),
-    [settings.switch, projectSwitches, repoInfo, profiles, defaultId, models, pipelines, projects, now],
+    [settings.switch, settings.activeHours, projectSwitches, repoInfo, profiles, defaultId, models, pipelines, projects, now],
   );
 }

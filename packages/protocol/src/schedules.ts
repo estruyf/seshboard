@@ -4,12 +4,34 @@
 
 /**
  * On which days a schedule runs. Days of the week are numbered as `Date.getDay()` does: 0 Sunday to 6 Saturday. `once`
- * runs on one local date (`YYYY-MM-DD`) and never again.
+ * runs on one local date (`YYYY-MM-DD`) and never again. `weekly` runs every `every` weeks (1 to 4, default 1), counted
+ * from the week of `from` (a local date, needed when `every` is more than 1), and never before `from`. `monthly` runs on
+ * day 1 to 31, or -1 for the last day. `monthlyNth` runs on the first to fourth (`nth` 1 to 4) or last (-1) weekday of
+ * the month, or working day (`workday`: Monday to Friday).
  */
-export type ScheduleRepeat = { kind: 'once'; date: string } | { kind: 'daily' } | { kind: 'weekdays' } | { kind: 'weekly'; days: number[] } | { kind: 'monthly'; day: number };
+export type ScheduleRepeat =
+  | { kind: 'once'; date: string }
+  | { kind: 'daily' }
+  | { kind: 'weekdays' }
+  | { kind: 'weekly'; days: number[]; every?: number; from?: string }
+  | { kind: 'monthly'; day: number }
+  | { kind: 'monthlyNth'; nth: number; weekday: number | 'workday' };
 
-/** A schedule's rule: the days, and the local time as `HH:MM` (24-hour). */
-export type ScheduleRule = ScheduleRepeat & { time: string };
+/**
+ * When a repeating schedule stops: after its runs on a local date (`date`), or after a number of runs (`after`). `done`
+ * is how many of those runs happened (started or queued), Seshboard's own count: the scheduler adds to it and a save
+ * keeps the stored one (`carryDone`).
+ */
+export type ScheduleEnds = { kind: 'date'; date: string } | { kind: 'after'; runs: number; done?: number };
+
+/** Runs again during the day: every `everyMinutes` (15 to 360) after the rule's time, up to and with `until` (`HH:MM`). */
+export type ScheduleDuring = { everyMinutes: number; until: string };
+
+/**
+ * A schedule's rule: the days, the local time as `HH:MM` (24-hour), more runs during the day (none, when left out; not
+ * for once), and when it ends (never, when left out).
+ */
+export type ScheduleRule = ScheduleRepeat & { time: string; repeatDuring?: ScheduleDuring; ends?: ScheduleEnds };
 
 /** What a schedule does with runs that were due while Seshboard was closed or the computer slept. */
 export type ScheduleMissed = 'run' | 'skip';
@@ -59,8 +81,46 @@ export function ruleProblem(rule: ScheduleRule): string | null {
     if (rule.days.length === 0) return 'Pick at least one day.';
     if (rule.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return 'Pick days of the week.';
   }
-  if (rule.kind === 'monthly' && (!Number.isInteger(rule.day) || rule.day < 1 || rule.day > 31)) return 'Pick a day from 1 to 31.';
+  if (rule.kind === 'weekly' && rule.every !== undefined) {
+    if (!Number.isInteger(rule.every) || rule.every < 1 || rule.every > 4) return 'Pick every 1 to 4 weeks.';
+    if (rule.every > 1 && !rule.from) return 'Pick the date it starts from.';
+  }
+  if (rule.kind === 'weekly' && rule.from !== undefined && !parseDate(rule.from)) return 'Pick the date it starts from.';
+  if (rule.kind === 'monthly' && (!Number.isInteger(rule.day) || rule.day < -1 || rule.day > 31 || rule.day === 0)) return 'Pick a day from 1 to 31.';
+  if (rule.kind === 'monthlyNth') {
+    if (![1, 2, 3, 4, -1].includes(rule.nth)) return 'Pick the first to fourth, or the last.';
+    if (rule.weekday !== 'workday' && (!Number.isInteger(rule.weekday) || rule.weekday < 0 || rule.weekday > 6)) return 'Pick a day of the week.';
+  }
+  if (rule.repeatDuring) {
+    if (rule.kind === 'once') return 'A one-time schedule runs once.';
+    const { everyMinutes, until } = rule.repeatDuring;
+    if (!Number.isInteger(everyMinutes) || everyMinutes < 15 || everyMinutes > 360) return 'Pick every 15 minutes to 6 hours.';
+    const end = parseTime(until);
+    const start = parseTime(rule.time)!;
+    if (!end || end.hours * 60 + end.minutes <= start.hours * 60 + start.minutes) return 'Pick an until time after the first run.';
+  }
+  if (rule.ends) {
+    if (rule.kind === 'once') return 'A one-time schedule has no end.';
+    if (rule.ends.kind === 'date' && !parseDate(rule.ends.date)) return 'Pick the date it ends.';
+    if (rule.ends.kind === 'after' && (!Number.isInteger(rule.ends.runs) || rule.ends.runs < 1 || rule.ends.runs > 999)) return 'Pick 1 to 999 runs.';
+  }
   return null;
+}
+
+/** The day of the month the `nth` (1 to 4, or -1 for the last) such weekday or working day falls on. */
+function nthDay(year: number, month: number, nth: number, weekday: number | 'workday'): number | null {
+  const days: number[] = [];
+  for (let d = 1; d <= daysInMonth(year, month); d++) {
+    const wd = new Date(year, month, d).getDay();
+    if (weekday === 'workday' ? wd >= 1 && wd <= 5 : wd === weekday) days.push(d);
+  }
+  return (nth === -1 ? days[days.length - 1] : days[nth - 1]) ?? null;
+}
+
+/** Whole weeks from the week (Monday first) of `from` to the week of the date: 0 in `from`'s own week. */
+function weeksFrom(from: { year: number; month: number; date: number }, year: number, month: number, date: number): number {
+  const monday = (y: number, m: number, d: number) => Date.UTC(y, m, d - ((new Date(y, m, d).getDay() + 6) % 7));
+  return Math.round((monday(year, month, date) - monday(from.year, from.month, from.date)) / (7 * DAY_MS));
 }
 
 const daysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
@@ -75,12 +135,26 @@ function runsOn(rule: ScheduleRule, year: number, month: number, date: number): 
       return true;
     case 'weekdays':
       return weekday >= 1 && weekday <= 5;
-    case 'weekly':
-      return rule.days.includes(weekday);
+    case 'weekly': {
+      if (!rule.days.includes(weekday)) return false;
+      const from = rule.from ? parseDate(rule.from) : null;
+      if (!from) return true;
+      if (Date.UTC(year, month, date) < Date.UTC(from.year, from.month, from.date)) return false;
+      return weeksFrom(from, year, month, date) % (rule.every ?? 1) === 0;
+    }
     case 'monthly':
-      // Day 31 in a 30-day month (or 29 in a short February) runs on the month's last day.
-      return date === Math.min(rule.day, daysInMonth(year, month));
+      // Day 31 in a 30-day month (or 29 in a short February) runs on the month's last day; -1 is always the last day.
+      return date === (rule.day === -1 ? daysInMonth(year, month) : Math.min(rule.day, daysInMonth(year, month)));
+    case 'monthlyNth':
+      return date === nthDay(year, month, rule.nth, rule.weekday);
   }
+}
+
+/** The last moment a rule with an end date may run at: the end of that local day. Null without one. */
+function endMoment(rule: ScheduleRule): number | null {
+  if (rule.ends?.kind !== 'date') return null;
+  const day = parseDate(rule.ends.date);
+  return day ? new Date(day.year, day.month, day.date, 23, 59, 59, 999).getTime() : null;
 }
 
 /**
@@ -107,7 +181,8 @@ export function localMoment(year: number, month: number, date: number, hours: nu
  * The next `count` runs strictly after `from` (a timestamp), in order. Empty for a rule that can't be saved. Each run is
  * the rule's local time on a day it runs, so a run that DST or a time zone moves stays at the same time on the clock.
  */
-export function nextRuns(rule: ScheduleRule, from: number | Date, count: number): Date[] {
+export function nextRuns(rule: ScheduleRule, from: number | Date, count: number, skipped: readonly string[] = []): Date[] {
+  if (rule.ends?.kind === 'after' && skipped.length > 0) return ruleProblem(rule) ? [] : capLeft(nextRuns(withoutCount(rule), from, count), rule, skipped);
   const time = parseTime(rule.time);
   if (!time || ruleProblem(rule) || count <= 0) return [];
   const start = new Date(typeof from === 'number' ? from : from.getTime());
@@ -118,28 +193,83 @@ export function nextRuns(rule: ScheduleRule, from: number | Date, count: number)
     const at = localMoment(day.year, day.month, day.date, time.hours, time.minutes);
     return at > after ? [new Date(at)] : [];
   }
+  const left = runsLeft(rule);
+  if (left !== null) count = Math.min(count, left);
+  if (count <= 0) return [];
   const out: Date[] = [];
+  const end = endMoment(rule);
   // Days are walked by the calendar (not by adding 24 hours), so a 23- or 25-hour day doesn't skip or repeat one.
-  // Two years is enough to find a run of any rule that can be saved.
+  // Two years is enough to find a run of any rule that can be saved; a start date further away moves the walk there.
+  const begin = rule.kind === 'weekly' && rule.from ? parseDate(rule.from) : null;
+  const first = begin && new Date(begin.year, begin.month, begin.date).getTime() > start.getTime() ? new Date(begin.year, begin.month, begin.date) : start;
   for (let offset = 0; offset < 800 && out.length < count; offset++) {
-    const day = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
+    const day = new Date(first.getFullYear(), first.getMonth(), first.getDate() + offset);
     const [y, m, d] = [day.getFullYear(), day.getMonth(), day.getDate()];
     if (!runsOn(rule, y, m, d)) continue;
-    const at = localMoment(y, m, d, time.hours, time.minutes);
-    if (at > after) out.push(new Date(at));
+    for (const minutes of dayTimes(rule, time)) {
+      const at = localMoment(y, m, d, Math.floor(minutes / 60), minutes % 60);
+      if (end !== null && at > end) return out;
+      // Two times in a DST gap land on the same moment, the jump: it runs once.
+      if (at > after && at > (out[out.length - 1]?.getTime() ?? -Infinity)) out.push(new Date(at));
+      if (out.length >= count) return out;
+    }
   }
   return out;
 }
 
-/** The runs in `(after, until]`, oldest first: the ones that were due between two moments. Capped at `limit`. */
-export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 1_000): Date[] {
+/** A day's run times in minutes after midnight: the rule's time, then every `everyMinutes` up to and with `until`. */
+function dayTimes(rule: ScheduleRule, time: { hours: number; minutes: number }): number[] {
+  const first = time.hours * 60 + time.minutes;
+  const during = rule.repeatDuring;
+  const until = during ? parseTime(during.until) : null;
+  if (!during || !until) return [first];
+  const out: number[] = [];
+  for (let m = first; m <= until.hours * 60 + until.minutes; m += during.everyMinutes) out.push(m);
+  return out;
+}
+
+/**
+ * The runs in `(after, until]`, oldest first: the ones that were due between two moments. Capped at `limit`: enough
+ * for a 15-minute repeat over half a year.
+ */
+export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 20_000, skipped: readonly string[] = []): Date[] {
+  if (rule.ends?.kind === 'after' && skipped.length > 0) return ruleProblem(rule) ? [] : capLeft(runsBetween(withoutCount(rule), after, until, limit), rule, skipped);
+  // An `after` end has only its runs left to give, from wherever it is asked.
+  limit = Math.min(limit, runsLeft(rule) ?? Infinity);
   const out: Date[] = [];
   let from = after;
-  while (out.length < limit) {
-    const [next] = nextRuns(rule, from, 1);
-    if (!next || next.getTime() > until) break;
-    out.push(next);
-    from = next.getTime();
+  // In batches that double, so a short window walks a few days and a long one with many runs a day stays quick.
+  for (let batch = 16; out.length < limit; batch = Math.min(batch * 2, 4_096)) {
+    const runs = nextRuns(rule, from, Math.min(batch, limit - out.length));
+    if (!runs.length) break;
+    for (const run of runs) {
+      if (run.getTime() > until) return out;
+      out.push(run);
+    }
+    from = runs[runs.length - 1]!.getTime();
+  }
+  return out;
+}
+
+/** A rule without its end after a number of runs: every run it would have. */
+function withoutCount(rule: ScheduleRule): ScheduleRule {
+  const { ends: _, ...open } = rule;
+  return open as ScheduleRule;
+}
+
+/**
+ * Runs up to the rule's runs left, where a run you skipped (Skip this run, `skipped` as ISO times) doesn't use one: it
+ * won't start, so the run after it still comes.
+ */
+function capLeft(runs: Date[], rule: ScheduleRule, skipped: readonly string[]): Date[] {
+  const skip = new Set(skipped);
+  const left = runsLeft(rule) ?? Infinity;
+  const out: Date[] = [];
+  let counted = 0;
+  for (const run of runs) {
+    if (counted >= left) break;
+    out.push(run);
+    if (!skip.has(run.toISOString())) counted++;
   }
   return out;
 }
@@ -157,8 +287,34 @@ function dayList(days: readonly number[]): string {
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** The rule in words: "Every day at 08:00", "Weekdays at 08:00", "Mondays and Thursdays at 09:30", "On the 1st at 10:00". */
+const NTH_WORDS: Record<number, string> = { 1: 'first', 2: 'second', 3: 'third', 4: 'fourth', [-1]: 'last' };
+
+/** How a rule ends, in words after the rule: ", until Wed 30 Jun", ", 6 times"; empty when it doesn't. */
+function endsWords(ends: ScheduleEnds | undefined): string {
+  if (!ends) return '';
+  if (ends.kind === 'after') return ends.runs === 1 ? ', once' : `, ${ends.runs} times`;
+  const day = parseDate(ends.date);
+  return day ? `, until ${formatDay(new Date(day.year, day.month, day.date))}` : '';
+}
+
+/**
+ * The rule in words: "Every day at 08:00", "Weekdays at 08:00", "Mondays and Thursdays at 09:30", "Every 2 weeks on
+ * Thursdays at 15:00", "On the 1st at 10:00", "On the last day at 16:00", "On the last Friday at 10:00", "On the first
+ * working day at 09:00", with its end (", 6 times").
+ */
 export function describe(rule: ScheduleRule): string {
+  return describeRepeat(rule) + duringWords(rule.repeatDuring) + endsWords(rule.ends);
+}
+
+/** More runs during the day, in words after the rule: ", every 2 hours until 17:00"; empty when there are none. */
+function duringWords(during: ScheduleDuring | undefined): string {
+  if (!during) return '';
+  const m = during.everyMinutes;
+  const every = m === 60 ? 'every hour' : m % 60 === 0 ? `every ${m / 60} hours` : `every ${m} minutes`;
+  return `, ${every} until ${during.until}`;
+}
+
+function describeRepeat(rule: ScheduleRule): string {
   const at = `at ${rule.time}`;
   switch (rule.kind) {
     case 'once': {
@@ -171,13 +327,45 @@ export function describe(rule: ScheduleRule): string {
       return `Weekdays ${at}`;
     case 'weekly': {
       const days = new Set(rule.days);
+      if ((rule.every ?? 1) > 1) return `Every ${rule.every} weeks on ${dayList([...days])} ${at}`;
       if (days.size === 7) return `Every day ${at}`;
       if (days.size === 5 && [1, 2, 3, 4, 5].every((d) => days.has(d))) return `Weekdays ${at}`;
       return `${dayList([...days])} ${at}`;
     }
     case 'monthly':
-      return `On the ${ordinal(rule.day)} ${at}`;
+      return rule.day === -1 ? `On the last day ${at}` : `On the ${ordinal(rule.day)} ${at}`;
+    case 'monthlyNth':
+      return `On the ${NTH_WORDS[rule.nth] ?? ordinal(rule.nth)} ${rule.weekday === 'workday' ? 'working day' : DAY_NAMES[rule.weekday]} ${at}`;
   }
+}
+
+/**
+ * A saved rule's `after` count as the stored one had it: `done` is Seshboard's, never the caller's. It carries over any
+ * change to the rule (the time, the number of runs); a new `after` end starts at 0.
+ */
+export function carryDone(rule: ScheduleRule, before: ScheduleRule | null | undefined): ScheduleRule {
+  if (rule.ends?.kind !== 'after') return rule;
+  const { done: _, ...ends } = rule.ends;
+  const done = before?.ends?.kind === 'after' ? (before.ends.done ?? 0) : 0;
+  return { ...rule, ends: done > 0 ? { ...ends, done } : ends };
+}
+
+/** How many runs an `after` end has left; null for a rule without one. */
+export function runsLeft(rule: ScheduleRule): number | null {
+  return rule.ends?.kind === 'after' ? Math.max(0, rule.ends.runs - (rule.ends.done ?? 0)) : null;
+}
+
+/** A repeating schedule that won't run again: its end date passed, or its runs all happened. */
+export function ended(rule: ScheduleRule, now: number): boolean {
+  return rule.kind !== 'once' && !!rule.ends && nextRuns(rule, now, 1).length === 0;
+}
+
+/**
+ * The latest run in `(after, until]`, for the scheduler, which runs only that one (once for all it missed). An `after`
+ * end with runs left gives it however many came due, since one run uses one; null when none came due.
+ */
+export function latestRunBetween(rule: ScheduleRule, after: number, until: number): Date | null {
+  return runsBetween(rule.ends?.kind === 'after' && (runsLeft(rule) ?? 0) > 0 ? withoutCount(rule) : rule, after, until, Infinity).at(-1) ?? null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -252,7 +440,7 @@ export function nameFromPrompt(prompt: string, max = 80): string {
 /** The reason a run you skipped (Skip this run) is recorded with. */
 export const SKIPPED_BY_YOU = 'Skipped by you';
 
-/** A one-time schedule (Once) whose run has passed: it won't run again. */
+/** A one-time schedule (Once) whose run has passed: it won't run again. A repeating one that ended is `ended`. */
 export function oneTimeDone(rule: ScheduleRule, now: number): boolean {
   return rule.kind === 'once' && nextRuns(rule, now, 1).length === 0;
 }
@@ -288,7 +476,8 @@ export function upcomingRuns(schedules: readonly Listed[], from: number, days: n
   for (const schedule of schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    for (const at of runsBetween(schedule.rule, from, end - 1, (days + 1) * 4 + 64)) {
+    // Room for a 15-minute repeat all day, every day of the window.
+    for (const at of runsBetween(schedule.rule, from, end - 1, (days + 1) * 96 + 64, schedule.skippedRuns)) {
       out.push({ scheduleId: schedule.id, at: at.getTime(), cwd: schedule.draft.cwd, skipped: skipped.has(at.toISOString()) });
     }
   }

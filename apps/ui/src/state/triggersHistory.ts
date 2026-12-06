@@ -36,6 +36,7 @@ export function fieldsOfSave(save: TriggerSave): TriggerFields {
     paused: save.paused ?? false,
     priority: save.priority ?? TRIGGER_DEFAULTS.priority,
     afterPause: save.afterPause ?? TRIGGER_DEFAULTS.afterPause,
+    activeHours: save.activeHours ?? null,
     maxAtOnce: save.maxAtOnce ?? TRIGGER_DEFAULTS.maxAtOnce,
     waiting: save.waiting ?? TRIGGER_DEFAULTS.waiting,
     maxWaiting: save.maxWaiting ?? TRIGGER_DEFAULTS.maxWaiting,

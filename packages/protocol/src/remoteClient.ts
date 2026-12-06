@@ -12,6 +12,7 @@ export type { UsageLimit, UsageSnapshot } from './usage.ts';
 export type { RemoteLimitStanding } from './usageLimit.ts';
 export { apiRetryLine } from './apiRetry.ts';
 export { clockTime, limitKindName } from './queueStates.ts';
+export { describeHours } from './triggers.ts';
 export { backOnLine, triggerHoldLine, needsYouReason, OFF_CHOICES, offUntilFor, pausedByImport, untilClock, type OffChoice } from './automationSwitch.ts';
 export { safeLocale } from './locale.ts';
 export { continueList, type TextEdit } from './listContinue.ts';

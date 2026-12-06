@@ -47,6 +47,7 @@ import {
   type SoundPrefs,
   ATTENTION_MODE_LABEL,
   type AttentionPrefs,
+  carryDone,
 } from '@seshboard/protocol';
 import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
@@ -333,8 +334,8 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
     };
   }
   if (want.has('schedules') && stores.schedules) {
-    // The last run stays here: it points at sessions on this computer.
-    file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => schedule);
+    // The last run stays here: it points at sessions on this computer. So does an end's count of runs (`done`).
+    file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => ({ ...schedule, rule: carryDone(schedule.rule, null) }));
     if (stores.automation) file.schedulesSwitch = stores.automation.schedulesSwitch();
   }
   if (want.has('triggers') && stores.triggers) {
@@ -823,10 +824,11 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         continue;
       }
       const missingFolder = root === null;
-      const incoming: Schedule = { ...parsed.data, ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
-      if (seen.has(incoming.id)) continue;
-      seen.add(incoming.id);
-      const existing = current.get(incoming.id);
+      if (seen.has(parsed.data.id)) continue;
+      seen.add(parsed.data.id);
+      const existing = current.get(parsed.data.id);
+      // An end's count of runs is this computer's: the one here stays, and a new schedule starts at 0.
+      const incoming: Schedule = { ...parsed.data, rule: carryDone(parsed.data.rule, existing?.rule), ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
       const detail = missingFolder ? `paused: folder not found on ${THIS_COMPUTER}` : null;
       const strip = ({ lastRun: _l, runs: _r, skippedRuns: _s, createdAt: _c, updatedAt: _u, ...rest }: Schedule) => rest;
       if (!existing) {

@@ -118,6 +118,11 @@ function ComputerAutomation({ computer, label }: { computer: AutomationComputer 
                 <span className={`min-w-0 flex-1 ${row.held ? 'opacity-55' : ''}`}>
                   <span className="block truncate text-body">{row.name}</span>
                   <span className="block truncate text-meta text-muted">{row.project}</span>
+                  {row.hours && (
+                    <span className="block truncate text-meta text-muted" data-remote-automation-hours>
+                      {row.hours}
+                    </span>
+                  )}
                 </span>
                 {/* An imported trigger says one thing: where to check it. Its pause note says the same in other words. */}
                 {row.why && row.canResume && (
