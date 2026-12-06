@@ -222,6 +222,12 @@ export interface ProviderDriver {
    */
   ask?(params: { sessionId: string; cwd: string; model: string | null; prompt: string; onText(text: AskText): void; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number }>;
   /**
+   * A companion's background look (#424): one turn in a throwaway fork of its session, as Ask's, with Seshboard's
+   * `server` for this fork only, and only reading and the server's `tools` allowed (anything else is declined). It is
+   * gone when this resolves. `spent`: what it cost in the provider's unit, when it says.
+   */
+  look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number }>;
+  /**
    * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
    * for any of its sessions; a tool call needs the session running here.
    */

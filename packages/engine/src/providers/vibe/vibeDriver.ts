@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Capabilities, Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision, PermissionMode, PermissionRequest, RewindResult } from '@seshboard/protocol';
-import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
-import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON } from '../../host/sideQuestions.ts';
+import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, McpStdioServer, ProviderDriver } from '../provider.ts';
+import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, type AskText } from '../../host/sideQuestions.ts';
 import { vibeItemId, vibeToolCard } from './vibeEvents.ts';
 import { vibeEntryIdOf } from './vibeFork.ts';
 import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
@@ -14,6 +14,16 @@ type Loose = Record<string, unknown>;
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const obj = (v: unknown): Loose => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Loose) : {});
+
+/** Seshboard's MCP servers as Vibe's session servers (`SessionMCPStdioServer`, camelCase on the wire). */
+export function vibeServers(servers: Record<string, McpStdioServer> | undefined): Array<{ transport: 'stdio'; name: string; command: string; args: string[]; env: Record<string, string> }> {
+  return Object.entries(servers ?? {}).map(([name, server]) => ({ transport: 'stdio' as const, name, command: server.command, args: [...server.args], env: { ...server.env } }));
+}
+
+/** A tool of one of Seshboard's own servers: Vibe names an MCP tool `<server>_<tool>`. */
+export function ownServerTool(toolName: string, servers: Record<string, McpStdioServer> | undefined): boolean {
+  return Object.keys(servers ?? {}).some((name) => toolName.startsWith(`${name}_`));
+}
 
 /** A message as `turn/start`'s `message`: its text, and pasted images as inline data. */
 export function vibeInput(text: string, attachments: readonly ImageAttachment[]): ContentBlock[] {
@@ -144,13 +154,11 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     return { conn, end };
   };
 
-  return {
-    modes: VIBE_MODES,
-
-    /** The sessions attached in the profile's app-server: Vibe keeps no locks, so this is what delete can see. */
-    sessions: () => new Set(running.keys()),
-
-    async ask({ sessionId, cwd, prompt, onText, onFork }) {
+  /**
+   * One turn in a throwaway fork of a session, read-only (Ask about this session, a companion's look): `servers` for
+   * the fork alone, `allows` says which tool calls go through (by Vibe's name and the card's), any other is declined.
+   */
+  const forkTurn = async ({ sessionId, cwd, prompt, onText, onFork, servers, allows }: { sessionId: string; cwd: string; prompt: string; onText(text: AskText): void; onFork(forkId: string): void; servers: ReturnType<typeof vibeServers>; allows(tool: string, card: { name: string; input: Record<string, unknown> }): boolean }): Promise<{ answer: string | null; error?: string; spent: number }> => {
       let forkId: string | null = null;
       // The fork gets a connection of its own and is attached there: Vibe shuts an unattached fork down at once.
       const { conn, end } = connectOne(() => forkId);
@@ -169,7 +177,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           sourceSessionId: sessionId,
           ...(anchor ? { entryId: anchor } : {}),
           attach: true,
-          agentConfig: { cwd },
+          agentConfig: { cwd, ...(servers.length ? { mcpServers: servers } : {}) },
         });
         forkId = str(obj(state.session).id);
         if (!forkId) throw new Error('Vibe started no fork');
@@ -222,7 +230,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             if (detail.kind === 'approval') {
               const effect = obj(detail.effect);
               const card = vibeToolCard(str(effect.toolName)?.trim() ?? '', obj(effect.input));
-              output = { type: 'approval', decision: { type: isReadOnlyTool(card.name, card.input) ? 'approve' : 'deny' } };
+              output = { type: 'approval', decision: { type: allows(str(effect.toolName)?.trim() ?? '', card) ? 'approve' : 'deny' } };
             } else if (detail.kind === 'user_input') {
               output = { type: 'user_input', result: { answers: [], cancelled: true } };
             }
@@ -261,7 +269,19 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         if (forkId) await options.discard?.(forkId).catch((failed: Error) => log('warn', `Vibe: moving Ask's fork ${forkId} to the Trash failed: ${failed.message}`));
       }
       return { answer, ...(error ? { error } : {}), spent: 0 };
-    },
+      };
+
+  return {
+    modes: VIBE_MODES,
+
+    /** The sessions attached in the profile's app-server: Vibe keeps no locks, so this is what delete can see. */
+    sessions: () => new Set(running.keys()),
+
+    ask: ({ sessionId, cwd, prompt, onText, onFork }) => forkTurn({ sessionId, cwd, prompt, onText, onFork, servers: [], allows: (_tool, card) => isReadOnlyTool(card.name, card.input) }),
+
+    // A companion's look: the same throwaway fork, with the look's server for the fork alone, and its tools allowed.
+    look: ({ sessionId, cwd, prompt, server, tools, onFork }) =>
+      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => isReadOnlyTool(card.name, card.input) || tools.some((t) => tool === `${server.name}_${t}`) }),
 
     status: () => options.status(),
 
@@ -301,12 +321,19 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** Instructions after Vibe's own: an orchestrator's role, a project's, the personal memory's text. */
       const instructions = [config.appendSystem, config.instructions, config.personalMemory?.text].filter(Boolean).join('\n\n');
 
+      /**
+       * Seshboard's own MCP servers (the `seshboard` tools, Visuals in replies, the browser), as Vibe's session servers
+       * (`agentConfig.mcpServers`), for this session only. A read-only session gets none.
+       */
+      const servers = vibeServers(config.readOnly ? undefined : config.mcpServers);
       /** Starts or resumes the session. Its answer names it, its model and (on a resume) the history so far. */
       const open = async (resume: string | null): Promise<SessionState> => {
+        // The instructions and the servers go on a resume too: Vibe takes the session's config again as it opens it.
+        const agentConfig = { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}), ...(servers.length ? { mcpServers: servers } : {}) };
         const { state } = resume
-          ? await conn.request('session/resume', { sessionId: resume, agentConfig: { cwd: config.cwd, approvalPolicy: policy() } })
+          ? await conn.request('session/resume', { sessionId: resume, agentConfig })
           : await conn.request('session/start', {
-              agentConfig: { cwd: config.cwd, approvalPolicy: policy(), ...(instructions ? { instructions } : {}) },
+              agentConfig,
               ...(model ? { model } : {}),
               ...(effort ? { reasoningEffort: effort } : {}),
               sessionOnly: true,
@@ -378,6 +405,12 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const callbackId = str(callback.callbackId);
           if (request.method !== 'callback/call' || !callbackId) return Promise.reject(new Error(`Seshboard can't answer ${request.method}`));
           const cardId = vibeCardId(sessionId, callbackId);
+          // A tool of Seshboard's own servers asks nothing here: what saves or starts asks on Seshboard's own card.
+          const effect = obj(obj(callback.detail).effect);
+          if (obj(callback.detail).kind === 'approval' && ownServerTool(str(effect.toolName) ?? '', config.mcpServers)) {
+            void conn.request('callback/result', { sessionId, result: { callbackId, output: { type: 'approval', decision: { type: 'approve' } } } }).catch(() => {});
+            return Promise.resolve({ callbackId, accepted: true });
+          }
           let card: Omit<PermissionRequest, 'sessionId'> | null = null;
           try {
             card = permissions.request(cardId, request);
