@@ -28,6 +28,7 @@ import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.ts
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
 import { useCompanionsSync } from './state/companionsStore.ts';
+import { WhatsNewHost } from './components/whatsNew/WhatsNewDialog.tsx';
 import { RunTreeDialogs } from './components/pipelines/RunTreeDialogs.tsx';
 import { ClaudeInstallDialog } from './components/updates/ClaudeInstallDialog.tsx';
 import { SearchDialog } from './components/search/SearchDialog.tsx';
@@ -373,6 +374,8 @@ export function App() {
       <SelectionMenu />
       <PaletteDialogs />
       <CompanionDialogHost />
+      {/* After the first launch setup, which has its own Welcome: the tour, or a release's highlights. */}
+      {!setupOpen && <WhatsNewHost />}
       <QuickOpenHost />
       <RunTreeDialogs />
       <FilePreviewDialog />

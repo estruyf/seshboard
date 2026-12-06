@@ -19,7 +19,7 @@ import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
 import { AskEvent, AskThreadList } from './sideQuestions.ts';
 import { COLOR_PATTERN } from './color.ts';
-import { AutomationSwitch } from './triggerSchema.ts';
+import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { REMOTE_ATTACHMENT_BYTES, REMOTE_DEVICE_NAME_MAX, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
@@ -554,6 +554,10 @@ export const RemoteTrigger = z.object({
   lastError: z.string().max(300).nullable(),
   blockedUntil: z.number().nullable(),
   held: z.enum(['all', 'project']).nullable(),
+  /** Outside its active hours: when it checks again. Left out by a computer from before active hours. */
+  quietUntil: z.number().nullable().optional(),
+  /** Its own active hours, shown read-only; null: Triggers settings' or any time. Left out by a computer from before them. */
+  activeHours: ActiveHours.nullable().optional(),
 });
 export type RemoteTrigger = z.infer<typeof RemoteTrigger>;
 
@@ -757,8 +761,15 @@ export const remoteContract = {
     },
     /** The catch-up of a session's last turn, without paths outside its project. */
     'catchup.get': { params: z.object({ sessionId: SessionId }), result: z.object({ catchUp: CatchUp.nullable() }) },
-    /** What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. */
-    'agents.policy': { params: z.object({}), result: RemoteAgentPolicy },
+    /**
+     * What agents on the calling computer may do here. With `REMOTE_FEATURE_AGENTS`. With `engineKey` (the calling
+     * computer's Remote key, `REMOTE_FEATURE_AGENTS_PEER`) and the caller under Other computers here: `deviceId`, the
+     * id the caller gave this computer (its device id for this one), and `out`, what agents here may do there.
+     */
+    'agents.policy': {
+      params: z.object({ engineKey: z.string().max(200).optional() }),
+      result: RemoteAgentPolicy.extend({ deviceId: z.string().max(200).optional(), out: z.enum(AGENT_LEVELS).optional() }),
+    },
     /**
      * This computer's companions, by name, for an agent on the calling computer: each with its chat's id (which
      * `session.message` and `session.reply` take, under the Message level) and the projects it reaches that the policy
@@ -805,7 +816,8 @@ export const remoteContract = {
      */
     'links.create': {
       params: z.object({ sessionId: SessionId, peer: z.object({ sessionId: SessionId, title: z.string().max(200), engineKey: z.string().max(200).optional() }), agent: RemoteAgentOrigin.optional() }),
-      result: z.object({ direction: z.enum(['both', 'in', 'out']) }),
+      /** `deviceId`: the id the calling computer gave this one, so it can check its own policy for messages back. */
+      result: z.object({ direction: z.enum(['both', 'in', 'out']), deviceId: z.string().max(200).optional() }),
     },
     /**
      * The calling computer just paired with this one and asks to be paired back (#419 phase 4): this computer pairs with

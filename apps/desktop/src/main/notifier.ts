@@ -391,10 +391,10 @@ export class Notifier {
         // A finished turn says what is next in the queue there, rather than a second notification.
         const outcome = this.queue.auto.outcomes.find((o) => o.sessionId === event.sessionId)?.outcome ?? null;
         const hint = event.kind === 'finished' ? queueHint(this.queue.items, this.queue.started, { sessionId: event.sessionId, cwd: event.cwd ?? null, outcome }) : null;
-        // With sounds on, the sound is ours (its volume applies, and it plays with notifications off too), so the
-        // system's own notification sound (Windows plays one) would be a second one.
+        // The sound is ours (its volume applies, it plays with notifications off too, and Sound off in Settings ›
+        // Attention means none), so the system's own notification sound (Windows plays one) is always off.
         const icon = this.options.notificationIcon?.();
-        const notification = new Notification({ title: event.title, body: hint ? `${event.body}\n${hint}` : event.body, silent: prefs.sounds.enabled || event.kind === 'nudge', ...(icon ? { icon } : {}) });
+        const notification = new Notification({ title: event.title, body: hint ? `${event.body}\n${hint}` : event.body, silent: true, ...(icon ? { icon } : {}) });
         // The test has no session to open.
         // A scheduled run that didn't start opens Upcoming on it; the test, and anything else without a session, only
         // bring the window forward.

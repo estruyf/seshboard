@@ -18,7 +18,7 @@ export class SessionOrigins {
   ) {
     this.statements = {
       all: db.prepare('SELECT session_id, device_id, device_name, agent_title FROM remote_session_origins'),
-      one: db.prepare('SELECT device_id, agent_session_id FROM remote_session_origins WHERE session_id = ?'),
+      one: db.prepare('SELECT device_id, device_name, agent_session_id, agent_title FROM remote_session_origins WHERE session_id = ?'),
       add: db.prepare('INSERT OR REPLACE INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, ?, ?, ?)'),
       trim: db.prepare('DELETE FROM remote_session_origins WHERE rowid NOT IN (SELECT rowid FROM remote_session_origins ORDER BY started_at DESC, rowid DESC LIMIT ?)'),
     };
@@ -31,9 +31,9 @@ export class SessionOrigins {
   }
 
   /** The device that started a session from afar, and the session whose agent there asked for it (null: a person). */
-  agentOf(sessionId: string): { deviceId: string; agentSessionId: string | null } | null {
-    const row = this.statements.one.get(sessionId) as { device_id: string; agent_session_id: string | null } | undefined;
-    return row ? { deviceId: row.device_id, agentSessionId: row.agent_session_id } : null;
+  agentOf(sessionId: string): { deviceId: string; deviceName: string; agentSessionId: string | null; agentTitle: string | null } | null {
+    const row = this.statements.one.get(sessionId) as { device_id: string; device_name: string; agent_session_id: string | null; agent_title: string | null } | undefined;
+    return row ? { deviceId: row.device_id, deviceName: row.device_name, agentSessionId: row.agent_session_id, agentTitle: row.agent_title } : null;
   }
 
   /**
@@ -53,6 +53,12 @@ const PARENT_DEPTH = 6;
  * The paired device that started a session on this computer from afar, by its name now (else the one it had then), for
  * `SessionSummary.startedBy`: its own, else the nearest one of the sessions (or run) it sits under. Null: started here.
  */
+/** The session on another computer whose agent started a session here (#419), by its id there; null for any other. */
+export function agentStarterId(db: DatabaseSync): (sessionId: string) => string | null {
+  const one = db.prepare('SELECT agent_session_id AS id FROM remote_session_origins WHERE session_id = ?');
+  return (sessionId) => (one.get(sessionId) as { id: string | null } | undefined)?.id ?? null;
+}
+
 export function deviceStarter(db: DatabaseSync, parentOf: (id: string) => string | null | undefined): (sessionId: string) => string | null {
   const one = db.prepare('SELECT COALESCE(d.name, o.device_name) AS name, o.agent_title AS agentTitle FROM remote_session_origins o LEFT JOIN remote_devices d ON d.id = o.device_id WHERE o.session_id = ?');
   return (sessionId) => {

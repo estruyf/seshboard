@@ -305,10 +305,10 @@ describe('githubStar preference', () => {
 describe('notification and sound preferences', () => {
   const sounds = (extra: Partial<SoundPrefs> = {}): SoundPrefs => ({ ...DEFAULT_SOUNDS, ...extra });
 
-  it('notifies and stays quiet on a fresh install, with a different sound for each moment', () => {
+  it('notifies and plays sounds on a fresh install, a question with a needed OK\'s sound and a different one for each other moment', () => {
     const fresh = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(undefined) };
     expect(fresh.notifications).toEqual({ enabled: true, reminders: true, badgeReminders: false });
-    expect(fresh.sounds).toEqual({ enabled: false, byEvent: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 });
+    expect(fresh.sounds).toEqual({ enabled: true, byEvent: { question: 'Ping', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, projectActions: true, revision: 2 });
     expect(new Set(Object.values(fresh.sounds.byEvent)).size).toBe(4);
   });
 
@@ -322,12 +322,14 @@ describe('notification and sound preferences', () => {
 
     it('keep sounds someone picked', () => {
       const picked = { needsYou: 'Ping', finished: 'Hero', error: 'Glass', actionEnded: 'Glass' };
-      expect(saved(picked)?.byEvent).toEqual(picked);
+      // A question keeps the sound it played with them: Needs you's.
+      expect(saved(picked)?.byEvent).toEqual({ question: 'Ping', ...picked });
+      expect(saved({ ...picked, question: 'Hero' })?.byEvent.question).toBe('Hero');
     });
 
     it('happens once: the same sounds picked after it stay', () => {
       const glass = { needsYou: 'Ping', finished: 'Glass', error: 'Glass', actionEnded: 'Glass' };
-      expect(saved(glass, { revision: 2 })?.byEvent).toEqual(glass);
+      expect(saved(glass, { revision: 2 })?.byEvent).toEqual({ question: 'Ping', ...glass });
     });
   });
 
@@ -346,18 +348,18 @@ describe('notification and sound preferences', () => {
 
     it('plays Needs input for Needs you, and Session complete for the three other moments', () => {
       expect(old({ sounds: true, soundComplete: 'Hero', soundNeedsInput: 'Tink' }).sounds).toEqual(
-        sounds({ enabled: true, byEvent: { needsYou: 'Tink', finished: 'Hero', error: 'Hero', actionEnded: 'Hero' } }),
+        sounds({ enabled: true, byEvent: { question: 'Tink', needsYou: 'Tink', finished: 'Hero', error: 'Hero', actionEnded: 'Hero' } }),
       );
     });
 
     it('gives each moment its own sound when the old ones were never changed', () => {
-      expect(old({}).sounds?.byEvent).toEqual({ needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' });
+      expect(old({}).sounds?.byEvent).toEqual({ question: 'Ping', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' });
     });
 
     it('keeps None (null) as none for every moment it played for, in every combination', () => {
-      expect(old({ soundComplete: null, soundNeedsInput: null }).sounds?.byEvent).toEqual({ needsYou: 'none', finished: 'none', error: 'none', actionEnded: 'none' });
-      expect(old({ soundComplete: null }).sounds?.byEvent).toEqual({ needsYou: 'Ping', finished: 'none', error: 'none', actionEnded: 'none' });
-      expect(old({ soundNeedsInput: null }).sounds?.byEvent).toEqual({ ...{ needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, needsYou: 'none' });
+      expect(old({ soundComplete: null, soundNeedsInput: null }).sounds?.byEvent).toEqual({ question: 'none', needsYou: 'none', finished: 'none', error: 'none', actionEnded: 'none' });
+      expect(old({ soundComplete: null }).sounds?.byEvent).toEqual({ question: 'Ping', needsYou: 'Ping', finished: 'none', error: 'none', actionEnded: 'none' });
+      expect(old({ soundNeedsInput: null }).sounds?.byEvent).toEqual({ ...{ needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, question: 'none', needsYou: 'none' });
     });
 
     it('keeps the volume', () => {
@@ -368,7 +370,7 @@ describe('notification and sound preferences', () => {
 
     it('moves a file that has only some of the old settings', () => {
       expect(sanitizePreferences({ sounds: true }).sounds).toEqual(sounds({ enabled: true }));
-      expect(sanitizePreferences({ soundVolume: 0.8 }).sounds).toEqual(sounds({ volume: 0.8 }));
+      expect(sanitizePreferences({ soundVolume: 0.8 }).sounds).toEqual(sounds({ volume: 0.8, enabled: false }));
     });
   });
 
@@ -408,12 +410,12 @@ describe('notification and sound preferences', () => {
   });
 
   it('plays a missing sound as the fallback, and none as none', () => {
-    const list: SoundList = { sounds: ['chimes', 'Windows Ding'], fallback: { needsYou: 'Windows Ding', finished: 'chimes', error: 'chimes', actionEnded: 'chimes' } };
+    const list: SoundList = { sounds: ['chimes', 'Windows Ding'], fallback: { question: 'chimes', needsYou: 'Windows Ding', finished: 'chimes', error: 'chimes', actionEnded: 'chimes' } };
     expect(resolveSound('Windows Ding', list, 'finished')).toBe('Windows Ding');
     expect(resolveSound('Glass', list, 'finished')).toBe('chimes');
     expect(resolveSound('Ping', list, 'needsYou')).toBe('Windows Ding');
     expect(resolveSound('none', list, 'finished')).toBeNull();
-    expect(resolveSound('Glass', { sounds: [], fallback: { needsYou: null, finished: null, error: null, actionEnded: null } }, 'finished')).toBeNull();
+    expect(resolveSound('Glass', { sounds: [], fallback: { question: null, needsYou: null, finished: null, error: null, actionEnded: null } }, 'finished')).toBeNull();
   });
 });
 

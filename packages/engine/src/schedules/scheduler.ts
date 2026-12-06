@@ -1,4 +1,4 @@
-import { nextRuns, oneTimeDone, runsBetween, runTitle, SKIPPED_BY_YOU, type AutomationSwitch, type LaterDraft, type Schedule, type ScheduleRunEvent } from '@seshboard/protocol';
+import { latestRunBetween, nextRuns, oneTimeDone, runsBetween, runTitle, SKIPPED_BY_YOU, type AutomationSwitch, type LaterDraft, type Schedule, type ScheduleRunEvent } from '@seshboard/protocol';
 import { switchEnded, type AutomationSettingsStore } from '../triggers/automationSettings.ts';
 import type { ScheduleStore } from './scheduleStore.ts';
 
@@ -177,7 +177,7 @@ export class Scheduler {
       const stored = this.deps.store.getStored(id);
       if (!stored || stored.schedule.paused) continue;
       const { schedule, checkedAt } = stored;
-      const latest = runsBetween(schedule.rule, checkedAt, now).at(-1);
+      const latest = latestRunBetween(schedule.rule, checkedAt, now);
       if (!latest) continue;
       this.deps.store.setChecked(schedule.id, now);
       const at = latest.getTime();
@@ -287,8 +287,7 @@ export class Scheduler {
         this.deps.store.setChecked(schedule.id, now);
         continue;
       }
-      const due = runsBetween(schedule.rule, checkedAt, now);
-      const latest = due[due.length - 1];
+      const latest = latestRunBetween(schedule.rule, checkedAt, now);
       if (!latest) continue;
       // Dealt with before anything starts, so a second pass never runs it again.
       this.deps.store.setChecked(schedule.id, now);
@@ -320,6 +319,8 @@ export class Scheduler {
     /** Kept as the last run; the notification may say more than the row (`detail`). */
     const record = (result: ScheduleRunEvent['result'], extra: { sessionId?: string | null; itemId?: string | null; reason?: string | null; detail?: string; title?: string | null } = {}) => {
       store.setLastRun(schedule.id, { at, result, sessionId: extra.sessionId ?? null, itemId: extra.itemId ?? null, reason: extra.reason ?? null });
+      // Ends after N runs counts the runs that happened at their time (or once for what was missed), not Run now.
+      if (!byHand && (result === 'started' || result === 'queued')) store.addDone(schedule.id);
       return this.event(schedule, result, { missed, sessionId: extra.sessionId ?? null, reason: extra.detail ?? extra.reason ?? null, title: extra.title ?? null });
     };
     if (this.busy.has(schedule.id)) return this.event(schedule, 'skipped', { missed, reason: 'the last run was still starting' });

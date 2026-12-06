@@ -1,6 +1,6 @@
 import { Bell, BellOff, Moon, Play, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { isPaused, NO_SOUND, NOTIFICATION_PAUSES, pauseLabel, resolveSound, type NotificationPause, type NotificationPermission, type SoundEvent, type SoundList } from '@seshboard/protocol/bridge';
+import { isPaused, NO_SOUND, soundEventOn, NOTIFICATION_PAUSES, pauseLabel, resolveSound, type NotificationPause, type NotificationPermission, type SoundEvent, type SoundList } from '@seshboard/protocol/bridge';
 import { currentPlatform } from '../../lib/platform.ts';
 import { useMinute } from '../focus/useMinute.ts';
 import { setDoNotDisturb } from './doNotDisturb.ts';
@@ -13,7 +13,8 @@ import { Switch } from '../ui/Toggle.tsx';
 
 /** The moments that play a sound, in the order the page lists them, with the sidebar's colour for each. */
 const MOMENTS: Array<{ event: SoundEvent; label: string; detail: string; dot: string }> = [
-  { event: 'needsYou', label: 'Needs you', detail: 'Claude asks for a permission, has a question or a plan.', dot: 'bg-warn' },
+  { event: 'question', label: 'Asks a question', detail: 'Claude has a question for you.', dot: 'bg-state-question-ink' },
+  { event: 'needsYou', label: 'Needs your OK', detail: 'Claude asks for a permission or has a plan.', dot: 'bg-warn' },
   { event: 'finished', label: 'Finished', detail: 'Claude finished a turn.', dot: 'bg-unread' },
   { event: 'error', label: 'Stopped with an error', detail: 'Claude stopped because something failed.', dot: 'bg-error' },
   { event: 'actionEnded', label: 'Project action ended', detail: 'A project action like Dev or Test stopped.', dot: 'bg-muted' },
@@ -24,16 +25,18 @@ const percent = (volume: number) => `${Math.round(volume)}%`;
 const HOVER_DELAY_MS = 120;
 
 /** A card's first row: its icon, name and what it does, and the switch that turns it on. */
-function CardHeader({ label, detail, icon, children }: { label: string; detail: string; icon: ReactNode; children: ReactNode }) {
+function CardHeader({ label, detail, icon, children }: { label: string; detail: string; icon: ReactNode; children?: ReactNode }) {
+  // With a switch, a click anywhere on the header flips it; without one, it is only a heading.
+  const Tag = children ? 'label' : 'div';
   return (
-    <label className="flex cursor-pointer items-center gap-3 px-4 py-3.5" data-setting-row>
+    <Tag className={`flex items-center gap-3 px-4 py-3.5 ${children ? 'cursor-pointer' : ''}`} data-setting-row>
       <span className="flex shrink-0 text-muted">{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-ui font-semibold text-text" data-settings-heading={label}>{label}</span>
         <span className="block text-meta text-muted">{detail}</span>
       </span>
       {children}
-    </label>
+    </Tag>
   );
 }
 
@@ -113,7 +116,8 @@ export function NotificationsSettings() {
   }, []);
 
   const { notifications, sounds } = prefs;
-  const soundsOff = !sounds.enabled;
+  // Settings › Attention's Sound column decides which moments play: a moment none of its states plays is dimmed.
+  const momentOff = (event: SoundEvent) => !soundEventOn(event, prefs.attention, sounds);
   const play = (id: string, volume = sounds.volume) => {
     clearTimeout(hover.current);
     window.seshboard?.playSound(id, volume);
@@ -171,9 +175,7 @@ export function NotificationsSettings() {
       <DoNotDisturbCard />
 
       <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label="Sounds" data-sounds-card>
-        <CardHeader label="Sounds" detail="A sound per moment. Works with notifications on or off." icon={<Volume2 size={16} aria-hidden />}>
-          <Switch checked={sounds.enabled} onChange={(enabled) => update({ sounds: { enabled } })} dataAttrs={{ 'data-sounds-toggle': true }} />
-        </CardHeader>
+        <CardHeader label="Sounds" detail="The sound for each moment. Sound in Per state picks which ones play. Works with notifications on or off." icon={<Volume2 size={16} aria-hidden />} />
         {list && list.sounds.length === 0 ? (
           <div className="border-t border-border px-4 py-2.5 text-ui text-muted">
             <Notice inline>This computer has no system sounds to play.</Notice>
@@ -181,17 +183,20 @@ export function NotificationsSettings() {
         ) : (
           MOMENTS.map(({ event, label, detail, dot }) => {
             const sound = current(event);
+            const off = momentOff(event);
+            // A moment Per state turns off dims; the project action's row keeps its switch bright and dims only its picker.
+            const own = event === 'actionEnded';
             return (
-              <div key={event} className={`flex items-center gap-3 border-t border-border px-4 py-2.5 ${soundsOff ? 'opacity-50' : ''}`} aria-disabled={soundsOff || undefined} data-setting-row data-sound-event={event}>
-                <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot}`} />
-                <span className="min-w-0 flex-1">
+              <div key={event} className={`flex items-center gap-3 border-t border-border px-4 py-2.5 ${off && !own ? 'opacity-50' : ''}`} aria-disabled={(off && !own) || undefined} data-setting-row data-sound-event={event} data-sound-off={off || undefined}>
+                <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot} ${off && own ? 'opacity-50' : ''}`} />
+                <span className={`min-w-0 flex-1 ${off && own ? 'opacity-50' : ''}`}>
                   <span className="block text-ui text-text">{label}</span>
-                  <span className="block text-meta text-muted">{detail}</span>
+                  <span className="block text-meta text-muted">{off && !own ? 'Off. Tick Sound in Per state to play it.' : detail}</span>
                 </span>
                 <Select<string>
                   label={`${label} sound`}
                   value={list ? (sound ?? NO_SOUND) : sounds.byEvent[event]}
-                  disabled={soundsOff || !list}
+                  disabled={off || !list}
                   onChange={(value) => update({ sounds: { byEvent: { [event]: value } } })}
                   onHighlight={preview}
                   options={[{ value: NO_SOUND, label: 'None' }, ...(list?.sounds ?? []).map((id) => ({ value: id, label: id }))]}
@@ -205,15 +210,18 @@ export function NotificationsSettings() {
                   iconOnly
                   icon={<Play size={12} aria-hidden />}
                   aria-label={sound ? `Play ${sound}` : `No sound for ${label}`}
-                  disabled={soundsOff || !sound}
+                  disabled={off || !sound}
                   onClick={() => sound && play(sound)}
                   data-sound-preview={event}
                 />
+                {/* A project action is no session's state, so no box in Per state covers it: it has its own switch, at the end like a card's. */}
+                {/* The other rows keep the switch's width empty, so every picker and ▶ line up. */}
+                {own ? <Switch checked={sounds.projectActions} onChange={(projectActions) => update({ sounds: { projectActions } })} label={`${label} sound`} dataAttrs={{ 'data-sound-project-actions': true }} /> : <span aria-hidden className="w-9 shrink-0" />}
               </div>
             );
           })
         )}
-        <Row label="Volume" off={soundsOff} className="bg-border/20">
+        <Row label="Volume" off={false} className="bg-border/20">
           <Slider
             label="Volume"
             value={Math.round(sounds.volume * 100)}
@@ -221,12 +229,11 @@ export function NotificationsSettings() {
             max={100}
             step={5}
             format={percent}
-            disabled={soundsOff}
             onChange={(value) => {
               const volume = value / 100;
               update({ sounds: { volume } });
-              // Let go at a new volume: hear it, with the first moment that has a sound.
-              const sound = MOMENTS.map(({ event }) => current(event)).find((id) => id !== null);
+              // Let go at a new volume: hear it, with the first moment that plays and has a sound.
+              const sound = MOMENTS.filter(({ event }) => !momentOff(event)).map(({ event }) => current(event)).find((id) => id !== null);
               if (sound) play(sound, volume);
             }}
             dataAttrs={{ 'data-sound-volume': true }}

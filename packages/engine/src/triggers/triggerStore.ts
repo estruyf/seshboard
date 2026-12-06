@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  ActiveHours,
   effectiveMaxAtOnce,
   StateLabels,
   Trigger,
@@ -49,6 +50,7 @@ interface Row {
   skip_since: number | null;
   paused_at: number | null;
   after_pause: string;
+  active_hours: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -102,6 +104,8 @@ export function versionFields(trigger: Trigger | TriggerSave): TriggerSave {
     maxAtOnce: trigger.maxAtOnce,
     waiting: trigger.waiting,
     afterPause: trigger.afterPause,
+    // Only when set, so a version from before active hours still compares as the same text.
+    ...(trigger.activeHours ? { activeHours: trigger.activeHours } : {}),
     maxWaiting: trigger.maxWaiting,
     intervalMinutes: trigger.intervalMinutes,
     stateLabels: trigger.stateLabels,
@@ -152,14 +156,14 @@ export class TriggerStore {
       one: db.prepare('SELECT * FROM triggers WHERE id = ?'),
       upsert: db.prepare(`
         INSERT INTO triggers (id, project_root, name, source_json, prompt, draft_json, start_json, max_at_once, max_waiting, waiting, priority, interval_min, state_labels_json,
-          assign_on_pickup, done_when_finished, copied_from, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          assign_on_pickup, done_when_finished, copied_from, paused, paused_reason, failures, last_error, blocked_until, last_checked_at, seeded_at, seen_json, created_at, updated_at, after_pause, active_hours)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET project_root = excluded.project_root, name = excluded.name, source_json = excluded.source_json,
           prompt = excluded.prompt, draft_json = excluded.draft_json, start_json = excluded.start_json, max_at_once = excluded.max_at_once, max_waiting = excluded.max_waiting, waiting = excluded.waiting, priority = excluded.priority,
           interval_min = excluded.interval_min, state_labels_json = excluded.state_labels_json, assign_on_pickup = excluded.assign_on_pickup, done_when_finished = excluded.done_when_finished, copied_from = excluded.copied_from,
           paused = excluded.paused, paused_reason = excluded.paused_reason, failures = excluded.failures, last_error = excluded.last_error,
           blocked_until = excluded.blocked_until, last_checked_at = excluded.last_checked_at, seeded_at = excluded.seeded_at,
-          seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at, after_pause = excluded.after_pause`),
+          seen_json = excluded.seen_json, created_at = excluded.created_at, updated_at = excluded.updated_at, after_pause = excluded.after_pause, active_hours = excluded.active_hours`),
       setPaused: db.prepare('UPDATE triggers SET paused = ?, paused_reason = ?, failures = ?, last_error = ?, blocked_until = NULL, seeded_at = ?, seen_json = ?, updated_at = ? WHERE id = ?'),
       setPriority: db.prepare('UPDATE triggers SET priority = ?, updated_at = ? WHERE id = ?'),
       rename: db.prepare('UPDATE triggers SET name = ?, updated_at = ? WHERE id = ?'),
@@ -254,7 +258,7 @@ export class TriggerStore {
    * folder it allows one session at a time. A new trigger, or one whose source changed, looks again before it starts
    * anything: what matches then is marked as seen. Resuming it here clears the reason Seshboard paused it for, and
    * deals with what came in while it was paused as `setPaused` does (`defaults.onResume` for a trigger on `default`).
-   * A save without `waiting`, `priority`, `afterPause` or `copiedFrom` keeps the trigger's own; a new one gets
+   * A save without `waiting`, `priority`, `afterPause`, `activeHours` or `copiedFrom` keeps the trigger's own; a new one gets
    * `defaults.waiting` (Triggers settings), else a list, is Normal, on `default`, and no copy.
    */
   save(input: TriggerSave, defaults: { waiting?: Trigger['waiting']; onResume?: 'start' | 'skip' } = {}, by: TriggerVersionBy | null = 'you'): Trigger {
@@ -274,6 +278,7 @@ export class TriggerStore {
       priority: parsed.priority ?? before?.priority ?? 'normal',
       copiedFrom: parsed.copiedFrom !== undefined ? parsed.copiedFrom : (before?.copiedFrom ?? null),
       afterPause: parsed.afterPause ?? before?.afterPause ?? 'default',
+      activeHours: parsed.activeHours !== undefined ? parsed.activeHours : (before?.activeHours ?? null),
       maxAtOnce: effectiveMaxAtOnce({ maxAtOnce: parsed.maxAtOnce, draft: parsed.draft, start: parsed.start }),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       failures: parsed.paused || resumed ? 0 : (before?.failures ?? 0),
@@ -668,6 +673,7 @@ export class TriggerStore {
       trigger.createdAt,
       trigger.updatedAt,
       trigger.afterPause,
+      trigger.activeHours ? JSON.stringify(trigger.activeHours) : null,
     );
   }
 }
@@ -687,6 +693,12 @@ const clipFields = (fields: Record<string, string>) => Object.fromEntries(Object
 function toVersion(row: VersionRow): TriggerVersion | null {
   const parsed = TriggerVersion.safeParse({ id: row.id, triggerId: row.trigger_id, at: row.at, by: row.made_by, trigger: safeJson(row.trigger_json) });
   return parsed.success ? parsed.data : null;
+}
+
+/** Stored active hours; null (any time) for none, or for hours a newer build wrote differently. */
+function readActiveHours(json: string | null): Trigger['activeHours'] {
+  const parsed = json ? ActiveHours.safeParse(safeJson(json)) : null;
+  return parsed?.success ? parsed.data : null;
 }
 
 /** A row as a trigger; null for one a newer build wrote differently, skipped rather than failing the whole list. */
@@ -712,6 +724,7 @@ function toTrigger(row: Row): Trigger | null {
     // One a newer build wrote with a priority this one doesn't know reads as Normal.
     priority: row.priority === 'high' || row.priority === 'low' ? row.priority : 'normal',
     afterPause: row.after_pause === 'start' || row.after_pause === 'skip' ? row.after_pause : 'default',
+    activeHours: readActiveHours(row.active_hours),
     intervalMinutes: row.interval_min,
     stateLabels: labels.success ? labels.data : StateLabels.parse({}),
     assignOnPickUp: row.assign_on_pickup === 1,

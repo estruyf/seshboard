@@ -66,6 +66,8 @@ const PLANS: Record<string, Plan> = {
   'setup-again': 'hide',
   // Companions live in the main window's sidebar; their dialog and session open there.
   'new-companion': 'hide',
+  // The dialog lives in the main window only.
+  'whats-new': 'hide',
   'memory-import-export': 'hide',
   'memory-paste': 'hide',
   'memory-copy-app': 'hide',
@@ -291,6 +293,7 @@ const PREFIX_PLANS: ReadonlyArray<readonly [string, Plan]> = [
   ['show-only:', 'hide'],
   ['go-to-companion:', 'hide'],
   ['message-companion:', 'hide'],
+  ['show-computer:', 'hide'],
 ];
 
 /** The plan of a command, or null when nobody has decided on it yet. */

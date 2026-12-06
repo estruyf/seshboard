@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PREFERENCES, DEFAULT_SOUNDS, type SoundPrefs } from '@seshboard/protocol/bridge';
-import { ATTENTION_PRESETS, DEFAULT_ATTENTION, withAttentionChannel, withAttentionMode, type AttentionPrefs } from '@seshboard/protocol/bridge';
+import { ATTENTION_PRESETS, DEFAULT_ATTENTION, withAttentionChannel, withAttentionMode, withSoundColumn, type AttentionPrefs } from '@seshboard/protocol/bridge';
 import { alertFor, attentionStateOf, heldKindOf, louder, sessionAlert, soundEventOf, type AlertPrefs } from './alerts.ts';
 import type { AttentionEvent } from './attention.ts';
 
@@ -10,7 +10,7 @@ const prefs = ({ notifications = true, ...sounds }: Partial<SoundPrefs> & { noti
   sounds: { ...DEFAULT_SOUNDS, ...sounds },
 });
 /** Every moment has a sound, so each one plays. */
-const ALL = { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' };
+const ALL = { question: 'Tink', needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' };
 
 describe('alertFor', () => {
   it('shows a reminder unless reminders are off, with the finished sound', () => {
@@ -19,8 +19,8 @@ describe('alertFor', () => {
     expect(alertFor('reminder', false, off)).toEqual({ notify: false, sound: null });
   });
 
-  it('notifies without a sound by default', () => {
-    for (const kind of KINDS) expect(alertFor(kind, false, DEFAULT_PREFERENCES)).toEqual({ notify: true, sound: null });
+  it('notifies with its sound by default (Push)', () => {
+    for (const kind of KINDS) expect(alertFor(kind, false, DEFAULT_PREFERENCES)).toEqual({ notify: true, sound: soundEventOf(kind) });
   });
 
   it('plays each moment its own sound', () => {
@@ -41,18 +41,20 @@ describe('alertFor', () => {
     for (const kind of KINDS) expect(alertFor(kind, false, prefs({ enabled: true })).sound).not.toBeNull();
   });
 
-  it('plays nothing with sounds off or at volume 0, and keeps notifying', () => {
-    for (const kind of KINDS) {
-      expect(alertFor(kind, false, prefs({ enabled: false, byEvent: ALL }))).toEqual({ notify: true, sound: null });
-      expect(alertFor(kind, false, prefs({ enabled: true, byEvent: ALL, volume: 0 }))).toEqual({ notify: true, sound: null });
-    }
+  it('plays nothing at volume 0, and keeps notifying', () => {
+    for (const kind of KINDS) expect(alertFor(kind, false, prefs({ enabled: true, byEvent: ALL, volume: 0 }))).toEqual({ notify: true, sound: null });
+  });
+
+  it('the old Sounds switch no longer silences anything', () => {
+    expect(alertFor('needs-you', false, prefs({ enabled: false, byEvent: ALL }))).toEqual({ notify: true, sound: 'needsYou' });
   });
 
   it('plays sounds with notifications off, and notifies with sounds off', () => {
     expect(alertFor('needs-you', false, prefs({ notifications: false, enabled: true, byEvent: ALL }))).toEqual({ notify: false, sound: 'needsYou' });
     expect(alertFor('failed', false, prefs({ notifications: false, enabled: true, byEvent: ALL }))).toEqual({ notify: false, sound: 'error' });
-    expect(alertFor('needs-you', false, prefs({ notifications: true, enabled: false, byEvent: ALL }))).toEqual({ notify: true, sound: null });
-    expect(alertFor('needs-you', false, prefs({ notifications: false, enabled: false, byEvent: ALL }))).toEqual({ notify: false, sound: null });
+    const silent = { ...prefs({ notifications: true, byEvent: ALL }), attention: withSoundColumn(DEFAULT_ATTENTION, false) };
+    expect(alertFor('needs-you', false, silent)).toEqual({ notify: true, sound: null });
+    expect(alertFor('needs-you', false, { ...silent, notifications: { enabled: false, reminders: true, badgeReminders: false } })).toEqual({ notify: false, sound: null });
   });
 
   it('does nothing for the session you are looking at', () => {
@@ -78,7 +80,7 @@ describe('Settings › Attention', () => {
 
   it('Push: a banner, a sound and the count for every state', () => {
     expect(decide(withAttentionMode(DEFAULT_ATTENTION, 'push'))).toEqual([
-      { banner: true, sound: 'needsYou', badge: true },
+      { banner: true, sound: 'question', badge: true },
       { banner: true, sound: 'needsYou', badge: true },
       { banner: true, sound: 'finished', badge: true },
       { banner: true, sound: 'error', badge: true },
@@ -109,18 +111,21 @@ describe('Settings › Attention', () => {
     ]);
   });
 
-  it('a custom table, with the switches over all banners and sounds', () => {
+  it('a custom table, with the switch over all banners', () => {
     const custom = withAttentionChannel(withAttentionMode(DEFAULT_ATTENTION, 'pull'), 'review', 'sound', true);
     expect(decide(custom)[2]).toEqual({ banner: false, sound: 'finished', badge: false });
-    // Sounds off in Settings › Notifications: no sound, whatever the table says.
-    expect(sessionAlert({ kind: 'finished' }, { ...prefs({ enabled: false, byEvent: ALL }), attention: DEFAULT_ATTENTION }).sound).toBeNull();
+    // The Sound column cleared: no sound.
+    expect(sessionAlert({ kind: 'finished' }, { ...prefs({ byEvent: ALL }), attention: withSoundColumn(DEFAULT_ATTENTION, false) }).sound).toBeNull();
     expect(sessionAlert({ kind: 'finished' }, { ...prefs({ notifications: false, enabled: true, byEvent: ALL }), attention: DEFAULT_ATTENTION }).banner).toBe(false);
   });
 
-  it('leaves events that are not a session\'s to their own rules', () => {
+  it('an event that is not a session\'s plays its moment while a state with that sound has Sound ticked, a project action with its own switch', () => {
     const pull = withMode(withAttentionMode(DEFAULT_ATTENTION, 'pull'));
+    // A project action is no session's state: its own switch decides, whatever the mode.
     expect(alertFor('action-done', false, pull)).toEqual({ notify: true, sound: 'actionEnded' });
-    expect(alertFor('reminder', false, pull)).toEqual({ notify: true, sound: 'finished' });
+    expect(alertFor('action-done', false, { ...pull, sounds: { ...pull.sounds, projectActions: false } })).toEqual({ notify: true, sound: null });
+    expect(alertFor('reminder', false, pull)).toEqual({ notify: true, sound: null });
+    expect(alertFor('reminder', false, withMode(withAttentionChannel(withAttentionMode(DEFAULT_ATTENTION, 'pull'), 'review', 'sound', true)))).toEqual({ notify: true, sound: 'finished' });
     expect(ATTENTION_PRESETS.pull.error.banner).toBe(false);
   });
 

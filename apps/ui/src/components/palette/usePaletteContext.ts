@@ -1,4 +1,4 @@
-import { isAbsolutePath } from '@seshboard/protocol/client';
+import { isAbsolutePath, soundsOn } from '@seshboard/protocol/client';
 import { dndState } from '../notifications/doNotDisturb.ts';
 import { useEffect, useMemo, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -247,7 +247,7 @@ export function usePaletteContext(): PaletteContext {
     browserClosed,
     favorites,
     bookmarks,
-    sounds: prefs.sounds.enabled,
+    sounds: soundsOn(prefs.attention),
     catchUpFolded: prefs.catchUpSummaries ? prefs.catchUpFolded : null,
     queue: { count: queue.entries.length, readyCount: queue.readyCount, firstReady: queue.firstReady ? { id: queue.firstReady.item.id, prompt: promptLabel(queue.firstReady.item.prompt, 40) } : null },
     schedules: scheduleCount,

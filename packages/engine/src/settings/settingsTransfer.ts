@@ -47,6 +47,7 @@ import {
   type SoundPrefs,
   ATTENTION_MODE_LABEL,
   type AttentionPrefs,
+  carryDone,
 } from '@seshboard/protocol';
 import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
@@ -81,7 +82,8 @@ export const CHOICE_KEYS: Record<string, string> = {
 
 /** Internal bookkeeping that has no label and no line in an import: sanitizing never returns it, the default carries it. */
 // The first launch setup's mark belongs to this computer: an import never sets it (it would reopen or hide the setup).
-type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt';
+// So do What's new's: which release it showed, and the welcome tour.
+type InternalPreference = 'fileLinkClickRevision' | 'setupCompletedAt' | 'whatsNewSeen' | 'welcomeShown';
 
 const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, string> = {
   colorScheme: 'Appearance',
@@ -182,7 +184,7 @@ const PREFERENCE_LABELS: Record<Exclude<keyof Preferences, InternalPreference>, 
 };
 
 /** The sounds' moments as Settings › Notifications names them. */
-const SOUND_LABELS: Record<SoundEvent, string> = { needsYou: 'Needs you', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
+const SOUND_LABELS: Record<SoundEvent, string> = { question: 'Asks a question', needsYou: 'Needs your OK', finished: 'Finished', error: 'Stopped with an error', actionEnded: 'Project action ended' };
 
 /** What the settings file is read from and written to. */
 export interface SettingsStores {
@@ -237,10 +239,10 @@ const listOf = (parts: Array<string | false>) => {
 const isDeleting = (value: unknown): value is { enabled: boolean; afterDays: number } => typeof value === 'object' && value !== null && 'enabled' in value && 'afterDays' in value;
 /** Notifications: only the switch. */
 const isNotifications = (value: unknown): value is NotificationPrefs => typeof value === 'object' && value !== null && Object.keys(value).length === 1 && 'enabled' in value;
-/** Sounds: "off, Needs you Ping, Finished Glass, …, 50%" (off keeps the sounds, so they show either way). */
+/** Sounds: "Needs you Ping, Finished Glass, …, 50%" (Settings › Attention's Sound column says which play). */
 const isSounds = (value: unknown): value is SoundPrefs => typeof value === 'object' && value !== null && 'byEvent' in value && 'volume' in value;
 const showSounds = (sounds: SoundPrefs) =>
-  `${sounds.enabled ? 'on' : 'off'}, ${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
+  `${SOUND_EVENTS.map((event) => `${SOUND_LABELS[event]} ${sounds.byEvent[event] === NO_SOUND ? 'None' : sounds.byEvent[event]}`).join(', ')}, ${Math.round(sounds.volume * 100)}%`;
 /** Attention: the mode's name ("Pull", "Custom"). */
 const isAttention = (value: unknown): value is AttentionPrefs => typeof value === 'object' && value !== null && 'byState' in value && 'mode' in value;
 /** Auto model: "off", or "on, picks Haiku, Sonnet and Opus, balanced". */
@@ -333,8 +335,8 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
     };
   }
   if (want.has('schedules') && stores.schedules) {
-    // The last run stays here: it points at sessions on this computer.
-    file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => schedule);
+    // The last run stays here: it points at sessions on this computer. So does an end's count of runs (`done`).
+    file.schedules = stores.schedules.list().map(({ lastRun: _lastRun, runs: _runs, skippedRuns: _skipped, ...schedule }) => ({ ...schedule, rule: carryDone(schedule.rule, null) }));
     if (stores.automation) file.schedulesSwitch = stores.automation.schedulesSwitch();
   }
   if (want.has('triggers') && stores.triggers) {
@@ -506,7 +508,7 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
     const current: Preferences = { ...DEFAULT_PREFERENCES, ...sanitizePreferences(options.preferences) };
     const incoming = sanitizePreferences(file.preferences);
     for (const key of Object.keys(incoming) as Array<keyof Preferences>) {
-      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt') continue;
+      if (key === 'fileLinkClickRevision' || key === 'setupCompletedAt' || key === 'whatsNewSeen' || key === 'welcomeShown') continue;
       const value = incoming[key];
       if (same(current[key], value)) unchanged++;
       // A preference still at its default counts as never set: Merge fills it in.
@@ -823,10 +825,11 @@ export function planImport(stores: SettingsStores, file: SettingsFile, options: 
         continue;
       }
       const missingFolder = root === null;
-      const incoming: Schedule = { ...parsed.data, ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
-      if (seen.has(incoming.id)) continue;
-      seen.add(incoming.id);
-      const existing = current.get(incoming.id);
+      if (seen.has(parsed.data.id)) continue;
+      seen.add(parsed.data.id);
+      const existing = current.get(parsed.data.id);
+      // An end's count of runs is this computer's: the one here stays, and a new schedule starts at 0.
+      const incoming: Schedule = { ...parsed.data, rule: carryDone(parsed.data.rule, existing?.rule), ...(missingFolder ? { paused: true, pausedReason: 'Folder not found' } : {}) };
       const detail = missingFolder ? `paused: folder not found on ${THIS_COMPUTER}` : null;
       const strip = ({ lastRun: _l, runs: _r, skippedRuns: _s, createdAt: _c, updatedAt: _u, ...rest }: Schedule) => rest;
       if (!existing) {

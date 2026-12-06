@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 /**
  * Schema migrations for the cache database, applied in order and tracked with
  * `PRAGMA user_version`. The cache is never the source of truth (that is
@@ -1263,15 +1264,21 @@ export const migrations: readonly string[] = [
   CREATE INDEX agent_links_session ON agent_links (session_id);
   CREATE INDEX agent_links_peer ON agent_links (peer_session_id);
   `,
-  // v85: Companions (#424): agents you name, that stay and work across your projects. `companions` holds each one, its
-  // own session and whether you paused it (it starts no sessions then); `companion_projects` the projects it reaches
-  // (no row: all of them); `companion_sessions` the
-  // sessions it started (`kind`: a worker, an orchestrator, or one of its own), for "Started by"; `companion_rules` your
-  // Ask, Allow or Block per tool and project ('' for all projects); the background look's schedule (`look_json`, off
-  // without), `companion_suggestions` what its looks suggested and your answers, `companion_looks` each look's tokens.
-  // Your choices and what nothing else has: they survive a cache rebuild.
+  // v85: a trigger's own active hours (JSON `{ days, from, to }`), null for Triggers settings' hours or any time.
   `
-  CREATE TABLE companions (
+  ALTER TABLE triggers ADD COLUMN active_hours TEXT;
+  `,
+  // v86: Companions (#424): agents you name, that stay and work across your projects. `companions` holds each one, its
+  // own session and whether you paused it (it starts no sessions then), its background look's schedule (`look_json`,
+  // off without) and how it looks and writes (`appearance`, `body` and `color`, null: the store gives it the first free
+  // ones; `voice`, `persona`); `companion_projects` the projects it reaches (no row: all of them); `companion_sessions`
+  // the sessions it started (`kind`: a worker, an orchestrator, or one of its own), for "Started by"; `companion_rules`
+  // your Ask, Allow or Block per tool and project ('' for all projects); `companion_suggestions` what its looks suggested
+  // and your answers; `companion_looks` each look's tokens (`tokens_unknown`: its agent reported none). Your choices and
+  // what nothing else has: they survive a cache rebuild. `IF NOT EXISTS` throughout, for a development database from
+  // before this was one migration (`repairCompanionsBranch`).
+  `
+  CREATE TABLE IF NOT EXISTS companions (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
     profile_id   TEXT,
@@ -1283,14 +1290,19 @@ export const migrations: readonly string[] = [
     look_json    TEXT,
     look_since   INTEGER,
     last_look_at INTEGER,
-    created_at   INTEGER NOT NULL
+    created_at   INTEGER NOT NULL,
+    appearance   TEXT NOT NULL DEFAULT 'face',
+    body         TEXT,
+    color        TEXT,
+    voice        TEXT NOT NULL DEFAULT 'calm',
+    persona      TEXT NOT NULL DEFAULT ''
   );
-  CREATE TABLE companion_projects (
+  CREATE TABLE IF NOT EXISTS companion_projects (
     companion_id TEXT NOT NULL,
     project_root TEXT NOT NULL,
     PRIMARY KEY (companion_id, project_root)
   );
-  CREATE TABLE companion_sessions (
+  CREATE TABLE IF NOT EXISTS companion_sessions (
     companion_id TEXT NOT NULL,
     session_id   TEXT NOT NULL,
     project_root TEXT NOT NULL,
@@ -1299,8 +1311,8 @@ export const migrations: readonly string[] = [
     started_at   INTEGER NOT NULL,
     PRIMARY KEY (companion_id, session_id)
   );
-  CREATE INDEX companion_sessions_session ON companion_sessions (session_id);
-  CREATE TABLE companion_rules (
+  CREATE INDEX IF NOT EXISTS companion_sessions_session ON companion_sessions (session_id);
+  CREATE TABLE IF NOT EXISTS companion_rules (
     companion_id    TEXT NOT NULL,
     project_root    TEXT NOT NULL DEFAULT '',
     tool            TEXT NOT NULL,
@@ -1308,7 +1320,7 @@ export const migrations: readonly string[] = [
     last_applied_at INTEGER,
     PRIMARY KEY (companion_id, project_root, tool)
   );
-  CREATE TABLE companion_suggestions (
+  CREATE TABLE IF NOT EXISTS companion_suggestions (
     id           TEXT PRIMARY KEY,
     companion_id TEXT NOT NULL,
     project_root TEXT,
@@ -1317,34 +1329,56 @@ export const migrations: readonly string[] = [
     created_at   INTEGER NOT NULL,
     answered_at  INTEGER
   );
-  CREATE INDEX companion_suggestions_companion ON companion_suggestions (companion_id, created_at);
-  CREATE TABLE companion_looks (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    companion_id TEXT NOT NULL,
-    at           INTEGER NOT NULL,
-    tokens       INTEGER NOT NULL DEFAULT 0,
-    suggestions  INTEGER NOT NULL DEFAULT 0,
-    error        TEXT
+  CREATE INDEX IF NOT EXISTS companion_suggestions_companion ON companion_suggestions (companion_id, created_at);
+  CREATE TABLE IF NOT EXISTS companion_looks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    companion_id   TEXT NOT NULL,
+    at             INTEGER NOT NULL,
+    tokens         INTEGER NOT NULL DEFAULT 0,
+    tokens_unknown INTEGER NOT NULL DEFAULT 0,
+    suggestions    INTEGER NOT NULL DEFAULT 0,
+    error          TEXT
   );
-  CREATE INDEX companion_looks_companion ON companion_looks (companion_id, at);
-  `,
-  // v86: a companion's look on another agent (#424) whose agent reported no tokens: `tokens_unknown`, so Activity says
-  // so instead of 0.
-  `
-  ALTER TABLE companion_looks ADD COLUMN tokens_unknown INTEGER NOT NULL DEFAULT 0;
-  `,
-  // v87: a companion's face (#424): a playful face or the plain initial (`appearance`), its body and colour (null: the
-  // store gives it the first one no other companion has), and its voice. A new migration rather than v85's, so a
-  // development database that already has the companions tables gets the columns too.
-  `
-  ALTER TABLE companions ADD COLUMN appearance TEXT NOT NULL DEFAULT 'face';
-  ALTER TABLE companions ADD COLUMN body TEXT;
-  ALTER TABLE companions ADD COLUMN color TEXT;
-  ALTER TABLE companions ADD COLUMN voice TEXT NOT NULL DEFAULT 'calm';
-  `,
-  // v88: a companion's persona (#424), who it is in the user's words. Its own migration, as v87 may already have run on a
-  // development database.
-  `
-  ALTER TABLE companions ADD COLUMN persona TEXT NOT NULL DEFAULT '';
+  CREATE INDEX IF NOT EXISTS companion_looks_companion ON companion_looks (companion_id, at);
   `,
 ];
+
+/**
+ * The version every build shares before the companions branch (#424) numbered its own migrations: v84. While it was
+ * being built, that branch put the companions tables at v85 to v88; `dev` then took v85 for a trigger's active hours,
+ * and the branch folded its four into one, v86. A development database that ran the branch's v85 to v88 says
+ * `user_version` 85 to 88 but has no `triggers.active_hours`: it would skip dev's v85, or be taken for a newer build.
+ */
+const BEFORE_COMPANIONS = 84;
+
+/**
+ * Puts a development database of the companions branch (#424) back on the shared numbering, keeping its companions:
+ * the columns its later migrations would have added are added where missing, and its version goes back to v84, so
+ * dev's v85 runs and v86 finds the companions tables there (`IF NOT EXISTS`). Only a database that has `companions`
+ * but no `triggers.active_hours`, at v85 to v88; anything else is left alone. Runs before the migrations, in their
+ * transaction's place: nothing is dropped.
+ */
+export function repairCompanionsBranch(db: DatabaseSync): boolean {
+  const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  if (version <= BEFORE_COMPANIONS || version > BEFORE_COMPANIONS + 4) return false;
+  const columns = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+  if (columns('companions').size === 0 || columns('triggers').has('active_hours')) return false;
+  const missing: Array<[string, string, string]> = [
+    ['companion_looks', 'tokens_unknown', 'INTEGER NOT NULL DEFAULT 0'],
+    ['companions', 'appearance', "TEXT NOT NULL DEFAULT 'face'"],
+    ['companions', 'body', 'TEXT'],
+    ['companions', 'color', 'TEXT'],
+    ['companions', 'voice', "TEXT NOT NULL DEFAULT 'calm'"],
+    ['companions', 'persona', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  db.exec('BEGIN');
+  try {
+    for (const [table, column, type] of missing) if (columns(table).size && !columns(table).has(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    db.exec(`PRAGMA user_version = ${BEFORE_COMPANIONS}`);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return true;
+}

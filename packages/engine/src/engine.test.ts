@@ -1116,6 +1116,16 @@ describe('engine over a MessagePort', () => {
     expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
   });
 
+  it('restores a version from before a trigger had its own hours as any time', async () => {
+    const { client, dataDir } = connect();
+    const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
+    const { trigger } = await client.call('triggers.save', { trigger: draft });
+    const [first] = (await client.call('triggers.history', { id: trigger.id })).versions;
+    await client.call('triggers.save', { trigger: { ...draft, id: trigger.id, activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' } } });
+    const { trigger: restored } = await client.call('triggers.restoreVersion', { id: trigger.id, versionId: first!.id });
+    expect(restored.activeHours).toBeNull();
+  });
+
   it('keeps a deleted trigger\'s history for Undo when a restore fails, so the next try brings it back', async () => {
     const { client, dataDir } = connect();
     const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };

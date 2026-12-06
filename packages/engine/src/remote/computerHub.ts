@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  REMOTE_FEATURE_AGENTS_PEER,
   fromBase64Url,
   type AgentLevel,
   keyPairFromSecret,
@@ -31,6 +32,8 @@ export interface ComputerHubOptions {
   db: DatabaseSync;
   /** A pairing asked to pair back finished (`add` with `pairBack`): the engine asks that computer once it is connected. */
   onPaired?(computerId: string): void;
+  /** This computer's Remote key, so a computer can say which of its paired devices this one is (#419). Null while Remote is off. */
+  engineKey?(): string | null;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -85,9 +88,10 @@ export class ComputerHub {
   }
 
   /** The id of the paired computer with this Remote key (base64url), for a link another computer made (#419); null when none. */
-  idByEngineKey(engineKey: string): string | null {
+  idByEngineKey(engineKey: string): { id: string; deviceId: string } | null {
     const key = fromBase64Url(engineKey);
-    return key ? (this.store.find(key)?.id ?? null) : null;
+    const computer = key ? this.store.find(key) : null;
+    return computer ? { id: computer.id, deviceId: computer.deviceId } : null;
   }
 
   status(): ComputersStatus {
@@ -274,6 +278,8 @@ export class ComputerHub {
           }
           // Its updater, for Settings › Remote (`REMOTE_FEATURE_UPDATE`); `app.update.changed` keeps it current.
           if (state.kind === 'connected' && state.features.includes(REMOTE_FEATURE_UPDATE)) void this.readUpdate(computer.id, entry);
+          // Which of this computer's devices it is, and what each side lets agents do (#419): one tile in Settings › Remote.
+          if (state.kind === 'connected') void this.readPeer(computer.id, entry);
           if (state.kind === 'connected' && state.name && state.name !== this.store.find(computer.enginePublicKey)?.name) this.store.setName(computer.id, state.name);
           if (state.kind === 'unpaired') this.options.log('info', `Other computers: ${computer.address} no longer knows this computer`);
           this.changed();
@@ -302,13 +308,44 @@ export class ComputerHub {
     const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
-        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null };
+        return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null, peer: entry?.peer ?? null };
       case 'connecting':
-        return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null };
+        return { ...base, state: 'connecting', message: null, retryAt: null, version: null, features: [], update: null, peer: entry?.peer ?? null };
       case 'offline':
-        return { ...base, state: 'offline', message: offlineMessage(state.failure, name), retryAt: state.retryAt, version: null, features: [], update: null };
+        return { ...base, state: 'offline', message: offlineMessage(state.failure, name), retryAt: state.retryAt, version: null, features: [], update: null, peer: entry?.peer ?? null };
       case 'unpaired':
-        return { ...base, state: 'unpaired', message: `${name} no longer knows this computer. Pair it again.`, retryAt: null, version: null, features: [], update: null };
+        return { ...base, state: 'unpaired', message: `${name} no longer knows this computer. Pair it again.`, retryAt: null, version: null, features: [], update: null, peer: null };
+    }
+  }
+
+  /** What agents here may do on a paired computer, by this computer's own setting (`agent_access` `out`). */
+  outLevel(id: string): AgentLevel {
+    return this.agentAccess.get('out', id).level;
+  }
+
+  /** Asks every connected computer again what it allows (Settings › Remote opened): the other side may have changed it. */
+  refreshPeers(): void {
+    for (const [id, entry] of this.links) if (entry.state.kind === 'connected') void this.readPeer(id, entry);
+  }
+
+  /**
+   * Asks a connected computer which of this computer's devices it is and what each side lets agents do (#419), by
+   * this computer's Remote key. An older Seshboard (no `REMOTE_FEATURE_AGENTS_PEER`) is left without: it shows twice.
+   */
+  private async readPeer(id: string, entry: LinkEntry): Promise<void> {
+    if (entry.state.kind !== 'connected' || !entry.state.features.includes(REMOTE_FEATURE_AGENTS_PEER)) return;
+    const engineKey = this.options.engineKey?.() ?? null;
+    try {
+      const parsed = remoteContract.requests['agents.policy'].result.safeParse(await entry.link.call('agents.policy', engineKey ? { engineKey } : {}));
+      if (!parsed.success || this.links.get(id) !== entry) return;
+      const policy = parsed.data;
+      const peer = { deviceId: policy.deviceId ?? null, in: policy.enabled ? policy.level : ('off' as const), out: policy.deviceId ? (policy.out ?? null) : null };
+      if (JSON.stringify(peer) === JSON.stringify(entry.peer)) return;
+      entry.peer = peer;
+      this.changed();
+    } catch (error) {
+      if (this.stopped) return;
+      this.options.log('warn', `Other computers: couldn't ask ${this.nameOf(id)} about agents: ${(error as Error).message}`);
     }
   }
 
@@ -346,6 +383,8 @@ interface LinkEntry {
   listProblem: string | null;
   /** Its last session list: which session an answered prompt was for (`session.respond` only names the prompt). */
   lastList?: RemoteSessions;
+  /** What it said about agents (`REMOTE_FEATURE_AGENTS_PEER`), kept while it is away. */
+  peer?: Computer['peer'];
   /** Its updater, while connected (`REMOTE_FEATURE_UPDATE`). */
   update: RemoteAppUpdate | null;
 }

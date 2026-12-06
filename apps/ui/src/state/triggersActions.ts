@@ -72,7 +72,7 @@ export const projectNameOf = (root: string): string => useProjects.getState().pr
 /** The switches above the triggers, as the store holds them now. */
 export const switchState = (): SwitchState => {
   const { settings, projectSwitches } = useTriggers.getState();
-  return { global: settings.switch, projects: projectSwitches };
+  return { global: settings.switch, projects: projectSwitches, hours: settings.activeHours };
 };
 
 export type SwitchScope = { kind: 'all' } | { kind: 'project'; root: string };

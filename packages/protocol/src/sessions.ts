@@ -73,6 +73,8 @@ export const SessionSummary = z.object({
    * left out: started here. Inherited from the session or run it sits under.
    */
   startedBy: z.string().max(200).nullable().optional(),
+  /** The session on that device whose agent started it (#419, start_session with computer), by its id there; null when a person did. */
+  startedByAgent: z.string().max(200).nullable().optional(),
   /** The agent that ran it (missing: Claude Code). Other providers' sessions are read-only (`isOtherProviderSession`). */
   provider: z.enum(SESSION_PROVIDERS).optional(),
 });

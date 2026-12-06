@@ -230,7 +230,7 @@ function DuplicateTarget({
     // The original as it is at the moment of Save, so the hash a copy keeps is of what it was made from.
     const build = (now: number) => buildDuplicate(latestOf(original), root, now, { checks, picks, afterFit, proposal, accepted, info });
     const { fields } = built;
-    const stop = loading ? 'Reading the project…' : fitting ? 'Fit with AI is running…' : triggerProblem({ name: fields.name, prompt: fields.prompt, source: fields.source, draft: { permissionMode: fields.draft.permissionMode }, start: fields.start });
+    const stop = loading ? 'Reading the project…' : fitting ? 'Fit with AI is running…' : triggerProblem({ name: fields.name, prompt: fields.prompt, source: fields.source, draft: { permissionMode: fields.draft.permissionMode }, start: fields.start, activeHours: fields.activeHours });
     return { blocked: stop, build };
   }, [original, root, checks, picks, afterFit, proposal, accepted, info, loading, fitting, built]);
   const edited = () => onEdit(root);

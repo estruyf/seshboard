@@ -27,7 +27,11 @@ import {
   triggerOrder,
   capRoom,
   capReason,
+  describeHours,
+  hoursChangeAt,
   inActiveHours,
+  lastQuiet,
+  triggerHours,
   localDayStart,
   triggerProblem,
   triggerPrompt,
@@ -359,6 +363,14 @@ describe('triggerProblem', () => {
     expect(triggerProblem({ ...base, source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true } })).toBeNull();
   });
 
+  it('takes the same time as from and to only as All day', () => {
+    const ci = { ...base, source: { kind: 'ci' as const, branch: null, workflows: [] } };
+    expect(triggerProblem({ ...ci, activeHours: { from: '09:00', to: '09:00' } })).toBe('Pick a different from and to, or All day.');
+    expect(triggerProblem({ ...ci, activeHours: { from: '00:00', to: '00:00' } })).toBeNull();
+    expect(triggerProblem({ ...ci, activeHours: { from: '22:00', to: '06:00' } })).toBeNull();
+    expect(triggerProblem({ ...ci, activeHours: null })).toBeNull();
+  });
+
   it('never bypasses permissions', () => {
     expect(triggerProblem({ ...base, draft: { permissionMode: 'bypassPermissions' }, source: { kind: 'ci', branch: null, workflows: [] } })).toMatch(/never bypasses/);
     const save = { projectRoot: process.platform === 'win32' ? 'C:\\dev\\app' : '/dev/app', name: 'x', prompt: 'x', source: { kind: 'ci' }, draft: { permissionMode: 'bypassPermissions' } };
@@ -588,6 +600,34 @@ describe('active hours', () => {
     expect(inActiveHours(night, at(6, '05:59'))).toBe(true);
     expect(inActiveHours(night, at(6, '06:00'))).toBe(false);
     expect(inActiveHours(night, at(5, '05:00'))).toBe(false);
+  });
+
+  it('says when the window next opens or closes, and when it last opened after being closed', () => {
+    const work = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    expect(hoursChangeAt(work, at(2, '10:30'))).toBe(at(2, '18:00'));
+    expect(hoursChangeAt(work, at(5, '19:00'))).toBe(at(8, '09:00'));
+    expect(hoursChangeAt(null, at(2, '10:30'))).toBeNull();
+    expect(hoursChangeAt({ days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' }, at(2, '10:30'))).toBeNull();
+    // Checked last on Monday evening, open again on Tuesday at 09:00: quiet from 18:00.
+    expect(lastQuiet(work, at(1, '17:55'), at(2, '09:05'))).toEqual({ from: at(1, '18:00'), until: at(2, '09:00') });
+    // Checked while quiet (Check now): from that check.
+    expect(lastQuiet(work, at(1, '20:00'), at(2, '09:05'))).toEqual({ from: at(1, '20:00'), until: at(2, '09:00') });
+    // Off from Monday to Thursday: only Wednesday night, not the hours between.
+    expect(lastQuiet(work, at(1, '17:55'), at(4, '14:00'))).toEqual({ from: at(3, '18:00'), until: at(4, '09:00') });
+    // Open all the time since the last check, or closed now: nothing to skip.
+    expect(lastQuiet(work, at(2, '09:30'), at(2, '10:00'))).toBeNull();
+    expect(lastQuiet(work, at(2, '09:30'), at(2, '19:00'))).toBeNull();
+  });
+
+  it('puts the hours in words, and a trigger\'s own hours before Triggers settings\'', () => {
+    expect(describeHours({ days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' })).toBe('Mon to Fri, 09:00 to 18:00');
+    expect(describeHours({ days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' })).toBe('Every day, all day');
+    expect(describeHours({ days: [6, 0], from: '22:00', to: '06:00' })).toBe('Sat and Sun, 22:00 to 06:00');
+    expect(describeHours({ days: [1, 3, 5], from: '08:00', to: '12:00' })).toBe('Mon, Wed, Fri, 08:00 to 12:00');
+    const settings = { days: [1], from: '09:00', to: '17:00' };
+    const own = { days: [6], from: '10:00', to: '11:00' };
+    expect(triggerHours({ activeHours: own }, settings)).toBe(own);
+    expect(triggerHours({ activeHours: null }, settings)).toBe(settings);
   });
 
   it('counts the day from local midnight', () => {

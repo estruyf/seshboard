@@ -29,7 +29,7 @@ The menu groups the pages by what they are about:
 
 | Group | Pages |
 |---|---|
-| **App** | [General](#general), [Browser](#browser-1), [Theme](#theme), [Sidebar](#sidebar), [Notifications](#notifications) and [Focus](#focus) |
+| **App** | [General](#general), [Browser](#browser-1), [Theme](#theme), [Sidebar](#sidebar), [Attention](#attention) and [Focus](#focus) |
 | **Claude** | [Conversation](#conversation), [Profiles](#profiles), [Usage](#usage) and [Memory](#memory) |
 | **Your work** | [Projects](#projects), [Sessions](#sessions), [Prompts](#prompts) and [Pipelines](#pipelines) |
 | **Connect** | [VS Code](#vs-code), [Browser extension](#browser-extension), [Remote](#remote) and [Mods](#mods) |
@@ -183,13 +183,16 @@ Seshboard doesn't change the app's own files or your shortcuts for this, so it a
 
 See [Sidebar](/sessions/sidebar/).
 
-## Notifications
+## Attention
 
+- **Mode:** **All**, **Push** (the default), **Quiet** or **Pull**, and the **Per state** table: for a question, a needed OK, a review and an error, the colour in the list, the banner, the sound and the <Os mac="Dock count" windows="taskbar dot" />. A changed box makes the mode **Custom**.
+- **Show how long each session waited** and **A gentle nudge after a long wait**.
 - **Reminders:** the notification when a [reminder](/sessions/upcoming/#remind-me-later) comes due, and **Count reminders in the badge**.
 - **Notifications** (on by default): a notification when Claude needs you, finishes or stops with an error, and when a project action ends. <Os mac="The Dock badge" windows="The dot on the taskbar button" /> shows either way. **Send a test notification** checks that they come through.
-- **Sounds** (off by default): a sound for each moment, with notifications on or off. Pick the sound for **Needs you**, **Finished**, **Stopped with an error** and **Project action ended** (or **None**), with a button to play each, and the **Volume** for all of them.
+- **Do not disturb:** holds notifications and sounds for a while.
+- **Sounds:** the sound for **Asks a question**, **Needs your OK**, **Finished**, **Stopped with an error** and **Project action ended** (or **None**), with a button to play each, and the **Volume** for all of them. The Sound column in Per state picks which ones play; Project action ended has its own switch.
 
-See [Notifications and sounds](/settings/notifications/).
+See [Attention, notifications and sounds](/settings/notifications/).
 
 ## Focus
 
@@ -300,7 +303,7 @@ When a session's context is large, its next message after the prompt cache expir
 
 - **Warn about a large context** (on by default): a note above the message box says how large the context is and when its cache expires, while the session waits for you.
 - **Large from** (60% by default): when a session's context counts as large, as a share of a 200k window, so 60% is 120k tokens. It counts tokens, whatever the session's window: a session on a 1M window is large from 120k too. The context ring turns orange from here too.
-- **Notify before the cache expires** (on by default): a notification 5 minutes before a large session's hour-long cache expires. It follows your [notification settings](#notifications).
+- **Notify before the cache expires** (on by default): a notification 5 minutes before a large session's hour-long cache expires. It follows your [notification settings](#attention).
 - **Warn when quitting** (off by default): quitting with a large session open asks first, and says what picking it up later would cost. Until you turn it on, the quit prompt says this once.
 
 ## Memory

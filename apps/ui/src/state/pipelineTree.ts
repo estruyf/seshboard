@@ -83,9 +83,13 @@ export function sidebarForest(
   // So does a session an orchestrator started (`started`: session → its orchestrator, docs/orchestrator.md).
   const stepParent = new Map<string, string>(started);
   for (const { run, steps } of all) for (const step of steps) if (step.sessionId) stepParent.set(step.sessionId, run.parentSessionId ?? run.id);
+  // A session an agent on another computer started (#419) goes under that session's row, when this window lists it.
+  const remoteRowOf = new Map<string, string>();
+  for (const row of rows) if (row.remote) remoteRowOf.set(row.remote.sessionId, row.id);
+  const starterRow = (row: SessionRowData) => (row.summary?.startedByAgent ? remoteRowOf.get(row.summary.startedByAgent) : undefined);
   const nodes = [...rows, ...runRows.map((state) => runRowData(state, kept.has(state.run.id)))].map((row) => ({
     id: row.id,
-    parentId: row.summary ? (row.summary.parentId ?? stepParent.get(row.id) ?? null) : (row.remote?.parentRowId ?? stepParent.get(row.id) ?? null),
+    parentId: row.summary ? (row.summary.parentId ?? stepParent.get(row.id) ?? starterRow(row) ?? null) : (row.remote?.parentRowId ?? stepParent.get(row.id) ?? null),
     status: toTreeStatus(rowStatus(row)),
     createdAt: row.summary?.createdAt ?? null,
     row,

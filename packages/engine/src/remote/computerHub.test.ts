@@ -55,6 +55,8 @@ async function otherComputer(name = 'Studio Mac') {
         'limits.arm': () => ({}),
         // Its updater, for the row in Settings › Remote there.
         'app.update.get': () => ({ update: { status: 'up-to-date', currentVersion: '9.9.9', availableVersion: null, downloadedVersion: null, downloadPercent: null, channel: 'stable', error: null, disabledReason: null, checkedAt: 1, whenIdle: false } }),
+        // What agents on the calling computer may do here; with its Remote key, which device it is and the way back.
+        'agents.policy': ({ engineKey }: { engineKey?: string }) => ({ enabled: true, level: 'read', projects: 'all', modeCap: 'none', ...(engineKey === 'KEY-A' ? { deviceId: 'me-there', out: 'message' } : {}) }),
         'session.create': ({ projectId }: { projectId: string }) => {
           // One project there, for the sessions this computer starts (Started here).
           if (projectId === 'fedcba9876543210') return { sessionId: `started-${++created}` };
@@ -91,11 +93,11 @@ async function olderComputerRefusing(): Promise<string> {
 }
 
 /** Computer A: the hub, with its own database and device key. */
-function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey) {
+function thisComputer(db = tempDb(), secret = generateKeyPair().secretKey, engineKey: string | null = null) {
   const statuses: ComputersStatus[] = [];
   const events: ComputerEvent[] = [];
   const paired: string[] = [];
-  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), log: () => {} });
+  const hub = new ComputerHub({ db, deviceKey: async () => secret, computerName: () => 'MacBook Air', onStatus: (status) => statuses.push(status), onEvent: (event) => events.push(event), onPaired: (id) => void paired.push(id), engineKey: () => engineKey, log: () => {} });
   cleanups.push(() => hub.stop());
   const until = async (test: (status: ComputersStatus) => boolean, ms = 5_000): Promise<ComputersStatus> => {
     const end = Date.now() + ms;
@@ -197,6 +199,21 @@ describe('Other computers', () => {
     await a.until((s) => s.computers.length === 2 && s.computers.every((x) => x.state === 'connected'));
     // Pairing back doesn't ask to pair back again.
     expect(a.paired).toHaveLength(1);
+  });
+
+  it('asks a connected computer which device this one is there, and what each side lets agents do (#419)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer(undefined, undefined, 'KEY-A');
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const status = await a.until((s) => s.computers[0]?.peer != null);
+    expect(status.computers[0]!.peer).toEqual({ deviceId: 'me-there', in: 'read', out: 'message' });
+    // Without a Remote key here, it can't tell: no device, no way back.
+    const c = thisComputer();
+    b.answerNext(true);
+    await c.hub.add(b.pairLink());
+    expect((await c.until((s) => s.computers[0]?.peer != null)).computers[0]!.peer).toEqual({ deviceId: null, in: 'read', out: null });
+    expect(a.hub.outLevel(status.computers[0]!.id)).toBe('start');
   });
 
   it('says why pairing failed when the other computer denies it', async () => {

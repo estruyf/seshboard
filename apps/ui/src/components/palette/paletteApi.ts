@@ -1,5 +1,8 @@
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { startAfter } from '../../state/startAfterStore.ts';
+import { RELEASES, welcome } from '../whatsNew/content.ts';
+import { whatsNewOnRequest } from '../whatsNew/whatsNew.ts';
+import { useWhatsNew } from '../../state/whatsNewStore.ts';
 import { fileManagerName } from '../../lib/platform.ts';
 import { listNames, shellCommandStatus } from '../general/shellCommand.ts';
 import type { EngineClient } from '../../engine/connection.ts';
@@ -34,7 +37,7 @@ import { cleanUpWorktrees, openProject } from '../../state/projectPageStore.ts';
 import { copyForClaudeApp, importFromClaudeExport, pasteFromClaudeApp } from '../memory/memoryDialogs.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { goToAdjacentSession, goToNextNeedsYou } from '../../state/sessionNav.ts';
-import { goToNextWaiting, setAttentionMode } from '../../state/attentionNav.ts';
+import { goToNextWaiting, setAttentionMode, setSounds } from '../../state/attentionNav.ts';
 import { openSessionManager } from '../../state/sessionManagerStore.ts';
 import { popOut } from '../../state/popoutsStore.ts';
 import { popOutBrowser } from '../../state/browserWindow.ts';
@@ -126,6 +129,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     showSearch: () => useOverlay.getState().show('search'),
     showMemorySearch: () => useOverlay.getState().searchMemory(),
     showShortcuts: () => useOverlay.getState().show('shortcuts'),
+    showWhatsNew: () => useWhatsNew.getState().open(whatsNewOnRequest(window.seshboard?.appInfo.version ?? '0.0.0', RELEASES, welcome())),
     showUnsent: () => openUnsentList(),
     openSettings: (section) => useSessions.getState().openSettings(section),
     manageSessions: (options) => openSessionManager(options),
@@ -139,6 +143,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     goToNextNeedsYou: () => goToNextNeedsYou(),
     goToNextWaiting: () => goToNextWaiting(),
     setAttentionMode: (mode) => setAttentionMode(mode),
+    setSounds: (on) => setSounds(on),
     manageProjects: () => manage(),
     openProject: (root, tab) => openProject(root, tab),
     cleanUpWorktrees: (root) => cleanUpWorktrees(root),
@@ -424,6 +429,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     // After the palette's own close, so the focus lands in the companion's message box.
     openCompanion: (id, focus) => setTimeout(() => void openCompanion(id, focus)),
     newCompanion: () => setTimeout(() => useCompanions.getState().edit('new')),
+    openComputer: (computerId) => useComputers.getState().openPage(computerId),
     showOnlyComputer: (computerId) => {
       const computers = useComputers.getState().status?.computers ?? [];
       useComputers.getState().setHidden(onlySource([THIS_COMPUTER, ...computers.map((c) => c.id)], computerId));

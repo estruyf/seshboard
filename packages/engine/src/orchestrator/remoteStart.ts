@@ -14,6 +14,8 @@ export interface PairedComputer {
   connected: boolean;
   /** What its Seshboard takes beyond every version (`hello`'s features), such as `projects.clone`. */
   features?: readonly string[];
+  /** The id that computer gave this one when it allowed it: this computer's device id there. Only where it is needed. */
+  deviceId?: string;
 }
 
 /** A session on another computer as this one's windows key it: the sidebar's row id (`remoteRowId` in the UI). */

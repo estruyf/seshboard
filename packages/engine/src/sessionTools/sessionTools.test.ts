@@ -29,6 +29,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   const triggers: Trigger[] = [];
   /** Triggers settings' choice for what came in while triggers were off. */
   const whenOnAgain: { value: 'ask' | 'start' | 'skip' } = { value: 'ask' };
+  /** The switches above the triggers: all of them, and each project's. */
+  const switches: { allOn: boolean; projectsOff: string[] } = { allOn: true, projectsOff: [] };
   const schedules: Schedule[] = [];
   const notified: string[] = [];
   const runs: string[] = [];
@@ -42,7 +44,13 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     },
     'pipelines.delete': ({ id }) => ({ pipeline: pipelines.find((p) => p.id === id) ?? null }),
     'pipelines.run': ({ pipelineId }) => ({ state: { run: { id: `run-${pipelineId}`, status: 'running' }, steps: [] } }),
-    'triggers.list': () => ({ triggers, events: [], sessions: [], settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value }) }),
+    'triggers.list': () => ({
+      triggers,
+      events: [],
+      sessions: [],
+      projectSwitches: switches.projectsOff.map((root) => ({ root, switch: { on: false, offSince: 1, offUntil: null } })),
+      settings: TriggerSettings.parse({ whenOnAgain: whenOnAgain.value, switch: { on: switches.allOn, offSince: switches.allOn ? null : 1, offUntil: null } }),
+    }),
     'triggers.save': ({ trigger }) => {
       const saved = { ...trigger, id: trigger.id ?? `t${triggers.length}` } as Trigger;
       triggers.push(saved);
@@ -87,6 +95,8 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
       remotePeer: async (_sessionId, key) => (key === 'remote:c1:r9' ? { title: 'Mac side', computer: 'mystic' } : { error: 'mystic has no such session.' }),
       between: (a, b) => linked.find((l) => (l.sessionId === a && l.peerSessionId === b) || (l.sessionId === b && l.peerSessionId === a)) ?? null,
       unlink: (id) => void linked.splice(linked.findIndex((l) => l.id === id), 1),
+      list: (sessionId) => `links of ${sessionId}`,
+      startedPair: (_s, peer) => peer === 'kid',
     },
     draftFor: (_id, args) => ({ draft: { cwd: ROOT, prompt: args.prompt, workspace: 'worktree', permissionMode: 'acceptEdits', model: args.model } }),
     queueChild: () => 'item-1',
@@ -125,7 +135,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -244,6 +254,7 @@ describe('save_trigger', () => {
     expect(await tools.run('s1', 'save_trigger', { trigger: { ...TRIGGER, draft: { permissionMode: 'bypassPermissions' } } })).toMatchObject({ error: true });
     expect((await tools.run('s1', 'check_trigger', { trigger: { ...TRIGGER, source: { kind: 'issues' } } })).text).toContain('Pick a label, an assignee, or both');
     expect((await tools.run('s1', 'check_trigger', { trigger: TRIGGER })).text).toContain('fine');
+    expect((await tools.run('s1', 'check_trigger', { trigger: { ...TRIGGER, activeHours: { days: [1], from: '09:00', to: '09:00' } } })).text).toContain('Pick a different from and to, or All day');
     expect(asks).toEqual([]);
   });
 });
@@ -255,6 +266,13 @@ describe('the other saves', () => {
     expect(asks[0]!.card.lines[0]).toMatchObject({ text: 'Runs' });
     expect(asks[0]!.card.blocks).toEqual([{ label: 'Prompt', text: 'Review open pull requests' }]);
     expect(schedules[0]).toMatchObject({ name: 'Morning review', draft: { cwd: ROOT } });
+    // The new repeat options reach the card in words.
+    await tools.run('s1', 'save_schedule', { schedule: { name: 'Release notes', rule: { kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00', ends: { kind: 'after', runs: 6 } }, draft: { prompt: 'Draft the release notes' } } });
+    expect(asks[1]!.card.lines[0]).toMatchObject({ text: 'Runs', detail: 'On the last Friday at 10:00, 6 times' });
+    // So does a repeat during the day, and it is saved as sent.
+    await tools.run('s1', 'save_schedule', { schedule: { name: 'Inbox', rule: { kind: 'weekdays', time: '09:00', repeatDuring: { everyMinutes: 120, until: '17:00' } }, draft: { prompt: 'Triage the inbox' } } });
+    expect(asks[2]!.card.lines[0]).toMatchObject({ text: 'Runs', detail: 'Weekdays at 09:00, every 2 hours until 17:00' });
+    expect(schedules[2]).toMatchObject({ name: 'Inbox', rule: { repeatDuring: { everyMinutes: 120, until: '17:00' } } });
   });
 
   it('shows an action’s command in full', async () => {
@@ -308,6 +326,7 @@ describe('the other saves', () => {
       prompt: 'Fix {{event.title}}',
       waiting: 'none',
       afterPause: 'skip',
+      activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' },
       maxAtOnce: 5,
       maxWaiting: 4,
       intervalMinutes: 15,
@@ -321,7 +340,7 @@ describe('the other saves', () => {
     });
     triggers.push(saved);
     await tools.run('s1', 'save_trigger', { trigger: { id: 't1', name: 'Bugs, renamed' } });
-    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
+    const kept = { name: 'Bugs, renamed', waiting: 'none', afterPause: 'skip', activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' }, maxAtOnce: 5, maxWaiting: 4, intervalMinutes: 15, stateLabels: { on: true }, assignOnPickUp: true, doneWhenFinished: true, copiedFrom: { triggerId: 'original', at: 1, fieldsHash: 'abc' }, source: { collaboratorsOnly: false } };
     expect((asks[0]!.card.draft as { value: unknown }).value).toMatchObject({ ...kept, createdAt: 1 });
     expect(asks[0]!.card.options).toEqual([]);
     expect(calls.at(-1)).toMatchObject({ method: 'triggers.save', params: { trigger: { ...kept, paused: true } } });
@@ -336,6 +355,19 @@ describe('the other saves', () => {
     await save({ afterPause: 'skip' });
     await save({});
     expect([afterPause(0), afterPause(1), afterPause(2)]).toEqual(['does what the turn-on or Triggers settings say', null, null]);
+  });
+
+  it('shows a trigger’s own active hours on the save card, and a change of them, also back to none', async () => {
+    const { tools, asks, triggers } = setup();
+    const active = (n: number) => asks[n]!.card.lines.find((l) => l.text === 'Active')?.detail ?? null;
+    const work = { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' };
+    await tools.run('s1', 'save_trigger', { trigger: { name: 'CI', source: { kind: 'ci' }, prompt: 'Fix it', activeHours: work } });
+    triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, prompt: 'Fix it', paused: false, activeHours: work } as unknown as Trigger);
+    const save = (extra: Record<string, unknown>) => tools.run('s1', 'save_trigger', { trigger: { id: 't1', ...extra } });
+    await save({});
+    await save({ activeHours: { ...work, days: [5, 4, 3, 2, 1] } });
+    await save({ activeHours: null });
+    expect([active(0), active(1), active(2), active(3)]).toEqual(['Mon to Fri, 09:00 to 18:00', null, null, 'any time, or as Triggers settings say']);
   });
 
   it('shows the priority of a new trigger that isn’t Normal, and a change of a saved one’s, also back to Normal', async () => {
@@ -356,6 +388,29 @@ describe('the other saves', () => {
     triggers.push({ id: 't1', projectRoot: ROOT, name: 'CI', source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', paused: false, priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5, fieldsHash: 'abc' } } as unknown as Trigger);
     const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
     expect(listed[0]).toMatchObject({ id: 't1', priority: 'high', afterPause: 'skip', copiedFrom: { triggerId: 'o1', at: 5 } });
+  });
+
+  it('lists its own hours, and when it checks again only for one that runs', async () => {
+    const { tools, triggers, switches } = setup();
+    // The whole of the day after tomorrow: quiet now.
+    const hours = { days: [(new Date(Date.UTC(2026, 10, 26, 10, 0)).getDay() + 2) % 7], from: '00:00', to: '00:00' };
+    const base = { projectRoot: ROOT, source: { kind: 'ci', branch: null, workflows: [] }, start: { kind: 'session' }, prompt: 'Fix it', activeHours: hours };
+    triggers.push({ ...base, id: 'on', name: 'On', paused: false } as unknown as Trigger, { ...base, id: 'off', name: 'Paused', paused: true } as unknown as Trigger);
+    const listed = JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>;
+    expect(listed.map((t) => [t.id, t.activeHours, typeof t.quietUntil])).toEqual([
+      ['on', hours, 'string'],
+      ['off', hours, 'object'],
+    ]);
+    expect(listed[1]!.quietUntil).toBeNull();
+    // Its project's switch off, or all triggers off: it doesn't check when its hours open either.
+    const quiet = async () => (JSON.parse((await tools.run('s1', 'list_triggers', {})).text) as Array<Record<string, unknown>>)[0]!.quietUntil;
+    switches.projectsOff = [ROOT];
+    expect(await quiet()).toBeNull();
+    switches.projectsOff = [];
+    switches.allOn = false;
+    expect(await quiet()).toBeNull();
+    switches.allOn = true;
+    expect(typeof (await quiet())).toBe('string');
   });
 
   it('shows on the card a change of where a copy came from, and nothing when a save leaves it', async () => {
@@ -445,7 +500,7 @@ describe('the helpers', () => {
   it('hands off to a session on another computer through start_session’s card there (#419)', async () => {
     const { tools, started, asks } = setup();
     const result = await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'mystic' });
-    expect(started).toEqual([{ title: 'This one', prompt: expect.stringContaining('Goal: X.\n\nThis continues the session "This one" (s1) on another computer'), computer: 'mystic', workspace: 'current' }]);
+    expect(started).toEqual([{ title: 'This one (continued)', prompt: expect.stringContaining('Goal: X.\n\nThis continues the session "This one" (s1) on another computer'), computer: 'mystic', workspace: 'current' }]);
     expect(result.text).toContain('Stop here: tell the user in one line that the session on mystic has it.');
     // Its own card is start_session's, there: none here.
     expect(asks).toEqual([]);
@@ -478,6 +533,10 @@ describe('link_session and unlink_session (#419)', () => {
     expect(result.text).toContain('are linked');
     expect(linked).toEqual([{ id: 1, sessionId: 's1', peerSessionId: 'old', peerTitle: 'Old work' }]);
     expect((await tools.run('s1', 'link_session', { session: 'old' })).text).toContain('already linked');
+    expect((await tools.run('s1', 'list_links', {})).text).toBe('links of s1');
+    // A session it started needs no link, and gets no card (finding K).
+    expect((await tools.run('s1', 'link_session', { session: 'kid' })).text).toContain('No link is needed');
+    expect(asks).toHaveLength(1);
     expect(asks).toHaveLength(1);
     expect((await tools.run('old', 'unlink_session', { session: 's1' })).text).toContain('Unlinked');
     expect(linked).toEqual([]);

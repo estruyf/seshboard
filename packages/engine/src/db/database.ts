@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { migrations } from './migrations.ts';
+import { migrations, repairCompanionsBranch } from './migrations.ts';
 
 export interface CacheDatabase {
   readonly db: DatabaseSync;
@@ -32,6 +32,8 @@ class NewerSchemaError extends Error {
 }
 
 function migrate(db: DatabaseSync): void {
+  // A development database from the companions branch's own numbering goes back on the shared one first.
+  repairCompanionsBranch(db);
   const current = schemaVersion(db);
   if (current > migrations.length) throw new NewerSchemaError(current);
   for (let version = current; version < migrations.length; version++) {

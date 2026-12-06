@@ -54,10 +54,9 @@ function AgentLinkChip({ link, otherId, fallback }: { link: AgentLinkInfo; other
         data-agent-link-paused={link.paused || undefined}
       >
         <Link2 size={11} className="shrink-0" aria-hidden />
-        <span className="truncate">
-          Linked with {title}
-          {link.paused ? ' (paused)' : ''}
-        </span>
+        <span className="min-w-0 truncate">Linked with {title}</span>
+        {/* Only the title is cut: "(paused)" always shows. */}
+        {link.paused && <span className="shrink-0">(paused)</span>}
       </button>
       {menu.at && (
         <Menu

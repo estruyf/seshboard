@@ -177,6 +177,8 @@ export interface PaletteApi {
   showMemorySearch(): void;
   /** The keyboard shortcuts sheet (⌘/). */
   showShortcuts(): void;
+  /** What's new: the newest release's highlights, or the welcome tour. */
+  showWhatsNew(): void;
   /** The Unsent messages list. */
   showUnsent(): void;
   openSettings(section?: SettingsSection): void;
@@ -197,6 +199,8 @@ export interface PaletteApi {
   goToNextWaiting(): void;
   /** Settings › Attention's mode, with its table. */
   setAttentionMode(mode: Exclude<AttentionMode, 'custom'>): void;
+  /** Ticks or clears the whole Sound column in Settings › Attention. */
+  setSounds(on: boolean): void;
   /** Opens a session by its id (Go to orchestrator). */
   openSession(sessionId: string): void;
   manageProjects(): void;
@@ -346,6 +350,8 @@ export interface PaletteApi {
   openCompanion(id: string, focus: boolean): void;
   /** New companion's dialog. */
   newCompanion(): void;
+  /** A paired computer's page: its state, what each side lets agents do, linked and recent sessions. */
+  openComputer(computerId: string): void;
   /** Starts a queued item (through the focus limit's gate). */
   startQueued(id: string): void;
 }
@@ -702,6 +708,7 @@ export const COMMANDS: PaletteCommand[] = [
     run: (api) => api.manageSessions({ focus: 'delete' }),
   },
   { id: 'diagnostics', title: 'Engine diagnostics', group: 'general', icon: Activity, keywords: 'settings log version', when: always, run: (api) => api.openSettings('diagnostics') },
+  { id: 'whats-new', title: 'What’s new', group: 'general', icon: Sparkles, keywords: 'release notes highlights new features update welcome tour changelog', when: always, run: (api) => api.showWhatsNew() },
   { id: 'shortcuts', title: 'Keyboard shortcuts', group: 'general', shortcut: keysFor('shortcuts'), icon: Keyboard, keywords: 'help keys hotkeys cheat sheet', when: always, run: (api) => api.showShortcuts() },
   { id: 'focus-on', title: 'Focus limit: turn on', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit === null, run: (api) => api.setFocusLimit(true) },
   { id: 'focus-off', title: 'Focus limit: turn off', group: 'general', icon: Target, keywords: 'limit sessions', when: (ctx) => ctx.focusLimit !== null, run: (api) => api.setFocusLimit(false) },
@@ -715,8 +722,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'dnd-off', title: 'Turn off Do not disturb', group: 'general', icon: Bell, keywords: 'focus quiet resume notifications sounds end dnd', shortcut: keysFor('dnd.toggle'), when: (ctx) => !!ctx.dnd, run: (api) => api.setDoNotDisturb(null) },
   { id: 'notifications-off', title: 'Notifications: turn off', group: 'general', icon: BellOff, keywords: 'alerts quiet', when: (ctx) => ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: false } }) },
   { id: 'notifications-on', title: 'Notifications: turn on', group: 'general', icon: Bell, keywords: 'alerts', when: (ctx) => !ctx.notifications, run: (api) => api.setPreferences({ notifications: { enabled: true } }) },
-  { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: true } }) },
-  { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setPreferences({ sounds: { enabled: false } }) },
+  { id: 'sounds-on', title: 'Sounds: turn on', group: 'general', icon: Volume2, keywords: 'sound audio chime alert notifications', when: (ctx) => !ctx.sounds, run: (api) => api.setSounds(true) },
+  { id: 'sounds-off', title: 'Sounds: turn off', group: 'general', icon: VolumeX, keywords: 'sound audio mute quiet notifications', when: (ctx) => ctx.sounds, run: (api) => api.setSounds(false) },
   { id: 'catch-up-folded-on', title: 'Catch-ups: show folded', group: 'general', icon: FoldVertical, keywords: 'catch-up strip collapse closed briefing summary banner', when: (ctx) => ctx.catchUpFolded === false, run: (api) => api.setPreferences({ catchUpFolded: true }) },
   { id: 'catch-up-folded-off', title: 'Catch-ups: show in full', group: 'general', icon: UnfoldVertical, keywords: 'catch-up banner expand open briefing summary', when: (ctx) => ctx.catchUpFolded === true, run: (api) => api.setPreferences({ catchUpFolded: false }) },
   { id: 'focus-set', title: 'Focus limit: set limit…', group: 'general', icon: Target, keywords: 'limit sessions number', when: always, next: () => ({ kind: 'pick', list: 'focus-limit', chip: 'Focus limit' }) },
@@ -1300,7 +1307,7 @@ export function companionCommands(ctx: PaletteContext): PaletteCommand[] {
   ]);
 }
 
-/** For each connected computer: "New session on <name>…" (New session with it picked in Run on) and "Show only <name>". */
+/** For each connected computer: "New session on <name>…" (New session with it picked in Run on), "Show only <name>" and "Show <name>" (its page). */
 export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
   return ctx.computers.flatMap((computer) => [
     {
@@ -1320,6 +1327,15 @@ export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
       keywords: 'filter sidebar sessions computer remote',
       when: always,
       run: (api: PaletteApi) => api.showOnlyComputer(computer.id),
+    },
+    {
+      id: `show-computer:${computer.id}`,
+      title: `Show ${computer.name}`,
+      group: 'general' as const,
+      icon: Monitor,
+      keywords: 'page computer remote other machine linked sessions agents',
+      when: always,
+      run: (api: PaletteApi) => api.openComputer(computer.id),
     },
   ]);
 }

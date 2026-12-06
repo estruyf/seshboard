@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { SyncActivityEntry, SyncDevice, SyncIssue, SyncProject, SyncStatus } from '@seshboard/protocol/client';
 import { useMinute } from '../focus/useMinute.ts';
 import { restartIdleForSync, useSync } from '../../state/syncStore.ts';
-import { deviceDetail, statusLine, syncedAgo } from '../../state/syncView.ts';
+import { deviceDetail, isProjectIgnored, isProjectToFix, projectStateText, statusLine, syncedAgo } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
@@ -110,7 +110,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
     }
   };
   const busy = syncing || status.state === 'syncing';
-  const toFix = projects.filter((p) => (p.state === 'notHere' && p.how === null) || p.state === 'moved' || p.state === 'choose');
+  const toFix = projects.filter(isProjectToFix);
   const tabs: Array<{ id: SyncTab; label: string; detail: string; tone?: string }> = [
     { id: 'overview', label: 'Overview', detail: status.issues.length ? `${status.issues.length} to fix` : 'Nothing to fix', tone: status.issues.length ? 'text-caution' : undefined },
     { id: 'projects', label: 'Projects', detail: toFix.length ? `${toFix.length} not linked here` : `${projects.filter((p) => p.state === 'linked').length} matched`, tone: toFix.length ? 'text-caution' : undefined },
@@ -294,10 +294,10 @@ function SyncProjects({ projects, toFix, client, onChanged }: { projects: SyncPr
               key={p.projectId || p.path || p.label}
               attr={{ 'data-sync-project': p.projectId || p.path || '' }}
               title={p.label}
-              detail={[p.projectId && !p.projectId.startsWith('local:') ? p.projectId : null, p.path ? pathText(p.path) : null, PROJECT_STATE[p.state]].filter(Boolean).join(' · ')}
+              detail={[p.projectId && !p.projectId.startsWith('local:') ? p.projectId : null, p.path ? pathText(p.path) : null, projectStateText(p)].filter(Boolean).join(' · ')}
               actions={
                 p.state === 'notHere' || p.state === 'moved' ? (
-                  <ProjectFixActions project={p} client={client} onChanged={onChanged} />
+                  <ProjectFixActions project={p} client={client} onChanged={onChanged} ignore={!isProjectIgnored(p)} />
                 ) : p.state === 'choose' ? (
                   <ChooseClone project={p} client={client} onChanged={onChanged} />
                 ) : undefined
@@ -309,15 +309,6 @@ function SyncProjects({ projects, toFix, client, onChanged }: { projects: SyncPr
     </SyncBlock>
   );
 }
-
-const PROJECT_STATE: Record<SyncProject['state'], string | null> = {
-  linked: null,
-  choose: 'two clones here: pick one',
-  notHere: 'not on this device',
-  moved: 'its folder moved',
-  localOnly: 'kept on this device',
-  noRemote: 'no remote, stays on this device',
-};
 
 /**
  * A device in Settings › Sync: its name, OS and profiles, Seshboard's version, when it last synced, and the line saying

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionHostInfo, SyncIssue, SyncStatus } from '@seshboard/protocol/client';
-import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, namesText, passphraseStrength, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections } from './syncView.ts';
+import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections } from './syncView.ts';
 
 const NOW = 1_800_000_000_000;
 const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
@@ -121,5 +121,23 @@ describe('whatSections', () => {
       ['AI tools', ['claude', 'copilot']],
     ]);
     expect(whatSections([{ group: 'codex' as const }]).map((s) => s.title)).toEqual(['AI tools']);
+  });
+});
+
+describe('synced projects on this device', () => {
+  it('tells an ignored project from one nobody decided on', () => {
+    expect(isProjectIgnored({ state: 'notHere', how: 'manual' })).toBe(true);
+    expect(isProjectIgnored({ state: 'notHere', how: null })).toBe(false);
+    expect(projectStateText({ state: 'notHere', how: 'manual' })).toBe('ignored on this device');
+    expect(projectStateText({ state: 'notHere', how: null })).toBe('not on this device');
+    expect(projectStateText({ state: 'linked', how: 'auto' })).toBeNull();
+  });
+
+  it('leaves an ignored project out of the ones to fix', () => {
+    expect(isProjectToFix({ state: 'notHere', how: null })).toBe(true);
+    expect(isProjectToFix({ state: 'notHere', how: 'manual' })).toBe(false);
+    expect(isProjectToFix({ state: 'moved', how: 'manual' })).toBe(true);
+    expect(isProjectToFix({ state: 'choose', how: null })).toBe(true);
+    expect(isProjectToFix({ state: 'localOnly', how: 'local-only' })).toBe(false);
   });
 });

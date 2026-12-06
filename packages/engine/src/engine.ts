@@ -238,6 +238,7 @@ import { ClaudeUpdater, type ClaudeUpdaterOptions } from './system/claudeUpdater
 import { ProviderUpdates } from './providers/providerUpdates.ts';
 import { normaliseMessage } from './claude/transcript.ts';
 import { SessionIndex } from './sessions/sessionIndex.ts';
+import { lastCustomTitle } from './sessions/customTitle.ts';
 import { exportSettings, planImport, readSettingsFile, writeBackup, writeSettingsFile, type SettingsStores } from './settings/settingsTransfer.ts';
 import { TerminalManager, type SpawnPty } from './terminals/terminalManager.ts';
 import { TranscriptHub } from './sessions/transcriptHub.ts';
@@ -247,7 +248,7 @@ import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
-import { deviceStarter } from './remote/sessionOrigins.ts';
+import { agentStarterId, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
@@ -945,6 +946,7 @@ export function createEngine(options: EngineOptions): Engine {
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
+    startedByAgent: agentStarterId(cache.db),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -1461,6 +1463,7 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      retitle(sessionId);
       autoStarter?.turnEnded(sessionId, outcome);
       triggerWatcher?.turnEnded(sessionId, outcome);
       looseEnds?.turnEnded(sessions.get(sessionId)?.projectRoot ?? null);
@@ -1707,9 +1710,12 @@ export function createEngine(options: EngineOptions): Engine {
     lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
     engineKey: () => remote?.engineKey() ?? null,
     computerByKey: (key) => {
-      const id = computers?.idByEngineKey(key);
-      return id ? (orchestratorComputers().find((c) => c.id === id) ?? null) : null;
+      const found = computers?.idByEngineKey(key);
+      const computer = found ? orchestratorComputers().find((c) => c.id === found.id) : undefined;
+      return computer && found ? { ...computer, deviceId: found.deviceId } : null;
     },
+    agentsMayFrom: (deviceId, projectRoot) => remote?.agentsMayFrom(deviceId, projectRoot, 'message') ?? false,
+    starterOf: (sessionId) => remote?.starterOf(sessionId) ?? null,
     outbox: new AgentOutbox(cache.db),
     messageLimits: () => {
       const settings = remote?.status().settings;
@@ -1770,6 +1776,8 @@ export function createEngine(options: EngineOptions): Engine {
         return 'error' in peer ? peer : { title: peer.title, computer: peer.computer.name };
       },
       between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
+      list: (sessionId) => orchestrator.linksText(sessionId),
+      startedPair: (sessionId, peerSessionId) => orchestrator.startedPair(sessionId, peerSessionId),
       unlink: (id) => orchestrator.unlink(id),
     },
     companionLines: () => companions.targetLines(),
@@ -2902,6 +2910,25 @@ export function createEngine(options: EngineOptions): Engine {
    * write it to: a new session has none until Claude Code writes its first message.
    */
   const pendingTitles = new Map<string, string>();
+  /**
+   * A title Seshboard or you gave a session, lost to Claude Code's AI titles in the part of the transcript the SDK reads
+   * (#419: a session started on this computer by another one kept its title for one turn): written again at the end of
+   * a turn, once Claude Code has written its own. Nothing to do while the SDK still sees it.
+   */
+  const retitle = (sessionId: string) => {
+    setTimeout(() => {
+      void (async () => {
+        await sessions.reread(sessionId);
+        const path = sessions.pathFor(sessionId);
+        const kept = path ? lastCustomTitle(path)?.replace(/\s+/g, ' ').trim() : null;
+        const shown = sessions.get(sessionId)?.title.replace(/…$/, '');
+        if (!kept || shown === undefined || kept.startsWith(shown)) return;
+        await renameSession(sessionId, kept);
+        await sessions.reread(sessionId);
+        log('info', `Kept the title of ${sessionId}: "${kept}"`);
+      })().catch((error: Error) => log('warn', `Could not keep the title of ${sessionId}: ${error.message}`));
+    }, 3_000).unref?.();
+  };
   const applyTitles = (ids: readonly string[]) => {
     for (const id of ids) {
       const title = pendingTitles.get(id);
@@ -4053,7 +4080,7 @@ export function createEngine(options: EngineOptions): Engine {
         read: async () => {
           const [t, s] = await Promise.all([callRpc!('triggers.list', {}), callRpc!('schedules.list', {})]);
           const names = new Map(listProjects().map((p) => [p.root, p.name]));
-          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir() });
+          return remoteAutomation({ triggers: t.triggers, settings: t.settings, projectSwitches: t.projectSwitches, schedulesSwitch: s.switch, schedules: s.schedules.length, projectName: (root) => names.get(root) ?? basename(root), home: homedir(), now: Date.now() });
         },
         trigger: async (id) => {
           const trigger = triggers.get(id);
@@ -4220,6 +4247,12 @@ export function createEngine(options: EngineOptions): Engine {
       },
       lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
       agentWaits: (agentSessionId, sessionId, waits) => orchestrator.remoteWaits(agentSessionId, sessionId, waits),
+      peerByKey: (key) => {
+        const found = computers?.idByEngineKey(key);
+        if (!found || !computers) return null;
+        // What agents here may do there: its level, or nothing while the switch over all computers is off.
+        return { deviceId: found.deviceId, out: remote?.status().settings.agents === false ? 'off' : computers.outLevel(found.id) };
+      },
       pairBack: async (link) => {
         if (!computers) throw new RpcError('UNSUPPORTED', 'This computer can’t pair with another computer');
         return computers.pairBack(link);
@@ -4294,6 +4327,7 @@ export function createEngine(options: EngineOptions): Engine {
       db: cache.db,
       onPaired: (computerId) => void pairBackWanted.add(computerId),
       deviceKey: options.remote.deviceKey,
+      engineKey: () => remote?.engineKey() ?? null,
       onStatus: (status) => {
         broadcast('computers.changed', status);
         // A computer that connected gets the agents' messages that waited for it (#419).
@@ -5810,7 +5844,8 @@ export function createEngine(options: EngineOptions): Engine {
       // Its fields come back, through the same checks as a save. Its folder, its switch, its priority and its copy link
       // stay as they are now: a restore never moves a trigger to another folder unseen, nor resumes a paused one. A
       // version keeps no priority, but one from a backup or an older build may carry one.
-      return saveTrigger({ ...version.trigger, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
+      // A version without active hours had none (they are only kept when set).
+      return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
@@ -6548,6 +6583,13 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'computers.cancelPairing': () => {
       computers?.cancelPairing();
+      return {};
+    },
+    'computers.refreshPeers': () => (computers?.refreshPeers(), {}),
+    'computers.pairBack': async ({ id }) => {
+      const computer = computers?.status().computers.find((c) => c.id === id);
+      if (!computer || computer.state !== 'connected') throw new RpcError('NOT_FOUND', 'That computer isn’t connected now');
+      await askPairBack(computer.id, computer.name, computer.features);
       return {};
     },
     'computers.forget': ({ id }) => {

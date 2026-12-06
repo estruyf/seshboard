@@ -170,7 +170,7 @@ export function upNext(input: {
   for (const schedule of input.schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    const at = nextRuns(schedule.rule, input.now, 32).find((run) => !skipped.has(run.toISOString()))?.getTime();
+    const at = nextRuns(schedule.rule, input.now, 32, schedule.skippedRuns).find((run) => !skipped.has(run.toISOString()))?.getTime();
     if (at !== undefined && (!next || at < next.at)) next = { schedule, at };
   }
   if (next) return { kind: 'schedule', id: next.schedule.id, title: next.schedule.name, cwd: next.schedule.draft.cwd, when: runWhen(next.at, input.now) };

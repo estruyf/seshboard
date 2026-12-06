@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
+  type AgentLevel,
   agentName,
   agentRefusal,
   capMode,
@@ -340,12 +341,17 @@ export interface RemoteHubOptions {
    * one), or null; with `waits`, the asking session's wait is kept so a wait back is refused.
    */
   agentWaits?(agentSessionId: string, sessionId: string, waits: boolean): string | null;
+  /**
+   * The paired computer with this Remote key (Other computers here), as `agents.policy` tells it: the id it gave this
+   * computer, and what agents here may do there. Null when it isn't under Other computers here.
+   */
+  peerByKey?(engineKey: string): { deviceId: string; out: AgentLevel } | null;
   /** Pairs this computer with another that asked (`pair.back`, #419 phase 4): false when it is paired already. Left out: refused. */
   pairBack?(link: string): Promise<boolean>;
   /** Agent links with sessions on the calling computer (#419 phase 3), which the orchestrator keeps. Left out: refused. */
   agentLinks?: {
     /** Stores this computer's row of a link the calling computer made; which way it works from here, or null when neither. */
-    create(args: { sessionId: string; deviceId: string; peer: { sessionId: string; title: string; engineKey?: string }; inAllowed: boolean; createdBy: 'you' | 'agent' }): 'both' | 'in' | 'out' | null;
+    create(args: { sessionId: string; deviceId: string; peer: { sessionId: string; title: string; engineKey?: string }; inAllowed: boolean; createdBy: 'you' | 'agent' }): { direction: 'both' | 'in' | 'out'; deviceId?: string } | null;
     changed(deviceId: string, sessionId: string, peerId: string, change: { paused: boolean } | 'removed'): void;
     /** The session `peerId` on the calling computer may message `sessionId` here by their link. */
     allows(sessionId: string, peerId: string, deviceId: string): boolean;
@@ -1184,16 +1190,36 @@ export class RemoteHub {
    * A session an agent on `device` may message (#419): listed, in a project the policy allows at Message, and started
    * here by that very session (`remote_session_origins`) or linked with it (`agent_links`, phase 3).
    */
-  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): RemoteSession {
-    const listed = this.list().sessions.find((s) => s.id === sessionId);
+  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): { title: string; projectId: string } {
+    // Found as read_session finds it: one in Done still takes its starter's or its link's messages.
+    const listed = this.readable(sessionId);
     if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
     // A companion's chat (#424) is in no project: agents there may message it where the Message level allows.
     const companion = this.options.companions?.list().some((c) => c.sessionId === sessionId) ?? false;
     this.checkAgent(device, agent, 'message', companion ? null : listed.projectId);
     const origin = this.origins.agentOf(sessionId);
     const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
-    if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
+    if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
+      this.log('info', `Remote: refused a message from "${agent.title}" on ${device.name} to "${listed.title}": not started by it, not linked`);
+      throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
+    }
     return listed;
+  }
+
+  /** The session on another computer whose agent started `sessionId` here (start_session with computer), or null. */
+  starterOf(sessionId: string): { agentSessionId: string; title: string; device: string } | null {
+    const origin = this.origins.agentOf(sessionId);
+    if (!origin?.agentSessionId) return null;
+    const device = this.devices.list().find((d) => d.id === origin.deviceId)?.name ?? origin.deviceName;
+    return { agentSessionId: origin.agentSessionId, title: origin.agentTitle ?? 'The session that started you', device };
+  }
+
+  /** Agents on `deviceId` may `need` here in the project at `projectRoot`, by the policy for it and the switch (#419). */
+  agentsMayFrom(deviceId: string, projectRoot: string, need: AgentNeed): boolean {
+    const device = this.devices.list().find((d) => d.id === deviceId);
+    if (!device) return false;
+    const policy = this.agentPolicy(device);
+    return agentRefusal(policy, need, projectIdOf(projectRoot), policy.enabled, '') === null;
   }
 
   /** The link methods (#419 phase 3), for Seshboard on another computer only. */
@@ -1584,7 +1610,11 @@ export class RemoteHub {
         this.checkSession(sessionId);
         return { catchUp: remoteCatchUp(this.options.catchUp(sessionId)) };
       },
-      'agents.policy': () => this.agentPolicy(device),
+      'agents.policy': ({ engineKey }) => {
+        const policy = this.agentPolicy(device);
+        const peer = engineKey && device.kind === 'computer' ? this.options.peerByKey?.(engineKey) : null;
+        return peer ? { ...policy, deviceId: peer.deviceId, out: peer.out } : policy;
+      },
       // Its companions as targets by name (#424): behind Read, with only the projects this device may see.
       'agents.companions': ({ agent }) => {
         const policy = this.checkAgent(device, agent, 'read', null);
@@ -1608,7 +1638,10 @@ export class RemoteHub {
       'session.message': async ({ sessionId, text, agent, waits }) => {
         const listed = this.agentTarget(device, agent, sessionId);
         const deadlock = this.options.agentWaits?.(agent.sessionId, sessionId, waits === true);
-        if (deadlock) throw new RpcError('FORBIDDEN', deadlock);
+        if (deadlock) {
+          this.log('info', `Remote: refused a waiting message from "${agent.title}" on ${device.name} to "${listed.title}": it waits on that session already`);
+          throw new RpcError('FORBIDDEN', deadlock);
+        }
         if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
         await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
         this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
@@ -1616,19 +1649,19 @@ export class RemoteHub {
       },
       'links.create': ({ sessionId, peer, agent }) => {
         const links = this.agentLinks(device);
-        const listed = this.list().sessions.find((s) => s.id === sessionId);
+        const listed = this.readable(sessionId);
         if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
         // Messages from there need the Message level here, for a person's link as for an agent's.
         const policy = this.agentPolicy(device);
         const name = this.options.computerName?.() ?? computerName();
         const refused = agentRefusal(policy, 'message', listed.projectId, policy.enabled, name);
-        const direction = links.create({ sessionId, deviceId: device.id, peer, inAllowed: refused === null, createdBy: agent ? 'agent' : 'you' });
-        if (!direction) {
+        const made = links.create({ sessionId, deviceId: device.id, peer, inAllowed: refused === null, createdBy: agent ? 'agent' : 'you' });
+        if (!made) {
           this.log('info', `Remote: refused a link of "${listed.title}" with "${peer.title}" on ${device.name}: ${refused}`);
           throw new RpcError('FORBIDDEN', `${refused} And ${name} can’t message that computer back.`);
         }
-        this.log('info', `Remote: ${agent ? `"${agent.title}"` : 'a person'} on ${device.name} linked "${listed.title}" with "${peer.title}" (${direction} from here)`);
-        return { direction };
+        this.log('info', `Remote: ${agent ? `"${agent.title}"` : 'a person'} on ${device.name} linked "${listed.title}" with "${peer.title}" (${made.direction} from here)`);
+        return made;
       },
       'pair.back': async ({ link }) => {
         if (device.kind !== 'computer') throw new RpcError('FORBIDDEN', 'Only Seshboard on another computer can ask to be paired back');

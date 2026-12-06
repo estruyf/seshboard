@@ -13,6 +13,11 @@ import {
   waitingAttention,
   withAttentionChannel,
   withAttentionMode,
+  ATTENTION_MODES,
+  attentionModeNeedsNotifications,
+  soundEventOn,
+  soundsOn,
+  withSoundColumn,
   type AttentionPrefs,
 } from './attention.ts';
 import { DEFAULT_NOTIFICATIONS, DEFAULT_SOUNDS, preferencesFromDisk, sanitizePreferences } from './bridge.ts';
@@ -40,6 +45,30 @@ describe('presets', () => {
     expect(withAttentionMode(start, 'all')).toEqual({ ...start, mode: 'all', byState: ATTENTION_PRESETS.all });
     expect(withAttentionMode(start, 'pull').nudgeAfterMinutes).toBeNull();
   });
+  it('a mode with banners needs notifications on', () => {
+    expect(ATTENTION_MODES.filter(attentionModeNeedsNotifications)).toEqual(['all', 'push']);
+  });
+  it('a sound plays when one of its states has Sound ticked, a project action with its own switch', () => {
+    const on = { projectActions: true };
+    const quiet = withAttentionMode(DEFAULT_ATTENTION, 'quiet');
+    expect(soundEventOn('needsYou', quiet, on)).toBe(false);
+    // No mode changes a project action's sound.
+    expect(soundEventOn('actionEnded', quiet, on)).toBe(true);
+    expect(soundEventOn('actionEnded', withAttentionMode(DEFAULT_ATTENTION, 'all'), { projectActions: false })).toBe(false);
+    const one = withAttentionChannel(quiet, 'permission', 'sound', true);
+    expect(soundEventOn('needsYou', one, on)).toBe(true);
+    expect(soundEventOn('finished', one, on)).toBe(false);
+    expect(soundsOn(one)).toBe(true);
+    expect(soundsOn(quiet)).toBe(false);
+  });
+  it('the whole Sound column switches to the preset it matches, else Custom', () => {
+    const all = withAttentionMode(DEFAULT_ATTENTION, 'all');
+    const silent = withSoundColumn(all, false);
+    expect(silent.mode).toBe('custom');
+    expect(soundsOn(silent)).toBe(false);
+    expect(withSoundColumn(silent, true).mode).toBe('all');
+    expect(withSoundColumn(withAttentionMode(DEFAULT_ATTENTION, 'quiet'), true).mode).toBe('custom');
+  });
   it('a box changed after a preset makes it Custom', () => {
     const pull = withAttentionMode(DEFAULT_ATTENTION, 'pull');
     const changed = withAttentionChannel(pull, 'error', 'banner', true);
@@ -63,10 +92,38 @@ describe('preferences saved before attention modes', () => {
     const prefs = preferencesFromDisk({ notifications: { enabled: true }, sounds: { enabled: true, byEvent: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 } });
     expect(prefs.attention).toEqual({ ...DEFAULT_ATTENTION, mode: 'push' });
   });
-  it('sounds off (the default): Custom, banners and the badge for every state, no sound', () => {
+  it('sounds off (the old default): Custom, banners and the badge for every state, no sound', () => {
     const prefs = preferencesFromDisk({ notifications: { enabled: true }, sounds: { enabled: false } });
     expect(prefs.attention?.mode).toBe('custom');
     expect(prefs.attention?.byState).toEqual(every({ colour: false, banner: true, sound: false, badge: true }));
+  });
+});
+
+describe('the retired Sounds switch', () => {
+  const sounds = { byEvent: { needsYou: 'Ping', finished: 'Glass', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 };
+  it('sounds off with attention saved: the Sound column cleared, project actions off, the sounds kept, the switch on', () => {
+    const prefs = preferencesFromDisk({ sounds: { ...sounds, enabled: false }, attention: withAttentionMode(DEFAULT_ATTENTION, 'all') });
+    expect(prefs.sounds?.enabled).toBe(true);
+    expect(prefs.sounds?.byEvent).toEqual({ question: 'Ping', ...sounds.byEvent });
+    expect(prefs.sounds?.projectActions).toBe(false);
+    expect(prefs.attention?.mode).toBe('custom');
+    expect(soundsOn(prefs.attention!)).toBe(false);
+    expect(prefs.attention?.byState.question.colour).toBe(true);
+  });
+  it('sounds on: nothing changes', () => {
+    const all = withAttentionMode(DEFAULT_ATTENTION, 'all');
+    const prefs = preferencesFromDisk({ sounds: { ...sounds, enabled: true }, attention: all });
+    expect(prefs.attention).toEqual(all);
+    expect(prefs.sounds?.byEvent).toEqual({ question: 'Ping', ...sounds.byEvent });
+  });
+  it('a file saved before sounds: they were off', () => {
+    const prefs = preferencesFromDisk({ minimalMode: false });
+    expect(prefs.sounds?.enabled).toBe(true);
+    expect(soundsOn(prefs.attention!)).toBe(false);
+  });
+  it('a fresh install keeps the defaults: Push with its sounds', () => {
+    expect(preferencesFromDisk(undefined).sounds).toBeUndefined();
+    expect(DEFAULT_SOUNDS.enabled).toBe(true);
   });
   it('notifications off and a moment set to no sound: only the sounds that play', () => {
     const prefs = preferencesFromDisk({ notifications: false, sounds: { enabled: true, byEvent: { needsYou: 'Ping', finished: 'none', error: 'Basso', actionEnded: 'Pop' }, volume: 0.5, revision: 2 } });
@@ -119,7 +176,8 @@ describe('sanitizeAttention', () => {
     expect(derive({ byState: { question: { banner: 'yes' } }, showWaiting: 1 })).toEqual(DEFAULT_ATTENTION);
   });
   it('derives when nothing usable is saved', () => {
-    expect(derive(null).mode).toBe('custom');
+    expect(derive(null).mode).toBe('push');
+    expect(sanitizeAttention(null, DEFAULT_NOTIFICATIONS, { ...DEFAULT_SOUNDS, enabled: false }).mode).toBe('custom');
   });
 });
 

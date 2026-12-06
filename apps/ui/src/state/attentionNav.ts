@@ -1,4 +1,4 @@
-import { withAttentionMode, type AttentionMode, type PermissionRequest, type SessionHostInfo } from '@seshboard/protocol/client';
+import { attentionModeNeedsNotifications, withAttentionMode, withSoundColumn, type AttentionMode, type PermissionRequest, type SessionHostInfo } from '@seshboard/protocol/client';
 import { RENDER_COUNTS } from '../lib/renderCounts.ts';
 import { nextWaiting } from './attention.ts';
 import { useHosts } from './hostsStore.ts';
@@ -10,10 +10,20 @@ import { waitingRequestsNow } from './waitRequests.ts';
 
 export { waitingRequestsNow };
 
-/** Settings › Attention's mode, picked from a card, the title bar's chip, the palette or the setup: its table with it. */
+/**
+ * Settings › Attention's mode, picked from a card, the title bar's chip, the palette or the setup: its table with it,
+ * and notifications turned on for a mode with banners (All with notifications off would show none).
+ */
 export function setAttentionMode(mode: Exclude<AttentionMode, 'custom'>): void {
   const { prefs, update } = usePreferences.getState();
-  update({ attention: withAttentionMode(prefs.attention, mode) });
+  const notify = attentionModeNeedsNotifications(mode) && !prefs.notifications.enabled;
+  update({ attention: withAttentionMode(prefs.attention, mode), ...(notify ? { notifications: { enabled: true } } : {}) });
+}
+
+/** Sounds on or off from the palette: the whole Sound column in Settings › Attention, and the project actions' sound. */
+export function setSounds(on: boolean): void {
+  const { prefs, update } = usePreferences.getState();
+  update({ attention: withSoundColumn(prefs.attention, on), sounds: { projectActions: on } });
 }
 
 /** Go to the next waiting session: the one that waited longest. With nothing else waiting, the HUD says so. */

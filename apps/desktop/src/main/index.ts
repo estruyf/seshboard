@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
+import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot, BROWSER_SCRIPTS_ENV } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -3811,26 +3811,28 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const checked = (selector: string) => `document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-checked')`;
-  const rowsDisabled = "[...document.querySelectorAll('[data-sound-event] button')].every((b) => b.disabled) && document.querySelector('[data-sound-volume]').disabled";
-  const rowsEnabled = "document.querySelectorAll('[data-sound-event]').length === 4 && [...document.querySelectorAll('[data-sound-picker]')].every((b) => !b.disabled) && !document.querySelector('[data-sound-volume]').disabled";
+  // The Sound column cleared in Settings › Attention: the three moments with a state dim; a project action keeps its own switch.
+  const rowsDimmed = "['question', 'needsYou', 'finished', 'error'].every((e) => document.querySelector(`[data-sound-event=\"${e}\"]`)?.dataset.soundOff === 'true' && document.querySelector(`[data-sound-picker=\"${e}\"]`).disabled) && !document.querySelector('[data-sound-event=\"actionEnded\"]').dataset.soundOff && !document.querySelector('[data-sound-volume]').disabled";
+  const rowsEnabled = "document.querySelectorAll('[data-sound-event]').length === 5 && [...document.querySelectorAll('[data-sound-picker]')].every((b) => !b.disabled) && !document.querySelector('[data-sound-volume]').disabled";
   const lastSound = () => recordedSounds.at(-1);
+  const attentionBefore = preferences.get().attention;
   const restore = async () => {
     forcedNotificationPermission = null;
-    updatePreferences({ notifications: DEFAULT_PREFERENCES.notifications, sounds: DEFAULT_PREFERENCES.sounds });
+    updatePreferences({ notifications: DEFAULT_PREFERENCES.notifications, sounds: DEFAULT_PREFERENCES.sounds, attention: attentionBefore });
     await click('[data-close-settings]').catch(() => {});
   };
 
   await click('[data-open-settings]');
   await click('[data-settings-section="notifications"]');
-  if (!(await waitInPage(win, `document.querySelector('[data-settings-page="notifications"]') && ${checked('[data-notifications-toggle]')} === 'true' && ${checked('[data-sounds-toggle]')} === 'false' && document.querySelector('[data-sound-event]')`, 3_000))) {
+  // The Sounds card has no switch of its own: Settings › Attention's Sound column decides (Push, the default, plays them all).
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-page="notifications"]') && ${checked('[data-notifications-toggle]')} === 'true' && !document.querySelector('[data-sounds-toggle]') && document.querySelector('[data-sound-event]')`, 3_000))) {
     await restore();
-    return 'Notifications did not open with notifications on and sounds off';
+    return 'Notifications did not open with notifications on and a Sounds card without a switch';
   }
-  if (!(await waitInPage(win, rowsDisabled, 2_000))) return (await restore(), 'with sounds off, the sound rows could still be used');
   if (await js("!!document.querySelector('[data-notifications-blocked]')")) return (await restore(), 'the blocked notice showed while notifications are allowed');
-  // What the events recorded so far did with those defaults: a notification (unless it was for the session on screen), no sound.
+  // What the events recorded so far did with those defaults: a notification and a sound, unless it was for the session on screen.
   const recorded = recordedNotifications.findLast((n) => n.kind === 'action-done') ?? recordedNotifications.at(-1);
-  if (recorded && (recorded.notify !== !recorded.suppressed || recorded.sound !== null)) return (await restore(), `a recorded ${recorded.kind} event did ${JSON.stringify({ notify: recorded.notify, sound: recorded.sound })} with the defaults`);
+  if (recorded && (recorded.notify !== !recorded.suppressed || (recorded.suppressed && recorded.sound !== null))) return (await restore(), `a recorded ${recorded.kind} event did ${JSON.stringify({ notify: recorded.notify, sound: recorded.sound })} with the defaults`);
 
   // Blocked in the system's settings: the notice, checked again when the window is focused.
   forcedNotificationPermission = 'blocked';
@@ -3849,16 +3851,14 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   await click('[data-notifications-test]');
   if (!(await until(() => recordedNotifications.slice(notified).some((n) => n.kind === 'needs-you' && n.title === 'Claude needs you' && n.notify && !n.suppressed)))) return (await restore(), 'Send a test notification did not send a Needs you notification');
 
-  // Sounds on: the rows can be used.
-  await click('[data-sounds-toggle]');
-  if (!(await until(() => preferences.get().sounds.enabled))) return (await restore(), 'turning sounds on was not saved');
+  // The rows can be used.
   const list = sounds.list();
   if (list.sounds.length === 0) {
     const said = await waitInPage(win, "document.querySelector('[data-sounds-card]')?.innerText.includes('no system sounds')", 2_000);
     await restore();
     return said ? 'ok: no system sounds on this computer, and Settings says so' : 'with no system sounds, Settings did not say so';
   }
-  if (!(await waitInPage(win, rowsEnabled, 2_000))) return (await restore(), 'turning sounds on did not enable the sound rows');
+  if (!(await waitInPage(win, rowsEnabled, 2_000))) return (await restore(), 'with Push, the sound rows could not be used');
   await shot(win, 'settings-notifications.png');
 
   // Changing the Finished sound saves that one only.
@@ -3867,7 +3867,7 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   if (!(await chooseOption(win, '[data-sound-picker="finished"]', finished))) return (await restore(), 'could not choose a Finished sound');
   if (!(await until(() => preferences.get().sounds.byEvent.finished === finished))) return (await restore(), `choosing ${finished} for Finished was not saved`);
   const after = preferences.get().sounds.byEvent;
-  if (after.needsYou !== before.needsYou || after.error !== before.error || after.actionEnded !== before.actionEnded) return (await restore(), `changing Finished changed another moment: ${JSON.stringify(after)}`);
+  if (after.question !== before.question || after.needsYou !== before.needsYou || after.error !== before.error || after.actionEnded !== before.actionEnded) return (await restore(), `changing Finished changed another moment: ${JSON.stringify(after)}`);
   // ▶ plays the sound shown, at the volume set; a moment set to None has nothing to play.
   const played = recordedSounds.length;
   await click('[data-sound-preview="finished"]');
@@ -3910,22 +3910,28 @@ async function runNotificationsStep(win: BrowserWindow): Promise<string> {
   const quiet = alerts();
   const saved = JSON.parse(readFileSync(join(app.getPath('userData'), 'preferences.json'), 'utf8')) as Preferences;
 
-  // Sounds off dims the rows and keeps the sounds; on again brings them back.
-  await click('[data-sounds-toggle]');
-  const offKept = (await until(() => !preferences.get().sounds.enabled)) && (await waitInPage(win, rowsDisabled, 2_000)) && preferences.get().sounds.byEvent.finished === finished;
-  await click('[data-sounds-toggle]');
+  // The Sound column cleared dims the moments with a state and keeps their sounds; ticked again brings them back.
+  updatePreferences({ attention: withSoundColumn(preferences.get().attention, false) });
+  const offKept = (await waitInPage(win, rowsDimmed, 2_000)) && preferences.get().sounds.byEvent.finished === finished;
+  // The project action's switch: off dims its picker and stops its sound, whatever the mode; on brings it back.
+  await click('[data-sound-project-actions]');
+  const actionOff = (await until(() => !preferences.get().sounds.projectActions)) && (await waitInPage(win, "document.querySelector('[data-sound-picker=\"actionEnded\"]').disabled", 2_000)) && notifier.alertFor({ ...sample, kind: 'action-done' }).sound === null;
+  await click('[data-sound-project-actions]');
+  const actionOn = (await until(() => preferences.get().sounds.projectActions)) && (await waitInPage(win, "!document.querySelector('[data-sound-picker=\"actionEnded\"]').disabled", 2_000));
+  updatePreferences({ attention: withSoundColumn(preferences.get().attention, true) });
   const backOn = await waitInPage(win, `${rowsEnabled} && document.querySelector('[data-sound-picker="finished"]').dataset.value === ${JSON.stringify(finished)}`, 2_000);
 
   await restore();
-  const restored = await until(() => preferences.get().notifications.enabled && !preferences.get().sounds.enabled && preferences.get().sounds.byEvent.finished === DEFAULT_PREFERENCES.sounds.byEvent.finished);
+  const restored = await until(() => preferences.get().notifications.enabled && preferences.get().sounds.enabled && preferences.get().sounds.byEvent.finished === DEFAULT_PREFERENCES.sounds.byEvent.finished);
 
   if (saved.notifications?.enabled !== false || saved.sounds?.enabled !== true || saved.sounds.byEvent.finished !== finished || saved.sounds.volume !== 0.45) return `not saved: ${JSON.stringify({ notifications: saved.notifications, sounds: saved.sounds })}`;
   if (!on.finished.notify || on.finished.sound !== 'finished' || on.failed.sound !== (saved.sounds.byEvent.error === 'none' ? null : 'error')) return `with both on, events would ${JSON.stringify(on)}`;
   if (on.action.sound !== (saved.sounds.byEvent.actionEnded === 'none' ? null : 'actionEnded')) return `a project action that ended would play ${on.action.sound} with its sound set to ${saved.sounds.byEvent.actionEnded}`;
   if (quiet.finished.notify || quiet.finished.sound !== 'finished') return `with notifications off, a finished turn would ${JSON.stringify(quiet.finished)}, not only its sound`;
   if (on.looking.notify || on.looking.sound !== null) return 'the session on screen would still get a sound';
-  if (!offKept) return 'turning sounds off did not disable the rows, or lost the sounds';
-  if (!backOn) return 'turning sounds on again did not bring back the Finished sound';
+  if (!offKept) return 'clearing the Sound column did not dim the rows with a state (and only those), or lost the sounds';
+  if (!actionOff || !actionOn) return 'the project action sound switch did not turn its sound off and on';
+  if (!backOn) return 'ticking the Sound column again did not bring back the Finished sound';
   if (!restored) return 'could not put the defaults back';
   return `ok: ${recorded ? `checked against a recorded ${recorded.kind} event` : 'no event recorded yet'}, ${list.sounds.length} sounds`;
 }
@@ -6845,6 +6851,8 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   await click('[data-computers-strip] [data-computer-menu-button]');
   if (!(await waitInPage(win, `document.querySelector('[data-computer-scope-menu] [role=radiogroup][aria-label="Sessions in the sidebar"]') && /others? (is|are) hidden/.test(document.querySelector('[data-computer-scope-menu] [data-computer-scope-line]')?.innerText ?? '')`, 3_000))) return `the chip’s menu has no Mine / All or does not say how many are hidden (${await js("document.querySelector('[data-computer-scope-menu]')?.innerText.replace(/\\s+/g, ' ')")})`;
   await shot(win, 'computers-scope-menu.png');
+  // Its page opens from here too (#419 follow-up).
+  if (!(await js("Boolean(document.querySelector('[data-computer-scope-menu] [data-computer-open-page]'))"))) return 'the chip’s menu has no Open page';
   await click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
   if (!(await waitInPage(win, `document.querySelector(${JSON.stringify(scopeChip('all'))})`, 5_000))) return 'All in the chip’s menu did not take';
   pressKey(win, 'Escape');
@@ -13683,6 +13691,60 @@ async function runQueueAutoStartStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * The schedule dialog's new repeat options, without saving: Every month on the first working day, then After 10 runs,
+ * reads back in words with its next runs; Every 2 weeks shows its start date; Repeat during the day adds every 2 hours
+ * until 17:00. Escape closes it, nothing is saved.
+ */
+async function runScheduleRepeatOptionsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const dialog = '[data-schedule-dialog]';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-schedule-repeat-')));
+  const said = () => js(`document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? ''`) as Promise<string>;
+  try {
+    openDeepLink(`seshboard://new-session?prompt=${encodeURIComponent('Smoke schedule: monthly report')}&cwd=${encodeURIComponent(folder)}`);
+    if (!(await waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && !document.querySelector('[data-new-session-view] [data-start-menu]')?.disabled`, 5_000))) return 'New session did not open on the temp folder';
+    await js("document.querySelector('[data-new-session-view] [data-start-menu]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-schedule-add]')", 2_000))) return 'Start ▾ has no Schedule…';
+    await js("document.querySelector('[role=menu] [data-schedule-add]').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-repeat="monthly"]')`, 3_000))) return 'Schedule… did not open the dialog';
+    await js(`document.querySelector('${dialog} [data-schedule-repeat="monthly"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-month="nth"]')`, 2_000))) return 'Every month has no On the …';
+    await js(`document.querySelector('${dialog} [data-schedule-month="nth"]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('On the first working day at ')`, 2_000))) return `On the first working day reads "${await said()}"`;
+    await js(`document.querySelector('${dialog} [data-schedule-ends="after"]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').endsWith(', 10 times') && document.querySelectorAll('${dialog} [data-schedule-next-runs] li').length === 3`, 2_000))) return `After 10 runs reads "${await said()}" without three next runs`;
+    const monthly = await said();
+    await js(`document.querySelector('${dialog} [data-schedule-repeat="weekly"]').click()`);
+    await js(`document.querySelector('${dialog} [data-schedule-every]').click()`);
+    if (!(await waitInPage(win, "[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].some((o) => o.textContent.trim() === '2 weeks')", 2_000))) return 'Every has no 2 weeks';
+    await js("[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].find((o) => o.textContent.trim() === '2 weeks').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-from]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('Every 2 weeks on ')`, 2_000))) return `Every 2 weeks reads "${await said()}" or shows no start date`;
+    const weekly = await said();
+    await js(`document.querySelector('${dialog} [data-schedule-during]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-during-until]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').includes(', every 2 hours until 17:00')`, 2_000))) return `Repeat during the day reads "${await said()}"`;
+    const during = await said();
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, `!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close the dialog';
+    return `ok: "${monthly}"; "${weekly}"; "${during}"; nothing saved`;
+  } finally {
+    // New session left as it was: an unsent prompt here would stay as a draft in a folder that is gone, and later steps
+    // that open New session would find it there ("That folder no longer exists").
+    if (await js(`!!document.querySelector('${dialog}')`)) {
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('${dialog}')`, 2_000);
+    }
+    if (await js("!!document.querySelector('[data-new-session-view] [data-composer]')?.value")) await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless (on Windows the engine may still hold it open).
+    }
+  }
+}
+
+/**
  * Scheduled sessions (#173), in the throwaway profile: a demo prompt in New session goes through Start ▾ › Schedule…
  * (every day, a minute from now), and shows on Home. The engine's schedule clock (`smokeScheduleClock`, with
  * `SESHBOARD_STUB_QUEUE`, which also keeps the run from sending anything to Claude) moves on: the run is titled
@@ -14757,7 +14819,7 @@ async function runTriggerHistoryStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The editor's After a pause or time off: a trigger starts on Use the default, Skip it is saved and read back from the
+ * The editor's After a pause, time off or quiet hours: a trigger starts on Use the default, Skip it is saved and read back from the
  * engine, and the editor opens again with Limits unfolded on Skip it.
  */
 async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
@@ -14795,6 +14857,49 @@ async function runTriggerAfterPauseStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Escape');
     if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
     return `ok: a new trigger was on Use the default ("${said}"); Skip it was saved and the engine has afterPause "skip"; Edit… opened Limits by itself on Skip it`;
+  });
+}
+
+/**
+ * A trigger's own active hours: When may it run? starts folded on Any time, Only during set hours opens Mon to Fri,
+ * 09:00 to 18:00 with a status line, Saturday is added, Save sends the hours to the engine, and Edit… opens the section
+ * by itself. Read-only on real data: the trigger is in the switch step's temp project.
+ */
+async function runTriggerActiveHoursStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const id = await c.trigger('Smoke switch: active hours', true);
+    await c.click('[data-triggers-nav]');
+    const more = `[data-triggers-view] [data-trigger-row="${id}"] [data-trigger-more]`;
+    const editor = '[data-trigger-editor]';
+    const section = `${editor} [data-trigger-section="hours"]`;
+    const edit = async (): Promise<string | null> => {
+      if (!(await c.wait(`!!document.querySelector('${more}')`, 8_000))) return 'the Triggers view did not list the trigger';
+      await c.click(more);
+      if (!(await c.wait("!!document.querySelector('[role=menu] [data-trigger-menu-edit]')", 2_000))) return "the row's menu has no Edit…";
+      await c.click('[role=menu] [data-trigger-menu-edit]');
+      return (await c.wait(`!!document.querySelector('${section}')`, 4_000)) ? null : 'Edit… did not open the editor with When may it run?';
+    };
+    const opened = await edit();
+    if (opened) return opened;
+    if (!(await c.has(`${section}[data-folded]`))) return 'When may it run? was not folded for a trigger without hours';
+    await c.click(`${editor} [data-trigger-section-change="hours"]`);
+    if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-hours-choice="own"]')`, 2_000))) return 'When may it run? did not open';
+    await c.click(`${editor} [data-trigger-hours-choice="own"]`);
+    if (!(await c.wait(`!!document.querySelector('${editor} [data-trigger-hours-status]')`, 2_000))) return 'Only during set hours shows no days, times or status line';
+    const status = await c.text(`${editor} [data-trigger-hours-status]`);
+    if (!/^(Active now, quiet from|Quiet now, active from) /.test(status)) return `the status line says "${status}"`;
+    await c.click(`${editor} [data-trigger-hours-day="6"]`);
+    await c.click(`${editor} [data-trigger-save]`);
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 5_000))) return 'Save did not close the editor';
+    const saved = (await c.client.call('triggers.list', {})).triggers.find((t) => t.id === id);
+    const hours = JSON.stringify(saved?.activeHours);
+    if (hours !== JSON.stringify({ days: [1, 2, 3, 4, 5, 6], from: '09:00', to: '18:00' })) return `the engine has activeHours ${hours}`;
+    const again = await edit();
+    if (again) return again;
+    if (await c.has(`${section}[data-folded]`)) return 'When may it run? stayed folded for a trigger with its own hours';
+    pressKey(win, 'Escape');
+    if (!(await c.wait(`!document.querySelector('${editor}')`, 3_000))) return 'Escape did not close the editor';
+    return `ok: Only during set hours said "${status}"; Saturday was added and the engine has ${hours}; Edit… opened the section by itself`;
   });
 }
 
@@ -16035,6 +16140,32 @@ async function runRemindStep(win: BrowserWindow): Promise<string> {
 async function openPalette(win: BrowserWindow, keyCode: string, modifiers: Array<'meta' | 'shift'>, mode: string): Promise<boolean> {
   pressKey(win, keyCode, modifiers);
   return waitInPage(win, `${PALETTE_MODE} === ${JSON.stringify(mode)} && document.activeElement?.matches('[data-palette-input]')`, 3_000);
+}
+
+/**
+ * What's new: the palette's What's new opens the dialog (the welcome tour, since a development build has no release's
+ * highlights to show), one page at a time with its picture; → turns a page, Back goes back, and Done on the last page
+ * closes it and marks it seen.
+ */
+async function runWhatsNewStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const page = () => js("Number(document.querySelector('[data-whats-new-page]')?.dataset.whatsNewPage ?? 1)") as Promise<number>;
+  if (!(await runPaletteCommand(win, 'What’s new', 'whats-new'))) return 'the palette has no What’s new';
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new]')", 3_000))) return 'What’s new did not open';
+  const kind = (await js("document.querySelector('[data-whats-new]').dataset.whatsNew")) as string;
+  const total = (await js("Number(/of (\\d+)/.exec(document.querySelector('[data-whats-new-page]')?.textContent ?? '')?.[1] ?? 1)")) as number;
+  if (!(await waitInPage(win, "(() => { const img = document.querySelector('[data-whats-new] picture img'); return !!img && img.complete && img.naturalWidth > 0; })()", 3_000))) return 'the first page has no picture';
+  await shot(win, 'whats-new.png');
+  pressKey(win, 'Right');
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new-page]')?.dataset.whatsNewPage === '2'", 2_000))) return `→ did not turn the page (page ${await page()})`;
+  await js("document.querySelector('[data-whats-new-back]').click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new-page]')?.dataset.whatsNewPage === '1'", 2_000))) return 'Back did not go back';
+  for (let i = 1; i < total; i++) await js("document.querySelector('[data-whats-new-next=\"next\"]')?.click()");
+  if (!(await waitInPage(win, "document.querySelector('[data-whats-new-next=\"done\"]')", 2_000))) return `the last page has no Done (page ${await page()} of ${total})`;
+  await js("document.querySelector('[data-whats-new-next=\"done\"]').click()");
+  if (!(await waitInPage(win, "!document.querySelector('[data-whats-new]')", 2_000))) return 'Done did not close it';
+  if (!(await until(() => preferences.get().whatsNewSeen === app.getVersion()))) return `Done did not mark ${app.getVersion()} seen (${String(preferences.get().whatsNewSeen)})`;
+  return `ok: the palette opened ${kind} with ${total} pages and a picture, → and Back turned pages, Done closed it and marked ${app.getVersion()} seen`;
 }
 
 /** Runs a palette command by typing its title and pressing Return: true once it ran (the palette closed). */
@@ -19058,6 +19189,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('unsent messages', () => runUnsentStep(win));
   await step('search', () => runSearchStep(win));
   await step('command palette', () => runPaletteStep(win));
+  await step('what’s new: the palette opens it, pages turn, Done marks it seen', () => runWhatsNewStep(win));
   await step('catch-up: banner, strip, keys and Quickest to unblock', () => runCatchUpStep(win));
   await step('shortcuts sheet', () => runShortcutsStep(win));
   await step('tools', () => runToolsStep(win));
@@ -19200,6 +19332,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.
   await step('triggers switches: all triggers off for an hour (header, banner, rows, rail), Undo, Change… and Undo, Turn on asks and Skip it turns them on', () => runTriggersSwitchStep(win), { timeoutMs: 60_000 });
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
+  await step('schedules: the dialog\'s new repeat options read back in words (first working day, 10 times, every 2 weeks, during the day)', () => runScheduleRepeatOptionsStep(win), { timeoutMs: 30_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
   await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });
@@ -19210,7 +19343,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
   await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });
   await step('triggers: Undo after a save puts the prompt back, History… lists the versions and Restore this version brings an earlier prompt back, then Undo', () => runTriggerHistoryStep(win), { timeoutMs: 60_000 });
-  await step('triggers switches: the editor\'s After a pause or time off saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s After a pause, time off or quiet hours saves Skip it and opens Limits for it', () => runTriggerAfterPauseStep(win), { timeoutMs: 60_000 });
+  await step('triggers switches: the editor\'s When may it run? saves a trigger\'s own hours and opens for them', () => runTriggerActiveHoursStep(win), { timeoutMs: 60_000 });
   await step('saved prompts: made in Settings, picked with /, filled, queued, moved and shared', () => runSavedPromptsStep(win), { timeoutMs: 60_000 });
   await step('collapsible sections', () => runSectionsStep(win));
   // The new views' pictures, in light and dark, for the pull request.
@@ -19351,7 +19485,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
   await step('browser link: seshboard://open opens its page in the Browser view, once, and refuses file: and a browser that is off', () => runBrowserLinkStep(win, browserDeps));
   await step('browser outside link: with the browser off, an outside link goes to the browser', () => runBrowserOutsideLinkStep(win, browserDeps));
-  await step('settings › notifications: both switches, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
+  await step('settings › notifications: the switch, the blocked notice, a test notification, a sound per moment, ▶, hover and the volume (recorded, never heard)', () => runNotificationsStep(win));
   await step('do not disturb: ⌘⌥D, the sign and its menu, what it holds, the summary, and a typed time in the palette', () => runDoNotDisturbStep(win));
   const attentionDeps: AttentionSmokeDeps = { preferences: () => preferences.get(), setPreferences: updatePreferences, recorded: recordedNotifications, notifier, shot: shotBoth, shotNow: (name) => shot(win, `${name}.png`), setScheme: (scheme) => setColorScheme(win, scheme), seedWaits: (seed) => engine.send({ type: 'smokeAttentionWaits', seed }) };
   await step('attention: prefs: old preferences load as Push or Custom, the palette\'s Attention: All writes its table', () => runAttentionPrefsStep(attentionDeps, (mode) => runPaletteCommand(win, `Attention: ${mode === 'all' ? 'All' : mode}`, `attention-${mode}`)));
