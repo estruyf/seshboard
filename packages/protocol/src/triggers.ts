@@ -936,18 +936,23 @@ export function hoursChangeAt(hours: ActiveHoursLike | null, now: number): numbe
 }
 
 /**
- * When the window last opened, if it was closed at some time after `since`: what came in while it was closed is what a
- * Skip after quiet hours marks as seen. Null when it was open all the time since then, or is closed now.
+ * The last time the window was closed since `since`, up to when it opened again: what came in then is what a Skip after
+ * quiet hours marks as seen. Only the last closed stretch: windows that were open meanwhile (the app was off, checks
+ * failed) weren't quiet. It starts when the window closed, or at `since` when it already was closed then. Null when it
+ * was open all the time since then, or is closed now.
  */
-export function openedAfterQuiet(hours: ActiveHoursLike | null, since: number, now: number): number | null {
+export function lastQuiet(hours: ActiveHoursLike | null, since: number, now: number): { from: number; until: number } | null {
   if (!hours || !inActiveHours(hours, now)) return null;
   const start = minuteOf(now);
-  for (let i = 1; i <= WEEK_MINUTES; i++) {
+  let until: number | null = null;
+  for (let i = 1; i <= 2 * WEEK_MINUTES; i++) {
     const at = start - i * MINUTE;
-    if (at + MINUTE <= since) return null;
-    if (!inActiveHours(hours, at)) return at + MINUTE;
+    if (at + MINUTE <= since) return until === null ? null : { from: since, until };
+    const inside = inActiveHours(hours, at);
+    if (until === null && !inside) until = at + MINUTE;
+    else if (until !== null && inside) return { from: Math.max(at + MINUTE, since), until };
   }
-  return null;
+  return until === null ? null : { from: since, until };
 }
 
 /** When a trigger outside its active hours checks again (they open); null while it is inside them, or has none. */

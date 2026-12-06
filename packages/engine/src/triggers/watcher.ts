@@ -7,9 +7,8 @@ import {
   eventKey,
   changedAt,
   effectiveMaxAtOnce,
-  hoursChangeAt,
   inActiveHours,
-  openedAfterQuiet,
+  lastQuiet,
   triggerHours,
   localDayStart,
   eventPullRequest,
@@ -658,7 +657,6 @@ export class TriggerWatcher {
       // Outside active hours only Check now looks (what it finds waits for the window).
       const hours = triggerHours(trigger, budget.hours);
       if (!forced && (!inActiveHours(hours, now) || !triggerDue(trigger, now))) continue;
-      this.afterQuiet(trigger, hours, now);
       checked.add(trigger.id);
       await this.checkOne(trigger, found);
     }
@@ -682,16 +680,16 @@ export class TriggerWatcher {
   /**
    * The first check after a trigger's active hours open again: with Skip (its own `afterPause`, else Triggers settings'
    * When turned on again) what changed while it was quiet is marked as seen, as after a pause. With Start the check
-   * finds it, oldest first. Only when it was checked before the window closed: a new trigger seeds anyway.
+   * finds it, oldest first. Only the last quiet stretch (`lastQuiet`): what changed in a window the app was off for, or
+   * its checks failed in, still starts. Only once its source answered, so a check that fails leaves no Skip behind
+   * that the next stretch would widen; a new trigger seeds anyway.
    */
-  private afterQuiet(trigger: Trigger, hours: ActiveHours | null, now: number): void {
+  private afterQuiet(trigger: Trigger, now: number): void {
     const last = trigger.lastCheckedAt;
-    if (last === null || trigger.seededAt === null || !inActiveHours(hours, now)) return;
-    const opened = openedAfterQuiet(hours, last, now);
-    if (opened === null || resumeChoice(trigger, this.resumeChoice()) !== 'skip') return;
-    // From when it went quiet after its last check (or that check, when it already was quiet then) to when it opened.
-    const since = inActiveHours(hours, last) ? (hoursChangeAt(hours, last) ?? last) : last;
-    this.deps.store.skip(trigger.id, since, opened);
+    if (last === null || trigger.seededAt === null) return;
+    const quiet = lastQuiet(triggerHours(trigger, this.settings().activeHours), last, now);
+    if (quiet === null || resumeChoice(trigger, this.resumeChoice()) !== 'skip') return;
+    this.deps.store.skip(trigger.id, quiet.from, quiet.until);
   }
 
   /** The one order of triggers and events (`triggerOrder`), with Triggers settings' project order. */
@@ -1031,6 +1029,7 @@ export class TriggerWatcher {
       this.deps.log('info', `Triggers: “${trigger.name}” looked for the first time; ${items.length} there now, marked as seen`);
       return;
     }
+    this.afterQuiet(trigger, at);
     const read = await this.findNew(trigger, items, branch);
     if (!read.ok) {
       this.failed(trigger, read, at);

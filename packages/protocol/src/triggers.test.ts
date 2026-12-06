@@ -30,7 +30,7 @@ import {
   describeHours,
   hoursChangeAt,
   inActiveHours,
-  openedAfterQuiet,
+  lastQuiet,
   triggerHours,
   localDayStart,
   triggerProblem,
@@ -600,11 +600,15 @@ describe('active hours', () => {
     expect(hoursChangeAt(work, at(5, '19:00'))).toBe(at(8, '09:00'));
     expect(hoursChangeAt(null, at(2, '10:30'))).toBeNull();
     expect(hoursChangeAt({ days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '00:00' }, at(2, '10:30'))).toBeNull();
-    // Checked last on Monday evening, open again on Tuesday at 09:00.
-    expect(openedAfterQuiet(work, at(1, '17:55'), at(2, '09:05'))).toBe(at(2, '09:00'));
+    // Checked last on Monday evening, open again on Tuesday at 09:00: quiet from 18:00.
+    expect(lastQuiet(work, at(1, '17:55'), at(2, '09:05'))).toEqual({ from: at(1, '18:00'), until: at(2, '09:00') });
+    // Checked while quiet (Check now): from that check.
+    expect(lastQuiet(work, at(1, '20:00'), at(2, '09:05'))).toEqual({ from: at(1, '20:00'), until: at(2, '09:00') });
+    // Off from Monday to Thursday: only Wednesday night, not the hours between.
+    expect(lastQuiet(work, at(1, '17:55'), at(4, '14:00'))).toEqual({ from: at(3, '18:00'), until: at(4, '09:00') });
     // Open all the time since the last check, or closed now: nothing to skip.
-    expect(openedAfterQuiet(work, at(2, '09:30'), at(2, '10:00'))).toBeNull();
-    expect(openedAfterQuiet(work, at(2, '09:30'), at(2, '19:00'))).toBeNull();
+    expect(lastQuiet(work, at(2, '09:30'), at(2, '10:00'))).toBeNull();
+    expect(lastQuiet(work, at(2, '09:30'), at(2, '19:00'))).toBeNull();
   });
 
   it('puts the hours in words, and a trigger\'s own hours before Triggers settings\'', () => {

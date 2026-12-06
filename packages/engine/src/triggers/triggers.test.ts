@@ -2825,6 +2825,32 @@ describe("a trigger's own active hours", () => {
     });
   }
 
+  it('skips only the last quiet stretch: what changed in hours the app was off for still starts', async () => {
+    const w = world();
+    const day = (offset: number) => (new Date(w.now()).getDay() + offset) % 7;
+    const t = w.save({ ...issues, afterPause: 'skip', activeHours: { days: [day(0), day(2), day(4)], from: '00:00', to: '00:00' } });
+    await w.watcher.check();
+    // The app is off from today until day 4: #1 changes inside its hours (day 2), #2 in the last quiet stretch (day 3).
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(w.now() + 2 * DAY).toISOString() }), issue(2, { updatedAt: new Date(w.now() + 3 * DAY).toISOString() })));
+    await w.tick(4 * DAY);
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#1']);
+  });
+
+  it('starts what changed after its last check and before its hours ended', async () => {
+    const w = world();
+    const day = (offset: number) => (new Date(w.now()).getDay() + offset) % 7;
+    const midnight = new Date(w.now()).setHours(0, 0, 0, 0);
+    w.setNow(midnight + (17 * 60 + 50) * MINUTE);
+    const t = w.save({ ...issues, afterPause: 'skip', intervalMinutes: 15, activeHours: { days: [day(0), day(1)], from: '09:00', to: '18:00' } });
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(1, { updatedAt: new Date(midnight + (17 * 60 + 55) * MINUTE).toISOString() }), issue(2, { updatedAt: new Date(midnight + 20 * 60 * MINUTE).toISOString() })));
+    // 18:00 is outside: nothing checks until 09:00 tomorrow.
+    await w.tick(10 * MINUTE);
+    w.setNow(midnight + DAY + 9 * 60 * MINUTE);
+    await w.tick(0);
+    expect(w.store.eventsOf(t.id).filter((e) => e.event.status === 'started').map((e) => e.event.key)).toEqual(['#1']);
+  });
+
   it('skips what came in outside Triggers settings\' active hours too, for a trigger set to skip', async () => {
     const w = world();
     w.automation.saveTriggerSettings({ activeHours: allDay(w, 0) });
