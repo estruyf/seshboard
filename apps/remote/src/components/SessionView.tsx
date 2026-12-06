@@ -146,7 +146,8 @@ export function SessionView({
   const runParentId = runs.step && !runs.parent ? (runs.step.state.run.parentSessionId ?? runs.step.state.run.id) : null;
   const canOpenParent = runParentId !== null && (listed.has(runParentId) || runs.step?.state.run.parentSessionId === null);
   const stepName = runs.step ? runs.step.state.run.pipeline.steps[runs.step.index]?.name : undefined;
-  const idlePlaceholder = runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
+  // A companion's own chat names the companion in its box, whatever agent runs it.
+  const idlePlaceholder = ownCompanion ? `Message ${ownCompanion.name}` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
   const prompts = sessions.prompts.filter((p) => p.sessionId === sessionId);
   const [messages, setMessages] = useState<RemoteMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -558,6 +559,7 @@ export function SessionView({
               answering={Boolean(open)}
               reply={session?.provider ? null : (session?.suggestion ?? null)}
               idle={idlePlaceholder}
+              who={ownCompanion?.name ?? 'Claude'}
               onStop={stop}
               onSend={async (text, images, files, mode) => {
                 // With a prompt open, what you type is the answer: no, and do this instead (as on the computer).
@@ -931,6 +933,7 @@ function Composer({
   answering,
   reply,
   idle,
+  who = 'Claude',
   onStop,
   onSend,
   onError,
@@ -954,6 +957,8 @@ function Composer({
   reply?: string | null;
   /** What the box says while Claude waits for you: a run's parent and a step the run waits on say what writing does. */
   idle?: string | undefined;
+  /** Who the box speaks to when nothing else says: Claude, or a companion in its own chat. */
+  who?: string;
   onStop: () => void;
   onSend: (text: string, images: RemoteImage[], files: RemoteFile[], mode: SendMode) => Promise<void>;
   onError: (message: string) => void;
@@ -1041,7 +1046,7 @@ function Composer({
       </div>
     ) : null;
   // With a keyboard the box also shows the reply in grey, for Tab to take; a phone's box keeps its own words.
-  const placeholder = disabled ? 'Sending waits for the connection' : answering ? 'Or tell Claude what to do instead' : working ? 'Add to Up next' : ((fine ? offered : null) ?? idle ?? 'Message Claude');
+  const placeholder = disabled ? 'Sending waits for the connection' : answering ? `Or tell ${who} what to do instead` : working ? 'Add to Up next' : ((fine ? offered : null) ?? idle ?? `Message ${who}`);
   const sendLabel = answering ? 'Send instead' : working ? 'Add to Up next' : 'Send';
   const field = (className: string) => (
     <textarea

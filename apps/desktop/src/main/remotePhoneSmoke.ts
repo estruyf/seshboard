@@ -246,6 +246,8 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companions.png');
     await js(`${chip('Nova')}.click()`);
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] h1')?.innerText === 'Nova'", 5_000))) return 'a tap on Nova did not open its chat';
+    // Its message box names Nova, not the agent.
+    if (!(await waitInPage(win, "[...document.querySelectorAll('[data-remote-session-view] textarea')].some((t) => (t.placeholder ?? '').includes('Nova'))", 5_000))) return `Nova's message box says ${JSON.stringify(await js("[...document.querySelectorAll('[data-remote-session-view] textarea')].map((t) => t.placeholder)"))}`;
     // Its look's suggestion: a card in its chat; Not now puts it away (the badge goes to 1).
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-suggestion="demo-suggestion-1"] [data-remote-suggestion-start]'))`, 5_000))) return 'Nova’s chat has no suggestion card';
     await shot?.(win, 'phone-companion-suggestion.png');

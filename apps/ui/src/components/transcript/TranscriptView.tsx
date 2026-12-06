@@ -521,8 +521,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     registryLive?.projectRoot ??
     null;
   const project = useProjects((s) => (projectRoot ? s.projects.get(projectRoot) : undefined));
-  // A companion's own chat (its folder): the header shows no icon for it.
-  const companionChat = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders) !== null);
+  // A companion's own chat (its folder): the header shows no icon for it, and its message box names the companion.
+  const companionName = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders)?.name ?? null);
+  const companionChat = companionName !== null;
 
   // The catch-up: a briefing on the last turn, as a banner over the conversation.
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
@@ -2619,17 +2620,19 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       : runPlaceholder && !running && !otherProvider
                         ? runPlaceholder
                         : running || activeHost || otherProvider
-                          ? boxPlaceholder({ agent: agentName, running, whileWorking, sendNow: formatKeys(keysFor('composer.send-now')) })
-                          : restart
-                            ? 'Message Claude to start this session again'
-                            : 'Message Claude to resume this session'
+                          ? boxPlaceholder({ agent: companionName ?? agentName, running, whileWorking, sendNow: formatKeys(keysFor('composer.send-now')) })
+                          : companionName
+                            ? `Message ${companionName} to ${restart ? 'start this chat again' : 'resume this chat'}`
+                            : restart
+                              ? 'Message Claude to start this session again'
+                              : 'Message Claude to resume this session'
                   }
                   submitLabel={openElsewhere && !otherProvider ? 'Fork and send' : undefined}
                   dropHint={status === 'ready' && messages.length === 0}
                   disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : otherProvider && openElsewhere ? `Open in ${PROVIDER_NAMES[otherProvider]} right now` : null}
                   runningHint={
                     canSendNow
-                      ? `${whileWorking === 'queue' ? 'Messages wait in Up next' : `Messages go to ${agentName} now`} · ${formatKeys(keysFor('composer.send-other'))} to ${otherMode} · ${formatKeys(keysFor('composer.send-now'))} sends now`
+                      ? `${whileWorking === 'queue' ? 'Messages wait in Up next' : `Messages go to ${companionName ?? agentName} now`} · ${formatKeys(keysFor('composer.send-other'))} to ${otherMode} · ${formatKeys(keysFor('composer.send-now'))} sends now`
                       : undefined
                   }
                   onSubmit={submitBox}
