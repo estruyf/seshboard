@@ -241,6 +241,11 @@ export class Orchestrator {
     return { ...this.linkInfos().find((l) => l.id === found.link.id)!, peerTitle: found.reversed ? this.agentOf(peerSessionId).title : found.link.peerTitle };
   }
 
+  /** `sessionId` has a link with a session on another computer that isn't paused: it keeps this computer awake while it works. */
+  linkedAcross(sessionId: string): boolean {
+    return this.deps.links.all().some((l) => l.kind === 'link' && !l.paused && l.sessionId === sessionId && (l.peerComputerId !== null || l.peerDeviceId !== null));
+  }
+
   /** Pauses or resumes a link: while paused, neither side may message the other. The other computer's row too. */
   pauseLink(id: number, paused: boolean): void {
     const link = this.deps.links.all().find((l) => l.id === id);

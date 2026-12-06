@@ -779,6 +779,19 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       expect(await orchestrator.messageChild('plain', { session: 'w2', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('only the other way') });
       expect(orchestrator.linkFromAfar({ sessionId: 'plain', deviceId: 'dev1', peer: { sessionId: 'w3', title: 'No' }, inAllowed: false, createdBy: 'you' })).toBeNull();
     });
+
+    it('says which sessions are linked across computers, for keeping this computer awake while they work', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });
+      orchestrator.link('plain', 'other', 'Here', 'you');
+      expect(orchestrator.linkedAcross('plain')).toBe(false);
+      const link = await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      expect(orchestrator.linkedAcross('plain')).toBe(true);
+      orchestrator.pauseLink(link.id, true);
+      expect(orchestrator.linkedAcross('plain')).toBe(false);
+      orchestrator.linkFromAfar({ sessionId: 'there', deviceId: 'dev1', peer: { sessionId: 'w1', title: 'W' }, inAllowed: true, createdBy: 'you' });
+      expect(orchestrator.linkedAcross('there')).toBe(true);
+    });
   });
 });
 

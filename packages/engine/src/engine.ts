@@ -187,7 +187,7 @@ import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
 import { commandRunMessage, shellName } from './terminals/outputMessage.ts';
 import { readTaskOutput } from './host/taskOutput.ts';
-import { SessionsAwake } from './host/keepAwake.ts';
+import { sessionDone, SessionsAwake } from './host/keepAwake.ts';
 import { agentUsage } from './usage/agentUsage.ts';
 import { UsageInsights } from './usage/usageInsights.ts';
 import { scopeOf } from './usage/usageScanner.ts';
@@ -1365,6 +1365,13 @@ export function createEngine(options: EngineOptions): Engine {
     // The smoke test waits for the flag to go: no need to sit through the whole grace period there.
     ...(options.stubQueueStarts ? { graceMs: 500 } : {}),
   });
+  /**
+   * A session linked with one on another computer started working (#419): it keeps this computer awake until it is
+   * done, as Keep awake until done, since an agent there may wait on it. The flag goes by itself.
+   */
+  const awakeForLink = (info: HostInfo) => {
+    if (!awake.has(info.sessionId) && info.state !== 'closed' && info.state !== 'error' && !sessionDone(info) && orchestrator.linkedAcross(info.sessionId)) awake.set(info.sessionId, true, info);
+  };
   /** A host as the windows see it: with its Keep awake flag. */
   const withAwake = (info: HostInfo): HostInfo => (awake.has(info.sessionId) ? { ...info, keepAwake: true } : info);
   /**
@@ -1384,6 +1391,7 @@ export function createEngine(options: EngineOptions): Engine {
         search.settled(info.sessionId);
         scheduleSearchSync();
       }
+      awakeForLink(info);
       awake.update(info.sessionId, info);
       broadcast('session.host', withAwake(info));
       breakThroughHook();
@@ -2502,6 +2510,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (state === 'closed') smokeHosts.delete(sessionId);
     else smokeHosts.set(sessionId, info);
     if (fast || before?.model === SMOKE_FAST_MODEL.value) broadcast('models.changed', { models: withStandInModel(hosts.listModels()) });
+    awakeForLink(info);
     awake.update(sessionId, info);
     broadcast('session.host', withAwake(info));
     // Waiting for you: a permission prompt, as a host asks one, until the session moves on.
