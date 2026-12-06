@@ -11,7 +11,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { LookRadios, useOtherBodies, type LookChoice } from './CompanionLookFields.tsx';
+import { LookRadios, useOtherBodies, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft } from '../../state/companions.ts';
 
 /** New companion and its Edit, while one is open (`useCompanions.editing`). */
@@ -154,7 +154,7 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
               <span className="text-ui font-medium text-text">Agent</span>
               <span className="text-meta text-muted">The profile it runs on: Claude Code or another tool.</span>
             </span>
-            <Select label="Agent" value={profileId} options={agent.profiles} onChange={setProfileId} dataAttrs={{ 'data-companion-profile': profileId }} />
+            <Select className={SELECT_FIELD} label="Agent" value={profileId} options={agent.profiles} onChange={setProfileId} dataAttrs={{ 'data-companion-profile': profileId }} />
           </div>
         )}
 

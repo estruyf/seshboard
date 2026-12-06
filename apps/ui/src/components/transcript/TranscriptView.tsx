@@ -26,7 +26,7 @@ import { usePaletteBus, useSessionRequests, type SessionDigest } from '../../sta
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { realBranch, useSessions } from '../../state/sessionsStore.ts';
-import { companionAddressIn } from '../../state/companions.ts';
+import { companionAddressIn, companionOfFolder } from '../../state/companions.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { CompanionActivity } from '../companions/CompanionActivity.tsx';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
@@ -521,6 +521,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     registryLive?.projectRoot ??
     null;
   const project = useProjects((s) => (projectRoot ? s.projects.get(projectRoot) : undefined));
+  // A companion's own chat (its folder): the header shows no icon for it.
+  const companionChat = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders) !== null);
 
   // The catch-up: a briefing on the last turn, as a banner over the conversation.
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
@@ -2030,8 +2032,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         {/* A pop-out's traffic lights sit over its header's left end (macOS); elsewhere the window has its own title bar. */}
         {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
-        {projectRoot && !minimal && (
-          <span className="flex shrink-0 @max-[400px]:hidden">
+        {/* A companion's own chat has no icon here: its title and its line say whose it is, its face is on its page. */}
+        {projectRoot && !minimal && !companionChat && (
+          <span className="flex shrink-0 @max-[400px]:hidden" data-session-header-icon>
             <ProjectIcon project={project} root={projectRoot} size={22} />
           </span>
         )}

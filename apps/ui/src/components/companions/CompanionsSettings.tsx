@@ -15,7 +15,8 @@ import { Switch } from '../ui/Toggle.tsx';
 import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice } from './CompanionLookFields.tsx';
+import { useAvatarState } from './useCompanionFace.ts';
+import { BodySelect, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 
 const CHOICES: Array<{ value: RuleChoice; label: string }> = [
@@ -82,6 +83,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [look, setLook] = useState<LookChoice>({ appearance: companion.appearance, body: companion.body, color: companion.color });
   const [voice, setVoice] = useState<CompanionVoice>(companion.voice);
   const otherBodies = useOtherBodies(companion.id);
+  // Its face as it is now, with its sign, in the look picked below.
+  const face = useAvatarState(companion);
   const agent = useCompanionAgent(profileId, model, companion.profileId);
   // Another agent has other models and levels: a new pick starts from its defaults.
   const pickAgent = (next: string) => {
@@ -124,9 +127,9 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
 
   return (
     <section className="flex flex-col gap-4 rounded-xl bg-text/5 p-4" aria-labelledby={`${id}-title`} data-companion-settings={companion.id}>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-3">
         {/* Follows the look picked below, live. */}
-        <CompanionAvatar companion={{ name: name.trim() || companion.name, ...look }} state="default" size={32} labelled={false} />
+        <CompanionAvatar companion={{ name: name.trim() || companion.name, ...look }} state={face} size={64} labelled={false} />
         <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-body font-semibold text-text">
           {companion.name}
         </h3>
@@ -164,7 +167,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           <>
             <span className="pt-1 text-ui text-text">Agent</span>
             <div className="flex flex-col gap-1">
-              <Select label="Agent" value={profileId} options={agent.profiles} onChange={pickAgent} className="w-fit" dataAttrs={{ 'data-companion-settings-profile': profileId }} />
+              <Select label="Agent" value={profileId} options={agent.profiles} onChange={pickAgent} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-profile': profileId }} />
               {(profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId && <p className="text-meta text-muted">Its next message starts a new chat on this agent, with its notes and a brief of this one.</p>}
             </div>
           </>
@@ -183,10 +186,10 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         </div>
 
         <span className="pt-1 text-ui text-text">Model</span>
-        <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className="w-fit" dataAttrs={{ 'data-companion-settings-model': true }} />
+        <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-model': true }} />
 
         {agent.efforts.length > 0 && <span className="pt-1 text-ui text-text">Effort</span>}
-        {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className="w-fit" />}
+        {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className={SELECT_FIELD} />}
 
         <label htmlFor={`${id}-instructions`} className="pt-1 text-ui text-text">
           Instructions
@@ -245,6 +248,7 @@ function LookSettings({ companion }: { companion: NamedCompanion }) {
       {companion.lookAvailable && (
       <div className="flex flex-wrap items-center gap-2">
         <Select
+          className={SELECT_FIELD}
           label="When it looks"
           value={look.kind}
           options={[
@@ -255,7 +259,7 @@ function LookSettings({ companion }: { companion: NamedCompanion }) {
           onChange={(kind) => set(kind === 'off' ? { kind: 'off' } : kind === 'every' ? { kind: 'every', hours: 4 } : ruleOf(days, time))}
           dataAttrs={{ 'data-companion-look-kind': look.kind }}
         />
-        {look.kind === 'every' && <Select label="How often" value={String(look.hours)} options={LOOK_HOURS.map((h) => ({ value: String(h), label: h === 1 ? 'Every hour' : `Every ${h} hours` }))} onChange={(h) => set({ kind: 'every', hours: Number(h) })} dataAttrs={{ 'data-companion-look-hours': true }} />}
+        {look.kind === 'every' && <Select className={SELECT_FIELD} label="How often" value={String(look.hours)} options={LOOK_HOURS.map((h) => ({ value: String(h), label: h === 1 ? 'Every hour' : `Every ${h} hours` }))} onChange={(h) => set({ kind: 'every', hours: Number(h) })} dataAttrs={{ 'data-companion-look-hours': true }} />}
         {look.kind === 'at' && (
           <>
             <input type="time" value={time} aria-label="At" onChange={(e) => e.target.value && set(ruleOf(days, e.target.value))} className={`${FIELD} h-7 px-2 text-ui`} data-companion-look-time />
@@ -309,7 +313,7 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
               <span className="shrink-0 text-meta text-faint" data-companion-rule-applied>
                 {appliedLine(rule.lastAppliedAt)}
               </span>
-              <Select label={ruleLine(rule, nameOf)} value={rule.choice} options={choicesFor(rule.tool)} onChange={(c) => set(rule.projectRoot, rule.tool, c)} dataAttrs={{ 'data-companion-rule-choice': rule.choice }} />
+              <Select className={SELECT_FIELD} label={ruleLine(rule, nameOf)} value={rule.choice} options={choicesFor(rule.tool)} onChange={(c) => set(rule.projectRoot, rule.tool, c)} dataAttrs={{ 'data-companion-rule-choice': rule.choice }} />
               <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} aria-label={`Remove: ${ruleLine(rule, nameOf)}`} data-tooltip="Remove: it asks again" onClick={() => set(rule.projectRoot, rule.tool, null)} data-companion-rule-remove />
             </li>
           ))}
@@ -317,6 +321,7 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
       )}
       <div className="flex flex-wrap items-center gap-2" data-companion-rule-new>
         <Select
+          className={SELECT_FIELD}
           label="Tool"
           value={tool}
           options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t], ...(ALWAYS_ASK.includes(t) ? { hint: 'Always asks' } : {}) }))}
@@ -329,8 +334,8 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
           dataAttrs={{ 'data-companion-rule-tool': tool }}
         />
         <span className="text-meta text-muted">in</span>
-        <Select label="Project" value={project} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
-        <Select label="Choice" value={choice} options={choicesFor(tool)} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': choice }} />
+        <Select className={SELECT_FIELD} label="Project" value={project} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
+        <Select className={SELECT_FIELD} label="Choice" value={choice} options={choicesFor(tool)} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': choice }} />
         <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => set(project === ALL ? null : project, tool, choice)} data-companion-rule-add>
           Add rule
         </Button>

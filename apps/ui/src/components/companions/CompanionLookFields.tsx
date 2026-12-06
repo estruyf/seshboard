@@ -5,8 +5,12 @@ import { sameBodyHint, showsBody } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
+import { FIELD } from '../ui/fieldStyles.ts';
 import { Select } from '../ui/Select.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+
+/** A select in a form, boxed like Settings' other fields (`field`), as wide as its choice. */
+export const SELECT_FIELD = `${FIELD} h-7 w-fit shrink-0 px-2.5 text-ui`;
 
 /** How a companion looks, as New companion and Settings › Companions edit it. */
 export interface LookChoice {
@@ -25,7 +29,7 @@ export function useOtherBodies(selfId: string | null) {
 export function ColorSelect({ value, onChange, dataAttrs }: { value: CompanionColor; onChange(color: CompanionColor): void; dataAttrs?: Record<`data-${string}`, string | boolean | undefined> }) {
   const dark = useDarkMode();
   const options = COMPANION_COLOR_NAMES.map((c) => ({ value: c, label: COMPANION_COLORS[c].label, icon: <span className="block size-3 rounded-full" style={{ background: COMPANION_COLORS[c][dark ? 'dark' : 'light'] }} aria-hidden /> }));
-  return <Select label="Colour" value={value} options={options} onChange={onChange} className="w-fit" dataAttrs={{ 'data-companion-color': value, ...dataAttrs }} />;
+  return <Select label="Colour" value={value} options={options} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-color': value, ...dataAttrs }} />;
 }
 
 /** The body select, with its hint when another companion has the same body. */
@@ -33,7 +37,7 @@ export function BodySelect({ value, onChange, others }: { value: CompanionBody; 
   const hint = sameBodyHint(value, others);
   return (
     <span className="flex items-center gap-2">
-      <Select label="Body" value={value} options={COMPANION_BODIES.map((b) => ({ value: b, label: BODY_LABELS[b] }))} onChange={onChange} className="w-fit" dataAttrs={{ 'data-companion-body': value }} />
+      <Select label="Body" value={value} options={COMPANION_BODIES.map((b) => ({ value: b, label: BODY_LABELS[b] }))} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-body': value }} />
       {hint && (
         <span className="text-meta text-muted" data-companion-body-hint>
           {hint}
@@ -44,7 +48,7 @@ export function BodySelect({ value, onChange, others }: { value: CompanionBody; 
 }
 
 export function VoiceSelect({ value, onChange }: { value: CompanionVoice; onChange(voice: CompanionVoice): void }) {
-  return <Select label="Voice" value={value} options={COMPANION_VOICES.map((v) => ({ value: v, label: VOICE_LABELS[v] }))} onChange={onChange} className="w-fit" dataAttrs={{ 'data-companion-voice': value }} />;
+  return <Select label="Voice" value={value} options={COMPANION_VOICES.map((v) => ({ value: v, label: VOICE_LABELS[v] }))} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-voice': value }} />;
 }
 
 /**
