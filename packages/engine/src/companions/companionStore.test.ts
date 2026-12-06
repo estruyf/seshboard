@@ -32,8 +32,14 @@ describe('CompanionStore: faces', () => {
     companions.add('a', fields('Nova'));
     companions.update('a', fields('Nova'));
     expect(companions.get('a')).toMatchObject({ appearance: 'face', body: 'blob', color: 'violet' });
-    companions.update('a', { ...fields('Nova'), appearance: 'initial', body: 'mushroom', color: 'green', voice: 'dramatic' });
-    expect(store().get('a')).toMatchObject({ appearance: 'initial', body: 'mushroom', color: 'green', voice: 'dramatic' });
+    companions.update('a', { ...fields('Nova'), appearance: 'initial', body: 'mushroom', color: 'green', voice: 'terse' });
+    expect(store().get('a')).toMatchObject({ appearance: 'initial', body: 'mushroom', color: 'green', voice: 'terse' });
+  });
+
+  it('reads a voice this version no longer has (Dramatic, from a development database) as Calm', () => {
+    const { db, store } = open();
+    db.prepare("INSERT INTO companions (id, name, instructions, created_at, voice) VALUES ('d', 'Nova', '', 1, 'dramatic')").run();
+    expect(store().get('d')?.voice).toBe('calm');
   });
 
   it('gives companions stored before faces the first free bodies and colours, in the order they were made, and keeps them', () => {

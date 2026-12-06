@@ -39,7 +39,7 @@ describe('companion faces: the model', () => {
     const calm = companionSystemText({ ...base, voice: 'calm' });
     expect(voiceLine('calm')).toBeNull();
     expect(calm).toBe(companionSystemText(base));
-    for (const voice of ['cheerful', 'terse', 'dramatic'] as const) {
+    for (const voice of ['cheerful', 'terse'] as const) {
       const text = companionSystemText({ ...base, voice });
       expect(text.split('\n\n').length).toBe(calm.split('\n\n').length + 1);
       expect(text).toContain(voiceLine(voice)!);

@@ -15,9 +15,9 @@ export type CompanionBody = (typeof COMPANION_BODIES)[number];
 export const BODY_LABELS: Record<CompanionBody, string> = { blob: 'Blob', screen: 'Screen', bowl: 'Bowl', cup: 'Cup', mushroom: 'Mushroom' };
 
 /** How it writes its own messages; Calm adds nothing to its instructions. */
-export const COMPANION_VOICES = ['calm', 'cheerful', 'terse', 'dramatic'] as const;
+export const COMPANION_VOICES = ['calm', 'cheerful', 'terse'] as const;
 export type CompanionVoice = (typeof COMPANION_VOICES)[number];
-export const VOICE_LABELS: Record<CompanionVoice, string> = { calm: 'Calm', cheerful: 'Cheerful', terse: 'Terse', dramatic: 'Dramatic' };
+export const VOICE_LABELS: Record<CompanionVoice, string> = { calm: 'Calm', cheerful: 'Cheerful', terse: 'Terse' };
 
 /**
  * A companion's colour: drawing colours, like a profile's, each with a value for light mode and one for dark mode that
@@ -63,8 +63,6 @@ export function voiceLine(voice: CompanionVoice): string | null {
       return 'Write your own messages in a cheerful, warm tone.';
     case 'terse':
       return 'Write your own messages tersely: as few words as still say it.';
-    case 'dramatic':
-      return 'Write your own messages with a little playful drama.';
     default:
       return null;
   }
