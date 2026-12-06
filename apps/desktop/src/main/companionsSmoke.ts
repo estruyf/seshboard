@@ -135,14 +135,16 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     // Its agent asks to start a session in the project: a card in its session, and its face asks. With reduced motion
     // the change plays no hop; the peek shows from another session, stays away under Do not disturb, and opens it.
     await deps.reducedMotion(true);
-    await js(win, `window.__companionHops = 0; window.__companionHopWatch?.disconnect(); window.__companionHopWatch = new MutationObserver(() => { if (document.querySelector('.companion-hop, .companion-blink, .companion-stretch, .companion-away')) window.__companionHops++; }); window.__companionHopWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true })`);
+    // The page hears the change on its own time: a blink under way when it did ends first.
+    await waitInPage(win, `!document.querySelector('.companion-hop, .companion-blink, .companion-stretch, .companion-away')`, 2_000);
+    await js(win, `window.__companionHops = 0; window.__companionHopWatch?.disconnect(); window.__companionHopWatch = new MutationObserver(() => { const hit = document.querySelector('.companion-hop, .companion-blink, .companion-stretch, .companion-away'); if (hit) { window.__companionHops++; window.__companionHop = hit.className + ' ' + (hit.getAttribute('data-avatar-size') ?? '') + ' reduced=' + matchMedia('(prefers-reduced-motion: reduce)').matches; } }); window.__companionHopWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true })`);
     deps.tool(ownId, 'start_session', { project: project.path, title: 'Fix the smoke redirect', prompt: 'Fix it and run the tests.' });
     const card = `document.querySelector('[data-current-session="${ownId}"] [data-permission-request]')`;
     if (!(await waitInPage(win, `${card}?.innerText.includes('Fix the smoke redirect')`, 8_000))) return 'start_session raised no card in the companion’s session';
     if (!(await waitInPage(win, `${row}?.dataset.companionFace === 'question' && !!${row}.querySelector('[data-avatar-badge]')`, 3_000))) return `its face does not ask with the badge (${String(await js(win, `${row}?.dataset.companionFace`))})`;
     const hopsReduced = (await js(win, `window.__companionHops`)) as number;
     await deps.reducedMotion(false);
-    if (hopsReduced > 0) return 'with reduced motion its face still got an animation class';
+    if (hopsReduced > 0) return `with reduced motion its face still got an animation class (${String(await js(win, 'window.__companionHop'))})`;
     await deps.home();
     const peek = `document.querySelector('[data-companion-peek="${name}"]')`;
     if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;

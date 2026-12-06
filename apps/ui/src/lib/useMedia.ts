@@ -15,5 +15,11 @@ export function useMediaQuery(query: string): boolean {
 
 /** Dark mode now (it follows View › Appearance). */
 export const useDarkMode = () => useMediaQuery('(prefers-color-scheme: dark)');
-/** Reduce motion, as the system asks. */
-export const useReducedMotion = () => useMediaQuery('(prefers-reduced-motion: reduce)');
+/**
+ * Reduce motion, as the system asks. Read again at each render too: a change made without a `change` event (an
+ * emulated one) must still stop the next animation.
+ */
+export function useReducedMotion(): boolean {
+  const heard = useMediaQuery('(prefers-reduced-motion: reduce)');
+  return heard || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
