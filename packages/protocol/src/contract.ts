@@ -206,6 +206,8 @@ const NamedCompanionSchema = z.object({
   createdAt: z.number(),
   started: z.array(z.object({ sessionId: z.string(), title: z.string(), projectRoot: z.string(), startedAt: z.number(), kind: z.enum(['worker', 'orchestrator']) })),
   rules: z.array(CompanionRuleSchema),
+  agent: z.string(),
+  lookAvailable: z.boolean(),
   look: LookScheduleSchema,
   lastLookAt: z.number().nullable(),
   nextLookAt: z.number().nullable(),

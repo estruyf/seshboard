@@ -391,6 +391,45 @@ describe('Companions: rules, orchestrators, automation and activity', () => {
   });
 });
 
+describe('Companions: on another agent', () => {
+  const VIBE = { name: 'Mistral Vibe', look: false };
+  const agentOf = (profileId: string | null) => (profileId === 'vibe-1' ? VIBE : { name: 'Claude Code', look: true });
+
+  it('says which agent runs it and whether it can look', async () => {
+    const { companions } = setup({ agentOf });
+    await companions.create({ ...DRAFT, profileId: 'vibe-1' });
+    expect(companions.infos()[0]).toMatchObject({ profileId: 'vibe-1', agent: 'Mistral Vibe', lookAvailable: false });
+  });
+
+  it('starts a fresh chat on the new agent at the next message, with a brief of the old one, and keeps the old one', async () => {
+    const { companions, own, store } = setup({ agentOf });
+    const { id } = await companions.create(DRAFT);
+    // Same agent, other words: the chat goes on.
+    companions.update(id, { ...DRAFT, instructions: 'Branch from main.' });
+    expect(companions.infos()[0]!.sessionId).toBe('own-1');
+    companions.update(id, { ...DRAFT, profileId: 'vibe-1' });
+    expect(companions.infos()[0]!.sessionId).toBeNull();
+    expect(await companions.messageFromUser(id, 'hello on Vibe', null)).toBe('own-2');
+    expect(own[1]!.prompt).toContain('hello on Vibe');
+    expect(own[1]!.prompt).toContain('[link Nova own-1]');
+    expect(own[1]!.appendSystem).toContain('You are Nova');
+    // The old chat is still its own (its tokens count, and the sidebar leaves it out by its folder); the new one answers.
+    expect(store.sessionsOf(id).filter((s) => s.kind === 'own').map((s) => s.sessionId)).toEqual(['own-1', 'own-2']);
+    expect(companions.ofSession('own-2')?.id).toBe(id);
+  });
+
+  it('never turns on a look its agent cannot run, turns one off when the agent changes, and never falls back to Claude Code', async () => {
+    const { companions, looks } = setup({ agentOf });
+    const { id } = await companions.create(DRAFT);
+    companions.setLook(id, { kind: 'every', hours: 1 });
+    companions.update(id, { ...DRAFT, profileId: 'vibe-1' });
+    expect(companions.infos()[0]!.look).toEqual({ kind: 'off' });
+    expect(() => companions.setLook(id, { kind: 'every', hours: 1 })).toThrow('Background look is not available with Mistral Vibe yet.');
+    expect(await companions.lookNow(id)).toBe('Background look is not available with Mistral Vibe yet.');
+    expect(looks).toHaveLength(0);
+  });
+});
+
 describe('Companions: the background look and its suggestions', () => {
   it('runs nothing while off, and a due look once on its schedule, never while paused or under Do not disturb', async () => {
     const { companions, looks, block } = setup();

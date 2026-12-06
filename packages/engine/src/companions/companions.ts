@@ -124,6 +124,11 @@ export interface CompanionsDeps {
    * `prompt`. Its tokens (recorded under the companion's session), or why it failed.
    */
   runLook?(companion: StoredCompanion, sessionId: string, prompt: string): Promise<{ tokens: number; error: string | null }>;
+  /**
+   * The agent a profile runs (#424: a companion runs on any agent that can start sessions): its name, and whether it
+   * can have a background look (Claude Code's, and a provider's whose driver has `look`). Left out (tests): Claude Code.
+   */
+  agentOf?(profileId: string | null): { name: string; look: boolean };
   /** Do not disturb holds, or a usage limit stops this profile (the look waits then). */
   lookBlocked?(profileId: string | null): { dnd: boolean; limited: boolean };
   /**
@@ -226,6 +231,8 @@ export class Companions {
         .filter((s) => s.kind !== 'own')
         .map((s) => ({ sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, startedAt: s.startedAt, kind: s.kind === 'orchestrator' ? ('orchestrator' as const) : ('worker' as const) })),
       rules: this.deps.store.rulesOf(c.id),
+      agent: this.agent(c.profileId).name,
+      lookAvailable: this.agent(c.profileId).look,
       look: c.look,
       lastLookAt: c.lastLookAt,
       nextLookAt: nextLook(c.look, c.lastLookAt, c.lookSince ?? c.createdAt),
@@ -261,7 +268,14 @@ export class Companions {
   async startOwn(companion: StoredCompanion, prompt: string): Promise<string> {
     const folder = this.folderOf(companion.id);
     mkdirSync(folder, { recursive: true });
-    const sessionId = await this.deps.startOwn(companion, folder, prompt, this.systemText(companion));
+    // A fresh chat after an earlier one (its agent changed, or it was deleted): a brief of the last one goes with the
+    // first message, as session linking writes it, beside the notes index in its system text.
+    const before = this.deps.store
+      .sessionsOf(companion.id)
+      .filter((s) => s.kind === 'own')
+      .at(-1);
+    const first = before ? `${prompt}\n\nYour chat before this one, linked below, is where you left off: read it for continuity, with your notes.\n\n${this.deps.stub(companion.name, before.sessionId)}` : prompt;
+    const sessionId = await this.deps.startOwn(companion, folder, first, this.systemText(companion));
     this.deps.store.setSession(companion.id, sessionId);
     // Kept with the rest, so its tokens still count after it continues in a new session.
     this.deps.store.addSession(companion.id, { sessionId, projectRoot: folder, title: companion.name, kind: 'own' });
@@ -269,12 +283,26 @@ export class Companions {
     return sessionId;
   }
 
+  /**
+   * Edit. Another agent (a profile of another tool, or another login) takes effect with a fresh chat: its next message
+   * starts it on the new agent, with a brief of the old one; the old chat stays, out of the session list. A look the
+   * new agent can't run is turned off.
+   */
   update(id: string, draft: CompanionDraft): void {
-    if (!this.deps.store.get(id)) throw new Error('No such companion.');
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
     const checked = readCompanionDraft(draft, this.names(id));
     if ('error' in checked) throw new Error(checked.error);
     this.deps.store.update(id, checked);
+    if (checked.profileId !== companion.profileId) {
+      if (companion.sessionId) this.deps.store.setSession(id, null);
+      if (!this.agent(checked.profileId).look && companion.look.kind !== 'off') this.deps.store.setLook(id, { kind: 'off' });
+    }
     this.deps.changed();
+  }
+
+  private agent(profileId: string | null): { name: string; look: boolean } {
+    return this.deps.agentOf?.(profileId) ?? { name: 'Claude Code', look: true };
   }
 
   /** Renames a companion (from a phone); its session reads the new name when it starts next. */
@@ -570,13 +598,19 @@ export class Companions {
 
   /** Sets when it looks; off by default. */
   setLook(id: string, look: LookSchedule): void {
-    if (!this.deps.store.get(id)) throw new Error('No such companion.');
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    const agent = this.agent(companion.profileId);
+    if (look.kind !== 'off' && !agent.look) throw new Error(`Background look is not available with ${agent.name} yet.`);
     this.deps.store.setLook(id, look);
     this.deps.changed();
   }
 
   /** Why its look can't run now, or null. */
   lookHoldOf(companion: StoredCompanion): string | null {
+    const agent = this.agent(companion.profileId);
+    // Never quietly on Claude Code instead: the look runs on the companion's own agent, or not at all.
+    if (!agent.look) return `Background look is not available with ${agent.name} yet.`;
     const blocked = this.deps.lookBlocked?.(companion.profileId) ?? { dnd: false, limited: false };
     return lookHold({ paused: companion.paused, dnd: blocked.dnd, limited: blocked.limited, hasSession: companion.sessionId !== null, running: this.looking.has(companion.id) });
   }

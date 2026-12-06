@@ -4,8 +4,6 @@ import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSc
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
-import { useHosts } from '../../state/hostsStore.ts';
-import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -14,8 +12,8 @@ import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
+import { useCompanionAgent } from './companionAgent.tsx';
 
-const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CHOICES: Array<{ value: RuleChoice; label: string }> = [
   { value: 'ask', label: 'Ask' },
   { value: 'allow', label: 'Allow' },
@@ -69,9 +67,6 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const client = connection.status === 'connected' ? connection.client : null;
   const others = useCompanions((s) => s.companions);
   const projects = useProjects((s) => s.listed);
-  const profiles = useProfiles((s) => s.profiles);
-  const models = useHosts((s) => s.models);
-  const claudeProfiles = useMemo(() => profiles.filter((p) => p.provider === 'claude'), [profiles]);
   const id = useId();
   const [name, setName] = useState(companion.name);
   const [all, setAll] = useState(companion.projects === null);
@@ -80,6 +75,13 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [model, setModel] = useState(companion.model ?? '');
   const [effort, setEffort] = useState<string>(companion.effort ?? '');
   const [instructions, setInstructions] = useState(companion.instructions);
+  const agent = useCompanionAgent(profileId, model, companion.profileId);
+  // Another agent has other models and levels: a new pick starts from its defaults.
+  const pickAgent = (next: string) => {
+    setProfileId(next);
+    setModel('');
+    setEffort('');
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const takenNames = others.filter((c) => c.id !== companion.id).map((c) => c.name);
@@ -150,18 +152,21 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           )}
         </div>
 
-        {claudeProfiles.length > 1 && (
+        {agent.profiles.length > 1 && (
           <>
-            <span className="pt-1 text-ui text-text">Profile</span>
-            <Select label="Profile" value={profileId} options={claudeProfiles.map((p) => ({ value: p.id, label: p.name }))} onChange={setProfileId} className="w-fit" />
+            <span className="pt-1 text-ui text-text">Agent</span>
+            <div className="flex flex-col gap-1">
+              <Select label="Agent" value={profileId} options={agent.profiles} onChange={pickAgent} className="w-fit" dataAttrs={{ 'data-companion-settings-profile': profileId }} />
+              {(profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId && <p className="text-meta text-muted">Its next message starts a new chat on this agent, with its notes and a brief of this one.</p>}
+            </div>
           </>
         )}
 
         <span className="pt-1 text-ui text-text">Model</span>
-        <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className="w-fit" dataAttrs={{ 'data-companion-settings-model': true }} />
+        <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className="w-fit" dataAttrs={{ 'data-companion-settings-model': true }} />
 
-        <span className="pt-1 text-ui text-text">Effort</span>
-        <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...EFFORTS.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className="w-fit" />
+        {agent.efforts.length > 0 && <span className="pt-1 text-ui text-text">Effort</span>}
+        {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className="w-fit" />}
 
         <label htmlFor={`${id}-instructions`} className="pt-1 text-ui text-text">
           Instructions
@@ -212,6 +217,12 @@ function LookSettings({ companion }: { companion: NamedCompanion }) {
         <h4 className="text-ui font-semibold text-text">Background look</h4>
         <p className="text-meta text-muted">While you are away, {companion.name} reads its projects (sessions, git, pull requests, triggers) and leaves suggestions on its Activity. It only reads and suggests. It never looks while paused, under Do not disturb, or at a usage limit; each look costs one turn.</p>
       </div>
+      {!companion.lookAvailable && (
+        <p className="text-meta text-muted" data-companion-look-unavailable>
+          Background look is not available with {companion.agent} yet.
+        </p>
+      )}
+      {companion.lookAvailable && (
       <div className="flex flex-wrap items-center gap-2">
         <Select
           label="When it looks"
@@ -238,7 +249,8 @@ function LookSettings({ companion }: { companion: NamedCompanion }) {
           </>
         )}
       </div>
-      {companion.nextLookAt && (
+      )}
+      {companion.lookAvailable && companion.nextLookAt && (
         <p className="text-meta text-faint" data-companion-look-next>
           Next look {new Date(companion.nextLookAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
           {companion.paused ? ', once you resume it' : ''}

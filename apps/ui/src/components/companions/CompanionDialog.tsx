@@ -2,7 +2,6 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, companionNameError, suggestCompanionName, type Effort, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
-import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
@@ -10,6 +9,7 @@ import { Dialog } from '../ui/Dialog.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
+import { useCompanionAgent } from './companionAgent.tsx';
 
 /** New companion and its Edit, while one is open (`useCompanions.editing`). */
 export function CompanionDialogHost() {
@@ -29,13 +29,12 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
   const companions = useCompanions((s) => s.companions);
   const others = useMemo(() => companions.filter((c) => c.id !== companion?.id).map((c) => c.name), [companions, companion?.id]);
   const projects = useProjects((s) => s.listed);
-  const profiles = useProfiles((s) => s.profiles);
-  const claudeProfiles = useMemo(() => profiles.filter((p) => p.provider === 'claude'), [profiles]);
   const [name, setName] = useState(companion?.name ?? suggestCompanionName(others));
   const [all, setAll] = useState(companion ? companion.projects === null : true);
   const [picked, setPicked] = useState<string[]>(companion?.projects ?? []);
   const [profileId, setProfileId] = useState(companion?.profileId ?? BUILTIN_PROFILE_ID);
   const [instructions, setInstructions] = useState(companion?.instructions ?? '');
+  const agent = useCompanionAgent(profileId, '', companion?.profileId ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -49,7 +48,7 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
     if (!client) return setError('Not connected to the engine');
     setBusy(true);
     setError(null);
-    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: companion?.model ?? null, effort: (companion?.effort ?? null) as Effort | null, instructions };
+    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, ...keptChoices(companion, profileId), instructions };
     try {
       if (companion) {
         await client.call('companions.update', { id: companion.id, draft });
@@ -137,10 +136,13 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
           )}
         </div>
 
-        {claudeProfiles.length > 1 && (
+        {agent.profiles.length > 1 && (
           <div className="flex items-center justify-between gap-3">
-            <span className="text-ui font-medium text-text">Profile</span>
-            <Select label="Profile" value={profileId} options={claudeProfiles.map((p) => ({ value: p.id, label: p.name }))} onChange={setProfileId} dataAttrs={{ 'data-companion-profile': true }} />
+            <span className="flex flex-col">
+              <span className="text-ui font-medium text-text">Agent</span>
+              <span className="text-meta text-muted">The profile it runs on: Claude Code or another tool.</span>
+            </span>
+            <Select label="Agent" value={profileId} options={agent.profiles} onChange={setProfileId} dataAttrs={{ 'data-companion-profile': profileId }} />
           </div>
         )}
 
@@ -167,4 +169,10 @@ export function CompanionDialog({ companion, onClose }: { companion: NamedCompan
       </form>
     </Dialog>
   );
+}
+
+/** The model and effort to keep on save: the companion's own, unless its agent changed (another agent has other models). */
+function keptChoices(companion: NamedCompanion | null | undefined, profileId: string): { model: string | null; effort: Effort | null } {
+  if (!companion || (companion.profileId ?? BUILTIN_PROFILE_ID) !== profileId) return { model: null, effort: null };
+  return { model: companion.model, effort: companion.effort as Effort | null };
 }

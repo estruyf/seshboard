@@ -22,6 +22,8 @@ export interface CompanionsSmoke {
   host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
   /** The session the next steps work in, opened again at the end. */
   home(): Promise<void>;
+  /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
+  vibeProfile(): { remove(): void } | null;
 }
 
 const lines = <T>(file: string): T[] => {
@@ -52,6 +54,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
   let workerId = '';
   let orchestratorId = '';
   let allowedId = '';
+  let vibeId = '';
+  let vibeFolder = '';
   try {
     if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open its dialog';
@@ -174,13 +178,68 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
     await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
-    return 'ok: New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away';
+    const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
+    if (!onVibe.startsWith('ok')) return onVibe;
+    return `ok: New companion created Smokey with its role; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
+    if (vibeId) deps.host(vibeId, vibeFolder, 'closed');
     // A dialog left open by a failure: its Cancel.
     await js(win, `[...document.querySelectorAll('[data-companion-dialog] button, [data-companion-delete-confirm] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
     project.remove();
     await deps.home();
+  }
+}
+
+/**
+ * A companion on another agent: with a Vibe profile added, New companion lists it with Mistral's mark; Vibey created on
+ * it starts its session on that profile with its role, and Settings shows that agent and offers the look, which Vibe
+ * runs in a fork of its own. Delete takes it away. Skipped without the demo's Vibe.
+ */
+async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, beforeStarts: number, started: (id: string, folder: string) => void): Promise<string> {
+  const vibe = deps.vibeProfile();
+  if (!vibe) return 'ok: no Vibe profile to put a companion on (only with the demo\'s made-up Vibe)';
+  const name = 'Vibey';
+  const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
+  try {
+    if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion… again';
+    const picker = `document.querySelector('[data-companion-dialog] [data-companion-profile]')`;
+    if (!(await waitInPage(win, `!!${picker}`, 8_000))) return 'New companion offers no agent with a Vibe profile added';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
+    await js(win, `${picker}.click()`);
+    const option = `document.querySelector('[role=listbox] [role=option]:has([data-companion-profile-mark="vibe"])')`;
+    if (!(await waitInPage(win, `!!${option}`, 3_000))) return 'the agent list has no Vibe profile with Mistral\'s mark';
+    const profileId = (await js(win, `${option}.dataset.optionValue`)) as string;
+    await js(win, `${option}.click()`);
+    if (!(await waitInPage(win, `${picker}.dataset.value === ${JSON.stringify(profileId)}`, 3_000))) return 'picking the Vibe profile did not take';
+    await deps.shot('companion-new-vibe.png');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create on Vibe did not show the companion in the sidebar';
+    type Start = { kind: string; sessionId: string; cwd: string; appendSystem?: string; profileId?: string | null };
+    const own = () => lines<Start>(deps.logs.starts).slice(beforeStarts).find((l) => l.kind === 'companion' && l.appendSystem?.includes(`You are ${name}`));
+    if (!(await until(() => !!own(), 5_000))) return 'the Vibe companion’s session did not start';
+    const start = own()!;
+    started(start.sessionId, start.cwd);
+    if (start.profileId !== profileId) return `the Vibe companion started on ${String(start.profileId)}, not its Vibe profile`;
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'the Vibe companion’s row has no Edit…';
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    const card = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+    // Vibe runs the look on its own agent (a read-only fork), so Settings offers it; another agent's says it can't.
+    if (!(await waitInPage(win, `${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) return 'Settings does not show the Vibe profile as its agent';
+    if (!(await js(win, `!!${card}.querySelector('[data-companion-look-kind]') && !${card}.querySelector('[data-companion-look-unavailable]')`))) return 'Settings does not offer the background look on Vibe, which runs it';
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'the Vibe companion’s row has no Delete…';
+    await js(win, `document.querySelector('[role=menu] [data-companion-delete]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
+    await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the Vibe companion did not go after Delete';
+    return 'ok: Vibey on a Vibe profile (picked by its mark) started on it with its role, and Settings showed its agent and offered its look';
+  } finally {
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});
+    vibe.remove();
   }
 }

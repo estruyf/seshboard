@@ -19144,6 +19144,18 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
         };
       },
       host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
+      vibeProfile: () => {
+        // Only the demo's made-up Vibe answers for a profile: elsewhere the step never adds one.
+        if (!process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_STUB_VIBE !== '1') return null;
+        const home = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-vibe-')));
+        engine.send({ type: 'smokeVibeProfile', home, add: true });
+        return {
+          remove: () => {
+            engine.send({ type: 'smokeVibeProfile', home, add: false });
+            rmSync(home, { recursive: true, force: true });
+          },
+        };
+      },
       home: async () => {
         if (!smokeSessionId) return;
         await win.webContents.executeJavaScript(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);

@@ -53,6 +53,9 @@ export interface NamedCompanion {
   started: CompanionStarted[];
   /** Your rules for its tools (Settings › Companions). */
   rules: CompanionRule[];
+  /** The agent its profile runs ("Claude Code", "Mistral Vibe"), and whether that agent can have a background look. */
+  agent: string;
+  lookAvailable: boolean;
   /** Its background look's schedule, the last look and when the next is due (null: off). */
   look: LookSchedule;
   lastLookAt: number | null;

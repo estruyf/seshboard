@@ -531,6 +531,11 @@ export interface Engine {
   /** The smoke test (`stubQueueStarts` only): adds a throwaway folder as a project, or removes it again. For quick start. */
   smokeProject(path: string, add: boolean): void;
   /**
+   * The smoke test (`stubQueueStarts` only): adds a Mistral Vibe profile named "Smoke Vibe" on a throwaway folder (the
+   * demo's made-up Vibe answers for it), or removes the profile on that folder again. For a companion on another agent.
+   */
+  smokeVibeProfile(home: string, add: boolean): void;
+  /**
    * With `stubQueueStarts` only: ends a pipeline step's turn (#179) for the smoke test, with the reply its verdict is
    * read from. The steps are stand-in sessions there, and what each got is in `smoke-pipeline-starts.jsonl`.
    */
@@ -1842,7 +1847,7 @@ export function createEngine(options: EngineOptions): Engine {
       // The smoke test never sends a prompt to an agent: the companion's session is a stand-in.
       if (options.stubQueueStarts) {
         const sessionId = `smoke-companion-${randomUUID()}`;
-        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'companion', sessionId, cwd: folder, prompt, appendSystem })}\n`);
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'companion', sessionId, cwd: folder, prompt, appendSystem, profileId: companion.profileId })}\n`);
         standInHost({ sessionId, cwd: folder, state: 'idle' });
         return sessionId;
       }
@@ -1946,6 +1951,12 @@ export function createEngine(options: EngineOptions): Engine {
       const lines = [`Branch: ${branch.replace(/^## /, '')}`, `Uncommitted files: ${files.length}`, recent ? `Last commits:\n${recent.trim()}` : null];
       lines.push(failing === null ? 'Pull requests: gh could not answer.' : failing.size ? `Open pull requests with failing checks:\n${[...failing].map(([branchName, f]) => `- #${f.pr} (${branchName}): ${f.failed} failing`).join('\n')}` : 'No open pull request has failing checks.');
       return lines.filter(Boolean).join('\n');
+    },
+    // Any agent that can start sessions runs a companion; the look only where the agent can run one read-only.
+    agentOf: (profileId) => {
+      const id = profileId && profiles.has(profileId) ? profileId : profiles.defaultId();
+      const provider = profiles.providerOf(id);
+      return provider === 'claude' ? { name: 'Claude Code', look: true } : { name: PROVIDER_NAMES[provider], look: providerHosts.canLook(id) };
     },
     lookBlocked: (profileId) => ({ dnd: holding(), limited: !!limits.of(profileId && profiles.has(profileId) ? profileId : profiles.defaultId()) }),
     runLook: async (companion, sessionId, prompt) => {
@@ -6684,6 +6695,16 @@ export function createEngine(options: EngineOptions): Engine {
     },
     smokeStubCreate: (on) => {
       stubCreate = on;
+    },
+    smokeVibeProfile: (home, add) => {
+      if (!options.stubQueueStarts) return;
+      try {
+        if (add) return void profiles.add('Smoke Vibe', 'orange', home, 'vibe');
+        const profile = profiles.providerProfiles().find((p) => p.home === home);
+        if (profile) profiles.remove(profile.id);
+      } catch (error) {
+        log('warn', `Smoke Vibe profile: ${(error as Error).message}`);
+      }
     },
     smokeProject: (path, add) => {
       if (!options.stubQueueStarts) return;

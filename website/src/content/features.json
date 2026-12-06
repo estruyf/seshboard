@@ -6047,6 +6047,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-agent",
+      "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; the background look runs on its own agent where it can (Claude Code, Mistral Vibe) and Settings says when it can't",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-address",
       "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions, and a toast opens its chat",
       "page": "sessions/orchestrator"
