@@ -20,7 +20,7 @@ describe('the phone page for triggers', () => {
 
   it('shows a trigger\'s own hours, read-only', () => {
     const [own, none, old] = triggerRows([trigger({ id: 'a', activeHours: { days: [1, 2, 3, 4, 5], from: '09:00', to: '18:00' } }), trigger({ id: 'b', activeHours: null }), trigger({ id: 'c' })], NOW);
-    expect([own!.hours, none!.hours, old!.hours]).toEqual(['Mon to Fri, 09:00 to 18:00', null, null]);
+    expect([own!.hours, none!.hours, old!.hours]).toEqual(['Active Mon to Fri, 09:00 to 18:00', null, null]);
   });
 
   it('says what is wrong with one that is not paused but fails', () => {
