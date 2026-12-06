@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   COMPANION_GREETING,
   COMPANION_NOTES_FILE,
@@ -10,7 +10,17 @@ import {
   companionSystemText,
   isSameOrInside,
   MAX_COMPANION_INSTRUCTIONS,
-  MAX_COMPANION_NOTES,
+  findInNotes,
+  indexLine,
+  NOTE_FILE_MAX,
+  NOTE_FILES_MAX,
+  notePath,
+  NOTES_FOLDER,
+  NOTES_INDEX_MAX,
+  noteTitle,
+  readIndex,
+  SUGGESTIONS_NOTE,
+  withIndexLine,
   MAX_COMPANION_NAME,
   readStartArgs,
   workerState,
@@ -240,6 +250,7 @@ export class Companions {
     const folder = this.folderOf(id);
     mkdirSync(folder, { recursive: true });
     writeFileSync(this.notesPath(id), `# ${checked.name}'s notes\n`, { flag: 'wx' });
+    mkdirSync(join(folder, NOTES_FOLDER), { recursive: true });
     const companion = this.deps.store.add(id, checked);
     this.deps.changed();
     const sessionId = await this.startOwn(companion, COMPANION_GREETING);
@@ -284,9 +295,15 @@ export class Companions {
   }
 
   /** Its notes as they are now. */
-  notes(id: string): string {
+  /** Its notes' index, or one topic file by its path (the phone's Notes, read only). */
+  notes(id: string, path?: string): string {
     if (!this.deps.store.get(id)) throw new Error('No such companion.');
-    return this.readNotes(id);
+    if (path === undefined) return this.readNotes(id);
+    const checked = notePath(path);
+    if ('error' in checked) throw new Error(checked.error);
+    const text = this.readNote(id, checked.path);
+    if (text === null) throw new Error('That notes file is gone.');
+    return text;
   }
 
   /**
@@ -339,7 +356,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id).slice(0, MAX_COMPANION_NOTES), notesPath: this.notesPath(companion.id) });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id) });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
@@ -387,11 +404,19 @@ export class Companions {
         case 'wait_for_session':
           return await this.waitFor(companion, sessionId, args);
         case 'read_notes': {
-          const notes = this.readNotes(companion.id);
-          return { text: notes.trim() ? notes : 'Your notes are empty.' };
+          if (args.path === undefined) {
+            const notes = this.readNotes(companion.id);
+            return { text: notes.trim() ? notes : 'Your notes index is empty. write_notes with a path starts a topic file and its line here.' };
+          }
+          const checked = notePath(args.path);
+          if ('error' in checked) return fail(checked.error);
+          const text = this.readNote(companion.id, checked.path);
+          return text === null ? fail(`No notes file ${checked.path}. Your index lists them.`) : { text: text.trim() ? text : `${checked.path} is empty.` };
         }
         case 'write_notes':
           return this.writeNotes(companion, args);
+        case 'find_notes':
+          return this.findNotes(companion, args);
         case 'notify_me':
           // The phone says who it is from: "Nova: the Windows build passes."
           return await this.deps.sessionTool(sessionId, tool, typeof args.text === 'string' ? { ...args, text: `${companion.name}: ${args.text}` } : args);
@@ -631,13 +656,10 @@ export class Companions {
     return this.deps.store.suggestionsOf(id);
   }
 
+  /** Your answer to a suggestion, in its notes' decisions (not the index, which only gets that file's line). */
   private appendNote(companion: StoredCompanion, line: string): void {
-    const notes = this.readNotes(companion.id).replace(/\s*$/, '');
-    const heading = '## Your answers to my suggestions';
-    const next = notes.includes(heading) ? `${notes}\n${line}\n` : `${notes}\n\n${heading}\n${line}\n`;
-    if (next.length > MAX_COMPANION_NOTES) return;
-    mkdirSync(this.folderOf(companion.id), { recursive: true });
-    writeFileSync(this.notesPath(companion.id), next);
+    const result = this.writeNote(companion, { path: SUGGESTIONS_NOTE, text: line, append: true, title: 'Suggestions', summary: 'your answers to my suggestions: Start, Not now and Never' });
+    if ('error' in result) this.deps.log('warn', `Companion ${companion.name}: an answer to a suggestion didn't go into its notes: ${result.error}`);
   }
 
   /** Its Activity's numbers: its own sessions' tokens and those of the sessions it started. */
@@ -846,11 +868,73 @@ export class Companions {
   private writeNotes(companion: StoredCompanion, args: Record<string, unknown>): OrchestratorToolResult {
     const body = typeof args.text === 'string' ? args.text : '';
     if (!body.trim()) return fail('write_notes needs a text.');
-    const next = args.append === true ? `${this.readNotes(companion.id).replace(/\s*$/, '')}\n\n${body.trim()}\n` : `${body.trim()}\n`;
-    if (next.length > MAX_COMPANION_NOTES) return fail(`Notes have at most ${MAX_COMPANION_NOTES} characters (these would have ${next.length}). Make them shorter first.`);
-    mkdirSync(this.folderOf(companion.id), { recursive: true });
-    writeFileSync(this.notesPath(companion.id), next);
-    return { text: 'Saved your notes.' };
+    if (args.path === undefined) {
+      // The index itself: what an old long notes.md becomes once its content is in topic files.
+      const next = args.append === true ? `${this.readNotes(companion.id).replace(/\s*$/, '')}\n${body.trim()}\n` : `${body.trim()}\n`;
+      if (next.length > NOTES_INDEX_MAX) return fail(`Your index has at most ${NOTES_INDEX_MAX} characters (this would have ${next.length}): keep one short line per topic file, and the rest in the files.`);
+      mkdirSync(this.folderOf(companion.id), { recursive: true });
+      writeFileSync(this.notesPath(companion.id), next);
+      return { text: 'Saved your notes index.' };
+    }
+    const result = this.writeNote(companion, { path: args.path, text: body, append: args.append === true, title: typeof args.title === 'string' ? args.title : null, summary: typeof args.summary === 'string' ? args.summary : null });
+    return 'error' in result ? fail(result.error) : { text: `Saved ${result.path}, and its line in your index.` };
+  }
+
+  /**
+   * Writes one topic file and its line in the index, in one go, so the index never goes stale. Refuses a path outside
+   * the notes folder, a file past its cap, one file too many, and an index past its cap (unless it was already past it:
+   * an old long notes.md, which the companion moves into topic files).
+   */
+  private writeNote(companion: StoredCompanion, note: { path: unknown; text: string; append: boolean; title: string | null; summary: string | null }): { path: string } | { error: string } {
+    const checked = notePath(note.path);
+    if ('error' in checked) return checked;
+    const path = checked.path;
+    const before = this.readNote(companion.id, path);
+    if (before === null && this.noteFiles(companion.id).length >= NOTE_FILES_MAX) return { error: `You keep at most ${NOTE_FILES_MAX} notes files. Merge some first.` };
+    const next = note.append && before ? `${before.replace(/\s*$/, '')}\n${note.text.trim()}\n` : `${note.text.trim()}\n`;
+    if (next.length > NOTE_FILE_MAX) return { error: `A notes file has at most ${NOTE_FILE_MAX} characters (${path} would have ${next.length}). Split it into more files.` };
+    const index = this.readNotes(companion.id);
+    const old = readIndex(index).find((l) => l.path === path);
+    const firstLine = next.split('\n').find((l) => l.trim() && !l.startsWith('#'))?.trim().slice(0, 120) ?? '';
+    const line = indexLine(path, note.title?.trim() || old?.title || noteTitle(path), note.summary?.trim() || old?.summary || firstLine);
+    const nextIndex = withIndexLine(index, path, line);
+    if (nextIndex.length > NOTES_INDEX_MAX && index.length <= NOTES_INDEX_MAX) return { error: `Your index would pass its ${NOTES_INDEX_MAX} characters. Shorten its lines, or merge topic files, first.` };
+    const file = this.noteFile(companion.id, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, next);
+    writeFileSync(this.notesPath(companion.id), nextIndex);
+    return { path };
+  }
+
+  /** find_notes: the index's and every topic file's lines that have the words. */
+  private findNotes(companion: StoredCompanion, args: Record<string, unknown>): OrchestratorToolResult {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    if (!query) return fail('find_notes needs a word or phrase.');
+    const files = [{ path: COMPANION_NOTES_FILE, text: this.readNotes(companion.id) }, ...this.noteFiles(companion.id).map((path) => ({ path: `${NOTES_FOLDER}/${path}`, text: this.readNote(companion.id, path) ?? '' }))];
+    const found = findInNotes(files, query);
+    if (!found.length) return { text: `Nothing in your notes mentions "${query}".` };
+    return { text: [...found.map((m) => `- ${m.path}:${m.line}: ${m.text}`), 'read_notes reads a file by its path (without notes/).'].join('\n') };
+  }
+
+  private noteFile(id: string, path: string): string {
+    return join(this.folderOf(id), NOTES_FOLDER, ...path.split('/'));
+  }
+
+  private readNote(id: string, path: string): string | null {
+    try {
+      return readFileSync(this.noteFile(id, path), 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  /** Its topic files, by their path in the notes folder (`projects/acme-store.md`). */
+  private noteFiles(id: string): string[] {
+    try {
+      return (readdirSync(join(this.folderOf(id), NOTES_FOLDER), { recursive: true }) as string[]).map((p) => p.replace(/\\/g, '/')).filter((p) => p.toLowerCase().endsWith('.md')).sort();
+    } catch {
+      return [];
+    }
   }
 
   // --- Other sessions' agents -----------------------------------------------------------------------------------------

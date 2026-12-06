@@ -11,7 +11,8 @@ import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, Mode
 import { Pipeline, PipelineRun, PipelineRunStep, PushPreview } from './pipelineSchema.ts';
 import { ProfileColor } from './profiles.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
-import { MAX_COMPANION_NAME, MAX_COMPANION_NOTES } from './companions.ts';
+import { MAX_COMPANION_NAME } from './companions.ts';
+import { NOTE_FILE_MAX } from './companionNotes.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { MAX_PROMPT_LENGTH } from './promptConstants.ts';
 import { MAX_SIDE_QUESTION_LENGTH } from './sideQuestionConstants.ts';
@@ -948,8 +949,8 @@ export const remoteContract = {
     'companion.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ today: z.number(), week: z.number() }) },
     /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
     'companion.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
-    /** A companion's notes, to read. With `REMOTE_FEATURE_COMPANIONS`. */
-    'companion.notes': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ text: z.string().max(MAX_COMPANION_NOTES) }) },
+    /** A companion's notes, to read: its index, or one topic file by its path (`companionNotes.ts`). With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
     /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
     'automation.get': { params: z.object({}), result: RemoteAutomation },
     /**

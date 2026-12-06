@@ -16,6 +16,6 @@ describe('the background look’s hook', () => {
     expect(lookAllows('Read', { file_path: '/w/app/a.ts' })).toBe(true);
     expect(lookAllows('Grep', { pattern: 'x' })).toBe(true);
     expect(lookAllows('Bash', { command: 'git status' })).toBe(true);
-    for (const tool of ['suggest', 'project_state', 'read_session', 'write_notes', 'notify_me']) expect(lookAllows(`mcp__seshboard__${tool}`, {})).toBe(true);
+    for (const tool of ['suggest', 'project_state', 'read_session', 'read_notes', 'write_notes', 'find_notes', 'notify_me']) expect(lookAllows(`mcp__seshboard__${tool}`, {})).toBe(true);
   });
 });

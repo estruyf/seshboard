@@ -27,6 +27,7 @@ export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
 export * from "./companionLook.ts";
+export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";
 export * from "./attention.ts";

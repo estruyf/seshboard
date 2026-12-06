@@ -120,7 +120,7 @@ export function lookPrompt(c: { name: string; projects: readonly string[]; never
 }
 
 /** The tools of the `seshboard` server in a look (the `look` role): read-only, plus suggest, write_notes and notify_me. */
-export const LOOK_TOOLS = ['list_projects', 'project_state', 'list_sessions', 'find_sessions', 'read_session', 'read_notes', 'write_notes', 'notify_me', 'suggest', 'list_triggers', 'list_actions', 'list_pipelines', 'get_run'] as const;
+export const LOOK_TOOLS = ['list_projects', 'project_state', 'list_sessions', 'find_sessions', 'read_session', 'read_notes', 'write_notes', 'find_notes', 'notify_me', 'suggest', 'list_triggers', 'list_actions', 'list_pipelines', 'get_run'] as const;
 export type LookTool = (typeof LOOK_TOOLS)[number];
 
 export const LOOK_INSTRUCTIONS = 'These tools are a companion’s background look in Seshboard: read its projects, then suggest work with suggest. Only reading, suggest, write_notes and notify_me work here.';

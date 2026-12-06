@@ -85,7 +85,7 @@ import {
   type OrchestratorInfo,
   type StartedChild,
   remoteOnlyBranches,
-  MAX_COMPANION_NOTES,
+  NOTE_FILE_MAX,
   type NamedCompanion,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
@@ -244,7 +244,7 @@ export interface RemoteHubOptions {
     start(id: string): Promise<string>;
     rename(id: string, name: string): void;
     setPaused(id: string, paused: boolean): void;
-    notes(id: string): string;
+    notes(id: string, path?: string): string;
     activity(id: string): { today: number; week: number };
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
   };
@@ -1715,7 +1715,13 @@ export class RemoteHub {
         this.log('info', `Remote: ${device.name} answered a companion's suggestion: ${action}`);
         return {};
       },
-      'companion.notes': ({ id }) => ({ text: this.companions().notes(id).slice(0, MAX_COMPANION_NOTES) }),
+      'companion.notes': ({ id, path }) => {
+        try {
+          return { text: this.companions().notes(id, path).slice(0, NOTE_FILE_MAX) };
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+      },
       'automation.get': async () => {
         const automation = await this.options.automation?.read();
         if (!automation) return { triggers: [], triggersSwitch: { on: true, offSince: null, offUntil: null }, schedulesSwitch: { on: true, offSince: null, offUntil: null }, schedules: 0 };

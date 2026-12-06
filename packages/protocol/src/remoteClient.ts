@@ -33,6 +33,7 @@ export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts'
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
 export { parseAgentMessage, type AgentMessageView } from './agentMessage.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
+export { readIndex } from './companionNotes.ts';
 export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';
 export { parseGithubBlocks, withoutContext, type GithubBlock } from './githubContext.ts';
 export type { Pipeline, PipelineClaudeStep, PipelinePushStep, PipelineRunStatus, PipelineStep, PipelineStepStatus, PipelineWait, PushPreview, StepVerdict } from './pipelineSchema.ts';

@@ -1,6 +1,6 @@
 import { MoreHorizontal, Plus, Bot } from 'lucide-react';
 import { useMemo, useState, type MouseEvent } from 'react';
-import { companionProjectsLine, COMPANION_NOTES_FILE, joinPath, type NamedCompanion } from '@seshboard/protocol/client';
+import { companionProjectsLine, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { companionRowState } from '../../state/companions.ts';
 import { editCompanion, openCompanion, useCompanions } from '../../state/companionsStore.ts';
@@ -112,7 +112,8 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
               onSelect: () => void client?.call('companions.setPaused', { id: companion.id, paused: !companion.paused }).catch((e: Error) => toast(`Could not ${companion.paused ? 'resume' : 'pause'} ${companion.name}: ${e.message}`)),
               data: { 'data-companion-pause': companion.paused ? 'resume' : 'pause' },
             },
-            { label: 'Open notes', onSelect: () => void openIn(joinPath(companion.folder, COMPANION_NOTES_FILE)).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)), data: { 'data-companion-notes': true } },
+            // Its folder: the index (notes.md) and the topic files (notes/).
+            { label: 'Open notes', onSelect: () => void openIn(companion.folder).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)), data: { 'data-companion-notes': true } },
             'separator',
             { label: 'Delete…', danger: true, onSelect: () => setConfirm(true), data: { 'data-companion-delete': true } },
           ]}

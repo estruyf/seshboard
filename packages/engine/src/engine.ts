@@ -4043,7 +4043,7 @@ export function createEngine(options: EngineOptions): Engine {
         },
         rename: (id, name) => companions.rename(id, name),
         setPaused: (id, paused) => companions.setPaused(id, paused),
-        notes: (id) => companions.notes(id),
+        notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
         activity: (id) => {
           const a = companions.activity(id);

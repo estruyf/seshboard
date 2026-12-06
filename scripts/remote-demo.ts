@@ -861,7 +861,14 @@ const hub: RemoteHub = new RemoteHub({
       hub.sessionsChanged();
     },
     activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),
-    notes: (id) => (id === 'demo-nova' ? '# Nova’s notes\n\n- Elio likes small pull requests.\n- Tideline releases go out on Fridays.\n' : ''),
+    // An index (notes.md) and its topic files, as a companion keeps them.
+    notes: (id, path) => {
+      if (id !== 'demo-nova') return '';
+      if (path === 'people/elio.md') return '# Elio\n\n- Likes small pull requests.\n- Reviews in the morning.\n';
+      if (path === 'projects/tideline.md') return '# Tideline\n\n- Releases go out on Fridays.\n';
+      if (path) throw new Error('That notes file is gone.');
+      return '# Nova’s notes\n- [Elio](people/elio.md): how Elio likes to work\n- [Tideline](projects/tideline.md): releases on Fridays\n';
+    },
   },
   orchestrators: () => [
     {

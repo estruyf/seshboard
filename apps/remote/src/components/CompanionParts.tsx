@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronRight, Clock, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
-import { companionNameError, MAX_COMPANION_NAME } from '@seshboard/protocol/remote-client';
+import { companionNameError, MAX_COMPANION_NAME, readIndex } from '@seshboard/protocol/remote-client';
 import { ACTIVITY_WORD, companionActivity, companionBadge, companionLine, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
 import { Sheet } from './Sheet.tsx';
@@ -165,12 +165,53 @@ export function RenameCompanionSheet({ name, onSave, onClose }: { name: string; 
   );
 }
 
-/** Its notes, to read; you edit them on the computer. */
-export function CompanionNotesSheet({ name, text, onClose }: { name: string; text: string | null; onClose: () => void }) {
+/**
+ * Its notes, to read (you edit them on the computer): the index, whose lines open their topic file (`read`), and Back
+ * to the index from one.
+ */
+export function CompanionNotesSheet({ name, text, read, onClose }: { name: string; text: string | null; read: (path: string) => Promise<string>; onClose: () => void }) {
+  const [file, setFile] = useState<{ path: string; title: string; text: string | null } | null>(null);
+  const lines = text ? readIndex(text) : [];
+  const open = (path: string, title: string) => {
+    setFile({ path, title, text: null });
+    void read(path).then(
+      (body) => setFile((f) => (f?.path === path ? { ...f, text: body } : f)),
+      () => setFile((f) => (f?.path === path ? { ...f, text: 'That file is gone.' } : f)),
+    );
+  };
   return (
-    <Sheet title={`${name}'s notes`} subtitle="Edit them on your computer." onClose={onClose} tall hook="companion-notes">
-      <div className="pt-1" data-remote-companion-notes>
-        {text === null ? <p className="text-body text-muted">Reading…</p> : text.trim() ? <Markdown text={text} /> : <p className="text-body text-muted">No notes yet.</p>}
+    <Sheet title={file ? file.title : `${name}'s notes`} subtitle={file ? file.path : 'Edit them on your computer.'} onClose={onClose} tall hook="companion-notes">
+      <div className="pt-1" data-remote-companion-notes={file ? file.path : 'index'}>
+        {file ? (
+          <>
+            <Button variant="quiet" size="md" onClick={() => setFile(null)} className="-ml-2 mb-2 gap-1.5 px-2!" data-remote-companion-notes-back>
+              <ArrowUp className="size-4 -rotate-90" aria-hidden />
+              All notes
+            </Button>
+            {file.text === null ? <p className="text-body text-muted">Reading…</p> : <Markdown text={file.text} />}
+          </>
+        ) : text === null ? (
+          <p className="text-body text-muted">Reading…</p>
+        ) : !text.trim() ? (
+          <p className="text-body text-muted">No notes yet.</p>
+        ) : lines.length ? (
+          <ul className="flex flex-col">
+            {lines.map((line) => (
+              <li key={line.path}>
+                <button type="button" onClick={() => open(line.path, line.title)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-note={line.path}>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-body font-semibold">{line.title}</span>
+                    {line.summary && <span className="truncate text-meta text-muted">{line.summary}</span>}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          // Notes from before the index: shown as they are.
+          <Markdown text={text} />
+        )}
       </div>
     </Sheet>
   );

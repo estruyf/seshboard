@@ -27,7 +27,7 @@ The path of a feature is usually: add the request or event to `packages/protocol
   - `/usage` (`host/usageMonitor.ts`): the local command, which uses no tokens.
   - Auto model (`autoModel/router.ts`) and the catch-up summaries, commit messages and day in short (`catchUp/summary.ts`): one Haiku question each, in the home folder with no tools, MCP servers or settings files.
   - Ask about this session (`HostManager.askAbout`): the question goes to a fork of the session, behind a read-only PreToolUse hook.
-  - A companion's background look (`HostManager.lookAround`, #424): on a schedule you set, one turn in a fork of the companion's session with its `seshboard` server in the `look` role, behind a PreToolUse hook (`companions/lookGuard.ts`) that lets through only reading and the look's own tools (suggest, write_notes, notify_me). Its tokens are recorded under the companion's session.
+  - A companion's background look (`HostManager.lookAround`, #424): on a schedule you set, one turn in a fork of the companion's session with its `seshboard` server in the `look` role, behind a PreToolUse hook (`companions/lookGuard.ts`) that lets through only reading and the look's own tools (suggest, read_notes, write_notes, find_notes, notify_me). Its tokens are recorded under the companion's session.
   - Fit with AI (`HostManager.answerOnce`, Duplicate to… and Sync from… on a trigger): one question without a session, like Auto model's, plus a PreToolUse hook that refuses any tool, with the target project's files fenced as data.
 
   All of them use `persistSession: false`, register their ids as ephemeral so they don't show up as sessions, and record the tokens they use for Usage.

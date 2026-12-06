@@ -592,7 +592,7 @@ export function SessionView({
           />
         )}
         {companionSheet === 'rename' && ownCompanion && client && <RenameCompanionSheet name={ownCompanion.name} onSave={(name) => client.call('companion.rename', { id: ownCompanion.id, name }).then(() => undefined)} onClose={() => setCompanionSheet(null)} />}
-        {companionSheet && typeof companionSheet === 'object' && ownCompanion && <CompanionNotesSheet name={ownCompanion.name} text={companionSheet.notes} onClose={() => setCompanionSheet(null)} />}
+        {companionSheet && typeof companionSheet === 'object' && ownCompanion && <CompanionNotesSheet name={ownCompanion.name} text={companionSheet.notes} read={async (path) => (await client!.call('companion.notes', { id: ownCompanion.id, path })).text} onClose={() => setCompanionSheet(null)} />}
         {pipelineSheet && session && <RunPipelineSheet client={client} projectId={session.projectId} sessionId={sessionId} onClose={() => setPipelineSheet(false)} />}
         {ask.open && !panelFits && <AskSheet client={client} sessionId={sessionId} state={ask} working={working} onQuote={quote} onClose={() => closeAsk(sessionId)} />}
         {askPanel && <AskPanel client={client} sessionId={sessionId} state={ask} working={working} onQuote={quote} onClose={() => closeAsk(sessionId)} />}

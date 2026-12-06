@@ -261,7 +261,9 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("document.querySelector('[data-remote-session-more]').click()");
     if (!(await waitInPage(win, "['companion-rename', 'companion-pause', 'companion-notes'].every((h) => document.querySelector(`[data-remote-menu-item=\"${h}\"]`))", 3_000))) return 'Nova’s ⋯ has no Rename, Pause and Notes';
     await js(`document.querySelector('[data-remote-menu-item="companion-notes"]').click()`);
-    if (!(await waitInPage(win, `document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-notes]')?.innerText.includes('small pull requests')`, 5_000))) return 'Notes did not show Nova’s notes';
+    if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-note="people/elio.md"]'))`, 5_000))) return 'Notes did not show Nova’s index';
+    await js(`document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-note="people/elio.md"]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-sheet="companion-notes"] [data-remote-companion-notes="people/elio.md"]')?.innerText.includes('small pull requests')`, 5_000))) return 'a line of the index did not open its notes file';
     await js(`document.querySelector('[data-remote-sheet="companion-notes"] button[aria-label="Close"], [data-remote-sheet="companion-notes"] [data-remote-sheet-done]')?.click()`);
     await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
     if (!(await waitInPage(win, `document.querySelector('[data-remote-computer-title][data-remote-connection="connected"]')`, 15_000))) return 'the phone did not come back to Home';
@@ -275,7 +277,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await js("history.replaceState({ kind: 'settings' }, ''); location.reload()");
     if (!(await waitInPage(win, `Boolean(document.querySelector('[data-remote-settings-switch="companion:Nova"]')) && Boolean(document.querySelector('[data-remote-settings-switch="companion:Atlas"]'))`, 15_000))) return 'Settings has no notifications switch per companion';
     await js("document.querySelector('[data-remote-settings-back]')?.click()");
-    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its ⋯ had Rename, Pause and Notes, Notes read, and Started by Nova led back';
+    return 'ok: Settings had a notifications switch per companion; the strip had Nova first with a badge for its question and suggestion and Atlas, Not now put its suggestion card away, its chat stayed out of the list, the card named Nova, its Activity bar and sheet listed what it started with its tokens, its ⋯ had Rename, Pause and Notes, Notes showed its index and opened a file from it, and Started by Nova led back';
   });
 }
 

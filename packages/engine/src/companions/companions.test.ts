@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -193,13 +193,54 @@ describe('Companions: tools', () => {
     expect(sent[1]!.text).toContain('Fixed the redirect');
   });
 
-  it('keeps its notes in its folder', async () => {
+  it('writes a topic file and its line in the index in one call, and reads either', async () => {
     const { companions } = setup();
     const { id } = await companions.create(DRAFT);
-    await companions.run(id, 'own-1', 'write_notes', { text: '# Notes\n- likes dev' });
-    await companions.run(id, 'own-1', 'write_notes', { text: '- small PRs', append: true });
-    expect((await companions.run(id, 'own-1', 'read_notes', {})).text).toBe('# Notes\n- likes dev\n\n- small PRs\n');
-    expect(await companions.run(id, 'own-1', 'write_notes', { text: 'x'.repeat(70_000) })).toMatchObject({ error: true });
+    expect((await companions.run(id, 'own-1', 'write_notes', { path: 'projects/acme-store.md', text: '# Acme store\n- branch from dev', summary: 'branch from dev, small PRs' })).text).toContain('Saved projects/acme-store.md');
+    await companions.run(id, 'own-1', 'write_notes', { path: 'projects/acme-store.md', text: '- small PRs', append: true });
+    expect(readFileSync(join(companions.folderOf(id), 'notes', 'projects', 'acme-store.md'), 'utf8')).toBe('# Acme store\n- branch from dev\n- small PRs\n');
+    const index = (await companions.run(id, 'own-1', 'read_notes', {})).text;
+    expect(index).toBe("# Nova's notes\n- [Acme store](projects/acme-store.md): branch from dev, small PRs\n");
+    expect((await companions.run(id, 'own-1', 'read_notes', { path: 'projects/acme-store.md' })).text).toContain('small PRs');
+    // Only the index goes into its system text.
+    expect(companions.systemTextFor('own-1')).toContain('- [Acme store](projects/acme-store.md)');
+    expect(companions.systemTextFor('own-1')).not.toContain('- branch from dev\n');
+  });
+
+  it('keeps its notes inside the notes folder', async () => {
+    const { companions, dir } = setup();
+    const { id } = await companions.create(DRAFT);
+    for (const path of ['../escape.md', '../../notes.md', '/tmp/x.md', 'projects/x.txt']) {
+      expect(await companions.run(id, 'own-1', 'write_notes', { path, text: 'x' })).toMatchObject({ error: true });
+      expect(await companions.run(id, 'own-1', 'read_notes', { path })).toMatchObject({ error: true });
+    }
+    expect(existsSync(join(companions.folderOf(id), 'escape.md'))).toBe(false);
+    expect(existsSync(join(dir, 'companions', 'escape.md'))).toBe(false);
+  });
+
+  it('finds a word in the index and every topic file', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    await companions.run(id, 'own-1', 'write_notes', { path: 'people/elio.md', text: 'Likes small pull requests', summary: 'how Elio works' });
+    await companions.run(id, 'own-1', 'write_notes', { path: 'decisions/ci.md', text: 'No pull request without green CI', summary: 'CI first' });
+    const found = (await companions.run(id, 'own-1', 'find_notes', { query: 'PULL request' })).text;
+    expect(found).toContain('- notes/people/elio.md:1: Likes small pull requests');
+    expect(found).toContain('- notes/decisions/ci.md:1: No pull request without green CI');
+    expect((await companions.run(id, 'own-1', 'find_notes', { query: 'kubernetes' })).text).toContain('Nothing in your notes');
+  });
+
+  it('caps the index, a file and the number of files, and lets an old long notes.md be moved out', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create(DRAFT);
+    expect(await companions.run(id, 'own-1', 'write_notes', { text: 'x'.repeat(9_000) })).toMatchObject({ error: true, text: expect.stringContaining('index has at most 8000') });
+    expect(await companions.run(id, 'own-1', 'write_notes', { path: 'big.md', text: 'x'.repeat(17_000) })).toMatchObject({ error: true });
+    // An index that would grow past its cap is refused.
+    await companions.run(id, 'own-1', 'write_notes', { text: `# Index\n${'y'.repeat(7_950)}` });
+    expect(await companions.run(id, 'own-1', 'write_notes', { path: 'a.md', text: 'a', summary: 'z'.repeat(150) })).toMatchObject({ error: true, text: expect.stringContaining('pass its 8000') });
+    // An old notes.md past the cap: its content can still go into topic files, and the system text says to.
+    writeFileSync(join(companions.folderOf(id), 'notes.md'), 'old '.repeat(5_000));
+    expect((await companions.run(id, 'own-1', 'write_notes', { path: 'projects/old.md', text: 'moved', summary: 'moved' })).text).toContain('Saved');
+    expect(companions.systemTextFor('own-1')).toContain('Seshboard doesn\'t split it');
   });
 
   it('answers notify_me and usage as every session does', async () => {
@@ -391,7 +432,9 @@ describe('Companions: the background look and its suggestions', () => {
     expect(await companions.run(id, 'own-1', 'suggest', { text: 'fix the flaky test.' }, true)).toMatchObject({ error: true, text: expect.stringContaining('Never') });
     await companions.lookNow(id);
     expect(companions.infos()[0]!.suggestions).toEqual([]);
-    expect(companions.notes(id)).toContain('the user said Never for the suggestion in app: Fix the flaky test');
+    expect(companions.notes(id, 'decisions/suggestions.md')).toContain('the user said Never for the suggestion in app: Fix the flaky test');
+    expect(companions.notes(id)).toContain('- [Suggestions](decisions/suggestions.md): your answers to my suggestions');
+    expect(companions.notes(id)).not.toContain('said Never');
     await expect(companions.answer(id, first!.id, 'start')).rejects.toThrow('answered already');
     // A new one, started: it goes to the companion as a task.
     const lookPrompt = companions.infos()[0]!;

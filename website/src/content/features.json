@@ -6043,7 +6043,7 @@
     },
     {
       "id": "feature:companions",
-      "name": "Companions: agents you name, with one session that stays, at the top of the sidebar. A companion reaches all your projects or the ones you pick, starts sessions in them after you allow each on a card, follows and reads them, and keeps notes across jobs; a session it started says \"Started by\" with its name",
+      "name": "Companions: agents you name, with one session that stays, at the top of the sidebar. A companion reaches all your projects or the ones you pick, starts sessions in them after you allow each on a card, follows and reads them, and keeps notes across jobs, one file per topic with an index that comes with each start; a session it started says \"Started by\" with its name",
       "page": "sessions/orchestrator"
     },
     {
