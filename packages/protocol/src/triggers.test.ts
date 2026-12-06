@@ -363,6 +363,14 @@ describe('triggerProblem', () => {
     expect(triggerProblem({ ...base, source: { kind: 'issues', label: 'seshboard', assignee: null, collaboratorsOnly: true } })).toBeNull();
   });
 
+  it('takes the same time as from and to only as All day', () => {
+    const ci = { ...base, source: { kind: 'ci' as const, branch: null, workflows: [] } };
+    expect(triggerProblem({ ...ci, activeHours: { from: '09:00', to: '09:00' } })).toBe('Pick a different from and to, or All day.');
+    expect(triggerProblem({ ...ci, activeHours: { from: '00:00', to: '00:00' } })).toBeNull();
+    expect(triggerProblem({ ...ci, activeHours: { from: '22:00', to: '06:00' } })).toBeNull();
+    expect(triggerProblem({ ...ci, activeHours: null })).toBeNull();
+  });
+
   it('never bypasses permissions', () => {
     expect(triggerProblem({ ...base, draft: { permissionMode: 'bypassPermissions' }, source: { kind: 'ci', branch: null, workflows: [] } })).toMatch(/never bypasses/);
     const save = { projectRoot: process.platform === 'win32' ? 'C:\\dev\\app' : '/dev/app', name: 'x', prompt: 'x', source: { kind: 'ci' }, draft: { permissionMode: 'bypassPermissions' } };

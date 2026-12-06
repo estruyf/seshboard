@@ -196,7 +196,7 @@ export const TriggerSave = Trigger.omit({
   activeHours: ActiveHours.nullable()
     .optional()
     .describe(
-      'Only check and start in this window of the week, local time: days 0 (Sunday) to 6 (Saturday), from and to as "HH:MM". A window that ends before it starts runs past midnight (22:00 to 06:00); from equal to to is the whole day. null: any time (or Triggers settings\' active hours). Leave out to keep what it has.',
+      'Only check and start in this window of the week, local time: days 0 (Sunday) to 6 (Saturday), from and to as "HH:MM". A window that ends before it starts runs past midnight (22:00 to 06:00); 00:00 to 00:00 is the whole day (another from equal to to is refused). null: any time (or Triggers settings\' active hours). Leave out to keep what it has.',
     ),
   /** Left out: a new trigger is Normal, a changed one keeps its own. */
   priority: z

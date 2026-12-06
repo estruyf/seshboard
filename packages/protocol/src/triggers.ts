@@ -808,7 +808,7 @@ export function defaultTriggerName(source: TriggerSource, defaultBranch: string 
 }
 
 /** Why a trigger can't be saved, in words for the editor; null when it is fine. */
-export function triggerProblem(trigger: { name?: string; prompt: string; source: TriggerSource; draft: { permissionMode?: string | null }; start?: { kind: 'session' } | { kind: 'pipeline'; pipelineId: string; unattended?: boolean; autoPush?: boolean } }): string | null {
+export function triggerProblem(trigger: { name?: string; prompt: string; source: TriggerSource; draft: { permissionMode?: string | null }; start?: { kind: 'session' } | { kind: 'pipeline'; pipelineId: string; unattended?: boolean; autoPush?: boolean }; activeHours?: { from: string; to: string } | null }): string | null {
   const pipeline = trigger.start?.kind === 'pipeline';
   if (trigger.source.kind === 'issues' && !trigger.source.label?.trim() && !trigger.source.assignee?.trim()) return 'Pick a label, an assignee, or both.';
   if (trigger.source.kind === 'reviews' && !trigger.source.label?.trim() && !trigger.source.reviewer?.trim()) return 'Pick a reviewer, a label, or both.';
@@ -817,8 +817,14 @@ export function triggerProblem(trigger: { name?: string; prompt: string; source:
   if (!pipeline && trigger.draft.permissionMode === 'bypassPermissions') return 'A trigger never bypasses permissions. Pick another mode.';
   if (!trigger.prompt.trim()) return pipeline ? 'Write the task for the pipeline.' : 'Write what the session should do.';
   if (trigger.name !== undefined && !trigger.name.trim()) return 'Give the trigger a name.';
-  return null;
+  return activeHoursProblem(trigger.activeHours ?? null);
 }
+
+/** What the editor and the tools say of own hours that start and end at the same time other than All day (00:00 to 00:00). */
+export const ACTIVE_HOURS_PROBLEM = 'Pick a different from and to, or All day.';
+
+/** Own hours that start and end at the same time are only All day as 00:00 to 00:00; another time is a mistake. */
+export const activeHoursProblem = (hours: { from: string; to: string } | null): string | null => (hours && hours.from === hours.to && hours.from !== '00:00' ? ACTIVE_HOURS_PROBLEM : null);
 
 /**
  * The beat of an interval at or before `now`: checks are on the clock, in local time counted from midnight, so every 5

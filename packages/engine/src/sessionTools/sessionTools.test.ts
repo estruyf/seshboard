@@ -246,6 +246,7 @@ describe('save_trigger', () => {
     expect(await tools.run('s1', 'save_trigger', { trigger: { ...TRIGGER, draft: { permissionMode: 'bypassPermissions' } } })).toMatchObject({ error: true });
     expect((await tools.run('s1', 'check_trigger', { trigger: { ...TRIGGER, source: { kind: 'issues' } } })).text).toContain('Pick a label, an assignee, or both');
     expect((await tools.run('s1', 'check_trigger', { trigger: TRIGGER })).text).toContain('fine');
+    expect((await tools.run('s1', 'check_trigger', { trigger: { ...TRIGGER, activeHours: { days: [1], from: '09:00', to: '09:00' } } })).text).toContain('Pick a different from and to, or All day');
     expect(asks).toEqual([]);
   });
 });
