@@ -811,6 +811,33 @@ describe('Orchestrator: a session that asks to start one on another computer', (
       expect(links.all().map((l) => l.peerSessionId)).toEqual(['other']);
     });
 
+    it('lets a session started from another computer message the session that started it there, and takes its messages back', async () => {
+      const { computers, calls, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, starterOf: (id) => (id === 'here' ? { agentSessionId: 'r9', title: 'Win side', device: 'mystic' } : null) });
+      expect((await orchestrator.messageChild('here', { session: 'r9', text: 'Done, see the README.' })).text).toContain('Sent to "Win side"');
+      expect(calls.at(-1)).toMatchObject({ method: 'session.message', params: { sessionId: 'r9', text: 'Done, see the README.' } });
+      expect(await orchestrator.messageChild('here', { session: 'r8', text: 'x' })).toMatchObject({ error: true, text: expect.stringContaining('list_links') });
+      // The starting side: its started row lets that session's messages in.
+      await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      expect(orchestrator.linkedFromAfar('plain', 'remote-1', 'any-device')).toBe(true);
+    });
+
+    it('lists what a session can message: links, the sessions it started, and the one that started it', async () => {
+      const { computers, localProject } = remote({ features: LINKS });
+      const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE, starterOf: (id) => (id === 'plain' ? { agentSessionId: 'w1', title: 'Win side', device: 'Neptune' } : null) });
+      expect(orchestrator.linksText('nobody')).toContain('has no links');
+      await orchestrator.linkOn('plain', 'remote:c1:r9', 'you');
+      orchestrator.child('kid', 'plain', 'Kid task', true);
+      const one = orchestrator.link('other', 'plain', 'Plain', 'you');
+      orchestrator.pauseLink(one.id, true);
+      const text = orchestrator.linksText('plain');
+      expect(text).toContain('- remote:c1:r9 "Mac side" on mystic: linked: you can message each other.');
+      expect(text).toContain('- kid "Kid task": you started it. You can message it and wait for it. It reports back to you.');
+      expect(text).toContain('- other "A session": linked: you can message each other. Paused');
+      expect(text).toContain('- w1 "Win side" on Neptune: it started you. You can message it.');
+      expect(orchestrator.linksText('kid')).toContain('- plain "A session": it started you.');
+    });
+
     it('says which sessions are linked across computers, for keeping this computer awake while they work', async () => {
       const { computers, localProject } = remote({ features: LINKS });
       const { orchestrator } = setup({ computers, localProject, agentsOut: () => MESSAGE });

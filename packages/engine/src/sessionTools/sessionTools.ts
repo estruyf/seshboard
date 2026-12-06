@@ -78,6 +78,8 @@ export interface SessionToolsDeps {
     /** A session on another computer it may link with: its title and computer, or why not. */
     remotePeer(sessionId: string, peerKey: string): Promise<{ title: string; computer: string } | { error: string }>;
     between(sessionId: string, peerSessionId: string): { id: number; peerTitle: string } | null;
+    /** list_links' answer: the sessions this one may message, and how. */
+    list(sessionId: string): string;
     unlink(id: number): void;
   };
   /** What a start in the project runs with, as start_session plans it; or why it can't. */
@@ -201,6 +203,8 @@ export class SessionTools {
         return this.deps.messageChild(sessionId, args);
       case 'wait_for_session':
         return this.deps.waitFor(sessionId, args);
+      case 'list_links':
+        return Promise.resolve({ text: this.deps.links.list(sessionId) });
       case 'link_session':
         return this.linkSession(sessionId, args);
       case 'unlink_session':

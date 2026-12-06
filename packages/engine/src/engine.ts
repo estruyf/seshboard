@@ -236,7 +236,7 @@ import { CompanionHub } from './companion/companionHub.ts';
 import { companionSessions, companionStatus } from './companion/companionSessions.ts';
 import { remoteAutomation } from './remote/remoteAutomation.ts';
 import { RemoteHub } from './remote/remoteHub.ts';
-import { deviceStarter } from './remote/sessionOrigins.ts';
+import { agentStarterId, deviceStarter } from './remote/sessionOrigins.ts';
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
@@ -928,6 +928,7 @@ export function createEngine(options: EngineOptions): Engine {
     isContinued: (id) => continued.has(id),
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
+    startedByAgent: agentStarterId(cache.db),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -1682,6 +1683,7 @@ export function createEngine(options: EngineOptions): Engine {
       return computer && found ? { ...computer, deviceId: found.deviceId } : null;
     },
     agentsMayFrom: (deviceId, projectRoot) => remote?.agentsMayFrom(deviceId, projectRoot, 'message') ?? false,
+    starterOf: (sessionId) => remote?.starterOf(sessionId) ?? null,
     outbox: new AgentOutbox(cache.db),
     messageLimits: () => {
       const settings = remote?.status().settings;
@@ -1737,6 +1739,7 @@ export function createEngine(options: EngineOptions): Engine {
         return 'error' in peer ? peer : { title: peer.title, computer: peer.computer.name };
       },
       between: (sessionId, peerSessionId) => orchestrator.linkBetween(sessionId, peerSessionId),
+      list: (sessionId) => orchestrator.linksText(sessionId),
       unlink: (id) => orchestrator.unlink(id),
     },
     draftFor: (sessionId, args) => orchestrator.draftFor(sessionId, args),

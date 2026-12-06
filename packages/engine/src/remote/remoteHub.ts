@@ -1164,6 +1164,14 @@ export class RemoteHub {
     return listed;
   }
 
+  /** The session on another computer whose agent started `sessionId` here (start_session with computer), or null. */
+  starterOf(sessionId: string): { agentSessionId: string; title: string; device: string } | null {
+    const origin = this.origins.agentOf(sessionId);
+    if (!origin?.agentSessionId) return null;
+    const device = this.devices.list().find((d) => d.id === origin.deviceId)?.name ?? origin.deviceName;
+    return { agentSessionId: origin.agentSessionId, title: origin.agentTitle ?? 'The session that started you', device };
+  }
+
   /** Agents on `deviceId` may `need` here in the project at `projectRoot`, by the policy for it and the switch (#419). */
   agentsMayFrom(deviceId: string, projectRoot: string, need: AgentNeed): boolean {
     const device = this.devices.list().find((d) => d.id === deviceId);
