@@ -204,6 +204,18 @@ describe('more repeat options (Europe/Brussels)', () => {
     expect(ended({ kind: 'once', date: '2026-10-19', time: '08:00' }, NOW)).toBe(false);
   });
 
+  it('doesn\'t use one of the runs left for a run you skipped', () => {
+    const oneLeft: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 2 } };
+    const skipped = [new Date(local(2026, 12, 7, 8)).toISOString()];
+    expect(runs(oneLeft, NOW, 5)).toEqual(['2026-12-07 08:00']);
+    expect(nextRuns(oneLeft, NOW, 5, skipped).map(clock)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00']);
+    expect(runsBetween(oneLeft, NOW, local(2026, 12, 20), 1_000, skipped).map(clock)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00']);
+    const item = { id: 'a', rule: oneLeft, paused: false, draft: { cwd: '/x' }, runs: [], skippedRuns: skipped, lastRun: null } as unknown as Parameters<typeof upcomingRuns>[0][number];
+    expect(upcomingRuns([item], NOW, 7).map((r) => [clock(new Date(r.at)), r.skipped])).toEqual([['2026-12-07 08:00', true], ['2026-12-08 08:00', false]]);
+    // Ended stays ended.
+    expect(nextRuns({ ...oneLeft, ends: { kind: 'after', runs: 3, done: 3 } }, NOW, 5, skipped)).toEqual([]);
+  });
+
   it('gives the scheduler the latest due run while an after end has runs left', () => {
     const oneLeft: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 2 } };
     expect(latestRunBetween(oneLeft, local(2026, 12, 1), NOW)?.getDate()).toBe(6);

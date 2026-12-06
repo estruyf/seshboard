@@ -183,7 +183,7 @@ export function nextScheduledRun(schedules: readonly Pick<Schedule, 'rule' | 'pa
   for (const schedule of schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    const at = nextRuns(schedule.rule, now, 32).find((run) => !skipped.has(run.toISOString()))?.getTime();
+    const at = nextRuns(schedule.rule, now, 32, schedule.skippedRuns).find((run) => !skipped.has(run.toISOString()))?.getTime();
     if (at !== undefined && (next === null || at < next)) next = at;
   }
   return next;

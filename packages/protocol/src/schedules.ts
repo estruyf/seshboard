@@ -167,7 +167,8 @@ export function localMoment(year: number, month: number, date: number, hours: nu
  * The next `count` runs strictly after `from` (a timestamp), in order. Empty for a rule that can't be saved. Each run is
  * the rule's local time on a day it runs, so a run that DST or a time zone moves stays at the same time on the clock.
  */
-export function nextRuns(rule: ScheduleRule, from: number | Date, count: number): Date[] {
+export function nextRuns(rule: ScheduleRule, from: number | Date, count: number, skipped: readonly string[] = []): Date[] {
+  if (rule.ends?.kind === 'after' && skipped.length > 0) return ruleProblem(rule) ? [] : capLeft(nextRuns(withoutCount(rule), from, count), rule, skipped);
   const time = parseTime(rule.time);
   if (!time || ruleProblem(rule) || count <= 0) return [];
   const start = new Date(typeof from === 'number' ? from : from.getTime());
@@ -199,7 +200,8 @@ export function nextRuns(rule: ScheduleRule, from: number | Date, count: number)
 }
 
 /** The runs in `(after, until]`, oldest first: the ones that were due between two moments. Capped at `limit`. */
-export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 1_000): Date[] {
+export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 1_000, skipped: readonly string[] = []): Date[] {
+  if (rule.ends?.kind === 'after' && skipped.length > 0) return ruleProblem(rule) ? [] : capLeft(runsBetween(withoutCount(rule), after, until, limit), rule, skipped);
   // An `after` end has only its runs left to give, from wherever it is asked.
   limit = Math.min(limit, runsLeft(rule) ?? Infinity);
   const out: Date[] = [];
@@ -209,6 +211,29 @@ export function runsBetween(rule: ScheduleRule, after: number, until: number, li
     if (!next || next.getTime() > until) break;
     out.push(next);
     from = next.getTime();
+  }
+  return out;
+}
+
+/** A rule without its end after a number of runs: every run it would have. */
+function withoutCount(rule: ScheduleRule): ScheduleRule {
+  const { ends: _, ...open } = rule;
+  return open as ScheduleRule;
+}
+
+/**
+ * Runs up to the rule's runs left, where a run you skipped (Skip this run, `skipped` as ISO times) doesn't use one: it
+ * won't start, so the run after it still comes.
+ */
+function capLeft(runs: Date[], rule: ScheduleRule, skipped: readonly string[]): Date[] {
+  const skip = new Set(skipped);
+  const left = runsLeft(rule) ?? Infinity;
+  const out: Date[] = [];
+  let counted = 0;
+  for (const run of runs) {
+    if (counted >= left) break;
+    out.push(run);
+    if (!skip.has(run.toISOString())) counted++;
   }
   return out;
 }
@@ -296,8 +321,7 @@ export function ended(rule: ScheduleRule, now: number): boolean {
  * end with runs left gives it however many came due, since one run uses one; null when none came due.
  */
 export function latestRunBetween(rule: ScheduleRule, after: number, until: number): Date | null {
-  const { ends, ...open } = rule;
-  return runsBetween(ends?.kind === 'after' && (runsLeft(rule) ?? 0) > 0 ? (open as ScheduleRule) : rule, after, until).at(-1) ?? null;
+  return runsBetween(rule.ends?.kind === 'after' && (runsLeft(rule) ?? 0) > 0 ? withoutCount(rule) : rule, after, until).at(-1) ?? null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -408,7 +432,7 @@ export function upcomingRuns(schedules: readonly Listed[], from: number, days: n
   for (const schedule of schedules) {
     if (schedule.paused) continue;
     const skipped = new Set(schedule.skippedRuns);
-    for (const at of runsBetween(schedule.rule, from, end - 1, (days + 1) * 4 + 64)) {
+    for (const at of runsBetween(schedule.rule, from, end - 1, (days + 1) * 4 + 64, schedule.skippedRuns)) {
       out.push({ scheduleId: schedule.id, at: at.getTime(), cwd: schedule.draft.cwd, skipped: skipped.has(at.toISOString()) });
     }
   }
