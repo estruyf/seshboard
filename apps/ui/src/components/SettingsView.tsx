@@ -64,6 +64,7 @@ import { navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, 
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
 import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
 import { SectionHeader } from './ui/SectionHeader.tsx';
+import { CompanionsSettings, NewCompanionButton } from './companions/CompanionsSettings.tsx';
 
 /** A session row in miniature, drawn with the live theme tokens. */
 function RowPreview({ style }: { style: SidebarStyle }) {
@@ -493,6 +494,12 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           description="Use more than one account, for example a personal Claude plan and a work one, or GitHub Copilot. Each profile is a config folder of Claude Code, GitHub Copilot, OpenAI Codex or Google Antigravity with its own login. Link a project to a profile from its menu or the Projects view: its new sessions run with that profile; other projects use the default. Each profile can have defaults for new sessions, which a project's own settings override."
         >
           <ProfilesSettings />
+        </Section>
+      );
+    case 'companions':
+      return (
+        <Section title="Companions" description="Agents you name, each with one chat that stays. A companion starts sessions in its projects for you, follows them and keeps notes across jobs. Each start asks you on a card unless its rules say otherwise." action={<NewCompanionButton />}>
+          <CompanionsSettings />
         </Section>
       );
     case 'prompts':

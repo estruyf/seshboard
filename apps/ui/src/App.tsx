@@ -5,6 +5,7 @@ import { NewSessionView } from './components/newSession/NewSessionView.tsx';
 import { HomeView } from './components/home/HomeView.tsx';
 import { TooltipLayer } from './components/ui/Tooltip.tsx';
 import { ToastLayer } from './components/ui/Toast.tsx';
+import { CompanionPeek } from './components/companions/CompanionPeek.tsx';
 import { RepoTrustDialog } from './components/clone/CloneTrustDialog.tsx';
 import { FocusGateDialog } from './components/focus/FocusGateDialog.tsx';
 import { toggleDoNotDisturb } from './components/notifications/doNotDisturb.ts';
@@ -25,6 +26,8 @@ import { AddContextDialogHost } from './components/composer/AddContextDialog.tsx
 import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
+import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
+import { useCompanionsSync } from './state/companionsStore.ts';
 import { WhatsNewHost } from './components/whatsNew/WhatsNewDialog.tsx';
 import { RunTreeDialogs } from './components/pipelines/RunTreeDialogs.tsx';
 import { ClaudeInstallDialog } from './components/updates/ClaudeInstallDialog.tsx';
@@ -268,6 +271,7 @@ export function App() {
   useTriggersSync();
   usePipelinesSync();
   useOrchestratorSync();
+  useCompanionsSync();
   useCatchUpSync();
   useLooseEndsSync();
   useReminderClear();
@@ -369,6 +373,7 @@ export function App() {
       {overlay === 'shortcuts' && <ShortcutsSheet />}
       <SelectionMenu />
       <PaletteDialogs />
+      <CompanionDialogHost />
       {/* After the first launch setup, which has its own Welcome: the tour, or a release's highlights. */}
       {!setupOpen && <WhatsNewHost />}
       <QuickOpenHost />
@@ -392,6 +397,7 @@ export function App() {
       <ClaudeInstallDialog />
       <SessionHud />
       <EngineStalledNotice />
+      <CompanionPeek />
       <ToastLayer />
       <TooltipLayer />
     </div>

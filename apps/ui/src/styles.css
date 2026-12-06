@@ -1109,3 +1109,48 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 [data-skim-faded] * {
   color: inherit;
 }
+
+/* Companion faces (#424): one hop on a change of state; on its own page a blink and the pupils toward the cursor. */
+.companion-face .companion-eyes {
+  transform: var(--companion-look, none);
+  transition: transform 0.2s ease-out;
+}
+.companion-hop {
+  animation: companion-hop 260ms ease-out;
+}
+@keyframes companion-hop {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+.companion-blink .companion-face .companion-eyes {
+  transform: var(--companion-look, none) scaleY(0.1);
+  transition: transform 0.08s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-hop {
+    animation: none;
+  }
+  .companion-face .companion-eyes {
+    transition: none;
+  }
+}
+.companion-stretch {
+  animation: companion-stretch 600ms ease-in-out;
+}
+@keyframes companion-stretch {
+  40% {
+    transform: scale(1.04, 0.94);
+  }
+  70% {
+    transform: scale(0.97, 1.05);
+  }
+}
+.companion-away .companion-face .companion-eyes {
+  transform: translateX(-5px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-stretch {
+    animation: none;
+  }
+}

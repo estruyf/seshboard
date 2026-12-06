@@ -116,6 +116,39 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  it('gives a session Seshboard\'s servers and its instructions, on a start and on a resume (a companion\'s)', async () => {
+    const { server, driver } = setup();
+    const seshboard = { command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'companion', SESHBOARD_TOKEN: 't' } };
+    const wire = [{ transport: 'stdio', name: 'seshboard', command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'companion', SESHBOARD_TOKEN: 't' } }];
+    const started = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', instructions: 'You are Nova.', mcpServers: { seshboard } }, recorder().events);
+    expect(server.calls[0]).toEqual({ method: 'session/start', params: { agentConfig: { cwd: CWD, approvalPolicy: 'ask', instructions: 'You are Nova.', mcpServers: wire }, sessionOnly: true } });
+    await started.close();
+    // Vibe keeps neither on a resume: they go with it again, or the companion would come back without its tools.
+    const resumed = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', instructions: 'You are Nova.', mcpServers: { seshboard }, resume: OTHER }, recorder().events);
+    expect(server.calls.find((c) => c.method === 'session/resume')!.params).toEqual({ sessionId: OTHER, agentConfig: { cwd: CWD, approvalPolicy: 'ask', instructions: 'You are Nova.', mcpServers: wire } });
+    await resumed.close();
+  });
+
+  it('runs a read-only session without the servers', async () => {
+    const { server, driver } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', readOnly: true, mcpServers: { seshboard: { command: 'node', args: [], env: {} } } }, recorder().events);
+    expect((server.calls[0]!.params as { agentConfig: Record<string, unknown> }).agentConfig).not.toHaveProperty('mcpServers');
+    await session.close();
+  });
+
+  it('asks nothing for a tool of Seshboard\'s own servers, and shows a card for the rest', async () => {
+    const { server, driver } = setup();
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { seshboard: { command: 'node', args: [], env: {} } } }, rec.events);
+    const own = { id: 31, method: 'callback/call', params: { callback: { callbackId: 'cb-own', sessionId: S, detail: { kind: 'approval', effect: { toolName: 'seshboard_list_sessions', input: {} } } } } };
+    await expect(server.ask(own as never)).resolves.toEqual({ callbackId: 'cb-own', accepted: true });
+    expect(rec.permissions).toHaveLength(0);
+    await vi.waitFor(() => expect(server.calls.find((c) => c.method === 'callback/result')?.params).toEqual({ sessionId: S, result: { callbackId: 'cb-own', output: { type: 'approval', decision: { type: 'approve' } } } }));
+    await server.ask(callbackRequest('cb-bash') as never);
+    expect(rec.permissions).toHaveLength(1);
+    await session.close();
+  });
+
   it('sends a message as a turn, and answers with the id the transcript will give the entry', async () => {
     const { server, driver } = setup();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
@@ -307,6 +340,38 @@ describe('vibeDriver', () => {
       ]);
       server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
       await pending;
+    });
+
+    it('looks around in a fork with the look\'s server: its tools and what only reads are allowed, the rest declined', async () => {
+      const discarded: string[] = [];
+      const { server, driver } = askSetup(discarded);
+      forkState.state.session.tokenUsage = { inputTokens: 1_000, outputTokens: 100, totalTokens: 1_100, cachedInputTokens: 200 } as never;
+      const look = { name: 'seshboard', config: { command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } } };
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: look, tools: ['suggest', 'write_notes'], onFork: () => {} });
+      await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
+      // The server goes with the fork alone: the companion's own session keeps its `companion` role.
+      expect(server.calls.find((c) => c.method === 'session/fork')!.params).toMatchObject({ agentConfig: { cwd: CWD, mcpServers: [{ transport: 'stdio', name: 'seshboard', command: '/app/node', args: ['/app/seshboard-mcp.mjs'], env: { SESHBOARD_ROLE: 'look' } }] } });
+      const call = (id: number, callbackId: string, toolName: string) => server.ask({ id, method: 'callback/call', params: { callback: { callbackId, sessionId: 'fork-1', detail: { kind: 'approval', effect: { toolName, input: {} } } } } } as never);
+      await call(41, 'cb-suggest', 'seshboard_suggest');
+      await call(42, 'cb-start', 'seshboard_start_session');
+      await call(43, 'cb-bash', 'bash');
+      const decisions = server.calls.filter((c) => c.method === 'callback/result').map((c) => { const r = (c.params as { result: { callbackId: string; output: { decision: { type: string } } } }).result; return [r.callbackId, r.output.decision.type]; });
+      expect(decisions).toEqual([['cb-suggest', 'approve'], ['cb-start', 'deny'], ['cb-bash', 'deny']]);
+      server.notify({ method: 'history/entryAdded', params: { sessionId: 'fork-1', entry: reply('Two suggestions left.') } });
+      // Its totals in the stats, less those it was forked with (forkState's are 1,000 in, 200 cached, 100 out).
+      server.notify({ method: 'session/statsUpdated', params: { sessionId: 'fork-1', contextWindow: 128_000, stats: { contextTokens: 5_000, sessionPromptTokens: 4_000, sessionCompletionTokens: 400, sessionCachedTokens: 2_200 } } });
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      expect(await pending).toEqual({ answer: 'Two suggestions left.', spent: 0, usage: [{ model: 'mistral-large-latest', tokens: { input: 1_000, output: 300, cacheRead: 2_000, cacheWrite: 0 } }] });
+      expect(discarded).toEqual(['fork-1']);
+    });
+
+    it('says a look spent unknown tokens when Vibe reports none', async () => {
+      forkState.state.session.tokenUsage = null;
+      const { server, driver } = askSetup();
+      const pending = driver.look!({ sessionId: S, cwd: CWD, prompt: 'Look around.', server: { name: 'seshboard', config: { command: 'node', args: [], env: {} } }, tools: ['suggest'], onFork: () => {} });
+      await vi.waitFor(() => expect(driver.sessions()).toContain('fork-1'));
+      server.notify({ method: 'turn/completed', params: { sessionId: 'fork-1', turn: { id: 't-ask', sessionId: 'fork-1', status: 'completed', error: null } } });
+      expect((await pending).usage).toBeNull();
     });
 
     it('interrupts a fork that takes too long, and says so', async () => {

@@ -73,6 +73,7 @@ export const COMPUTER_METHODS = [
   'limits.arm',
   'catchup.get',
   'agents.policy',
+  'agents.companions',
   'sessions.find',
   'session.brief',
   'session.message',

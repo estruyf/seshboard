@@ -186,6 +186,11 @@ process.parentPort.on('message', (event) => {
     return;
   }
   // The smoke run's quick start steps: a throwaway folder as a project, added and removed again.
+  if (data?.type === 'smokeVibeProfile') {
+    const { home, add } = data as { home?: unknown; add?: unknown };
+    if (typeof home === 'string') engine.smokeVibeProfile(home, add === true);
+    return;
+  }
   if (data?.type === 'smokeProject') {
     const { path, add } = data as { path?: unknown; add?: unknown };
     if (typeof path === 'string') engine.smokeProject(path, add === true);

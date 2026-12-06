@@ -30,6 +30,8 @@ import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { companionOptions } from '../../state/companions.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -65,7 +67,7 @@ const LARGE_BOX = 'max-h-80 min-h-24 @min-[860px]/new-session:max-h-none @min-[8
  * the box with a prompt Seshboard ships (`/create-canvas`), `session` a session to link, `github` an issue or pull
  * request to attach.
  */
-type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject };
+type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject; companion?: { id: string; name: string } };
 
 /** A project the `@` list offers on New session (`ComposerProps.projectTags`). */
 export interface TagProject {
@@ -753,8 +755,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
     // Projects (New session with project tags on), then sessions to link, come first, at once; files follow when the search answers.
     const projectItems: PaletteItem[] = (props.projectTags?.list(token.query) ?? []).map((project) => ({ value: `project:${project.root}`, label: project.name, detail: project.detail, project }));
+    // A companion at the start of a session's box (#424): the message goes to it, with this session linked.
+    const companionItems: PaletteItem[] =
+      token.start === 0 && props.links?.sessionId
+        ? companionOptions(useCompanions.getState().companions, token.query, props.links.sessionId).map((companion) => ({ value: `companion:${companion.id}`, label: `@${companion.name}`, detail: `Send to ${companion.name}, with this session linked`, companion }))
+        : [];
     const linked = new Set(chips.flatMap((c) => (c.kind === 'session' ? [c.sessionId] : [])));
     const sessionItems: PaletteItem[] = [
+      ...companionItems,
       ...projectItems,
       ...(props.links && addContext
         ? linkableSessions(useSessions.getState().sessions.values(), { selfId: props.links.sessionId, root: props.links.root, query: token.query })
@@ -910,6 +918,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       const position = span.start + tag.length;
       requestAnimationFrame(() => el.setSelectionRange(position, position));
     };
+    // A companion: its name opens the message, which then goes to it (`parseCompanionAddress`).
+    if (item.companion) {
+      putTag(`@${item.companion.name} `, '@');
+      return;
+    }
     // An issue or pull request from the # list: its #148 stays in the text, as a pill, with its chip.
     if (item.github && addContext) {
       putTag(`${padTag(`#${item.github.number}`)} `, '#');
@@ -1422,6 +1435,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   data-built-in-prompt={item.builtIn ? item.builtIn.id : undefined}
                   data-link-option={item.session ? item.session.id : undefined}
                   data-project-tag-option={item.project ? item.project.root : undefined}
+                  data-companion-option={item.companion ? item.companion.name : undefined}
                 >
                   {item.project ? (
                     <ProjectTagOption project={item.project} />
@@ -1725,7 +1739,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 });
 
 /** The heading of an `@` list row's group: projects, then sessions, then files. */
-const atGroup = (item: PaletteItem) => (item.project ? 'Projects' : item.session ? 'Sessions' : 'Files');
+const atGroup = (item: PaletteItem) => (item.companion ? 'Companions' : item.project ? 'Projects' : item.session ? 'Sessions' : 'Files');
 
 /** A project in New session's `@` list: its icon, name and branch (or folder). */
 function ProjectTagOption({ project }: { project: TagProject }) {

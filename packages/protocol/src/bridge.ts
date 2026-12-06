@@ -25,6 +25,10 @@ export * from "./autoModel.ts";
 export * from "./appIcons.ts";
 export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
+export * from "./companions.ts";
+export * from "./companionFaces.ts";
+export * from "./companionLook.ts";
+export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
 export * from "./notificationPause.ts";
 export * from "./attention.ts";
@@ -420,6 +424,9 @@ export type GithubStar = "ask" | "done";
 /** The browser's card in the sidebar after the update (`Preferences.browserIntro`). */
 export type BrowserIntro = "ask" | "done";
 
+/** The sidebar's card that tells about companions after the update (`Preferences.companionsIntro`). */
+export type CompanionsIntro = "ask" | "done";
+
 /** The card on New session that offers project tags after the update (`Preferences.projectTagsIntro`). */
 export type ProjectTagsIntro = "ask" | "done";
 
@@ -667,6 +674,8 @@ export interface Preferences {
   webPreview: boolean;
   /** The sidebar's card that tells about the browser after the update: shown (`ask`, the browser on) until you open it or say Got it. */
   browserIntro: BrowserIntro;
+  /** The sidebar's card that tells about companions after the update: shown (`ask`) until you open New companion, say Got it, or make one. */
+  companionsIntro: CompanionsIntro;
   /**
    * Settings › General › New sessions: "Pick a project with @". On, New session opens on a quick question, and the
    * message box's `@` list offers your projects above sessions and files. Off by default.
@@ -881,6 +890,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   browserEnabled: true,
   webPreview: true,
   browserIntro: "ask",
+  companionsIntro: "ask",
   projectTags: false,
   projectTagsIntro: "ask",
   menuBar: true,
@@ -1131,6 +1141,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.browserEnabled === "boolean") out.browserEnabled = raw.browserEnabled;
   if (typeof raw.webPreview === "boolean") out.webPreview = raw.webPreview;
   if (oneOf(["ask", "done"] as const, raw.browserIntro)) out.browserIntro = raw.browserIntro;
+  if (oneOf(["ask", "done"] as const, raw.companionsIntro)) out.companionsIntro = raw.companionsIntro;
   if (typeof raw.projectTags === "boolean") out.projectTags = raw.projectTags;
   if (oneOf(["ask", "done"] as const, raw.projectTagsIntro)) out.projectTagsIntro = raw.projectTagsIntro;
   if (typeof raw.menuBar === "boolean") out.menuBar = raw.menuBar;

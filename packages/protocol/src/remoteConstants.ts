@@ -142,6 +142,18 @@ export const REMOTE_FEATURE_AGENT_LINKS = 'agents.links';
 export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
 
 /**
+ * In `hello`'s `features`: companions (#424). `sessions.list` and `sessions.changed` carry `companions`, and
+ * `companion.start`, `companion.rename`, `companion.pause` and `companion.notes` answer.
+ */
+export const REMOTE_FEATURE_COMPANIONS = 'companions';
+
+/**
+ * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
+ * by name (#424, section 9), behind the Read level of this computer's policy for that device.
+ */
+export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
+
+/**
  * In `hello`'s `features`: `agents.policy` takes `engineKey` (#419 follow-up), and answers which of its paired
  * devices the calling computer is (`deviceId`) and what its own agents may do there (`out`), so Settings › Remote
  * shows each computer once, with both directions.

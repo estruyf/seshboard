@@ -1,6 +1,6 @@
 import type { BackgroundTask, Capabilities, Effort, ImageAttachment, LiveStatus, ModelOption, OptionalProvider, PermissionDecision, PermissionMode, PermissionRequest, ProviderMode, ProviderQuota, RewindResult, SlashCommand, StreamDelta, TokenCounts, UsageSnapshot } from '@seshboard/protocol';
 import type { SessionSource } from '../claude/sessionSource.ts';
-import type { AskText } from '../host/sideQuestions.ts';
+import type { AskText, AskUsage } from '../host/sideQuestions.ts';
 import type { RawSessionMessage } from '../claude/transcript.ts';
 
 /** How a provider keeps its sessions on disk, as far as the session index needs to know. */
@@ -221,6 +221,13 @@ export interface ProviderDriver {
    * the sidebar); it is gone when this resolves. `spent`: what the answer cost in the provider's unit.
    */
   ask?(params: { sessionId: string; cwd: string; model: string | null; prompt: string; onText(text: AskText): void; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number }>;
+  /**
+   * A companion's background look (#424): one turn in a throwaway fork of its session, as Ask's, with Seshboard's
+   * `server` for this fork only, and only reading and the server's `tools` allowed (anything else is declined). It is
+   * gone when this resolves. `spent`: what it cost in the provider's unit, when it says. `usage`: its tokens by model,
+   * for Usage under the companion's chat; null when the provider reported none (shown as unknown, never as 0).
+   */
+  look?(params: { sessionId: string; cwd: string; prompt: string; server: { name: string; config: McpStdioServer }; tools: readonly string[]; onFork(forkId: string): void }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }>;
   /**
    * MCP Apps (pages an MCP server draws for its tool calls), when the provider shows them (Codex's). A page can be read
    * for any of its sessions; a tool call needs the session running here.

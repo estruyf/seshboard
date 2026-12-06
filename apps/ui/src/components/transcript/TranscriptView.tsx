@@ -26,6 +26,9 @@ import { usePaletteBus, useSessionRequests, type SessionDigest } from '../../sta
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { realBranch, useSessions } from '../../state/sessionsStore.ts';
+import { companionAddressIn, companionOfFolder } from '../../state/companions.ts';
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { CompanionActivity } from '../companions/CompanionActivity.tsx';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { openInProviderCli, runAndSendOutput, runInTerminal, useTerminals } from '../../state/terminalsStore.ts';
@@ -519,6 +522,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     registryLive?.projectRoot ??
     null;
   const project = useProjects((s) => (projectRoot ? s.projects.get(projectRoot) : undefined));
+  // A companion's own chat (its folder): the header shows no icon for it, and its message box names the companion.
+  const companionName = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders)?.name ?? null);
+  const companionChat = companionName !== null;
 
   // The catch-up: a briefing on the last turn, as a banner over the conversation.
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
@@ -1518,6 +1524,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
    */
   const send = async (text: string, attachments: ImageAttachment[], fork = false, ungated = false, mode?: SendMode): Promise<void | false> => {
     if (!client) throw new Error('Not connected to the engine');
+    // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
+    const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId);
+    if (addressed) {
+      const { companion } = addressed;
+      await client.call('companions.message', { id: companion.id, text: addressed.text, fromSessionId: sessionId, attachments });
+      toast(`Sent to ${companion.name}`, { actions: [{ label: 'Open', onSelect: () => void openCompanion(companion.id), data: { 'data-companion-sent-open': companion.name } }] });
+      return;
+    }
     const typedFast = !otherProvider && !fork && attachments.length === 0 ? fastCommand(text) : null;
     if (typedFast) {
       if (!activeHost) {
@@ -2020,8 +2034,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         {/* A pop-out's traffic lights sit over its header's left end (macOS); elsewhere the window has its own title bar. */}
         {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
-        {projectRoot && !minimal && (
-          <span className="flex shrink-0 @max-[400px]:hidden">
+        {/* A companion's own chat has no icon here: its title and its line say whose it is, its face is on its page. */}
+        {projectRoot && !minimal && !companionChat && (
+          <span className="flex shrink-0 @max-[400px]:hidden" data-session-header-icon>
             <ProjectIcon project={project} root={projectRoot} size={22} />
           </span>
         )}
@@ -2253,6 +2268,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {!terminalMaximized && <ParentStepTree sessionId={sessionId} />}
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
+          {!terminalMaximized && <CompanionActivity sessionId={sessionId} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
           <MessageActionsContext.Provider value={messageActions}>
           <PromptExpansionContext.Provider value={promptExpansion}>
@@ -2606,17 +2622,19 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       : runPlaceholder && !running && !otherProvider
                         ? runPlaceholder
                         : running || activeHost || otherProvider
-                          ? boxPlaceholder({ agent: agentName, running, whileWorking, sendNow: formatKeys(keysFor('composer.send-now')) })
-                          : restart
-                            ? 'Message Claude to start this session again'
-                            : 'Message Claude to resume this session'
+                          ? boxPlaceholder({ agent: companionName ?? agentName, running, whileWorking, sendNow: formatKeys(keysFor('composer.send-now')) })
+                          : companionName
+                            ? `Message ${companionName} to ${restart ? 'start this chat again' : 'resume this chat'}`
+                            : restart
+                              ? 'Message Claude to start this session again'
+                              : 'Message Claude to resume this session'
                   }
                   submitLabel={openElsewhere && !otherProvider ? 'Fork and send' : undefined}
                   dropHint={status === 'ready' && messages.length === 0}
                   disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : otherProvider && openElsewhere ? `Open in ${PROVIDER_NAMES[otherProvider]} right now` : null}
                   runningHint={
                     canSendNow
-                      ? `${whileWorking === 'queue' ? 'Messages wait in Up next' : `Messages go to ${agentName} now`} · ${formatKeys(keysFor('composer.send-other'))} to ${otherMode} · ${formatKeys(keysFor('composer.send-now'))} sends now`
+                      ? `${whileWorking === 'queue' ? 'Messages wait in Up next' : `Messages go to ${companionName ?? agentName} now`} · ${formatKeys(keysFor('composer.send-other'))} to ${otherMode} · ${formatKeys(keysFor('composer.send-now'))} sends now`
                       : undefined
                   }
                   onSubmit={submitBox}

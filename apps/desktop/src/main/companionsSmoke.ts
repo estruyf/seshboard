@@ -1,0 +1,350 @@
+import type { BrowserWindow } from 'electron';
+import { readFileSync } from 'node:fs';
+import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+
+// The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
+// starts are the engine's stand-in hosts (`stubQueueStarts`), so no prompt reaches an agent.
+
+const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScript(code);
+
+/** What the step needs from main. */
+export interface CompanionsSmoke {
+  shot(name: string): Promise<void>;
+  /** Runs a palette command by its title; true once it ran. */
+  paletteCommand(title: string, id: string): Promise<boolean>;
+  /** One of the companion's tools, called as its MCP server would (the engine's `smokeSessionTool`). */
+  tool(sessionId: string, tool: string, args: Record<string, unknown>): void;
+  /** Where the engine writes what the stand-ins got (`smoke-orchestrator.jsonl`) and the tools answered (`smoke-session-tools.jsonl`). */
+  logs: { starts: string; tools: string };
+  /** A throwaway git repository, added as a project in the engine only; `remove` takes both away. */
+  project(): { path: string; remove(): void };
+  /** A stand-in session's state (the engine's `smokeQueueHost`). */
+  host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
+  /** The session the next steps work in, opened again at the end. */
+  home(): Promise<void>;
+  /** Sets preferences (the companions card in the sidebar, Do not disturb). */
+  setPrefs(patch: { companionsIntro?: 'ask' | 'done'; notificationsPausedUntil?: number | null }): void;
+  /** A picture in light and in dark (`<name>-light.png`, `<name>-dark.png`). */
+  shotBoth(name: string): Promise<void>;
+  /** Emulates the system's Reduce motion, or stops. */
+  reducedMotion(on: boolean): Promise<void>;
+  /** A line for the run's log (what a step had to work around). */
+  note?(text: string): void;
+  /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
+  vibeProfile(): { remove(): void } | null;
+}
+
+const lines = <T>(file: string): T[] => {
+  try {
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as T);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * companions: New companion… from the palette creates "Smokey" with all projects; its row shows at the top of the
+ * sidebar and its stand-in session got its role. Its start_session asks on a card in its session that names the
+ * project; Allow starts a stand-in there, whose header says "Started by Smokey", and Open there leads back. Delete…
+ * from its row's menu takes it away again.
+ */
+export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmoke): Promise<string> {
+  const project = deps.project();
+  const name = 'Smokey';
+  const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
+  const beforeStarts = lines(deps.logs.starts).length;
+  const beforeTools = lines(deps.logs.tools).length;
+  let ownId = '';
+  let ownFolder = '';
+  let workerId = '';
+  let orchestratorId = '';
+  let allowedId = '';
+  let vibeId = '';
+  let vibeFolder = '';
+  try {
+    // The card about companions in the sidebar (shown until a companion exists): its action opens New companion.
+    deps.setPrefs({ companionsIntro: 'ask' });
+    const intro = `document.querySelector('[data-companions-intro]')`;
+    if (!(await waitInPage(win, `!!${intro}`, 5_000))) return 'no card about companions in the sidebar';
+    await deps.shot('companions-intro.png');
+    await js(win, `${intro}.querySelector('[data-companions-intro-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]') && !${intro}`, 3_000))) return 'the companions card did not open New companion and go';
+    await js(win, `[...document.querySelectorAll('[data-companion-dialog] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]')`, 3_000))) return 'Cancel did not close New companion';
+    if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion…';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open its dialog';
+    const suggested = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-name]').value`)) as string;
+    if (!suggested) return 'New companion suggested no name';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', 'Big Smokey');
+    if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').disabled`, 2_000))) return 'a name with a space did not disable Create';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-persona]', 'A patient senior engineer who likes small steps.');
+    // Only the ones I pick: a dropdown with a search field, its picks summed up on the button. Then back to All.
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="pick"]').click()`);
+    const picker = `document.querySelector('[data-companion-dialog] [data-companion-project-picker]')`;
+    if (!(await waitInPage(win, `!!${picker}`, 3_000))) return 'Only the ones I pick shows no project picker';
+    await js(win, `${picker}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-project-multi-search]')`, 3_000))) return 'the project picker has no search field';
+    // The search finds a project by its name: the last one listed, which then is the first left.
+    const rows = `[...document.querySelectorAll('[data-prompt-project]')]`;
+    const listed = (await js(win, `${rows}.map((r) => [r.dataset.promptProject, r.innerText.trim()])`)) as Array<[string, string]>;
+    if (listed.length < 2) return `the project picker lists ${listed.length} projects`;
+    const [pickedRoot, projectName] = listed.at(-1)!;
+    await setFieldValue(win, '[data-project-multi-search]', projectName);
+    if (!(await waitInPage(win, `${rows}.length < ${listed.length} && ${rows}[0].dataset.promptProject === ${JSON.stringify(pickedRoot)}`, 3_000))) return `searching the picker for ${projectName} left ${String(await js(win, `JSON.stringify(${rows}.map((r) => r.innerText.trim()))`))}`;
+    await js(win, `${rows}[0].click()`);
+    if (!(await waitInPage(win, `${picker}.innerText.includes(${JSON.stringify(projectName)})`, 3_000))) return `the picker's button says ${JSON.stringify(await js(win, `${picker}.innerText`))} after a pick`;
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog]')`, 1_000))) return 'Escape in the project picker closed New companion';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="all"]').click()`);
+    await deps.shot('companion-new.png');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create did not close the dialog and show the companion in the sidebar';
+    const own = await until(() => lines<{ kind: string; sessionId: string; appendSystem?: string }>(deps.logs.starts).slice(beforeStarts).some((l) => l.kind === 'companion'), 5_000);
+    if (!own) return 'the companion’s session did not start';
+    const started = lines<{ kind: string; sessionId: string; cwd: string; appendSystem?: string }>(deps.logs.starts).slice(beforeStarts).find((l) => l.kind === 'companion')!;
+    ownId = started.sessionId;
+    ownFolder = started.cwd;
+    if (!started.appendSystem?.includes(`You are ${name}`) || !started.appendSystem.includes('Keep pull requests small.') || !started.appendSystem.includes(project.path)) return 'the companion’s session did not get its role, instructions and projects';
+    if (!started.appendSystem.includes('Your persona, from the user: A patient senior engineer who likes small steps.')) return 'the companion’s session did not get its persona';
+    // Its own session sits in its row, not in the list.
+    if (await js(win, `!!document.querySelector('[data-session-list] [data-session-id="${ownId}"]')`)) return 'the companion’s own session shows in the session list too';
+    await js(win, `${row}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'its row did not open its session';
+    // Its header names the companion with its mark, never its folder's id.
+    const header = `document.querySelector('[data-current-session="${ownId}"] [data-session-meta]')`;
+    const folderId = ownFolder.split(/[\\/]/).filter(Boolean).at(-1)!;
+    // Its header: the title and its line (agent, state, its name), no icon; its face is on its page below.
+    if (!(await waitInPage(win, `${header}?.innerText.includes(${JSON.stringify(name)})`, 5_000))) return `its session's header does not name it (${JSON.stringify(await js(win, `${header}?.innerText`))})`;
+    if (await js(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-session-header-icon]')`)) return 'its session header still shows an icon';
+    await deps.shot('companion-header.png');
+    // Its message box names the companion.
+    if (!(await waitInPage(win, `(document.querySelector('[data-current-session="${ownId}"] textarea[data-composer]')?.placeholder ?? '').startsWith('Message ${name}')`, 3_000))) return `its message box says ${JSON.stringify(await js(win, `document.querySelector('[data-current-session="${ownId}"] textarea[data-composer]')?.placeholder`))}`;
+    if (await js(win, `document.querySelector('[data-current-session="${ownId}"]').innerText.includes(${JSON.stringify(folderId)})`)) return 'its session shows its folder’s id';
+    await deps.shot('companion-row.png');
+    // Its face in the sidebar: a playful face by default, asleep while nothing runs; on its page the 96px one.
+    if (!(await waitInPage(win, `${row}?.querySelector('[data-companion-avatar="face"]') && ${row}.dataset.companionFace === 'idle'`, 3_000))) return `its sidebar row has no face asleep (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    if (!(await js(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-page-avatar] [data-avatar-size="96"]')`))) return 'its page has no 96px face';
+    await deps.shotBoth('companion-faces');
+
+    // Its agent asks to start a session in the project: a card in its session, and its face asks. With reduced motion
+    // the change plays no hop; the peek shows from another session, stays away under Do not disturb, and opens it.
+    await deps.reducedMotion(true);
+    // The page hears the change on its own time: a blink under way when it did ends first.
+    await waitInPage(win, `!document.querySelector('.companion-hop, .companion-blink, .companion-stretch, .companion-away')`, 2_000);
+    await js(win, `window.__companionHops = 0; window.__companionHopWatch?.disconnect(); window.__companionHopWatch = new MutationObserver(() => { const hit = document.querySelector('.companion-hop, .companion-blink, .companion-stretch, .companion-away'); if (hit) { window.__companionHops++; window.__companionHop = hit.className + ' ' + (hit.getAttribute('data-avatar-size') ?? '') + ' reduced=' + matchMedia('(prefers-reduced-motion: reduce)').matches; } }); window.__companionHopWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true })`);
+    deps.tool(ownId, 'start_session', { project: project.path, title: 'Fix the smoke redirect', prompt: 'Fix it and run the tests.' });
+    const card = `document.querySelector('[data-current-session="${ownId}"] [data-permission-request]')`;
+    if (!(await waitInPage(win, `${card}?.innerText.includes('Fix the smoke redirect')`, 8_000))) return 'start_session raised no card in the companion’s session';
+    if (!(await waitInPage(win, `${row}?.dataset.companionFace === 'question' && !!${row}.querySelector('[data-avatar-badge]')`, 3_000))) return `its face does not ask with the badge (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    const hopsReduced = (await js(win, `window.__companionHops`)) as number;
+    await deps.reducedMotion(false);
+    if (hopsReduced > 0) return `with reduced motion its face still got an animation class (${String(await js(win, 'window.__companionHop'))})`;
+    await deps.home();
+    const peek = `document.querySelector('[data-companion-peek="${name}"]')`;
+    if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;
+    // It never covers the message box, its send button or its tray; it names the companion and the project, and shows
+    // the top two thirds of its body.
+    await new Promise((r) => setTimeout(r, 500)); // the peek follows the box's place every 400ms: let it settle.
+    const overlap = (await js(win, `(() => {
+      const parts = [...${peek}.querySelectorAll('[role=status], [data-companion-peek-body]')].map((e) => e.getBoundingClientRect());
+      const others = [...document.querySelectorAll('[data-composer-area], [data-composer-root], [data-composer-chips], [data-composer-root] button')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      return parts.some((p) => others.some((o) => hit(p, o)));
+    })()`)) as boolean;
+    if (overlap) return 'the peek covers the message box or its tray';
+    const peekText = (await js(win, `${peek}.querySelector('[data-companion-peek-text]').innerText`)) as string;
+    if (!peekText.startsWith(`${name} wants to start a session in `)) return `the peek's question reads ${JSON.stringify(peekText)}, not as ${name}`;
+    if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return body.top - face.top <= 1 && body.height >= 40; })()`))) return 'the peek does not show the top two thirds of the body';
+    await deps.shotBoth('companion-peek');
+    deps.setPrefs({ notificationsPausedUntil: Date.now() + 10 * 60_000 });
+    if (!(await waitInPage(win, `!${peek}`, 3_000))) {
+      deps.setPrefs({ notificationsPausedUntil: null });
+      return 'the peek stayed under Do not disturb';
+    }
+    deps.setPrefs({ notificationsPausedUntil: null });
+    if (!(await waitInPage(win, `!!${peek}`, 3_000))) return 'the peek did not come back after Do not disturb';
+    await js(win, `${peek}.querySelector('[data-companion-peek-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]') && !${peek}`, 5_000))) return 'Show the question did not open its session';
+    await js(win, `window.__companionHops = 0`);
+    await js(win, `${card}.querySelector('[data-permission-allow]').click()`);
+    const answered = await until(() => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).some((a) => a.sessionId === ownId && a.tool === 'start_session'), 8_000);
+    if (!answered) return 'start_session did not answer after Allow';
+    const answer = lines<{ sessionId: string; tool: string; result: { text: string; error?: boolean } }>(deps.logs.tools).slice(beforeTools).find((a) => a.sessionId === ownId && a.tool === 'start_session')!.result;
+    workerId = /as session (\S+),/.exec(answer.text)?.[1] ?? '';
+    if (answer.error || !workerId) return `start_session said: ${answer.text}`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${workerId}"]')`, 5_000))) return 'the started session did not show in the list';
+    await js(win, `document.querySelector('[data-session-list] [data-session-id="${workerId}"]').click()`);
+    const bar = `document.querySelector('[data-current-session="${workerId}"] [data-started-by-companion="${name}"]')`;
+    if (!(await waitInPage(win, `!!${bar}`, 5_000))) return 'the started session does not say Started by the companion';
+    if (!(await waitInPage(win, `${row}?.innerText.includes('1 working')`, 5_000))) return `the companion’s row did not count its working session (${String(await js(win, `${row}?.innerText`))})`;
+    await deps.shot('companion-started-by.png');
+    // `@` at the start of another session's box offers the companion; picking it puts its name there. Nothing is sent:
+    // the session is a stand-in, and a slip would send the text to an agent (the address itself is unit tested).
+    const box = `[data-current-session="${workerId}"] textarea[data-composer]`;
+    await js(win, `document.querySelector('${box}').focus()`);
+    await setFieldValue(win, box, '@Smo');
+    const option = `document.querySelector('[data-companion-option="${name}"]')`;
+    if (!(await waitInPage(win, `!!${option}`, 5_000))) return 'the @ list did not offer the companion';
+    await js(win, `${option}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `document.querySelector('${box}').value === '@${name} '`, 3_000))) return `picking the companion put ${JSON.stringify(await js(win, `document.querySelector('${box}').value`))} in the box`;
+    await setFieldValue(win, box, '');
+    await js(win, `${bar}.querySelector('[data-started-by-companion-open]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'Open in "Started by" did not open the companion';
+
+    // Its Activity, above its chat: the session it started, working.
+    const activity = `document.querySelector('[data-current-session="${ownId}"] [data-companion-activity="${name}"]')`;
+    if (!(await waitInPage(win, `!!${activity}?.querySelector('[data-companion-activity-row="${workerId}"][data-activity-state="working"]') && ${activity}.querySelector('[data-companion-activity-line]').innerText.includes('1 working')`, 5_000))) {
+      return `its Activity did not show the session it started as working (${String(await js(win, `${activity}?.innerText ?? 'no activity'`))})`;
+    }
+    // Look now: a stand-in look leaves two suggestions; Never puts one away for good, Start sends the other to it.
+    await js(win, `${activity}.querySelector('[data-companion-look-now]').click()`);
+    if (!(await waitInPage(win, `${activity}.querySelectorAll('[data-companion-suggestion]').length === 2 && ${activity}.querySelector('[data-companion-look-line]').innerText.includes('1K tokens')`, 8_000))) {
+      return `Look now left no two suggestions with the look's tokens (${String(await js(win, `${activity}?.querySelector('[data-companion-suggestions]')?.innerText ?? 'none'`))})`;
+    }
+    await deps.shot('companion-activity.png');
+    await js(win, `${activity}.querySelector('[data-companion-suggestion] [data-companion-suggestion-never]').click()`);
+    if (!(await waitInPage(win, `${activity}.querySelectorAll('[data-companion-suggestion]').length === 1`, 5_000))) return 'Never did not put the suggestion away';
+    const sendsBefore = lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length;
+    await js(win, `${activity}.querySelector('[data-companion-suggestion] [data-companion-suggestion-start]').click()`);
+    const startedIt = await until(() => lines<{ kind: string; sessionId: string; text?: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length > sendsBefore, 5_000);
+    if (!startedIt || !lines<{ kind: string; sessionId: string; text?: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).at(-1)!.text?.includes('Start this, which you suggested')) return 'Start did not send the suggestion to the companion';
+    if (!(await waitInPage(win, `${activity}.querySelectorAll('[data-companion-suggestion]').length === 0`, 5_000))) return 'the started suggestion stayed';
+
+    // start_orchestrator: a card by default (its rule is Ask), then an orchestrator in the project.
+    deps.tool(ownId, 'start_orchestrator', { project: project.path, goal: 'Fix the three smoke bugs' });
+    const orchestratorCard = `document.querySelector('[data-current-session="${ownId}"] [data-approval-card="run"]')`;
+    if (!(await waitInPage(win, `!!${orchestratorCard}`, 8_000))) return 'start_orchestrator raised no card';
+    await js(win, `${orchestratorCard}.querySelector('[data-permission-allow]').click()`);
+    const orchestrated = await until(() => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).some((a) => a.sessionId === ownId && a.tool === 'start_orchestrator'), 8_000);
+    if (!orchestrated) return 'start_orchestrator did not answer after Allow';
+    const orchestratorText = lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).find((a) => a.sessionId === ownId && a.tool === 'start_orchestrator')!.result.text;
+    orchestratorId = /as session (\S+)\./.exec(orchestratorText)?.[1] ?? '';
+    if (!orchestratorId) return `start_orchestrator said: ${orchestratorText}`;
+    if (!(await waitInPage(win, `!!${activity}?.querySelector('[data-companion-activity-row="${orchestratorId}"]')`, 5_000))) return 'the orchestrator did not show in its Activity';
+
+    // Settings › Companions from Edit…: a rule that allows starting sessions, then a start goes without a card.
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit… in its menu';
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    const settingsCard = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+    if (!(await waitInPage(win, `!!${settingsCard}`, 5_000))) return 'Edit… did not open Settings › Companions';
+    if (!(await js(win, `${settingsCard}.querySelector('[data-companion-look] [data-companion-look-kind]')?.dataset.companionLookKind === 'off'`))) return 'its background look is not off by default in Settings';
+    // Look: Plain initial and back, its header avatar following.
+    await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="initial"]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="initial"]') && !${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Plain initial did not show the initial or still offers a body';
+    await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="face"]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="face"]') && !!${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Playful face did not come back with its body';
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-add]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule="start_session:all"]')`, 3_000))) return 'Add rule did not add Allow · Start sessions in all projects';
+    const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length;
+    deps.tool(ownId, 'start_session', { project: project.path, title: 'Allowed by a rule', prompt: 'Go.' });
+    const allowedStart = await until(() => lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length > startsBefore, 8_000);
+    if (!allowedStart) return 'start_session did not go through without a card under its Allow rule';
+    const second = lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session')[startsBefore]!.result.text;
+    allowedId = /as session (\S+),/.exec(second)?.[1] ?? '';
+    if (!second.startsWith('The user allowed it. Started')) return `start_session under the rule said: ${second}`;
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-rule="start_session:all"] [data-companion-rule-applied]')?.innerText.startsWith('Applied')`, 3_000))) return 'the rule does not say when it applied';
+    if (!(await js(win, `!!${settingsCard}.querySelector('[data-companion-avatar][data-avatar-size="64"]')`))) return 'Settings › Companions has no 64px face';
+    if (await js(win, `[...${settingsCard}.querySelectorAll('[role=combobox]')].some((b) => !b.classList.contains('field'))`)) return 'a select in Settings › Companions has no field box';
+    await deps.shotBoth('companion-settings');
+    // Deleting automation always asks: picking it leaves Block as the rule to set, with no Allow.
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-tool]').click()`);
+    if (!(await waitInPage(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.startsWith('Delete automation'))`, 3_000))) return 'the rule’s tool list has no Delete automation';
+    await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].find((o) => o.innerText.startsWith('Delete automation')).click()`);
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-rule-new-choice]')?.dataset.companionRuleNewChoice === 'block'`, 3_000))) return 'picking Delete automation did not set the rule to Block';
+    await js(win, `${settingsCard}.querySelector('[data-companion-rule-new-choice]').click()`);
+    if (!(await waitInPage(win, `document.querySelectorAll('[role=listbox] [role=option]').length === 2`, 3_000))) return 'the choices for Delete automation are not Ask and Block only';
+    if (await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.trim() === 'Allow')`)) return 'Delete automation offers Allow';
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await waitInPage(win, `!document.querySelector('[role=listbox]')`, 2_000);
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
+
+    // Delete… from its menu, after a confirmation.
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'its row has no Delete… in its menu';
+    await js(win, `document.querySelector('[role=menu] [data-companion-delete]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
+    await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
+    const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
+    if (!onVibe.startsWith('ok')) return onVibe;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+  } finally {
+    for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
+    if (ownId) deps.host(ownId, ownFolder, 'closed');
+    if (vibeId) deps.host(vibeId, vibeFolder, 'closed');
+    // A dialog left open by a failure: its Cancel.
+    await js(win, `[...document.querySelectorAll('[data-companion-dialog] button, [data-companion-delete-confirm] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
+    project.remove();
+    await deps.home();
+  }
+}
+
+/**
+ * A companion on another agent: with a Vibe profile added, New companion lists it with Mistral's mark; Vibey created on
+ * it starts its session on that profile with its role, and Settings shows that agent and offers the look, which Vibe
+ * runs in a fork of its own. Delete takes it away. Skipped without the demo's Vibe.
+ */
+async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, beforeStarts: number, started: (id: string, folder: string) => void): Promise<string> {
+  const vibe = deps.vibeProfile();
+  if (!vibe) return 'ok: no Vibe profile to put a companion on (only with the demo\'s made-up Vibe)';
+  const name = 'Vibey';
+  const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
+  try {
+    if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion… again';
+    const picker = `document.querySelector('[data-companion-dialog] [data-companion-profile]')`;
+    if (!(await waitInPage(win, `!!${picker}`, 8_000))) return 'New companion offers no agent with a Vibe profile added';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
+    await js(win, `${picker}.click()`);
+    const option = `document.querySelector('[role=listbox] [role=option]:has([data-companion-profile-mark="vibe"])')`;
+    if (!(await waitInPage(win, `!!${option}`, 3_000))) return 'the agent list has no Vibe profile with Mistral\'s mark';
+    const profileId = (await js(win, `${option}.dataset.optionValue`)) as string;
+    await js(win, `${option}.click()`);
+    if (!(await waitInPage(win, `${picker}.dataset.value === ${JSON.stringify(profileId)}`, 3_000))) return 'picking the Vibe profile did not take';
+    await deps.shot('companion-new-vibe.png');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create on Vibe did not show the companion in the sidebar';
+    type Start = { kind: string; sessionId: string; cwd: string; appendSystem?: string; profileId?: string | null };
+    const own = () => lines<Start>(deps.logs.starts).slice(beforeStarts).find((l) => l.kind === 'companion' && l.appendSystem?.includes(`You are ${name}`));
+    if (!(await until(() => !!own(), 5_000))) return 'the Vibe companion’s session did not start';
+    const start = own()!;
+    started(start.sessionId, start.cwd);
+    if (start.profileId !== profileId) return `the Vibe companion started on ${String(start.profileId)}, not its Vibe profile`;
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'the Vibe companion’s row has no Edit…';
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    const card = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
+    // Edit… just after the New companion dialog closed can be lost while it settles: Settings' own nav then.
+    if (!(await waitInPage(win, `!!${card}`, 3_000))) {
+      const before = await js(win, `JSON.stringify({ settings: !!document.querySelector('[data-settings]'), page: document.querySelector('[data-settings-page]')?.dataset.settingsPage ?? null, dialog: !!document.querySelector('[role=dialog]'), menu: !!document.querySelector('[role=menu]') })`);
+      deps.note?.(`Edit… did not open Settings › Companions at once: ${String(before)}`);
+      await js(win, "document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]')?.click()");
+      if (await waitInPage(win, `!!document.querySelector('[data-settings-nav] [data-settings-section="companions"]')`, 3_000)) await js(win, `document.querySelector('[data-settings-nav] [data-settings-section="companions"]').click()`);
+    }
+    // Vibe runs the look on its own agent (a read-only fork), so Settings offers it; another agent's says it can't.
+    if (!(await waitInPage(win, `${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value === ${JSON.stringify(profileId)}`, 5_000))) {
+      const seen = await js(win, `JSON.stringify({ cards: document.querySelectorAll('[data-companion-settings]').length, agent: ${card}?.querySelector('[data-companion-settings-profile]')?.dataset.value ?? null, text: ${card}?.innerText.slice(0, 200) ?? null })`);
+      return `Settings does not show the Vibe profile as its agent (${String(seen)})`;
+    }
+    if (!(await js(win, `!!${card}.querySelector('[data-companion-look-kind]') && !${card}.querySelector('[data-companion-look-unavailable]')`))) return 'Settings does not offer the background look on Vibe, which runs it';
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'the Vibe companion’s row has no Delete…';
+    await js(win, `document.querySelector('[role=menu] [data-companion-delete]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-delete-confirm]')`, 2_000))) return 'Delete… did not ask first';
+    await js(win, `document.querySelector('[data-companion-delete-confirm] [data-confirm]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the Vibe companion did not go after Delete';
+    return 'ok: Vibey on a Vibe profile (picked by its mark) started on it with its role, and Settings showed its agent and offered its look';
+  } finally {
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});
+    vibe.remove();
+  }
+}

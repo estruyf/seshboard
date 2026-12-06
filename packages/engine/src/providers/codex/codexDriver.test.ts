@@ -95,7 +95,25 @@ describe('codexDriver', () => {
     const { server, driver } = setup();
     const visualize = { command: '/Apps/Seshboard', args: ['/Apps/visualize.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', mcpServers: { visualize } }, recorder().events);
-    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { config: { mcp_servers: { visualize: { ...visualize, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC } } } } });
+    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { config: { mcp_servers: { visualize: { ...visualize, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' } } } } });
+    await session.close();
+  });
+
+  it("lets a companion call its seshboard tools: approved in the config, and an approval Codex asks anyway accepted, for Seshboard's servers only", async () => {
+    const { server, driver } = setup();
+    const seshboard = { command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'companion' } };
+    const rec = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', instructions: 'You are Nova.', mcpServers: { seshboard } }, rec.events);
+    // Without the mode Codex asks before each call (its default `auto`, the tools carry no read-only hint).
+    expect(server.calls[0]).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'You are Nova.', config: { mcp_servers: { seshboard: { ...seshboard, default_tools_approval_mode: 'approve' } } } } });
+    const approval = (serverName: string) => ({ threadId: T, turnId: 'turn-1', serverName, mode: 'form', message: 'Allow start_session?', requestedSchema: { type: 'object', properties: {} }, _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'start_session' } });
+    await expect(server.ask('mcpServer/elicitation/request', approval('seshboard'))).resolves.toEqual({ action: 'accept', content: null, _meta: null });
+    expect(rec.permissions).toHaveLength(0);
+    // Another server's approval, and a plain elicitation of Seshboard's server, go the usual way (the real
+    // `codexPermissionRequest` refuses them; this fake shows a card for each).
+    void server.ask('mcpServer/elicitation/request', approval('github')).catch(() => {});
+    void server.ask('mcpServer/elicitation/request', { ...approval('seshboard'), _meta: null }).catch(() => {});
+    await vi.waitFor(() => expect(rec.permissions).toHaveLength(2));
     await session.close();
   });
 

@@ -40,6 +40,8 @@ export interface NotifierOptions {
   syncNotified?: { load(): string[]; save(keys: string[]): void };
   /** Settings → Show sessions from other apps. */
   showAllSessions: () => boolean;
+  /** Where companions keep their folders (`~/.seshboard/companions`): their chats are named without the folder. */
+  companionsFolder?: () => string | null;
   /** Settings › Notifications: notifications on or off, and the sounds. */
   alerts: () => AlertPrefs;
   /** Settings › Usage: Large context, and how a cost reads. */
@@ -107,7 +109,7 @@ export class Notifier {
   private badgeNow = 0;
 
   constructor(private readonly options: NotifierOptions) {
-    this.attention = new Attention({ external: options.showAllSessions });
+    this.attention = new Attention({ external: options.showAllSessions, ...(options.companionsFolder ? { companionsFolder: options.companionsFolder } : {}) });
     this.syncAlerts = new SyncAlerts(options.syncNotified?.load() ?? [], (keys) => options.syncNotified?.save(keys));
     this.cache = new CacheReminder({
       prefs: options.cachePrefs,

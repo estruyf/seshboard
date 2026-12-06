@@ -594,6 +594,11 @@ export function settingsIndex(): SettingEntry[] {
     { id: 'prompts-new', page: 'prompts', label: 'New prompt', detail: 'Prompts with blanks you fill in when you use them. Type / in any message box.', keywords: 'prompts templates snippets saved blanks create add', target: '[data-saved-prompts-new]' },
     { id: 'prompts-list', page: 'prompts', label: 'Saved prompts', detail: 'Every project, just for you, or shared with the project.', keywords: 'prompts templates snippets saved blanks share move delete edit', target: '[data-saved-prompts-settings]', fallback: '[data-settings-page="prompts"] section' },
 
+    // Companions
+    { id: 'companions', page: 'companions', label: 'Companions', detail: 'Agents you name that start sessions in their projects and keep notes.', keywords: 'companion agent assistant named nova always pause model effort instructions persona face body colour color voice look initial', target: '[data-companions-settings]', fallback: '[data-settings-page="companions"] section' },
+    { id: 'companions-look', page: 'companions', label: 'Background look', detail: 'When a companion looks over its projects and leaves suggestions.', keywords: 'companion background look schedule suggestions every hours away proactive', target: '[data-companion-look]', fallback: '[data-settings-page="companions"] section' },
+    { id: 'companions-rules', page: 'companions', label: 'Companion rules', detail: 'Ask, Allow or Block what a companion starts, messages and saves, per project.', keywords: 'companion rules allow block ask cards permissions approve automatic', target: '[data-companion-rules]', fallback: '[data-settings-page="companions"] section' },
+
     // Pipelines
     {
       id: 'pipelines',

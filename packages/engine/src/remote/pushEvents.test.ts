@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp } from '@seshboard/protocol';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds } from './pushEvents.ts';
+import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, withoutMuted } from './pushEvents.ts';
 
 const card = (signals: Partial<CatchUp['signals']> = {}, change: Partial<CatchUp> = {}): CatchUp => ({
   sessionId: 's',
@@ -65,6 +65,15 @@ describe('TurnEnds', () => {
     expect(ends.ended('a', 'needs-you')).toBe(false);
     expect(ends.ended('a', 'idle')).toBe(true);
     expect(ends.ended('b', 'idle')).toBe(false);
+  });
+});
+
+describe('withoutMuted (#424)', () => {
+  it('leaves out the devices that turned a companion off, for that companion’s pushes only', () => {
+    const targets = [{ deviceId: 'phone', mutedCompanions: ['c1'] }, { deviceId: 'tablet' }];
+    expect(withoutMuted(targets, 'c1').map((t) => t.deviceId)).toEqual(['tablet']);
+    expect(withoutMuted(targets, 'c2').map((t) => t.deviceId)).toEqual(['phone', 'tablet']);
+    expect(withoutMuted(targets, null).map((t) => t.deviceId)).toEqual(['phone', 'tablet']);
   });
 });
 

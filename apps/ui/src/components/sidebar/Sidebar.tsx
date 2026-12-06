@@ -73,6 +73,7 @@ import { useSync } from '../../state/syncStore.ts';
 import { SyncFooterState } from '../sync/SyncNotices.tsx';
 import { StarOnGithub } from './StarOnGithub.tsx';
 import { BrowserIntro } from './BrowserIntro.tsx';
+import { CompanionsIntro } from './CompanionsIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
 import { ComputerChip, useComputerTint } from '../computers/ComputerChip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
@@ -91,6 +92,9 @@ import { formatKeys, keysFor, matches, modKey } from '../../lib/shortcuts.ts';
 import { useQueueMenu } from '../queue/queueMenu.tsx';
 import { useQueueDrag } from '../queue/useQueueDrag.ts';
 import { QueueRow } from './QueueRow.tsx';
+import { CompanionsSection } from '../companions/CompanionsSection.tsx';
+import { isCompanionSession } from '../../state/companions.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
 import { reducedMotion, tween } from './archivedMotion.ts';
 import { usePipelines, runOfParent } from '../../state/pipelinesStore.ts';
 import { runIsActive } from '../../state/pipelines.ts';
@@ -908,7 +912,9 @@ export function Sidebar() {
   const unsentCount = useUnsentCount();
 
   const kept = useKeptSessions();
-  const all = useMemo(() => markKept(baseRows, kept).filter((row) => inScope(row, scope)), [baseRows, kept, scope]);
+  // A companion's own sessions show in the Companions section above the list, not in it (#424).
+  const companions = useCompanions((s) => s.companions);
+  const all = useMemo(() => markKept(baseRows, kept).filter((row) => inScope(row, scope) && !isCompanionSession(row.projectRoot, companions)), [baseRows, kept, scope, companions]);
   // Other computers' sessions sit in the same groups; the Computers filter can leave out any computer, this one too.
   // A computer set to Mine leaves out the others' sessions there (its chip's menu counts them); a search still finds
   // them, marked as theirs.
@@ -1572,6 +1578,7 @@ export function Sidebar() {
         aria-hidden={notSessions || undefined}
         data-sidebar-sessions={notSessions ? 'hidden' : 'shown'}
       >
+      <CompanionsSection />
       {noProjects && (
         <div className="mx-3 mb-2 grid justify-items-start gap-1 rounded-lg border border-dashed border-border px-3 py-2.5 text-ui" data-sidebar-onboarding>
           <p className="font-medium text-text">Add a project</p>
@@ -1798,6 +1805,7 @@ export function Sidebar() {
       )}
 
       <BrowserIntro />
+      <CompanionsIntro />
       <StarOnGithub sessions={all.length} />
       </div>
 

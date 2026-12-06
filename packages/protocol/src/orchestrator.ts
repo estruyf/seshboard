@@ -113,8 +113,8 @@ export const ORCHESTRATOR_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
  * says which tools it lists. The session goes under the one that asked, and reports back to no one.
  */
 
-/** Which tools the server lists: an orchestrator's four, or the one every other session gets. */
-export type OrchestratorRole = 'orchestrator' | 'session';
+/** Which tools the server lists: an orchestrator's four, a companion's (`companions.ts`), or every other session's. */
+export type OrchestratorRole = 'orchestrator' | 'session' | 'companion' | 'look';
 /** The env variable that makes the server list a session's tools instead of an orchestrator's. */
 export const ORCHESTRATOR_ROLE_ENV = 'SESHBOARD_ORCHESTRATOR_ROLE';
 /** The server's name for every session that is not an orchestrator: its tool is `mcp__seshboard__start_session`. */
@@ -186,6 +186,14 @@ export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { t
     return {
       title: `${agent} wants to start a session on ${ask.computer}: ${ask.project ?? ask.title}`,
       description: `"${ask.title}" runs there${who}${where}, with that computer’s limits, under this session in the sidebar.${reports} Its prompt is in the details.`,
+      alwaysLabel: null,
+    };
+  }
+  // A companion's start: in one of its projects, with "Started by" in its header, not under the companion.
+  if (ask.project) {
+    return {
+      title: `${agent} wants to start a session in ${ask.project}: ${ask.title}`,
+      description: `It runs${who}${where}, with the project’s own mode and model.${reports} Its prompt is in the details.`,
       alwaysLabel: null,
     };
   }

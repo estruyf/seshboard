@@ -64,6 +64,8 @@ const PLANS: Record<string, Plan> = {
   'sync-now': 'here',
   'sync-setup': 'hide',
   'setup-again': 'hide',
+  // Companions live in the main window's sidebar; their dialog and session open there.
+  'new-companion': 'hide',
   // The dialog lives in the main window only.
   'whats-new': 'hide',
   'memory-import-export': 'hide',
@@ -289,6 +291,8 @@ const PREFIX_PLANS: ReadonlyArray<readonly [string, Plan]> = [
   ['project:', 'main'],
   ['new-session-on:', 'hide'],
   ['show-only:', 'hide'],
+  ['go-to-companion:', 'hide'],
+  ['message-companion:', 'hide'],
   ['show-computer:', 'hide'],
 ];
 

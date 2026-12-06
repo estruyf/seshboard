@@ -18,7 +18,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, BUILT_IN_PIPELINES, costOf, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type RemoteAppUpdate, type CatchUp, type GitChanges, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
 import { NO_GLOBAL_MODEL } from '../packages/engine/src/remote/remoteView.ts';
@@ -71,6 +71,16 @@ interface DemoSession {
 const TOGGLE = 'a0000000-0000-4000-8000-000000000009';
 const ROW_RUN = 'run-demo-webhook-retries';
 
+/** The demo companion's own session (its chat). */
+const COMPANION_CHAT = 'a0000000-0000-4000-8000-00000000000f';
+const companionBase = { profileId: null, model: null, effort: null, instructions: '', paused: false, createdAt: Date.now() - 86_400_000 };
+let demoCompanions: NamedCompanion[] = [
+  { ...companionBase, id: 'demo-nova', name: 'Nova', projects: null, sessionId: COMPANION_CHAT, folder: '/demo/.seshboard/companions/nova', started: [
+    { sessionId: 'a0000000-0000-4000-8000-000000000004', title: 'Move the login form to the new API', projectRoot: '/demo/tideline', startedAt: Date.now() - 600_000, kind: 'worker' },
+    { sessionId: 'a0000000-0000-4000-8000-000000000003', title: 'Pick a cache for the tiles', projectRoot: '/demo/lighthouse', startedAt: Date.now() - 900_000, kind: 'worker' },
+  ], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'every', hours: 4 }, lastLookAt: Date.now() - 3_600_000, nextLookAt: Date.now() + 3 * 3_600_000, looking: false, looks: [{ at: Date.now() - 3_600_000, tokens: 41_000, suggestions: 1, error: null }], appearance: 'face', body: 'blob', color: 'violet', voice: 'calm', persona: '', suggestions: [{ id: 'demo-suggestion-1', companionId: 'demo-nova', projectRoot: '/demo/harbor-api', text: 'The upload retry test failed three times this week. Make it wait for the upload instead of a fixed delay.', state: 'new', createdAt: Date.now() - 3_500_000 }] },
+  { ...companionBase, id: 'demo-atlas', name: 'Atlas', projects: ['/demo/harbor-api'], sessionId: null, folder: '/demo/.seshboard/companions/atlas', started: [], rules: [], agent: 'Mistral Vibe', lookAvailable: true, look: { kind: 'off' }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [], appearance: 'face', body: 'screen', color: 'teal', voice: 'calm', persona: '' },
+];
 const SESSIONS: DemoSession[] = [
   { id: 'a0000000-0000-4000-8000-000000000001', title: 'Publish the beta', root: '/demo/tideline', branch: 'release/0.9', minutesAgo: 2, state: 'needs-you' },
   { id: 'a0000000-0000-4000-8000-000000000002', title: 'Fix the flaky upload test', root: '/demo/harbor-api', branch: 'fix/upload-retry', minutesAgo: 6, state: 'needs-you' },
@@ -86,6 +96,8 @@ const SESSIONS: DemoSession[] = [
   { id: 'a0000000-0000-4000-8000-00000000000c', title: 'Validate', root: '/demo/tideline', branch: 'feat/usage-cost', minutesAgo: 4, state: null, parentId: TOGGLE },
   { id: 'a0000000-0000-4000-8000-00000000000d', title: 'Plan', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 14, state: null, parentId: ROW_RUN },
   { id: 'a0000000-0000-4000-8000-00000000000e', title: 'Execute', root: '/demo/harbor-api', branch: 'feat/webhook-retries', minutesAgo: 0, state: 'running', parentId: ROW_RUN },
+  // A companion's chat (#424): its own session, in its folder; it sits in the Companions strip, not the list.
+  { id: COMPANION_CHAT, title: 'Nova', root: '/demo/.seshboard/companions/nova', branch: 'main', minutesAgo: 3, state: 'idle' },
 ];
 
 const HOUR = 60 * MINUTE;
@@ -828,6 +840,36 @@ const hub: RemoteHub = new RemoteHub({
   ],
   // An orchestrator (docs/orchestrator.md): Tidy up the release notes started Publish the beta, which waits on you, and
   // one start waits in the queue. Its workers are sessions the list has already, so no list gains a row.
+  // Companions (#424): Nova started Move the login form (working) and Pick a cache (which asks you); Atlas has no chat yet.
+  companions: {
+    list: () => demoCompanions,
+    start: async (id) => {
+      const companion = demoCompanions.find((c) => c.id === id);
+      if (!companion) throw new Error('No such companion.');
+      return companion.sessionId ?? COMPANION_CHAT;
+    },
+    rename: (id, name) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, name } : c));
+      hub.sessionsChanged();
+    },
+    setPaused: (id, paused) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, paused } : c));
+      hub.sessionsChanged();
+    },
+    answer: async (id, suggestionId) => {
+      demoCompanions = demoCompanions.map((c) => (c.id === id ? { ...c, suggestions: c.suggestions.filter((s) => s.id !== suggestionId) } : c));
+      hub.sessionsChanged();
+    },
+    activity: (id) => (id === 'demo-nova' ? { today: 182_000, week: 2_400_000 } : { today: 0, week: 0 }),
+    // An index (notes.md) and its topic files, as a companion keeps them.
+    notes: (id, path) => {
+      if (id !== 'demo-nova') return '';
+      if (path === 'people/elio.md') return '# Elio\n\n- Likes small pull requests.\n- Reviews in the morning.\n';
+      if (path === 'projects/tideline.md') return '# Tideline\n\n- Releases go out on Fridays.\n';
+      if (path) throw new Error('That notes file is gone.');
+      return '# Nova’s notes\n- [Elio](people/elio.md): how Elio likes to work\n- [Tideline](projects/tideline.md): releases on Fridays\n';
+    },
+  },
   orchestrators: () => [
     {
       sessionId: 'a0000000-0000-4000-8000-000000000006',

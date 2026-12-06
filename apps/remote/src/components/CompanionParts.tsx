@@ -1,0 +1,368 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowUp, Bot, ChevronRight, Clock, Lightbulb, Play } from 'lucide-react';
+import { SwipeRow } from './SwipeRow.tsx';
+import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex } from '@seshboard/protocol/remote-client';
+import { ACTIVITY_WORD, companionActivity, companionBadge, companionLine, faceImage, phoneFace, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
+import { Markdown } from './Markdown.tsx';
+import { Sheet } from './Sheet.tsx';
+import { Button, ComputerTag, SectionHeader } from './ui.tsx';
+
+/*
+ * Companions (#424) on the phone: the strip on Home, the group at the top of the drawer and the sidebar, "Started by
+ * Nova" over a session it started, and the sheets of its chat's menu (Rename, Notes).
+ */
+
+const STATE_DOT: Record<ListedCompanion['state'], string> = { 'needs-you': 'bg-warn', working: 'bg-accent-ink', idle: 'bg-faint' };
+
+/** Dark mode on the phone: Appearance's choice (`data-mode`), or the phone's own. */
+function useDark(): boolean {
+  const query = () => window.matchMedia('(prefers-color-scheme: dark)');
+  const read = () => (document.documentElement.dataset.mode ? document.documentElement.dataset.mode === 'dark' : query().matches);
+  const [dark, setDark] = useState(read);
+  useEffect(() => {
+    const update = () => setDark(read());
+    const list = query();
+    list.addEventListener('change', update);
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
+    return () => (list.removeEventListener('change', update), observer.disconnect());
+  }, []);
+  return dark;
+}
+
+/**
+ * A companion's 32px body with its state's eyes in the strip (the desktop's drawing), or its initial in its colour
+ * with a status dot; a computer from before faces sends no look, and it keeps the mark it had. Its name is beside it.
+ */
+function CompanionFace({ companion }: { companion: ListedCompanion }) {
+  const dark = useDark();
+  const image = faceImage(companion, dark);
+  if (image) return <img src={image} alt="" width={32} height={32} className="size-8 shrink-0" data-remote-companion-face={phoneFace(companion)} />;
+  if (companion.appearance === 'initial' && isCompanionColor(companion.color)) {
+    return (
+      <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full text-ui font-semibold" style={{ background: COMPANION_COLORS[companion.color][dark ? 'dark' : 'light'], color: dark ? '#1d1b2a' : '#fff' }} aria-hidden data-remote-companion-face="initial">
+        {companion.name.slice(0, 1).toUpperCase()}
+        <span className={`absolute -right-px -bottom-px size-2.5 rounded-full ring-2 ring-card ${STATE_DOT[companion.state]}`} />
+      </span>
+    );
+  }
+  return (
+    <span className="relative">
+      <Bot className="size-4 text-accent-ink" aria-hidden />
+      <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[companion.state]}`} />
+    </span>
+  );
+}
+
+/**
+ * The companions, what needs you first. `chips`: a row of chips that scrolls sideways (Home on a phone, the wide Home);
+ * `rows`: a group of rows (the drawer, the sidebar). A badge counts the questions waiting in its chat and its sessions.
+ */
+export function CompanionsStrip({ companions, prompts, variant, labelOf, selectedKey, onOpen }: { companions: readonly ListedCompanion[]; prompts: ReadonlyArray<{ sessionId: string }>; variant: 'chips' | 'rows'; labelOf?: (computer: string) => string | undefined; selectedKey?: string | null; onOpen: (companion: ListedCompanion) => void }) {
+  if (!companions.length) return null;
+  const ordered = stripOrder(companions);
+  if (variant === 'chips')
+    return (
+      <div className="scroll-row flex gap-2 px-4 pt-3" role="list" aria-label="Companions" data-remote-companions="chips">
+        {ordered.map((c) => {
+          const badge = companionBadge(c, prompts);
+          return (
+            <button
+              key={c.key}
+              type="button"
+              role="listitem"
+              onClick={() => onOpen(c)}
+              aria-label={`${c.name}, ${companionLine(c)}${badge ? `, ${badge} waiting on you` : ''}`}
+              className={`relative flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-border bg-card pr-3.5 pl-2.5 text-left active:bg-selected pointer-fine:min-h-9 ${c.paused ? 'opacity-70' : ''}`}
+              data-remote-companion={c.name}
+              data-remote-companion-state={c.state}
+            >
+              <CompanionFace companion={c} />
+              <span className="flex flex-col leading-tight">
+                <span className="text-ui font-semibold">{c.name}</span>
+                <span className="text-meta text-muted">{companionLine(c)}</span>
+              </span>
+              {badge > 0 && (
+                <span className="ml-0.5 rounded-full bg-warn px-1.5 text-meta font-semibold text-bg tabular-nums" data-remote-companion-badge>
+                  {badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  return (
+    <section aria-labelledby="companions-group" data-remote-companions="rows">
+      <SectionHeader id="companions-group" label="Companions" count={companions.length} />
+      <ul className="flex flex-col gap-0.5 pb-1">
+        {ordered.map((c) => {
+          const badge = companionBadge(c, prompts);
+          const label = labelOf?.(c.computer);
+          return (
+            <li key={c.key} className="flex flex-col">
+              <button
+                type="button"
+                onClick={() => onOpen(c)}
+                aria-current={selectedKey && selectedKey === c.sessionKey ? 'page' : undefined}
+                className={`mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-selected ${c.paused ? 'opacity-70' : ''}`}
+                data-remote-companion={c.name}
+                data-remote-companion-state={c.state}
+              >
+                <span className="relative shrink-0">
+                  <Bot className="size-4 text-accent-ink" aria-hidden />
+                  <span aria-hidden className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ${STATE_DOT[c.state]}`} />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex items-center gap-1.5 truncate text-body font-semibold">
+                    {c.name}
+                    {label && <ComputerTag name={label} />}
+                  </span>
+                  <span className="truncate text-meta text-muted">
+                    {c.projects} · {companionLine(c)}
+                  </span>
+                </span>
+                {badge > 0 && (
+                  <span className="rounded-full bg-warn px-1.5 text-meta font-semibold text-bg tabular-nums" data-remote-companion-badge>
+                    {badge}
+                  </span>
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** Over a session a companion started: "Started by Nova", which opens the companion's chat. */
+export function StartedByCompanion({ name, onOpen }: { name: string; onOpen: (() => void) | null }) {
+  return (
+    <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-started-by-companion={name}>
+      <div className="mx-auto flex w-full max-w-3xl items-center gap-2 text-meta text-muted">
+        {onOpen ? (
+          <Button variant="quiet" size="md" onClick={onOpen} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`Started by ${name}. Open its chat`}>
+            <ArrowUp className="size-4 shrink-0" aria-hidden />
+            <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
+            <span className="min-w-0 truncate">Started by {name}</span>
+          </Button>
+        ) : (
+          <span className="flex items-center gap-2 px-1">
+            <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
+            Started by {name}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Rename: one field, checked as the computer checks it (no spaces or @, at most 24 characters). */
+export function RenameCompanionSheet({ name, onSave, onClose }: { name: string; onSave: (name: string) => Promise<void>; onClose: () => void }) {
+  const [value, setValue] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const problem = value.trim() && value.trim() !== name ? companionNameError(value, []) : null;
+  const can = !busy && !!value.trim() && value.trim() !== name && !problem;
+  const save = async () => {
+    if (!can) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSave(value.trim());
+      onClose();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet
+      title={`Rename ${name}`}
+      onClose={onClose}
+      hook="companion-rename"
+      footer={
+        <Button variant="primary" onClick={() => void save()} disabled={!can} aria-busy={busy || undefined} className="w-full" data-remote-companion-rename-save>
+          {busy ? 'Renaming…' : 'Rename'}
+        </Button>
+      }
+    >
+      <form
+        className="flex flex-col gap-1.5 pt-1"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <input value={value} onChange={(event) => setValue(event.target.value)} maxLength={MAX_COMPANION_NAME} aria-label="Name" aria-invalid={problem !== null} autoCapitalize="words" spellCheck={false} className="field min-h-11 px-3 text-body" data-remote-companion-name />
+        <p className={`text-meta ${problem || error ? 'text-error' : 'text-muted'}`}>{problem ?? error ?? 'No spaces or @.'}</p>
+      </form>
+    </Sheet>
+  );
+}
+
+/**
+ * Its notes, to read (you edit them on the computer): the index, whose lines open their topic file (`read`), and Back
+ * to the index from one.
+ */
+export function CompanionNotesSheet({ name, text, read, onClose }: { name: string; text: string | null; read: (path: string) => Promise<string>; onClose: () => void }) {
+  const [file, setFile] = useState<{ path: string; title: string; text: string | null } | null>(null);
+  const lines = text ? readIndex(text) : [];
+  const open = (path: string, title: string) => {
+    setFile({ path, title, text: null });
+    void read(path).then(
+      (body) => setFile((f) => (f?.path === path ? { ...f, text: body } : f)),
+      () => setFile((f) => (f?.path === path ? { ...f, text: 'That file is gone.' } : f)),
+    );
+  };
+  return (
+    <Sheet title={file ? file.title : `${name}'s notes`} subtitle={file ? file.path : 'Edit them on your computer.'} onClose={onClose} tall hook="companion-notes">
+      <div className="pt-1" data-remote-companion-notes={file ? file.path : 'index'}>
+        {file ? (
+          <>
+            <Button variant="quiet" size="md" onClick={() => setFile(null)} className="-ml-2 mb-2 gap-1.5 px-2!" data-remote-companion-notes-back>
+              <ArrowUp className="size-4 -rotate-90" aria-hidden />
+              All notes
+            </Button>
+            {file.text === null ? <p className="text-body text-muted">Reading…</p> : <Markdown text={file.text} />}
+          </>
+        ) : text === null ? (
+          <p className="text-body text-muted">Reading…</p>
+        ) : !text.trim() ? (
+          <p className="text-body text-muted">No notes yet.</p>
+        ) : lines.length ? (
+          <ul className="flex flex-col">
+            {lines.map((line) => (
+              <li key={line.path}>
+                <button type="button" onClick={() => open(line.path, line.title)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-note={line.path}>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-body font-semibold">{line.title}</span>
+                    {line.summary && <span className="truncate text-meta text-muted">{line.summary}</span>}
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          // Notes from before the index: shown as they are.
+          <Markdown text={text} />
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/** Under a companion's chat header: its Activity's one line, which opens the sheet. */
+export function CompanionActivityBar({ line, waiting, onOpen }: { line: string; waiting: boolean; onOpen: () => void }) {
+  return (
+    <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-companion-bar>
+      <div className="mx-auto flex w-full max-w-3xl items-center">
+        <button type="button" onClick={onOpen} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left pointer-fine:min-h-8" aria-label={`Activity: ${line}. Show it`} data-remote-companion-activity-open>
+          <Bot className="size-4 shrink-0 text-accent-ink" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-ui">
+            <span className="font-semibold text-text">Activity</span>
+            <span className={waiting ? 'text-warn' : 'text-muted'} data-remote-companion-activity-line>
+              {' · '}
+              {line}
+            </span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const ACTIVITY_TONE: Record<ActivityState, string> = { working: 'text-accent-ink', waiting: 'text-warn', done: 'text-muted', failed: 'text-error' };
+
+/**
+ * A companion's Activity (#424, section 7): the questions waiting for you, what it started and how each is doing (a tap
+ * opens one), and its tokens today and this week. Suggestions (its background look) come in a later version.
+ */
+export function CompanionActivitySheet({ name, activity, titleOf, tokens, onOpen, onClose, suggestions }: { name: string; activity: ReturnType<typeof companionActivity>; titleOf: (key: string) => string; tokens: { today: number; week: number } | null; onOpen: (key: string) => void; onClose: () => void; /** Its suggestion cards (phase 4). */ suggestions?: ReactNode }) {
+  return (
+    <Sheet title={`${name}'s activity`} subtitle={tokens ? `${tokenWord(tokens.today)} tokens today · ${tokenWord(tokens.week)} this week` : activity.line} onClose={onClose} tall hook="companion-activity">
+      <div className="flex flex-col gap-3 pt-1">
+        {suggestions}
+        {activity.questions.length > 0 && (
+          <section aria-labelledby="companion-questions">
+            <SectionHeader id="companion-questions" label="Waiting for you" count={activity.questions.length} tone="text-warn" className="px-0" />
+            <ul className="flex flex-col">
+              {activity.questions.map((key) => (
+                <li key={key}>
+                  <button type="button" onClick={() => onOpen(key)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-question={key}>
+                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-warn" />
+                    <span className="min-w-0 truncate text-body">{titleOf(key)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <section aria-labelledby="companion-started">
+          <SectionHeader id="companion-started" label="Started" count={activity.rows.length} className="px-0" />
+          {activity.rows.length === 0 && <p className="text-body text-muted">Ask {name} for something. The sessions it starts show here.</p>}
+          <ul className="flex flex-col">
+            {activity.rows.map((row) => (
+              <li key={row.key}>
+                <button type="button" onClick={() => onOpen(row.key)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-row={row.key} data-activity-state={row.state}>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-body font-semibold">{row.title}</span>
+                    <span className="truncate text-meta text-muted">
+                      {row.projectName} · <span className={ACTIVITY_TONE[row.state]}>{ACTIVITY_WORD[row.state]}</span>
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </Sheet>
+  );
+}
+
+const tokenWord = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : String(n));
+
+/**
+ * What a companion's background look suggests (#424, sections 5 and 8): a card each, with Start (sent to it as a task),
+ * Not now and Never for this. A swipe right starts it, a swipe left is Not now.
+ */
+export function SuggestionCards({ name, suggestions, onAnswer }: { name: string; suggestions: NonNullable<ListedCompanion['suggestions']>; onAnswer: (id: string, action: 'start' | 'not-now' | 'never') => Promise<void> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  if (!suggestions.length) return null;
+  const answer = (id: string, action: 'start' | 'not-now' | 'never') => {
+    if (busy) return;
+    setBusy(id);
+    void onAnswer(id, action).finally(() => setBusy(null));
+  };
+  return (
+    <section aria-label={`${name}'s suggestions`} className="flex flex-col gap-2" data-remote-suggestions>
+      {suggestions.map((s) => (
+        <SwipeRow key={s.id} allowed={{ read: busy === null, archive: busy === null }} onAction={(side) => answer(s.id, side === 'read' ? 'start' : 'not-now')} actions={{ read: { label: 'Start', icon: <Play className="size-5" aria-hidden /> }, archive: { label: 'Not now', icon: <Clock className="size-5" aria-hidden /> } }}>
+          <article className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3" data-remote-suggestion={s.id}>
+            <p className="flex items-center gap-1.5 text-meta font-semibold text-link">
+              <Lightbulb className="size-3.5" aria-hidden />
+              {name} suggests{s.project ? ` · ${s.project}` : ''}
+            </p>
+            <p className="text-body [overflow-wrap:anywhere]">{s.text}</p>
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <Button size="md" variant="quiet" disabled={busy !== null} onClick={() => answer(s.id, 'never')} data-remote-suggestion-never>
+                Never
+              </Button>
+              <Button size="md" disabled={busy !== null} onClick={() => answer(s.id, 'not-now')} data-remote-suggestion-not-now>
+                Not now
+              </Button>
+              <Button size="md" variant="primary" disabled={busy !== null} aria-busy={busy === s.id || undefined} onClick={() => answer(s.id, 'start')} data-remote-suggestion-start>
+                Start
+              </Button>
+            </div>
+          </article>
+        </SwipeRow>
+      ))}
+    </section>
+  );
+}

@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
+import { connect as connectSocket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRpcClient, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults,type WorktreeFacts, type Contract, type DomLikePort, type LogEntry, type AskEvent, type TranscriptUpdate, type RpcClient } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
@@ -17,6 +18,7 @@ import { git } from './git/gitChanges.ts';
 import { userShell } from './system/shell.ts';
 import { scopeOf } from './usage/usageScanner.ts';
 import { shellName } from './terminals/outputMessage.ts';
+import { remoteCompanions } from './remote/remoteView.ts';
 
 const SESSION_ID = '33333333-3333-4333-8333-333333333333';
 /** The shell the engine's terminals run for the environment the tests give it: zsh here, PowerShell on Windows. */
@@ -2108,4 +2110,135 @@ describe('worktrees.list in a repository with many worktrees', () => {
     await new Promise((done) => setTimeout(done, 100));
     expect(facts.length).toBe(before);
   }, 120_000);
+});
+
+/**
+ * A Copilot CLI whose every session is its own (an id each, the options it got, what it was sent), for a companion on
+ * Copilot and the sessions around it.
+ */
+function copilotSessions() {
+  let count = 0;
+  const started: Array<{ id: string; options: CopilotSessionOptions; sends: string[]; emit: (event: CopilotEvent) => void }> = [];
+  const open = (id: string, options: CopilotSessionOptions): CopilotSdkSession => {
+    const record = { id, options, sends: [] as string[], emit: (_event: CopilotEvent) => {} };
+    started.push(record);
+    return {
+      sessionId: id,
+      on: (handler) => ((record.emit = handler), () => {}),
+      send: async ({ prompt }) => (record.sends.push(prompt), `m${record.sends.length}`),
+      abort: async () => {},
+      setModel: async () => {},
+      disconnect: async () => {},
+      rpc: {
+        mode: { set: async () => {} },
+        commands: { list: async () => ({ commands: [] }), invoke: async () => ({ kind: 'completed' }) },
+        mcp: { list: async () => ({ servers: [] }), enable: async () => {}, disable: async () => {}, restartServer: async () => {} },
+        skills: { list: async () => ({ skills: [] }) },
+        agent: { list: async () => ({ agents: [] }) },
+        name: { set: async () => {} },
+        history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: false, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
+      },
+    } as CopilotSdkSession;
+  };
+  const client: CopilotSdkClient = {
+    start: async () => {},
+    stop: async () => {},
+    getAuthStatus: async () => ({ isAuthenticated: true, statusMessage: 'octocat' }),
+    listModels: async () => [],
+    createSession: async (options) => open(`aaaaaaaa-0000-4000-8000-${String(++count).padStart(12, '0')}`, options),
+    resumeSession: async (id, options) => open(id, options),
+  };
+  return { client, started };
+}
+
+/** One call to a session's `seshboard` server, as its MCP server script makes it: a JSON line on the bridge's socket. */
+function bridgeCall(env: Record<string, string>, tool: string, args: Record<string, unknown>): Promise<{ text: string; error?: boolean }> {
+  return new Promise((done, failed) => {
+    const socket = connectSocket(env.SESHBOARD_ORCHESTRATOR_SOCKET!);
+    let buffered = '';
+    socket.on('data', (chunk) => {
+      buffered += chunk.toString();
+      const newline = buffered.indexOf('\n');
+      if (newline < 0) return;
+      socket.end();
+      done((JSON.parse(buffered.slice(0, newline)) as { result: { text: string; error?: boolean } }).result);
+    });
+    socket.on('error', failed);
+    socket.write(`${JSON.stringify({ id: 1, token: env.SESHBOARD_ORCHESTRATOR_TOKEN, tool, args })}\n`);
+  });
+}
+
+describe('a companion on another agent (#424), end to end', () => {
+  it('runs on Copilot: its role and server, @Nova, a message behind a card, start_session under its rules, Activity, Pause and the phone', async () => {
+    const copilot = copilotSessions();
+    const { engine, client: rpc, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.90' }) } });
+    engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await rpc.call('projects.add', { path: repo });
+    const { id: profileId } = await rpc.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const idle = (id: string) => copilot.started.filter((s) => s.id === id).forEach((s) => s.emit({ type: 'session.idle', data: {} }));
+    const permissionIn = async (sessionId: string) => {
+      let found: string | undefined;
+      await until(async () => !!(found = (await rpc.call('hosts.list', {})).permissions.find((p) => p.sessionId === sessionId)?.requestId));
+      return found!;
+    };
+
+    // Its own session on Copilot, in its folder: its role as the system message, and the server in the companion role.
+    const { id, sessionId } = await rpc.call('companions.create', { draft: { name: 'Nova', projects: null, profileId, model: null, effort: null, instructions: 'Keep pull requests small.' } });
+    expect(sessionId).toBe(copilot.started[0]!.id);
+    const own = copilot.started[0]!;
+    expect(own.options.systemMessage?.content).toContain('You are Nova');
+    expect(own.options.systemMessage?.content).toContain('Keep pull requests small.');
+    expect(own.options.mcpServers?.seshboard?.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('companion');
+    const novaEnv = own.options.mcpServers!.seshboard!.env;
+    expect((await rpc.call('companions.list', {})).companions[0]).toMatchObject({ id, agent: 'GitHub Copilot', lookAvailable: false, sessionId });
+    idle(sessionId!);
+
+    // @Nova from another session: it reaches Nova's chat, with that session linked.
+    await rpc.call('companions.message', { id, text: 'check the build', fromSessionId: SESSION_ID, attachments: [] });
+    await until(async () => own.sends.some((s) => s.includes('check the build')));
+    idle(sessionId!);
+
+    // Another session's agent messages Nova: a card in that session first, then the message arrives.
+    const other = await rpc.call('session.create', { cwd: repo, prompt: 'Hi', profileId });
+    const otherSession = copilot.started.find((s) => s.id === other.sessionId)!;
+    expect(otherSession.options.mcpServers?.seshboard?.env.SESHBOARD_ORCHESTRATOR_ROLE).toBe('session');
+    idle(other.sessionId);
+    const messaged = bridgeCall(otherSession.options.mcpServers!.seshboard!.env, 'message_session', { session: 'companion:Nova', text: 'The build is green' });
+    await rpc.call('session.respond', { requestId: await permissionIn(other.sessionId), decision: { behavior: 'allow' } });
+    expect((await messaged).error).toBeFalsy();
+    await until(async () => own.sends.some((s) => s.includes('The build is green')));
+
+    // start_session: Ask (a card in Nova's chat), then Allow (none), then Block (refused).
+    const asked = bridgeCall(novaEnv, 'start_session', { project: repo, title: 'Fix the parser', prompt: 'Fix it.', workspace: 'current' });
+    await rpc.call('session.respond', { requestId: await permissionIn(sessionId!), decision: { behavior: 'allow' } });
+    const first = await asked;
+    expect(first.error).toBeFalsy();
+    expect(first.text).toMatch(/as session \S+/);
+    await rpc.call('companions.setRule', { id, projectRoot: null, tool: 'start_session', choice: 'allow' });
+    const allowed = await bridgeCall(novaEnv, 'start_session', { project: repo, title: 'Add a test', prompt: 'Add it.', workspace: 'current' });
+    expect(allowed.text).toMatch(/^The user allowed it\. Started/);
+    await rpc.call('companions.setRule', { id, projectRoot: null, tool: 'start_session', choice: 'block' });
+    const blocked = await bridgeCall(novaEnv, 'start_session', { project: repo, title: 'Nope', prompt: 'No.', workspace: 'current' });
+    expect(blocked.error).toBe(true);
+
+    // Activity: what it started, and its tokens.
+    const listed = (await rpc.call('companions.list', {})).companions[0]!;
+    expect(listed.started.map((s) => s.title)).toEqual(expect.arrayContaining(['Fix the parser', 'Add a test']));
+    expect(await rpc.call('companions.activity', { id })).toEqual({ own: expect.objectContaining({ today: expect.any(Number) }), started: expect.objectContaining({ week: expect.any(Number) }) });
+
+    // Paused, it starts nothing, even under Allow.
+    await rpc.call('companions.setRule', { id, projectRoot: null, tool: 'start_session', choice: 'allow' });
+    await rpc.call('companions.setPaused', { id, paused: true });
+    const paused = await bridgeCall(novaEnv, 'start_session', { project: repo, title: 'Later', prompt: 'Later.', workspace: 'current' });
+    expect(paused.error).toBe(true);
+    expect(paused.text).toMatch(/paused/i);
+
+    // On the phone: Nova with its chat, paused, and what it started.
+    const phone = remoteCompanions((await rpc.call('companions.list', {})).companions, [], new Map());
+    expect(phone).toEqual([expect.objectContaining({ id, name: 'Nova', sessionId, paused: true, started: expect.arrayContaining([expect.any(String), expect.any(String)]) })]);
+  });
 });

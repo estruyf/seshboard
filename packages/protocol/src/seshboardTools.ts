@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { CANVAS_ICONS } from './canvasIcon.ts';
 import { ProjectAction } from './actions.ts';
 import { MAX_WORKER_TITLE, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_TOOL_SPECS, ORCHESTRATOR_TOOLS, SESSION_INSTRUCTIONS, SESSION_TOOL_SPECS, type OrchestratorRole, type OrchestratorToolSpec } from './orchestrator.ts';
+import { LOOK_INSTRUCTIONS, LOOK_TOOL_SPECS, LOOK_TOOLS } from './companionLook.ts';
+import { COMPANION_INSTRUCTIONS, COMPANION_ONLY_TOOLS, COMPANION_TOOL_SPECS, COMPANION_TOOLS } from './companions.ts';
 import { PipelineSave } from './pipelineSchema.ts';
 import { ScheduleSave } from './scheduleSchema.ts';
 import { TriggerSave } from './triggerSchema.ts';
@@ -52,11 +54,12 @@ export const SESHBOARD_TOOLS: readonly SeshboardTool[] = [...SESSION_CORE_TOOLS,
 /** An orchestrator also gets these on its own server: a pipeline as one of its tasks, and the computers it can start on. */
 export const ORCHESTRATOR_EXTRA_TOOLS = ['run_pipeline', 'get_run', 'list_computers'] as const satisfies readonly SeshboardTool[];
 /** Every tool name either server answers. */
-export type AnyServerTool = (typeof ORCHESTRATOR_TOOLS)[number] | SeshboardTool;
+export type AnyServerTool = (typeof ORCHESTRATOR_TOOLS)[number] | SeshboardTool | (typeof COMPANION_TOOLS)[number] | (typeof LOOK_TOOLS)[number];
 
 const SERVER = 'seshboard';
 /** Claude Code's names for them, allowed up front: the engine asks you on its own card before anything is saved or starts. */
-export const SESHBOARD_TOOL_NAMES: readonly string[] = SESHBOARD_TOOLS.map((tool) => `mcp__${SERVER}__${tool}`);
+/** With a companion's own tools: it gets the same server, in the `companion` role. */
+export const SESHBOARD_TOOL_NAMES: readonly string[] = [...SESHBOARD_TOOLS, ...COMPANION_ONLY_TOOLS].map((tool) => `mcp__${SERVER}__${tool}`);
 
 const text = (description: string, maxLength?: number) => ({ type: 'string', description, ...(maxLength ? { maxLength } : {}) });
 const flag = (description: string) => ({ type: 'boolean', description });
@@ -221,6 +224,25 @@ export function toolsFor(role: OrchestratorRole, set: SessionToolSet = 'all'): {
         : spec,
     );
     return { tools: [...ORCHESTRATOR_TOOLS, ...ORCHESTRATOR_EXTRA_TOOLS], specs: [...ORCHESTRATOR_TOOL_SPECS, ...extra], instructions: ORCHESTRATOR_INSTRUCTIONS };
+  }
+  if (role === 'look') {
+    // A companion's background look: its read tools, the automation's that read, and suggest, write_notes, notify_me.
+    const companion = toolsFor('companion', set);
+    const specs = LOOK_TOOLS.map((name) => LOOK_TOOL_SPECS.find((s) => s.name === name) ?? companion.specs.find((s) => s.name === name)!);
+    return { tools: LOOK_TOOLS, specs, instructions: LOOK_INSTRUCTIONS };
+  }
+  if (role === 'companion') {
+    // Its own tools, then notify_me and usage as every session has them.
+    // The automation tools take `project` there: a companion's own folder is no project.
+    const companionProject = text('One of your projects, by its name from list_projects. Leave out when you reach only one.');
+    const shared = COMPANION_TOOLS.filter((name) => !COMPANION_TOOL_SPECS.some((spec) => spec.name === name))
+      .map((name) => all.find((spec) => spec.name === name)!)
+      .map((spec) => {
+        const schema = spec.inputSchema as { properties?: Record<string, unknown> };
+        if (spec.name === 'notify_me' || spec.name === 'usage' || spec.name === 'get_run') return spec;
+        return { ...spec, inputSchema: { ...spec.inputSchema, properties: { ...(schema.properties ?? {}), project: companionProject } } };
+      });
+    return { tools: COMPANION_TOOLS, specs: [...COMPANION_TOOL_SPECS, ...shared], instructions: COMPANION_INSTRUCTIONS };
   }
   const names: readonly SeshboardTool[] = set === 'sessions' ? SESSION_CORE_TOOLS : SESHBOARD_TOOLS;
   return { tools: names, specs: all.filter((spec) => (names as readonly string[]).includes(spec.name)), instructions: set === 'sessions' ? SESSIONS_ONLY_INSTRUCTIONS : SESHBOARD_INSTRUCTIONS };

@@ -86,6 +86,8 @@ import {
   type OrchestratorInfo,
   type StartedChild,
   remoteOnlyBranches,
+  NOTE_FILE_MAX,
+  type NamedCompanion,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -98,7 +100,7 @@ import { RemoteServer } from './remoteServer.ts';
 import { nextFreePort } from './freePort.ts';
 import { RemoteLog } from './remoteLog.ts';
 import { findTool, Tunnel, type TunnelTool } from './tunnel.ts';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
+import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
 import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
@@ -128,6 +130,8 @@ type PushEntry = {
   vapid?: VapidKeys;
   /** What its pushes start with: this computer's name, for a device paired with more than one. */
   label?: string;
+  /** Companions whose pushes it doesn't want (#424), by id. */
+  mutedCompanions?: string[];
 };
 const DEFAULT_SETTINGS: RemoteSettings = { enabled: false, tunnel: 'cloudflare', customUrl: null, ngrokDomain: null, port: REMOTE_DEFAULT_PORT };
 /** Waits before starting a tunnel again after it stopped by itself: longer each time, up to a minute. */
@@ -235,6 +239,16 @@ export interface RemoteHubOptions {
   startedChildren?(): readonly StartedChild[];
   /** The agent links (#419 phase 3) with their peers' computers, for "Linked with …" on the phone. */
   links?(): readonly LinkWithComputer[];
+  /** Companions (#424): the list the phone shows, and what the phone may do to one. Left out (tests): none. */
+  companions?: {
+    list(): readonly NamedCompanion[];
+    start(id: string): Promise<string>;
+    rename(id: string, name: string): void;
+    setPaused(id: string, paused: boolean): void;
+    notes(id: string, path?: string): string;
+    activity(id: string): { today: number; week: number };
+    answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
+  };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
   scope(): 'switchboard' | 'all';
@@ -474,6 +488,12 @@ export class RemoteHub {
 
   /** Every Remote log line: to the app's windows, and to `remote.log` when the engine keeps one. */
   private readonly log: RemoteHubOptions['log'];
+  /** The engine's companions, or none (a hub without them: tests, an older engine). */
+  private companions(): NonNullable<RemoteHubOptions['companions']> {
+    const companions = this.options.companions;
+    if (!companions) throw new RpcError('NOT_FOUND', 'No companions here');
+    return companions;
+  }
   /** When the next address stops waiting, so Settings › Remote stops saying it's blocked. */
   private blockTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -509,6 +529,7 @@ export class RemoteHub {
       appVersion: options.appVersion,
       ...(options.computerName ? { computerName: options.computerName } : {}),
       appIcon: () => this.appIcon,
+      companions: !!options.companions,
       // Seshboard on another computer pairs and connects as a phone does (docs/remote-access.md, Other computers).
       origins: () => [...remoteAppOrigins(this.appUrl, this.previewApp), REMOTE_DESKTOP_ORIGIN],
       address: () => this.address,
@@ -995,7 +1016,9 @@ export class RemoteHub {
     const entries = this.pushEntries();
     if (!entries.length) return;
     const known = new Set(this.devices.list().map((d) => d.id));
-    const targets = pushTargets(entries, payload.kind, new Set(this.visible.values()), known, this.present);
+    // A companion's chat (its notify_me, its questions) goes only to the devices that didn't turn that companion off.
+    const companion = this.options.companions?.list().find((c) => c.sessionId === payload.sessionId)?.id ?? null;
+    const targets = withoutMuted(pushTargets(entries, payload.kind, new Set(this.visible.values()), known, this.present), companion);
     if (!targets.length) return;
     // At most 32 characters: a newer push about the same session replaces one the phone hasn't had yet.
     const topic = createHash('sha256').update(`${payload.kind}:${payload.sessionId}`).digest('base64url').slice(0, 32);
@@ -1014,20 +1037,31 @@ export class RemoteHub {
 
   // --- What a phone may do --------------------------------------------------------------------------------------
 
+  /**
+   * Projects' names by folder, for what a phone shows: a companion's folder is named after the companion, so its chat
+   * says "Nova" and never its folder's id.
+   */
+  private projectNames(): Map<string, string> {
+    const names = new Map(this.options.projects().map((p) => [p.root, p.name]));
+    for (const companion of this.options.companions?.list() ?? []) names.set(companion.folder, companion.name);
+    return names;
+  }
+
   private list(): RemoteSessions {
-    const projectNames = new Map(this.options.projects().map((p) => [p.root, p.name]));
+    const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
     const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
     const triggers = this.options.triggerSessions?.();
     const orchestrators = this.options.orchestrators?.();
     const started = this.options.startedChildren?.();
+    const companions = this.options.companions?.list();
     const links = this.options.links?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
   private archived(): RemoteArchivedSession[] {
-    const projectNames = new Map(this.options.projects().map((p) => [p.root, p.name]));
+    const projectNames = this.projectNames();
     const runs = this.options.pipelines?.runs();
     return remoteArchived(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, ...(runs ? { runs } : {}) });
   }
@@ -1160,10 +1194,12 @@ export class RemoteHub {
     // Found as read_session finds it: one in Done still takes its starter's or its link's messages.
     const listed = this.readable(sessionId);
     if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
-    this.checkAgent(device, agent, 'message', listed.projectId);
+    // A companion's chat (#424) is in no project: agents there may message it where the Message level allows.
+    const companion = this.options.companions?.list().some((c) => c.sessionId === sessionId) ?? false;
+    this.checkAgent(device, agent, 'message', companion ? null : listed.projectId);
     const origin = this.origins.agentOf(sessionId);
     const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
-    if (!started && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
+    if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
       this.log('info', `Remote: refused a message from "${agent.title}" on ${device.name} to "${listed.title}": not started by it, not linked`);
       throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
     }
@@ -1579,6 +1615,18 @@ export class RemoteHub {
         const peer = engineKey && device.kind === 'computer' ? this.options.peerByKey?.(engineKey) : null;
         return peer ? { ...policy, deviceId: peer.deviceId, out: peer.out } : policy;
       },
+      // Its companions as targets by name (#424): behind Read, with only the projects this device may see.
+      'agents.companions': ({ agent }) => {
+        const policy = this.checkAgent(device, agent, 'read', null);
+        const names = new Map(this.yourProjects().map((p) => [p.root, p.name]));
+        const visible = (root: string) => policy?.projects === 'all' || !policy || policy.projects.includes(projectIdOf(root));
+        const companions = (this.options.companions?.list() ?? []).slice(0, 50).map((c) => {
+          const roots = c.projects ?? [...names.keys()];
+          return { name: c.name, sessionId: c.sessionId, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null };
+        });
+        this.log('info', `Remote: "${agent.title}" on ${device.name} listed the companions`);
+        return { companions };
+      },
       'sessions.find': async ({ projectId, query, limit, agent }) => {
         const project = this.project(projectId);
         this.checkAgent(device, agent, 'read', projectId);
@@ -1671,11 +1719,11 @@ export class RemoteHub {
         return readPreviewImage(await this.sharedFile(sessionId, path), REMOTE_FILE_IMAGE_BYTES);
       },
       'push.key': () => ({ publicKey: this.vapid().publicKey }),
-      'push.subscribe': ({ subscription, needsYou, finished, reminders, onlyWhenAway, vapid, label }) => {
+      'push.subscribe': ({ subscription, needsYou, finished, reminders, onlyWhenAway, vapid, label, mutedCompanions }) => {
         // Only the browsers' push services: a phone can't make the engine send requests anywhere else.
         if (!isPushEndpoint(subscription.endpoint)) throw new RpcError('INVALID_PARAMS', 'Not a push service this app knows');
         if (vapid && !validVapidKeys(vapid)) throw new RpcError('INVALID_PARAMS', 'Not a VAPID key pair');
-        this.setPush(device.id, { subscription, needsYou, finished, ...(reminders !== undefined ? { reminders } : {}), ...(onlyWhenAway ? { onlyWhenAway } : {}), ...(vapid ? { vapid } : {}), ...(label ? { label } : {}) });
+        this.setPush(device.id, { subscription, needsYou, finished, ...(reminders !== undefined ? { reminders } : {}), ...(onlyWhenAway ? { onlyWhenAway } : {}), ...(vapid ? { vapid } : {}), ...(label ? { label } : {}), ...(mutedCompanions?.length ? { mutedCompanions } : {}) });
         return {};
       },
       'push.unsubscribe': () => {
@@ -1683,6 +1731,40 @@ export class RemoteHub {
         return {};
       },
       'theme.get': () => ({ theme: this.theme }),
+      // Companions (#424): each call goes to the engine's own, as the computer's menu does, and is in the log.
+      'companion.start': async ({ id }) => ({ sessionId: await this.companions().start(id) }),
+      'companion.rename': ({ id, name }) => {
+        const was = this.companions().list().find((c) => c.id === id)?.name;
+        try {
+          this.companions().rename(id, name);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} renamed the companion ${JSON.stringify(was)} to ${JSON.stringify(name)}`);
+        return {};
+      },
+      'companion.pause': ({ id, paused }) => {
+        this.companions().setPaused(id, paused);
+        this.log('info', `Remote: ${device.name} ${paused ? 'paused' : 'resumed'} a companion`);
+        return {};
+      },
+      'companion.activity': ({ id }) => this.companions().activity(id),
+      'companion.suggestion': async ({ id, suggestionId, action }) => {
+        try {
+          await this.companions().answer(id, suggestionId, action);
+        } catch (error) {
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} answered a companion's suggestion: ${action}`);
+        return {};
+      },
+      'companion.notes': ({ id, path }) => {
+        try {
+          return { text: this.companions().notes(id, path).slice(0, NOTE_FILE_MAX) };
+        } catch (error) {
+          throw new RpcError('NOT_FOUND', (error as Error).message);
+        }
+      },
       'automation.get': async () => {
         const automation = await this.options.automation?.read();
         if (!automation) return { triggers: [], triggersSwitch: { on: true, offSince: null, offUntil: null }, schedulesSwitch: { on: true, offSince: null, offUntil: null }, schedules: 0 };

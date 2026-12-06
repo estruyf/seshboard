@@ -109,6 +109,48 @@ describe('ProviderHosts orchestrator', () => {
   });
 });
 
+describe('ProviderHosts companions (#424)', () => {
+  it("starts a companion in its own folder with its system text and the server's companion role, and resumes it with both", async () => {
+    const started: Array<{ servers: unknown; instructions: unknown; resume: unknown }> = [];
+    const folder = '/home/.seshboard/companions/nova';
+    const asked: Array<string | null> = [];
+    const companion = { command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'companion' } };
+    // The engine gives a companion's own folder the companion role (`sessionsServer`), and its system text on a resume.
+    const { hosts, driver } = setup([], {
+      sessionsServer: async (_id, cwd) => (asked.push(cwd), cwd === folder ? companion : null),
+      sessionCwd: () => folder,
+      appendSystemFor: (id) => (id === ID ? 'You are Nova.' : null),
+    });
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push({ servers: config.mcpServers, instructions: config.instructions, resume: config.resume ?? null }), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: folder, prompt: 'Hello', attachments: [], model: null, appendSystem: 'You are Nova.' });
+    await hosts.close(ID);
+    await send(hosts, 'And now?');
+    expect(asked).toEqual([folder, folder]);
+    expect(started).toEqual([
+      { servers: { seshboard: companion }, instructions: 'You are Nova.', resume: null },
+      { servers: { seshboard: companion }, instructions: 'You are Nova.', resume: ID },
+    ]);
+  });
+
+  it("looks around only where the driver can, in a fork with the look's server, with the tokens it reports", async () => {
+    const { hosts, driver } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova' });
+    expect(hosts.canLook('work-copilot')).toBe(false);
+    await expect(hosts.lookAround(ID, 'Look around.', { command: 'node', args: [], env: {} }, ['suggest'])).rejects.toThrow('not available');
+    const looks: unknown[] = [];
+    const usage = [{ model: 'mistral-large-latest', tokens: { input: 900, output: 120, cacheRead: 3_000, cacheWrite: 0 } }];
+    let reported: typeof usage | null = usage;
+    driver.look = async (params) => (looks.push({ cwd: params.cwd, server: params.server.name, tools: params.tools }), params.onFork('fork-1'), { answer: 'Left one suggestion.', spent: 0, usage: reported });
+    expect(hosts.canLook('work-copilot')).toBe(true);
+    const server = { command: 'node', args: [], env: { SESHBOARD_ORCHESTRATOR_ROLE: 'look' } };
+    expect(await hosts.lookAround(ID, 'Look around.', server, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage });
+    expect(looks).toEqual([{ cwd: '/home/.seshboard/companions/nova', server: 'seshboard', tools: ['suggest'] }]);
+    // A provider that reports nothing: unknown, not 0.
+    reported = null;
+    expect(await hosts.lookAround(ID, 'Look around.', server, ['suggest'])).toEqual({ answer: 'Left one suggestion.', usage: [], usageUnknown: true });
+  });
+});
+
 describe('ProviderHosts: a session asks to start another', () => {
   it('starts other sessions with the seshboard server, and an orchestrator without it', async () => {
     const started: unknown[] = [];
@@ -136,6 +178,14 @@ describe('ProviderHosts: a session asks to start another', () => {
     hosts.respond(asked[1]!.requestId, { behavior: 'deny' });
     await expect(denied).resolves.toBe(false);
     await expect(hosts.askStart('not-running', ask)).resolves.toBe(false);
+  });
+
+  it("asks as the companion on a companion's own chat, naming the project", async () => {
+    const asked: PermissionRequest[] = [];
+    const { hosts } = setup([], { onPermission: (request) => void asked.push(request), askerFor: (id) => (id === ID ? 'Smokey' : null) });
+    await send(hosts, 'hello');
+    void hosts.askStart(ID, { title: 'Fix the login', prompt: 'Fix it.', agent: null, workspace: 'worktree', project: 'acme-store' });
+    expect(asked[0]!.title).toBe('Smokey wants to start a session in acme-store: Fix the login');
   });
 });
 

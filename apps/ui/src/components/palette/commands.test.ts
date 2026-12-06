@@ -81,6 +81,7 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
     reviewComments: 0,
     canContinueInVSCode: false,
     computers: [],
+    companions: [],
     sync: null,
     ...over,
   };

@@ -131,6 +131,11 @@ export interface HostConfig {
   sessions?: McpStdioServer | null;
   /** More text for after Claude Code's prompt: an orchestrator's role, a project's instructions for its sessions. */
   appendSystem?: string | null;
+  /**
+   * A new session's title (the SDK's `title`): Claude Code then keeps it instead of making one from the first message.
+   * Set from outside instead (a rename after the start), its own title from the first turn comes later and wins.
+   */
+  title?: string | null;
   /** The project's own workflow text for plan mode (the SDK's `planModeInstructions`); Claude Code keeps its read-only rules. Absent or empty: its default. */
   planModeInstructions?: string | null;
 }
@@ -202,6 +207,7 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
     env: { ...config.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
     pathToClaudeCodeExecutable: config.claudePath,
     systemPrompt: systemPromptFor(config.skimMarks, config.appendSystem),
+    ...(config.title ? { title: config.title } : {}),
     settingSources: ['user', 'project', 'local'],
     includePartialMessages: true,
     enableFileCheckpointing: true,

@@ -2309,6 +2309,11 @@ describe('buildOptions', () => {
     expect(buildOptions(config, () => {}).mcpServers).toBeUndefined();
   });
 
+  it("starts with the title it was given (a companion's name), so Claude Code makes none from the first message", () => {
+    expect(buildOptions({ ...config, title: 'Nova' }, () => {}).title).toBe('Nova');
+    expect(buildOptions(config, () => {})).not.toHaveProperty('title');
+  });
+
   it("appends Skim's instruction to Claude Code's prompt only when it is on", () => {
     expect(buildOptions({ ...config, skimMarks: true }, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code', append: SKIM_MARKS_PROMPT });
     expect(buildOptions(config, () => {}).systemPrompt).toEqual({ type: 'preset', preset: 'claude_code' });

@@ -32,6 +32,7 @@ import {
   type BrowserAsk,
   SESSION_TOOL_PREFIX,
   sessionStartPromptText,
+  SESSIONS_SERVER,
   approvalReplyOf,
   type ApprovalAnswer,
   type ApprovalAsk,
@@ -49,6 +50,11 @@ import { createMemorySessionSettings, type SessionSettingsStore } from './sessio
 import { summarise, type StoredUpNext } from './upNextStore.ts';
 import { limitPrefixes, type LimitStop } from '../usageLimit/usageLimit.ts';
 import type { McpStdioServer } from '../providers/provider.ts';
+import { lookAllows, LOOK_REASON } from '../companions/lookGuard.ts';
+
+/** A background look's most steps and time (#424): reading several projects takes more than a side question. */
+const LOOK_MAX_TURNS = 30;
+const LOOK_TIMEOUT_MS = 10 * 60_000;
 
 /** The two SDK entry points the manager needs; injected so tests can fake Claude Code. */
 export interface SdkRuntime {
@@ -181,6 +187,8 @@ export interface HostManagerDeps {
   sessionsServer?: (sessionId: () => string | null, cwd: string | null) => Promise<McpStdioServer | null>;
   isOrchestrator?: (sessionId: string) => boolean;
   appendSystemFor?: (sessionId: string) => string | null;
+  /** Who asks on a session's own cards when it is not "Claude Code": a companion's own chat asks as the companion ("Nova"). */
+  askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
   planModeInstructionsFor?: (cwd: string) => string | null;
 }
@@ -268,6 +276,8 @@ export interface CreateParams {
   orchestrator?: boolean;
   /** Text for after Claude Code's prompt: an orchestrator's role, a project's instructions for a session one starts. */
   appendSystem?: string | null;
+  /** Its title from the start (a companion's own session: the companion's name), instead of one Claude Code makes. */
+  title?: string | null;
   /**
    * Auto picks the model after the session has opened: it starts on `model`, shows your message and that Auto is
    * choosing, and the message goes once the pick is in (and setup has finished). Null model: the default model.
@@ -355,7 +365,7 @@ export class HostManager {
     await this.deps.links?.warm(params.prompt);
     // A warm process started without the read-only hook, the orchestrator's tools and any text after the prompt, and
     // in another folder than a worktree still being made.
-    const warm = params.readOnly || params.orchestrator || params.appendSystem || params.prepare ? undefined : this.takeWarm(params);
+    const warm = params.readOnly || params.orchestrator || params.appendSystem || params.title || params.prepare ? undefined : this.takeWarm(params);
     const sessionId = warm?.sessionId ?? randomUUID();
     const host = await this.spawn(
       {
@@ -371,6 +381,7 @@ export class HostManager {
         ...(params.readOnly ? { readOnly: true } : {}),
         ...(params.orchestrator ? { orchestrate: true } : {}),
         ...(params.appendSystem ? { appendSystem: params.appendSystem } : {}),
+        ...(params.title ? { title: params.title } : {}),
       },
       warm,
     );
@@ -975,6 +986,77 @@ export class HostManager {
   }
 
   /**
+   * A companion's background look (#424, section 5): one turn in a short-lived fork of its session, as Ask about this
+   * session forks one (`forkSession`, `persistSession: false`, an ephemeral id), with its `seshboard` server in the
+   * `look` role. A PreToolUse hook lets only reading and the look's own tools through (`lookAllows`): it suggests work,
+   * writes notes and notifies, and nothing else. Its tokens come back per model, for the caller to record.
+   */
+  async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs = LOOK_TIMEOUT_MS): Promise<AskResult> {
+    const cwd = this.deps.sessionCwd(sessionId);
+    if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
+    const profileId = this.deps.sessionProfile(sessionId);
+    const settings = this.settings.get(sessionId);
+    const model = this.running(sessionId)?.info.model ?? settings?.model ?? null;
+    const [env, claudePath, sdk] = await Promise.all([this.deps.env(profileId), this.deps.claudePath(), this.deps.sdk()]);
+    const helperId = randomUUID();
+    this.deps.ephemeral?.add(helperId);
+    const input: AsyncIterable<SDKUserMessage> = (async function* () {
+      yield { type: 'user', message: { role: 'user', content: [{ type: 'text', text: prompt }] }, parent_tool_use_id: null } satisfies SDKUserMessage;
+    })();
+    const guard: HookCallback = async (hook) => {
+      const tool = hook as { tool_name?: string; tool_input?: unknown };
+      const allowed = lookAllows(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: LOOK_REASON }) } };
+    };
+    const query = sdk.query({
+      prompt: input,
+      options: {
+        resume: sessionId,
+        forkSession: true,
+        sessionId: helperId,
+        persistSession: false,
+        cwd,
+        env,
+        pathToClaudeCodeExecutable: claudePath,
+        settingSources: ['user', 'project', 'local'],
+        systemPrompt: systemPromptFor(this.skimMarks, this.deps.appendSystemFor?.(sessionId)),
+        mcpServers: { [SESSIONS_SERVER]: { type: 'stdio', ...server } },
+        maxTurns: LOOK_MAX_TURNS,
+        permissionMode: 'default',
+        hooks: { PreToolUse: [{ hooks: [guard] }] },
+        canUseTool: async (name, toolInput) => (lookAllows(name, toolInput) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: LOOK_REASON }),
+        ...(model ? { model } : {}),
+        stderr: (data) => this.deps.log('debug', `[claude look] ${data.trimEnd()}`),
+      },
+    });
+    const responses = new Map<string, AskUsage>();
+    let answer: string | null = null;
+    let error: string | undefined;
+    const run = async () => {
+      for await (const event of query) {
+        if (event.type === 'assistant') {
+          const usage = readUsage(event.message);
+          if (usage) responses.set(usage.key, { model: usage.model, tokens: usage.tokens });
+        } else if (event.type === 'result') {
+          if (event.subtype === 'success' && !event.is_error && event.num_turns === 0 && !event.result) continue;
+          if (event.subtype === 'success' && !event.is_error) answer = event.result;
+          else error = event.subtype === 'error_max_turns' ? 'The look needed more steps than it gets.' : (('errors' in event && event.errors[0]) || 'The look failed.');
+          break;
+        }
+      }
+    };
+    try {
+      await Promise.race([run(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('The look took too long.')), timeoutMs))]);
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      query.close();
+      setTimeout(() => this.deps.ephemeral?.delete(helperId), 30_000).unref?.();
+    }
+    return { answer, ...(error ? { error } : {}), usage: sumByModel([...responses.values()]) };
+  }
+
+  /**
    * One question without a session (Fit with AI): a short-lived Claude Code process on the profile and model answers
    * `prompt` in one step, with no tools (and a PreToolUse hook that refuses any), no MCP servers, no settings files (so
    * no CLAUDE.md, memory or hooks of yours) and in the home folder, so it reads nothing but the prompt.
@@ -1417,7 +1499,7 @@ export class HostManager {
    */
   async askBrowser(sessionId: string, ask: BrowserAsk): Promise<BrowserAnswer> {
     let answer: BrowserAnswer = 'deny';
-    const allowed = await this.askOwn(sessionId, `mcp__browser__${ask.tool}`, ask.input, { ...browserPromptText('Claude Code', ask), sessionAllow: true, answer: (picked) => (answer = picked) });
+    const allowed = await this.askOwn(sessionId, `mcp__browser__${ask.tool}`, ask.input, { ...browserPromptText(this.asker(sessionId), ask), sessionAllow: true, answer: (picked) => (answer = picked) });
     return allowed ? answer : 'deny';
   }
 
@@ -1426,7 +1508,7 @@ export class HostManager {
    * Allow and Deny only. True when you allowed it.
    */
   askStart(sessionId: string, ask: SessionStartAsk): Promise<boolean> {
-    return this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText('Claude Code', ask), sessionAllow: false });
+    return this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, { ...ask }, { ...sessionStartPromptText(this.asker(sessionId), ask), sessionAllow: false });
   }
 
   /**
@@ -1434,8 +1516,13 @@ export class HostManager {
    * approval card, in every permission mode. Your answer, with what you ticked or saved in the editor.
    */
   async askApproval(sessionId: string, ask: ApprovalAsk): Promise<ApprovalAnswer> {
-    const result = await this.askOwnResult(sessionId, ask.tool, ask.input, { title: `Claude Code ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
+    const result = await this.askOwnResult(sessionId, ask.tool, ask.input, { title: `${this.asker(sessionId)} ${ask.title}`, description: ask.description, alwaysLabel: null, sessionAllow: false, approval: ask.card });
     return result.behavior === 'allow' ? { allowed: true, message: null, reply: approvalReplyOf(result.updatedInput) } : { allowed: false, message: result.message || null, reply: {} };
+  }
+
+  /** Who its own cards say asks: Claude Code, or the companion whose chat this is. */
+  private asker(sessionId: string): string {
+    return this.deps.askerFor?.(sessionId) ?? 'Claude Code';
   }
 
   /** A card Seshboard raises itself, not Claude Code: the session waits on you while it is open. */

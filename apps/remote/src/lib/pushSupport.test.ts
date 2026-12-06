@@ -38,10 +38,11 @@ describe('push helpers', () => {
 
   it('keeps the switches, both on and only while away by default', () => {
     const away = { needsYou: true, finished: true };
-    expect(parsePrefs(null)).toEqual({ on: false, needsYou: true, finished: true, onlyWhenAway: away });
-    expect(parsePrefs('{"on":true,"finished":false}')).toEqual({ on: true, needsYou: true, finished: false, onlyWhenAway: away });
-    expect(parsePrefs('{"on":true,"onlyWhenAway":{"needsYou":false}}')).toEqual({ on: true, needsYou: true, finished: true, onlyWhenAway: { needsYou: false, finished: true } });
-    expect(parsePrefs('not json')).toEqual({ on: false, needsYou: true, finished: true, onlyWhenAway: away });
+    const none: string[] = [];
+    expect(parsePrefs(null)).toEqual({ on: false, needsYou: true, finished: true, onlyWhenAway: away, mutedCompanions: none });
+    expect(parsePrefs('{"on":true,"finished":false}')).toEqual({ on: true, needsYou: true, finished: false, onlyWhenAway: away, mutedCompanions: none });
+    expect(parsePrefs('{"on":true,"onlyWhenAway":{"needsYou":false}}')).toEqual({ on: true, needsYou: true, finished: true, onlyWhenAway: { needsYou: false, finished: true }, mutedCompanions: none });
+    expect(parsePrefs('not json')).toEqual({ on: false, needsYou: true, finished: true, onlyWhenAway: away, mutedCompanions: none });
   });
 
   it('reads and changes a moment as Always, Away or Off', () => {

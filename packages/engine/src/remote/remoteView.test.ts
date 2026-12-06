@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, checkRemoteSessions, RemoteSessions, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { agentLinksOf, projectIdOf, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
+import { agentLinksOf, projectIdOf, remoteCompanions, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -233,5 +233,16 @@ describe('agentLinksOf (#419 phase 3)', () => {
     expect(agentLinksOf([there], 'a', titles)).toEqual([{ sessionId: null, title: 'B as linked', computer: 'Studio Mac', paused: true, direction: 'both' }]);
     // A row of a link across computers is only read from this computer's end.
     expect(agentLinksOf([there], 'remote:c1:b', titles)).toEqual([]);
+  });
+});
+
+describe('remoteCompanions', () => {
+  it('names projects without folders, lifts the state by what its sessions need, and passes the check', () => {
+    const nova = { id: 'c1', name: 'Nova', projects: ['/work/app'], profileId: null, model: null, effort: null, instructions: 'secret', sessionId: 'own', paused: false, folder: '/home/me/.seshboard/companions/c1', createdAt: 1, started: [{ sessionId: 'w1', title: 'Fix', projectRoot: '/work/app', startedAt: 2, kind: 'worker' as const }, { sessionId: 'w2', title: 'Docs', projectRoot: '/work/app', startedAt: 3, kind: 'worker' as const }], rules: [], agent: 'Claude Code', lookAvailable: true, look: { kind: 'off' as const }, lastLookAt: null, nextLookAt: null, looking: false, looks: [], suggestions: [{ id: 's1', companionId: 'c1', projectRoot: '/work/app', text: 'Fix the CI', state: 'new' as const, createdAt: 4 }] , appearance: 'face' as const, body: 'screen' as const, color: 'teal' as const, voice: 'calm' as const, persona: '' };
+    const [companion] = remoteCompanions([nova], [{ id: 'own', status: 'idle' }, { id: 'w1', status: 'working' }, { id: 'w2', status: 'needs-you' }], new Map([['/work/app', 'App']]));
+    expect(companion).toEqual({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'App', paused: false, state: 'needs-you', working: 1, needsYou: 1, started: ['w1', 'w2'], suggestions: [{ id: 's1', text: 'Fix the CI', project: 'App' }], appearance: 'face', body: 'screen', color: 'teal' });
+    expect(JSON.stringify(companion)).not.toContain('/work');
+    expect(checkRemoteSessions({ sessions: [], prompts: [], companions: [companion] })?.dropped).toBe(0);
+    expect(RemoteSessions.safeParse({ sessions: [], prompts: [], companions: [companion] }).success).toBe(true);
   });
 });

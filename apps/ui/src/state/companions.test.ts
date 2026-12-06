@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest';
+import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
+import type { RowStatus } from './sidebarRows.ts';
+import { companionActivity, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+
+describe('companions in the UI', () => {
+  it('tells a companion’s sessions from the others by their folder', () => {
+    const companions = [{ folder: '/home/me/.seshboard/companions/c1' }];
+    expect(isCompanionSession('/home/me/.seshboard/companions/c1', companions)).toBe(true);
+    expect(isCompanionSession('/home/me/.seshboard/companions/c1/sub', companions)).toBe(true);
+    expect(isCompanionSession('/home/me/work/app', companions)).toBe(false);
+  });
+
+  it('says what the row shows: its own state, lifted by what its sessions need', () => {
+    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Idle' });
+    expect(companionRowState('running', true, [])).toEqual({ status: 'running', line: 'Working' });
+    expect(companionRowState('idle', true, ['running', 'running', 'needs-you', 'idle'])).toEqual({ status: 'needs-you', line: '2 working · 1 needs you' });
+    expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started' });
+  });
+
+  it('offers companions in the @ list and reads an @ message, never to its own session', () => {
+    const companions = [
+      { id: 'c1', name: 'Nova', sessionId: 'own-1' },
+      { id: 'c2', name: 'Atlas', sessionId: 'own-2' },
+    ];
+    expect(companionOptions(companions, 'n', 's-1')).toEqual([{ id: 'c1', name: 'Nova' }]);
+    expect(companionOptions(companions, '', 'own-1')).toEqual([{ id: 'c2', name: 'Atlas' }]);
+    expect(companionAddressIn('@nova check the build', companions, 's-1')).toMatchObject({ companion: { id: 'c1' }, text: 'check the build' });
+    expect(companionAddressIn('@Nova, look:\nthe log', companions, 's-1')?.text).toBe('look:\nthe log');
+    expect(companionAddressIn('@Nova', companions, 's-1')).toBeNull();
+    expect(companionAddressIn('@Juno hi', companions, 's-1')).toBeNull();
+    expect(companionAddressIn('hi @Nova', companions, 's-1')).toBeNull();
+    expect(companionAddressIn('@Nova hi', companions, 'own-1')).toBeNull();
+  });
+
+  it('makes its Activity: what it started and how each does, and the questions waiting', () => {
+    const nova = {
+      sessionId: 'own',
+      started: [
+        { sessionId: 'w1', title: 'Fix', projectRoot: '/a', startedAt: 1, kind: 'worker' as const },
+        { sessionId: 'w2', title: 'Docs', projectRoot: '/a', startedAt: 3, kind: 'worker' as const },
+        { sessionId: 'o1', title: 'Big job', projectRoot: '/b', startedAt: 2, kind: 'orchestrator' as const },
+      ],
+    };
+    const status = new Map([['w1', 'running'], ['w2', 'needs-you'], ['o1', 'error']] as const);
+    const activity = companionActivity(nova, (id) => status.get(id as 'w1'), [{ sessionId: 'w2', createdAt: 5 }, { sessionId: 'own', createdAt: 4 }, { sessionId: 'w2', createdAt: 6 }, { sessionId: 'x', createdAt: 1 }]);
+    expect(activity.rows.map((r) => [r.sessionId, r.state])).toEqual([['w2', 'waiting'], ['o1', 'failed'], ['w1', 'working']]);
+    expect(activity.questions).toEqual([{ sessionId: 'own', own: true }, { sessionId: 'w2', own: false }]);
+    expect(activity.line).toBe('1 working · 2 waiting for you · 1 failed');
+    expect(companionActivity({ sessionId: null, started: [] }, () => undefined, []).line).toBe('No sessions yet');
+  });
+
+  it('names, projects and "Started by"', () => {
+    expect(suggestCompanionName(['Nova'])).toBe('Atlas');
+    expect(companionNameError('', [])).toBe('Give it a name.');
+    expect(companionNameError('a'.repeat(25), [])).toContain('24');
+    expect(companionNameError('@nova', [])).toContain('no @');
+    expect(companionProjectsLine(null, (r) => r)).toBe('All projects');
+    expect(companionProjectsLine(['/a/x', '/a/y'], (r) => r.split('/').pop()!)).toBe('x, y');
+    const nova = { id: 'c1', name: 'Nova', started: [{ sessionId: 's1', title: 'Fix', projectRoot: '/a/x', startedAt: 1, kind: 'worker' as const }] };
+    expect(startedBy([nova], 's1')?.name).toBe('Nova');
+    expect(startedBy([nova], 's2')).toBeNull();
+  });
+});
+
+describe('companionOfFolder and companionEntries', () => {
+  const companions = [{ id: 'c1', name: 'Nova', folder: '/home/.seshboard/companions/83c78fba' }];
+  it('says whose folder a session works in, and names that folder after the companion', () => {
+    expect(companionOfFolder('/home/.seshboard/companions/83c78fba', companions)?.name).toBe('Nova');
+    expect(companionOfFolder('/home/.seshboard/companions/83c78fba/notes', companions)?.name).toBe('Nova');
+    expect(companionOfFolder('/work/app', companions)).toBeNull();
+    expect(companionOfFolder(null, companions)).toBeNull();
+    expect(companionEntries(companions)).toEqual([expect.objectContaining({ root: '/home/.seshboard/companions/83c78fba', name: 'Nova', added: false, sessionCount: 0 })]);
+  });
+});
+
+describe('companionAvatarState', () => {
+  const nova = { sessionId: 'own', started: [{ sessionId: 'w1' }, { sessionId: 'w2' }], looking: false, looks: [] as Array<{ error: string | null }> } as never;
+  const states = (map: Record<string, RowStatus>) => (id: string) => map[id];
+  it('takes the face from its sessions and its look, by priority', () => {
+    expect(companionAvatarState(nova, states({ own: 'idle' }))).toBe('idle');
+    expect(companionAvatarState(nova, states({ own: 'unread' }))).toBe('done');
+    expect(companionAvatarState({ ...(nova as object), looking: true } as never, states({ own: 'unread' }))).toBe('looking');
+    expect(companionAvatarState(nova, states({ own: 'unread', w1: 'running' }))).toBe('working');
+    expect(companionAvatarState(nova, states({ own: 'idle' }), true)).toBe('working');
+    expect(companionAvatarState({ ...(nova as object), looks: [{ error: 'Timed out' }] } as never, states({ w1: 'running' }))).toBe('error');
+    expect(companionAvatarState(nova, states({ own: 'error', w2: 'needs-you' }))).toBe('question');
+  });
+
+  it('clears done once its session is read, as unread does', () => {
+    expect(companionAvatarState(nova, states({ own: 'unread' }))).toBe('done');
+    expect(companionAvatarState(nova, states({ own: 'idle' }))).toBe('idle');
+  });
+});
+
+describe('the look fields', () => {
+  it('shows the body select for a playful face only', () => {
+    expect(showsBody('face')).toBe(true);
+    expect(showsBody('initial')).toBe(false);
+  });
+
+  it('says when another companion has the body picked', () => {
+    expect(sameBodyHint('screen', [{ name: 'Atlas', body: 'screen' }])).toBe('Atlas is a screen too');
+    expect(sameBodyHint('blob', [{ name: 'Atlas', body: 'screen' }])).toBeNull();
+  });
+
+  it('saves the look and the voice with the other fields', () => {
+    expect(lookDraft({ appearance: 'initial', body: 'cup', color: 'amber' }, 'terse')).toEqual({ appearance: 'initial', body: 'cup', color: 'amber', voice: 'terse' });
+  });
+});
+
+describe('the corner peek', () => {
+  const companions = [
+    { id: 'nova', sessionId: 'own-n', started: [{ sessionId: 'w1' }] },
+    { id: 'atlas', sessionId: 'own-a', started: [] },
+  ] as never;
+  const requests = [
+    { requestId: 'r2', sessionId: 'own-a', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which branch?\nMore here' }] }, createdAt: 20 },
+    { requestId: 'r1', sessionId: 'w1', toolName: 'Bash', title: 'Claude wants to run npm test', input: {}, createdAt: 10 },
+    { requestId: 'r0', sessionId: 'other', toolName: 'Bash', input: {}, createdAt: 1 },
+  ];
+  const questions = companionQuestions(companions, requests);
+  const base = { openSessionId: null, companions, quiet: false, focused: true, dismissed: new Set<string>() };
+
+  it('finds the questions its companions wait with, oldest first, by their first line', () => {
+    expect(questions).toEqual([
+      { companionId: 'nova', sessionId: 'w1', requestId: 'r1', text: 'Claude wants to run npm test', at: 10 },
+      { companionId: 'atlas', sessionId: 'own-a', requestId: 'r2', text: 'Which branch?', at: 20 },
+    ]);
+  });
+
+  it('shows one at a time, the oldest, with how many more wait', () => {
+    expect(peekOf(questions, base)).toEqual({ question: questions[0], more: 1 });
+  });
+
+  it('stays away while the window is not focused, in quiet mode, and for a companion whose page is open', () => {
+    expect(peekOf(questions, { ...base, focused: false })).toBeNull();
+    expect(peekOf(questions, { ...base, quiet: true })).toBeNull();
+    expect(peekOf(questions, { ...base, openSessionId: 'own-n' })).toEqual({ question: questions[1], more: 0 });
+  });
+
+  it('hides a dismissed question until the next one', () => {
+    expect(peekOf(questions, { ...base, dismissed: new Set(['r1']) })).toEqual({ question: questions[1], more: 0 });
+    expect(peekOf(questions, { ...base, dismissed: new Set(['r1', 'r2']) })).toBeNull();
+  });
+});

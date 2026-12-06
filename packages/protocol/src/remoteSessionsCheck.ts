@@ -1,4 +1,4 @@
-import type { RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteSessions } from './remote.ts';
+import type { RemoteCompanion, RemoteOrchestrator, RemotePrompt, RemoteRunState, RemoteSession, RemoteSessions } from './remote.ts';
 
 /**
  * Checks a paired computer's session list where zod can't (the remote app, which leaves zod out). Another computer
@@ -92,6 +92,10 @@ export function isRemoteOrchestrator(value: unknown): value is RemoteOrchestrato
   return fields(value, { sessionId: isString, createdAt: isNumber, workers: arrayOf(worker) });
 }
 
+export function isRemoteCompanion(value: unknown): value is RemoteCompanion {
+  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))) });
+}
+
 /** A checked list, and how many of its entries were left out. */
 export interface CheckedSessions {
   list: RemoteSessions;
@@ -103,13 +107,20 @@ export function checkRemoteSessions(value: unknown): CheckedSessions | null {
   if (!isObject(value) || !Array.isArray(value.sessions) || !Array.isArray(value.prompts)) return null;
   if (value.runs !== undefined && !Array.isArray(value.runs)) return null;
   if (value.orchestrators !== undefined && !Array.isArray(value.orchestrators)) return null;
+  if (value.companions !== undefined && !Array.isArray(value.companions)) return null;
   const sessions = value.sessions.filter(isRemoteSession);
   const prompts = value.prompts.filter(isRemotePrompt);
   const runs = Array.isArray(value.runs) ? value.runs.filter(isRemoteRunState) : undefined;
   const orchestrators = Array.isArray(value.orchestrators) ? value.orchestrators.filter(isRemoteOrchestrator) : undefined;
+  const companions = Array.isArray(value.companions) ? value.companions.filter(isRemoteCompanion) : undefined;
   const dropped =
-    value.sessions.length - sessions.length + (value.prompts.length - prompts.length) + (runs ? (value.runs as unknown[]).length - runs.length : 0) + (orchestrators ? (value.orchestrators as unknown[]).length - orchestrators.length : 0);
-  return { list: { sessions, prompts, ...(runs ? { runs } : {}), ...(orchestrators ? { orchestrators } : {}) }, dropped };
+    value.sessions.length -
+    sessions.length +
+    (value.prompts.length - prompts.length) +
+    (runs ? (value.runs as unknown[]).length - runs.length : 0) +
+    (orchestrators ? (value.orchestrators as unknown[]).length - orchestrators.length : 0) +
+    (companions ? (value.companions as unknown[]).length - companions.length : 0);
+  return { list: { sessions, prompts, ...(runs ? { runs } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}) }, dropped };
 }
 
 /**

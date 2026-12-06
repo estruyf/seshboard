@@ -24,6 +24,8 @@ export interface OrchestratorBridgeDeps {
    */
   tool(sessionId: string, tool: SeshboardTool, args: Record<string, unknown>, orchestrator: boolean): Promise<OrchestratorToolResult>;
   isOrchestrator(sessionId: string): boolean;
+  /** One of a companion's tools (`companions.ts`), for its own session; `companionId` is whose the token is. */
+  companion?(companionId: string, sessionId: string, tool: string, args: Record<string, unknown>, look: boolean): Promise<OrchestratorToolResult>;
   log(level: 'info' | 'warn' | 'error', message: string): void;
   /** Tests: where the socket goes. Defaults to the system's temporary folder (a named pipe on Windows). */
   socketParent?: string;
@@ -36,7 +38,7 @@ export class OrchestratorBridge {
   private listening: Promise<string> | null = null;
   private socketDir: string | null = null;
   /** Each token's session, read when a call comes: a new session learns its id after its process started. */
-  private readonly tokens = new Map<string, { sessionId: () => string | null; role: OrchestratorRole; set: SessionToolSet }>();
+  private readonly tokens = new Map<string, { sessionId: () => string | null; role: OrchestratorRole; set: SessionToolSet; companionId?: string }>();
 
   constructor(private readonly deps: OrchestratorBridgeDeps) {}
 
@@ -64,13 +66,15 @@ export class OrchestratorBridge {
   /**
    * The `orchestrator` server for one agent process: `base` (Seshboard's binary and the server's script, from main)
    * with the socket and a token of its own. `sessionId` says which session its calls are for, `role` which tools it
-   * lists and may call, and `set` which of the `seshboard` tools a session's project gives it.
+   * lists and may call, and `set` which of the `seshboard` tools a session's project gives it. A companion's session
+   * gets the `companion` role with its companion's id.
    */
-  async serverFor(base: McpStdioServer, sessionId: () => string | null, role: OrchestratorRole = 'orchestrator', set: SessionToolSet = 'all'): Promise<McpStdioServer> {
+  async serverFor(base: McpStdioServer, sessionId: () => string | null, role: OrchestratorRole = 'orchestrator', set: SessionToolSet = 'all', companionId?: string): Promise<McpStdioServer> {
     const socket = await this.start();
     const token = randomUUID();
-    this.tokens.set(token, { sessionId, role, set });
-    const roleEnv: Record<string, string> = role === 'session' ? { [ORCHESTRATOR_ROLE_ENV]: 'session', ...(set === 'sessions' ? { [SESSION_TOOL_SET_ENV]: 'sessions' } : {}) } : {};
+    this.tokens.set(token, { sessionId, role, set, ...(companionId ? { companionId } : {}) });
+    const roleEnv: Record<string, string> =
+      role === 'session' ? { [ORCHESTRATOR_ROLE_ENV]: 'session', ...(set === 'sessions' ? { [SESSION_TOOL_SET_ENV]: 'sessions' } : {}) } : role === 'companion' || role === 'look' ? { [ORCHESTRATOR_ROLE_ENV]: role } : {};
     return { command: base.command, args: [...base.args], env: { ...base.env, [ORCHESTRATOR_SOCKET_ENV]: socket, [ORCHESTRATOR_TOKEN_ENV]: token, ...roleEnv } };
   }
 
@@ -81,6 +85,10 @@ export class OrchestratorBridge {
     if (!entry || !sessionId) return fail('These tools are not tied to a session in Seshboard.');
     if (!(toolsFor(entry.role, entry.set).tools as readonly string[]).includes(request.tool)) return fail(`No tool called ${request.tool} here.`);
     const args = request.args && typeof request.args === 'object' ? request.args : {};
+    if (entry.role === 'companion' || entry.role === 'look') {
+      if (!entry.companionId || !this.deps.companion) return fail('This session is not a companion in Seshboard.');
+      return this.deps.companion(entry.companionId, sessionId, request.tool, args, entry.role === 'look');
+    }
     if (entry.role === 'session') return this.deps.tool(sessionId, request.tool as SeshboardTool, args, false);
     if (!this.deps.isOrchestrator(sessionId)) return fail('This session is not an orchestrator in Seshboard.');
     if ((ORCHESTRATOR_TOOLS as readonly string[]).includes(request.tool)) return this.deps.run(sessionId, request.tool as OrchestratorOwnTool, args);

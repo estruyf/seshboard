@@ -1,6 +1,6 @@
-import { REMOTE_FEATURE_PUSH_AWAY, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
+import { REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_PUSH_AWAY, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
 import { STANDALONE } from './platform.ts';
-import { base64url, DEFAULT_PREFS, isIosAgent, keyBytes, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type PushPrefs, type PushSupport } from './pushSupport.ts';
+import { base64url, DEFAULT_PREFS, isIosAgent, keyBytes, mutedOn, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type PushPrefs, type PushSupport } from './pushSupport.ts';
 import { loadPushKey, savePushKey, type PushKey } from './storage.ts';
 
 /**
@@ -66,6 +66,8 @@ type Client = RpcClient<RemoteContract>;
 
 /** A connected computer to give the subscription to: its client, what its hello said, and its name. */
 export interface PushTarget {
+  /** The computer's id here, for its companions' switches. */
+  id?: string;
   client: Client;
   features: readonly string[];
   name: string;
@@ -128,6 +130,8 @@ async function send(target: PushTarget, prefs: PushPrefs, paired: number): Promi
     // A computer from before ignores it and sends every moment asked for (`awayOutdated` says which).
     onlyWhenAway: prefs.onlyWhenAway,
     ...(own ? { vapid: own, ...(label ? { label } : {}) } : {}),
+    // A computer from before ignores it; one with companions leaves the ones turned off here out of its pushes.
+    ...(target.id && target.features.includes(REMOTE_FEATURE_COMPANIONS) ? { mutedCompanions: mutedOn(prefs, target.id) } : {}),
   });
   return made.changed ? 'changed' : 'sent';
 }

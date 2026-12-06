@@ -121,6 +121,8 @@ export interface OrchestratorDeps {
   engineKey?(): string | null;
   /** The paired computer (Other computers) whose Remote key this is, with the id it gave this one, for a link another computer made. */
   computerByKey?(engineKey: string): PairedComputer | null;
+  /** The name a session's calls carry to another computer when it isn't its title: a companion's (#424). */
+  agentTitle?(sessionId: string): string | null;
   /** Agents on that paired device may message sessions here in this project, by the policy for it and the switch (#419). */
   agentsMayFrom?(deviceId: string, projectRoot: string): boolean;
   /** The session on another computer whose agent started this one here (`remote_session_origins`), or null. */
@@ -474,6 +476,30 @@ export class Orchestrator {
   }
 
   /**
+   * message_session to a companion's chat on another computer (#424), after the caller checked that this session may
+   * (its card): the same route as any message there (`session.message`, or the outbox while that computer is away).
+   */
+  async messageThere(from: string, key: string, title: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const text = typeof args.text === 'string' ? args.text.trim() : '';
+    if (!text) return fail('message_session needs a text.');
+    const route = this.routeTo(from, key, title, text, args.wait === true);
+    if ('error' in route) return fail(route.error);
+    return this.deliver(from, key, title, route, args);
+  }
+
+  /** wait_for_session on a companion's chat on another computer (#424): as for any session there. */
+  async waitThere(from: string, key: string, title: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const remote = parseRemoteKey(key);
+    if (!remote) return fail('That is not a session on another computer.');
+    if (this.waits.deadlock(from, key)) return fail(`${title} is waiting for your reply. Finish your turn to answer it.`);
+    if (this.remoteTurns.status(remote.computerId, remote.sessionId) === 'working') {
+      const ended = await this.waits.wait(from, key, waitMs(args));
+      if (ended.end === 'timeout' || ended.end === 'cancelled') return { text: waitedText(title, ended, args) };
+    }
+    return this.readOn(from, remote.computerId, remote.sessionId);
+  }
+
+  /**
    * A session `sessionId` may message and wait for, by the id message_session and wait_for_session were given: one it
    * started, the one that started it, or one it is linked with (`AgentLinks.allows`).
    */
@@ -742,11 +768,11 @@ export class Orchestrator {
     return { text: `The user allowed it. ${this.startedText(args.title, sessionId, args, workspace, agent)} It runs on its own, under this session in the sidebar.${reportsText(args.reportBack)}` };
   }
 
-  /** list_computers: the paired computers, and which of them has the asking session's project. */
-  async listComputers(sessionId: string): Promise<OrchestratorToolResult> {
+  /** list_computers: the paired computers, and which of them has the asking session's project (or `projectRoot`: a companion's). */
+  async listComputers(sessionId: string, projectRoot?: string): Promise<OrchestratorToolResult> {
     const computers = this.deps.computers?.list() ?? [];
     if (!computers.length) return { text: NO_COMPUTERS };
-    const root = this.deps.session(sessionId)?.projectRoot;
+    const root = projectRoot ?? this.deps.session(sessionId)?.projectRoot;
     const local = root && this.deps.localProject ? await this.deps.localProject(root) : null;
     const rows = await Promise.all(
       computers.map(async (computer): Promise<ComputerLine> => {
@@ -789,7 +815,7 @@ export class Orchestrator {
 
   /** The asking session, as another computer's policy and "Started by" see it. */
   private agentOf(sessionId: string): RemoteAgentOrigin {
-    return { sessionId, title: (this.deps.session(sessionId)?.title || 'A session').slice(0, 200) };
+    return { sessionId, title: (this.deps.agentTitle?.(sessionId) || this.deps.session(sessionId)?.title || 'A session').slice(0, 200) };
   }
 
   /** A paired computer agents here may read on: connected, new enough, and allowed here. */
@@ -809,12 +835,12 @@ export class Orchestrator {
     return refused ? { error: refused } : { computer };
   }
 
-  /** find_sessions with `computer`: this project's sessions there, by words, keyed so read_session takes them. */
-  async findOn(sessionId: string, wanted: string, query: string | null, limit: number): Promise<OrchestratorToolResult> {
+  /** find_sessions with `computer`: this project's sessions there (or `projectRoot`'s: a companion's), by words, keyed so read_session takes them. */
+  async findOn(sessionId: string, wanted: string, query: string | null, limit: number, projectRoot?: string): Promise<OrchestratorToolResult> {
     const reach = this.readable(wanted);
     if ('error' in reach) return fail(reach.error);
     const { computer } = reach;
-    const root = this.deps.session(sessionId)?.projectRoot;
+    const root = projectRoot ?? this.deps.session(sessionId)?.projectRoot;
     const local = root && this.deps.localProject ? await this.deps.localProject(root) : null;
     if (!local) return fail('Seshboard can’t tell which project this is on another computer.');
     try {
@@ -852,7 +878,15 @@ export class Orchestrator {
    * first, from GitHub, on the same card. The new session nests under the asking one here (`started`, keyed by its row
    * id), since a parent only works within one computer. An orchestrator (`asOrchestrator`) starts without a card.
    */
-  private async startOn(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, asOrchestrator: boolean): Promise<OrchestratorToolResult> {
+  /**
+   * start_session with `computer` for a companion (#424): the same start, in one of its projects. `ask` false when its
+   * rule allowed it already; it doesn't nest under the companion's chat, which no list shows. The started key, when one did.
+   */
+  startOnFor(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, ask: boolean): Promise<OrchestratorToolResult & { key?: string }> {
+    return this.startOn(parentId, projectRoot, args, false, { ask, nest: false });
+  }
+
+  private async startOn(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, asOrchestrator: boolean, how: { ask?: boolean; nest?: boolean } = {}): Promise<OrchestratorToolResult & { key?: string }> {
     const computers = this.deps.computers?.list() ?? [];
     if (!computers.length) return fail(NO_COMPUTERS);
     const computer = findComputer(computers, args.computer);
@@ -891,7 +925,7 @@ export class Orchestrator {
       profile = profiles.find((p) => p.name.toLowerCase() === wanted) ?? null;
       if (!profile) return fail(`${computer.name} has no agent called "${args.agent}". Pick one of: ${profiles.map((p) => p.name).join(', ')}, or leave it out.`);
     }
-    if (!asOrchestrator) {
+    if (!asOrchestrator && how.ask !== false) {
       const project = match ? match.project.name : `${clone!.name}, cloned there first${clone!.where ? ` into ${clone!.where}` : ''}`;
       const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}) });
       if (!allowed) return { text: `The user did not start "${args.title}" on ${computer.name}. Do not ask again for it; go on with your own task.` };
@@ -932,6 +966,10 @@ export class Orchestrator {
       return { text: `Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs with that computer’s limits. Seshboard tells you when it finishes, fails or waits for the user.` };
     }
     this.deps.links.add({ sessionId: parentId, peerSessionId: key, peerComputerId: computer.id, peerTitle: args.title, kind: 'started', createdBy: 'agent', reportBack: args.reportBack === true });
+    if (how.nest === false) {
+      this.deps.changed();
+      return { text: `${how.ask === false ? '' : 'The user allowed it. '}Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits.`, key };
+    }
     this.deps.changed();
     return { text: `The user allowed it. Started "${args.title}" on ${computer.name} as session ${key}, in its project "${projectName}"${byName}. It runs on its own there, with that computer’s limits, under this session in the sidebar here.${reportsText(args.reportBack)}` };
   }
@@ -976,6 +1014,16 @@ export class Orchestrator {
   child(sessionId: string, parentId: string, title: string, reportBack = false): void {
     this.deps.links.add({ sessionId: parentId, peerSessionId: sessionId, peerTitle: title, kind: 'started', createdBy: 'agent', reportBack });
     this.deps.setParent(sessionId, parentId);
+    this.deps.changed();
+  }
+
+  /**
+   * A session a companion started (#424): a link row like any started session's, so message_session, wait_for_session
+   * and report_back work as for any session (here, on another computer, through the outbox), without going under the
+   * companion's chat in the sidebar, which no list shows.
+   */
+  startedBy(parentId: string, sessionId: string, title: string, reportBack: boolean): void {
+    this.deps.links.add({ sessionId: parentId, peerSessionId: sessionId, peerTitle: title, kind: 'started', createdBy: 'agent', reportBack });
     this.deps.changed();
   }
 

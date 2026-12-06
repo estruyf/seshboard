@@ -1267,4 +1267,76 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE triggers ADD COLUMN active_hours TEXT;
   `,
+  // v86: Companions (#424): agents you name, that stay and work across your projects. `companions` holds each one, its
+  // own session and whether you paused it (it starts no sessions then), its background look's schedule (`look_json`,
+  // off without) and how it looks and writes (`appearance`, `body` and `color`, null: the store gives it the first free
+  // ones; `voice`, `persona`); `companion_projects` the projects it reaches (no row: all of them); `companion_sessions`
+  // the sessions it started (`kind`: a worker, an orchestrator, or one of its own), for "Started by"; `companion_rules`
+  // your Ask, Allow or Block per tool and project ('' for all projects); `companion_suggestions` what its looks suggested
+  // and your answers; `companion_looks` each look's tokens (`tokens_unknown`: its agent reported none). Your choices and
+  // what nothing else has: they survive a cache rebuild.
+  `
+  CREATE TABLE companions (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    profile_id   TEXT,
+    model        TEXT,
+    effort       TEXT,
+    instructions TEXT NOT NULL DEFAULT '',
+    session_id   TEXT,
+    paused       INTEGER NOT NULL DEFAULT 0,
+    look_json    TEXT,
+    look_since   INTEGER,
+    last_look_at INTEGER,
+    created_at   INTEGER NOT NULL,
+    appearance   TEXT NOT NULL DEFAULT 'face',
+    body         TEXT,
+    color        TEXT,
+    voice        TEXT NOT NULL DEFAULT 'calm',
+    persona      TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE companion_projects (
+    companion_id TEXT NOT NULL,
+    project_root TEXT NOT NULL,
+    PRIMARY KEY (companion_id, project_root)
+  );
+  CREATE TABLE companion_sessions (
+    companion_id TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    project_root TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'worker',
+    started_at   INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, session_id)
+  );
+  CREATE INDEX companion_sessions_session ON companion_sessions (session_id);
+  CREATE TABLE companion_rules (
+    companion_id    TEXT NOT NULL,
+    project_root    TEXT NOT NULL DEFAULT '',
+    tool            TEXT NOT NULL,
+    choice          TEXT NOT NULL,
+    last_applied_at INTEGER,
+    PRIMARY KEY (companion_id, project_root, tool)
+  );
+  CREATE TABLE companion_suggestions (
+    id           TEXT PRIMARY KEY,
+    companion_id TEXT NOT NULL,
+    project_root TEXT,
+    text         TEXT NOT NULL,
+    state        TEXT NOT NULL DEFAULT 'new',
+    created_at   INTEGER NOT NULL,
+    answered_at  INTEGER
+  );
+  CREATE INDEX companion_suggestions_companion ON companion_suggestions (companion_id, created_at);
+  CREATE TABLE companion_looks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    companion_id   TEXT NOT NULL,
+    at             INTEGER NOT NULL,
+    tokens         INTEGER NOT NULL DEFAULT 0,
+    tokens_unknown INTEGER NOT NULL DEFAULT 0,
+    suggestions    INTEGER NOT NULL DEFAULT 0,
+    error          TEXT
+  );
+  CREATE INDEX companion_looks_companion ON companion_looks (companion_id, at);
+  `,
 ];

@@ -503,6 +503,17 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(parents.size).toBe(0);
   });
 
+  it('starts for a companion in its project there, its name as the origin, and without a card its rule allowed (#424)', async () => {
+    const { computers, calls, localProject } = remote();
+    const { orchestrator, asks } = setup({ computers, localProject, agentTitle: (id) => (id === 'nova-chat' ? 'Nova' : null) });
+    const result = await orchestrator.startOnFor('nova-chat', '/work/app', { title: 'Win fix', prompt: 'Go.', agent: null, model: null, workspace: null, computer: 'mystic' }, false);
+    expect(asks).toEqual([]);
+    expect(calls.at(-1)).toMatchObject({ method: 'session.create', params: { agent: { sessionId: 'nova-chat', title: 'Nova' } } });
+    expect(result).toMatchObject({ key: 'remote:c1:remote-1', text: expect.stringMatching(/^Started "Win fix" on mystic/) });
+    // A link row, so message_session and wait_for_session reach it; the engine leaves it out of what nests.
+    expect(orchestrator.startedChildren()).toEqual([{ sessionId: 'remote:c1:remote-1', parentId: 'nova-chat', title: 'Win fix' }]);
+  });
+
   it('leaves the workspace and the agent to the project there when the call leaves them out', async () => {
     const { computers, calls, localProject } = remote();
     const { orchestrator, asks } = setup({ computers, localProject });
@@ -672,6 +683,17 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Which callback URL?', agent: { sessionId: 'plain', title: 'A session' } } });
     expect(outbox.pending('c1')).toEqual([]);
     expect(sent).toEqual([]);
+  });
+
+  it('messages a companion’s chat there by its key, and keeps the message while that computer is away (#424)', async () => {
+    const { computers, calls, localProject, outbox, go } = flaky();
+    const { orchestrator } = setup({ computers, localProject, outbox, agentsOut: () => ({ ...READ, level: 'message' }) });
+    const sent = await orchestrator.messageThere('plain', 'remote:c1:nova-chat', 'Nova on mystic', { text: 'Is the build green?' });
+    expect(sent.text).toContain('Sent to "Nova on mystic"');
+    expect(calls.at(-1)).toMatchObject({ method: 'session.message', params: { sessionId: 'nova-chat', text: 'Is the build green?' } });
+    go(false);
+    expect((await orchestrator.messageThere('plain', 'remote:c1:nova-chat', 'Nova on mystic', { text: 'And now?' })).text).toContain('mystic is not connected now');
+    expect(outbox.pending('c1')).toHaveLength(1);
   });
 
   it('tells the sender when the computer refuses a message that waited (#419)', async () => {

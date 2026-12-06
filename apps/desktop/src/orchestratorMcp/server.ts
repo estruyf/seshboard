@@ -31,7 +31,7 @@ export async function handleOrchestratorMessage(message: Message, call: Call, ro
   switch (message.method) {
     case 'initialize': {
       const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
-      return ok({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0], capabilities: { tools: {} }, serverInfo: role === 'session' ? SESSION_SERVER_INFO : SERVER_INFO, instructions });
+      return ok({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0], capabilities: { tools: {} }, serverInfo: role === 'orchestrator' ? SERVER_INFO : SESSION_SERVER_INFO, instructions });
     }
     case 'ping':
       return ok({});

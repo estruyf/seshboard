@@ -1,9 +1,13 @@
 import { Monitor } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ProjectIcon as Icon, ProjectInfo } from '@seshboard/protocol/client';
 import { basename } from '../lib/format.ts';
 import { accentFromPixels, letterColor } from '../lib/projectColor.ts';
 import { isQuestionsFolder } from '../lib/questions.ts';
+import { companionOfFolder } from '../state/companions.ts';
+import { useCompanions } from '../state/companionsStore.ts';
+import { CompanionAvatar } from './companions/CompanionAvatar.tsx';
+import { useAvatarState } from './companions/useCompanionFace.ts';
 import { usePreferences } from '../state/preferencesStore.ts';
 import { useProjects } from '../state/projectsStore.ts';
 import { useThemes } from '../state/themeStore.ts';
@@ -50,7 +54,7 @@ function sampleIcon(icon: Icon): Promise<string | null> {
  * without a folder, and for quick questions, which have no project colour.
  */
 export function useProjectColor(project: ProjectInfo | undefined, root: string | null): string | null {
-  const question = useProjects((s) => isQuestionsFolder(root, s.questionsDir));
+  const question = useProjects((s) => isQuestionsFolder(root, s.questionsDir) || companionOfFolder(root, s.companionFolders) !== null);
   const icon = project?.icon ?? null;
   // Compared by key: the projects list comes back as new objects on every reload.
   const key = icon ? iconKey(icon) : null;
@@ -99,8 +103,19 @@ function RemoteProjectIcon({ root, size, name, letters, computerId }: { root: st
 
 function ProjectTile({ project, root, size, name: given, letters }: { project: ProjectInfo | undefined; root: string; size: number; name?: string; letters: 1 | 2 }) {
   const question = useProjects((s) => given === undefined && isQuestionsFolder(root, s.questionsDir));
-  const name = given ?? project?.name ?? basename(root);
+  // A companion's folder: its mark and its name, never the folder's id.
+  const companion = useProjects((s) => (given === undefined ? (companionOfFolder(root, s.companionFolders)?.name ?? null) : null));
+  const name = given ?? companion ?? project?.name ?? basename(root);
   // Project colours off (Settings › Theme): pictures and emoji in grey, letters in grey on a neutral tile.
   const colored = usePreferences((s) => s.prefs.projectColors);
+  if (companion !== null) return <CompanionFolderAvatar root={root} size={size} fallback={<ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} companion />} />;
   return <ProjectTileView project={project} name={name} size={size} letters={letters} colored={colored} question={question} />;
+}
+
+/** A companion's folder where a project's icon goes (its chat's header, Home, panes): its head at 16 or 24, in its state now. */
+function CompanionFolderAvatar({ root, size, fallback }: { root: string; size: number; fallback: ReactNode }) {
+  const companion = useCompanions((s) => companionOfFolder(root, s.companions));
+  const face = useAvatarState(companion);
+  if (!companion) return fallback;
+  return <CompanionAvatar companion={companion} state={face} size={size <= 18 ? 16 : 24} labelled={false} />;
 }

@@ -128,8 +128,17 @@ export type ContentBlock =
   | { type: 'image'; attachment: { source: { kind: 'inline'; data: string } | { kind: 'file'; path: string }; alias: string; mimeType: string } };
 
 /** `session/start`'s params: the folder, the policy, the model of this session alone. */
+/** Seshboard's own MCP servers for one session (`agentConfig.mcpServers`, Vibe's `SessionMCPStdioServer`). */
+export interface VibeSessionServer {
+  transport: 'stdio';
+  name: string;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
 export interface SessionStartParams {
-  agentConfig: { cwd: string; approvalPolicy?: string };
+  agentConfig: { cwd: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[] };
   model?: string;
   reasoningEffort?: string;
   /** Always true from Seshboard: a model picked here never becomes the user's default. */
@@ -139,7 +148,7 @@ export interface SessionStartParams {
 /** `session/resume`'s params. */
 export interface SessionResumeParams {
   sessionId: string;
-  agentConfig?: { cwd?: string; approvalPolicy?: string };
+  agentConfig?: { cwd?: string; approvalPolicy?: string; instructions?: string; mcpServers?: VibeSessionServer[] };
 }
 
 /** A turn as the notifications carry it. */

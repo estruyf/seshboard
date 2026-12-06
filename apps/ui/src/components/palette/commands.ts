@@ -346,6 +346,10 @@ export interface PaletteApi {
   newSessionOn(computerId: string): void;
   /** The sidebar shows only that computer's sessions (the Computers filter). */
   showOnlyComputer(computerId: string): void;
+  /** Opens a companion's session (`focus`: in its message box), starting it again when it has none. */
+  openCompanion(id: string, focus: boolean): void;
+  /** New companion's dialog. */
+  newCompanion(): void;
   /** A paired computer's page: its state, what each side lets agents do, linked and recent sessions. */
   openComputer(computerId: string): void;
   /** Starts a queued item (through the focus limit's gate). */
@@ -1050,6 +1054,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'prompt-next', title: 'Next prompt', group: 'session', shortcut: keysFor('transcript.prompt-next'), icon: ArrowDown, keywords: 'outline rail jump forward later message scroll', when: hasSession, run: (api) => api.sessionRequest('prompt-next') },
   { id: 'remember-this', title: 'Remember this…', group: 'session', icon: Brain, keywords: 'memory save note selection reply', when: (ctx) => !!session(ctx)?.hasReply && ctx.connected, run: (api) => api.rememberThis() },
   { id: 'use-saved-prompt', title: 'Use saved prompt…', group: 'general', icon: Bookmark, keywords: 'template snippet blanks fill prompts', when: (ctx) => ctx.composer !== null && ctx.prompts.length > 0, next: () => ({ kind: 'pick', list: 'prompt', chip: 'Saved prompt' }) },
+  { id: 'new-companion', title: 'New companion…', group: 'general', icon: Bot, keywords: 'companion agent assistant named create add always across projects', when: (ctx) => ctx.connected, run: (api) => api.newCompanion() },
   { id: 'create-canvas', title: 'Create a canvas…', group: 'general', icon: LayoutDashboard, keywords: 'canvas new build make app dashboard board editor panel agent', when: (ctx) => ctx.composer !== null && ctx.connected, run: (api) => api.createCanvas() },
   { id: 'new-saved-prompt', title: 'New saved prompt…', group: 'general', icon: BookmarkPlus, keywords: 'template snippet blanks create prompts', when: (ctx) => ctx.connected, run: (api) => api.newPrompt() },
   { id: 'quote-in-reply', title: 'Quote in reply', group: 'session', icon: TextQuote, keywords: 'quote answer question selection reply message box', when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.quoteInReply() },
@@ -1294,6 +1299,14 @@ export function projectCommands(ctx: PaletteContext): PaletteCommand[] {
   }));
 }
 
+/** For each companion (#424): "Go to <name>" opens its session, "Message <name>" puts the cursor in its message box. */
+export function companionCommands(ctx: PaletteContext): PaletteCommand[] {
+  return ctx.companions.flatMap((companion) => [
+    { id: `go-to-companion:${companion.id}`, title: `Go to ${companion.name}`, group: 'general' as const, icon: Bot, keywords: 'companion agent assistant open', when: always, run: (api: PaletteApi) => api.openCompanion(companion.id, false) },
+    { id: `message-companion:${companion.id}`, title: `Message ${companion.name}`, group: 'general' as const, icon: Bot, keywords: 'companion agent assistant ask send tell', when: always, run: (api: PaletteApi) => api.openCompanion(companion.id, true) },
+  ]);
+}
+
 /** For each connected computer: "New session on <name>…" (New session with it picked in Run on), "Show only <name>" and "Show <name>" (its page). */
 export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
   return ctx.computers.flatMap((computer) => [
@@ -1332,7 +1345,7 @@ export function computerCommands(ctx: PaletteContext): PaletteCommand[] {
  * (`popoutCommands.ts`) are left out, whatever their `when()` says.
  */
 export function visibleCommands(ctx: PaletteContext, commands: readonly PaletteCommand[] = COMMANDS): PaletteCommand[] {
-  return [...commands, ...actionCommands(ctx), ...promptCommands(ctx), ...themeCommands(ctx), ...projectCommands(ctx), ...computerCommands(ctx)].filter(
+  return [...commands, ...actionCommands(ctx), ...promptCommands(ctx), ...themeCommands(ctx), ...projectCommands(ctx), ...computerCommands(ctx), ...companionCommands(ctx)].filter(
     (command) => (!ctx.popout || popoutClass(command.id) !== 'hide') && command.when(ctx),
   );
 }

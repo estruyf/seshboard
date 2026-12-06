@@ -35,6 +35,7 @@ export function Home({
   onNew,
   onRefresh,
   lead,
+  companions,
 }: {
   sessions: ListedSessions;
   usage: ListedUsage[] | null;
@@ -48,6 +49,8 @@ export function Home({
   onRefresh: () => void;
   /** Before the title on a wide screen whose sidebar folded away: the drawer button. */
   lead?: ReactNode;
+  /** The companions (#424), as a strip under the title. */
+  companions?: ReactNode;
 }) {
   const now = useNow();
   // Not what a computer that is away said last.
@@ -75,6 +78,8 @@ export function Home({
             </Button>
           )}
         </div>
+
+        {companions && <div className="-mx-4 -mt-3">{companions}</div>}
 
         {cards.length > 0 && (
           <section aria-label="Needs you" className="flex flex-col">

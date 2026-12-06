@@ -1,3 +1,4 @@
+import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { startAfter } from '../../state/startAfterStore.ts';
 import { RELEASES, welcome } from '../whatsNew/content.ts';
 import { whatsNewOnRequest } from '../whatsNew/whatsNew.ts';
@@ -425,6 +426,9 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openNewSession: () => useSessions.getState().openNewSession(),
     openToSchedule: () => openToSchedule(),
     newSessionOn: (computerId) => newSessionOn(computerId),
+    // After the palette's own close, so the focus lands in the companion's message box.
+    openCompanion: (id, focus) => setTimeout(() => void openCompanion(id, focus)),
+    newCompanion: () => setTimeout(() => useCompanions.getState().edit('new')),
     openComputer: (computerId) => useComputers.getState().openPage(computerId),
     showOnlyComputer: (computerId) => {
       const computers = useComputers.getState().status?.computers ?? [];

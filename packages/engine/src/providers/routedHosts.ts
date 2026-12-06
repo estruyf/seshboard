@@ -1,4 +1,4 @@
-import { RpcError, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
+import { LOOK_TOOLS, RpcError, type ApprovalAnswer, type ApprovalAsk, type BrowserAnswer, type BrowserAsk, type Capabilities, type SessionStartAsk, type Effort, type ImageAttachment, type PermissionDecision, type PermissionMode, type PermissionRequest, type QueuedMessage, type RewindResult, type SendMode, type SessionHostInfo, type SlashCommand } from '@seshboard/protocol';
 import { HostManager } from '../host/hostManager.ts';
 import type { AskResult, AskText } from '../host/sideQuestions.ts';
 import type { ProviderHosts } from './providerHosts.ts';
@@ -87,6 +87,12 @@ export class RoutedHostManager extends HostManager {
   override async askAbout(sessionId: string, prompt: string, onText: (text: AskText) => void): Promise<AskResult> {
     const other = this.providerFor(sessionId);
     return other ? other.askAbout(sessionId, prompt, onText) : super.askAbout(sessionId, prompt, onText);
+  }
+
+  /** A companion's background look (#424): on its own agent, the provider's when its chat is a provider's. */
+  override async lookAround(sessionId: string, prompt: string, server: McpStdioServer, timeoutMs?: number): Promise<AskResult> {
+    const other = this.providerFor(sessionId);
+    return other ? other.lookAround(sessionId, prompt, server, LOOK_TOOLS) : super.lookAround(sessionId, prompt, server, timeoutMs);
   }
 
   override stopTask(sessionId: string, taskId: string): Promise<void> {
