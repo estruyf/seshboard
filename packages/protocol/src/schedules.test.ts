@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
-import { describe as describeRule, keepEndsSince, oneTimeDone, runsLeft, pastRuns, upcomingRuns, formatNext, formatPast, formatRun, nameFromPrompt, nextRuns, ordinal, ruleProblem, runsBetween, runTitle, speakNext, type ScheduleRule } from './schedules.ts';
+import { describe as describeRule, carryDone, ended, latestRunBetween, oneTimeDone, runsLeft, pastRuns, upcomingRuns, formatNext, formatPast, formatRun, nameFromPrompt, nextRuns, ordinal, ruleProblem, runsBetween, runTitle, speakNext, type ScheduleRule } from './schedules.ts';
 
 // Local time is the computer's: these run in real zones with DST (Node picks up a TZ set at runtime, on macOS and
 // Windows alike), and put back what was there.
@@ -179,27 +179,60 @@ describe('more repeat options (Europe/Brussels)', () => {
     expect(runs({ kind: 'monthlyNth', nth: -1, weekday: 'workday', time: '09:00' }, local(2027, 1, 1), 1)).toEqual(['2027-01-29 09:00']);
   });
 
-  it('stops on its end date, or after a number of runs from when that end was set', () => {
+  it('stops on its end date, or after its runs happened', () => {
     expect(runs({ kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-12-08' } }, NOW, 5)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00']);
-    const three: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, since: NOW } };
+    // A run at 23:59 on the end date still runs.
+    expect(runs({ kind: 'daily', time: '23:59', ends: { kind: 'date', date: '2026-12-07' } }, NOW, 5)).toEqual(['2026-12-06 23:59', '2026-12-07 23:59']);
+    const three: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3 } };
     expect(runs(three, NOW, 5)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00', '2026-12-09 08:00']);
-    expect(runs(three, local(2026, 12, 8, 9), 5)).toEqual(['2026-12-09 08:00']);
-    expect(runsLeft(three, local(2026, 12, 8, 9))).toBe(1);
-    expect(runsLeft({ kind: 'daily', time: '08:00' }, NOW)).toBeNull();
-    // A draft without its start counts from the moment asked.
-    expect(runs({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2 } }, NOW, 5)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00']);
-    // Past its end it is done, like a one-time schedule whose run has passed.
-    expect(oneTimeDone(three, local(2026, 12, 10))).toBe(true);
-    expect(oneTimeDone(three, NOW)).toBe(false);
-    // More monthly runs than one two-year walk holds.
-    expect(runsLeft({ kind: 'monthly', day: 1, time: '09:00', ends: { kind: 'after', runs: 40, since: NOW } }, NOW)).toBe(40);
+    expect(runsLeft(three)).toBe(3);
+    // Two happened: one left, from wherever it is asked (a paused week doesn't use any up).
+    const oneLeft: ScheduleRule = { ...three, ends: { kind: 'after', runs: 3, done: 2 } };
+    expect(runs(oneLeft, local(2026, 12, 20), 5)).toEqual(['2026-12-20 08:00']);
+    expect(runsBetween(oneLeft, NOW, local(2027, 1, 1))).toHaveLength(1);
+    expect(runsLeft(oneLeft)).toBe(1);
+    expect(runsLeft({ kind: 'daily', time: '08:00' })).toBeNull();
+    // All happened (or more, after the number was lowered): it ended.
+    const all: ScheduleRule = { ...three, ends: { kind: 'after', runs: 3, done: 4 } };
+    expect(runs(all, NOW, 5)).toEqual([]);
+    expect(runsLeft(all)).toBe(0);
+    expect(ended(all, NOW)).toBe(true);
+    expect(ended(oneLeft, NOW)).toBe(false);
+    expect(ended({ kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-12-05' } }, NOW)).toBe(true);
+    // Ended is not a one-time schedule that is done: the lists keep it.
+    expect(oneTimeDone(all, NOW)).toBe(false);
+    expect(ended({ kind: 'once', date: '2026-10-19', time: '08:00' }, NOW)).toBe(false);
   });
 
-  it('keeps an after count across a save that keeps the rule, and starts it again when the rule changes', () => {
-    const saved: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, since: NOW } };
-    expect(keepEndsSince({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3 } }, saved).ends).toEqual({ kind: 'after', runs: 3, since: NOW });
-    expect(keepEndsSince({ kind: 'daily', time: '09:00', ends: { kind: 'after', runs: 3 } }, saved).ends).toEqual({ kind: 'after', runs: 3 });
-    expect(keepEndsSince({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 4 } }, saved).ends).toEqual({ kind: 'after', runs: 4 });
+  it('gives the scheduler the latest due run while an after end has runs left', () => {
+    const oneLeft: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 2 } };
+    expect(latestRunBetween(oneLeft, local(2026, 12, 1), NOW)?.getDate()).toBe(6);
+    expect(latestRunBetween({ ...oneLeft, ends: { kind: 'after', runs: 3, done: 3 } }, local(2026, 12, 1), NOW)).toBeNull();
+    expect(latestRunBetween({ kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-12-03' } }, local(2026, 12, 1), NOW)?.getDate()).toBe(3);
+  });
+
+  it('keeps the stored count of an after end through any change, and never takes the caller\'s', () => {
+    const saved: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 2 } };
+    expect(carryDone({ kind: 'daily', time: '09:00', ends: { kind: 'after', runs: 5 } }, saved).ends).toEqual({ kind: 'after', runs: 5, done: 2 });
+    expect(carryDone({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 0 } }, saved).ends).toEqual({ kind: 'after', runs: 3, done: 2 });
+    // A new end starts at 0, whatever was sent.
+    expect(carryDone({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 3 } }, null).ends).toEqual({ kind: 'after', runs: 3 });
+    expect(carryDone({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 3 } }, { kind: 'daily', time: '08:00' }).ends).toEqual({ kind: 'after', runs: 3 });
+  });
+
+  it('refuses a bad end date, an every outside 1 to 4 and a bad start date', () => {
+    expect(ruleProblem({ kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-02-30' } })).toBe('Pick the date it ends.');
+    expect(ruleProblem({ kind: 'weekly', days: [1], every: 5, from: '2026-12-07', time: '08:00' })).toBe('Pick every 1 to 4 weeks.');
+    expect(ruleProblem({ kind: 'weekly', days: [1], every: 0, from: '2026-12-07', time: '08:00' })).toBe('Pick every 1 to 4 weeks.');
+    expect(ruleProblem({ kind: 'weekly', days: [1], from: '2026-13-01', time: '08:00' })).toBe('Pick the date it starts from.');
+    expect(ruleProblem({ kind: 'weekly', days: [1], every: 2, time: '08:00' })).toBe('Pick the date it starts from.');
+  });
+
+  it('keeps every 2 weeks on the clock across DST', () => {
+    // Brussels springs forward on 28 March 2027 and falls back on 31 October 2027.
+    const rule: ScheduleRule = { kind: 'weekly', days: [1], every: 2, from: '2027-03-15', time: '09:00' };
+    expect(runs(rule, local(2027, 3, 14), 3)).toEqual(['2027-03-15 09:00', '2027-03-29 09:00', '2027-04-12 09:00']);
+    expect(runs(rule, local(2027, 10, 20), 2)).toEqual(['2027-10-25 09:00', '2027-11-08 09:00']);
   });
 
   it('says the new rules in words, and refuses what can\'t run', () => {

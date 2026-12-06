@@ -785,7 +785,7 @@ export class SessionTools {
     const now = this.deps.now();
     const out = own.map((s) => {
       const next = s.paused ? null : nextRuns(s.rule, now, 1)[0];
-      return { id: s.id, name: s.name, rule: s.rule, runs: describeRule(s.rule), runsLeft: runsLeft(s.rule, now), next: next ? formatNext(next, now) : null, paused: s.paused, prompt: s.draft.prompt, lastRun: s.lastRun?.result ?? null };
+      return { id: s.id, name: s.name, rule: s.rule, runs: describeRule(s.rule), runsLeft: runsLeft(s.rule), next: next ? formatNext(next, now) : null, paused: s.paused, prompt: s.draft.prompt, lastRun: s.lastRun?.result ?? null };
     });
     return { text: json(out) };
   }

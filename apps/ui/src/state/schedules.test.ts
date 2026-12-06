@@ -51,6 +51,8 @@ describe('schedule rows', () => {
     expect(nextRunLine(schedule({ rule: { kind: 'weekly', days: [1], time: '09:30' } }), NOW)).toEqual({ text: 'Next: Mon 26 Oct 09:30', tone: 'muted' });
     expect(nextRunLine(schedule({ paused: true }), NOW)).toEqual({ text: 'Paused', tone: 'caution' });
     expect(nextRunLine(schedule({ paused: true, pausedReason: 'Project removed' }), NOW)!.text).toBe('Paused · Project removed');
+    expect(nextRunLine(schedule({ rule: { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, done: 3 } } }), NOW)).toEqual({ text: 'Ended', tone: 'muted' });
+    expect(nextRunLine(schedule({ rule: { kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-10-18' } } }), NOW)).toEqual({ text: 'Ended', tone: 'muted' });
   });
 
   it('read out the whole row', () => {

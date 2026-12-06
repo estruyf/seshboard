@@ -1,6 +1,6 @@
 import { AlertTriangle, CalendarDays, Repeat } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
-import { describe, formatRun, keepEndsSince, nameFromPrompt, nextRuns, ruleProblem, runsLeft, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
+import { carryDone, describe, formatRun, nameFromPrompt, nextRuns, ruleProblem, runsLeft, WEEK_ORDER, DAY_NAMES, type LaterDraft, type Schedule } from '@seshboard/protocol/client';
 import { modelLabel } from '../../lib/autoModel.ts';
 import { basename } from '../../lib/format.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
@@ -76,9 +76,9 @@ export function ScheduleDialog({ draft, schedule, prefill = null, onClose, onSav
   const [tried, setTried] = useState(false);
   const update = (patch: Partial<ScheduleForm>) => setForm((current) => ({ ...current, ...patch }));
 
-  // An `after` count that has started keeps its start while the rule stays the same.
-  const rule = keepEndsSince(ruleOf(form), schedule?.rule);
-  const left = runsLeft(rule, now);
+  // The runs an `after` end already had stay counted, as the engine keeps them at the save.
+  const rule = carryDone(ruleOf(form), schedule?.rule);
+  const left = runsLeft(rule);
   const problem = formProblem(form, Date.now());
   const runs = useMemo(() => (ruleProblem(rule) ? [] : nextRuns(rule, now, 3)), [JSON.stringify(rule), now]);
 

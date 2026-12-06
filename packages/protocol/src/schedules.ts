@@ -18,10 +18,11 @@ export type ScheduleRepeat =
   | { kind: 'monthlyNth'; nth: number; weekday: number | 'workday' };
 
 /**
- * When a repeating schedule stops: after its runs on a local date (`date`), or after a number of runs (`after`) counted
- * from `since` (when that end was set; the engine fills it in, and a rule without one counts from the moment asked).
+ * When a repeating schedule stops: after its runs on a local date (`date`), or after a number of runs (`after`). `done`
+ * is how many of those runs happened (started or queued), Seshboard's own count: the scheduler adds to it and a save
+ * keeps the stored one (`carryDone`).
  */
-export type ScheduleEnds = { kind: 'date'; date: string } | { kind: 'after'; runs: number; since?: number };
+export type ScheduleEnds = { kind: 'date'; date: string } | { kind: 'after'; runs: number; done?: number };
 
 /** A schedule's rule: the days, the local time as `HH:MM` (24-hour), and when it ends (never, when left out). */
 export type ScheduleRule = ScheduleRepeat & { time: string; ends?: ScheduleEnds };
@@ -135,27 +136,11 @@ function runsOn(rule: ScheduleRule, year: number, month: number, date: number): 
   }
 }
 
-/**
- * The last moment a rule may run at, from its end; null when it has none. `after` is its last counted run, from `since`
- * (or `from` when it has none yet: a rule being drafted).
- */
-function endMoment(rule: ScheduleRule, from: number): number | null {
-  const ends = rule.ends;
-  if (!ends) return null;
-  if (ends.kind === 'date') {
-    const day = parseDate(ends.date);
-    return day ? new Date(day.year, day.month, day.date, 23, 59, 59, 999).getTime() : null;
-  }
-  const { ends: _, ...open } = rule;
-  // In steps: one walk looks two years ahead, and 999 monthly runs reach further.
-  let last = (ends.since ?? from) - 1;
-  for (let left = ends.runs; left > 0; ) {
-    const runs = nextRuns(open as ScheduleRule, last, left);
-    if (!runs.length) break;
-    left -= runs.length;
-    last = runs[runs.length - 1]!.getTime();
-  }
-  return last;
+/** The last moment a rule with an end date may run at: the end of that local day. Null without one. */
+function endMoment(rule: ScheduleRule): number | null {
+  if (rule.ends?.kind !== 'date') return null;
+  const day = parseDate(rule.ends.date);
+  return day ? new Date(day.year, day.month, day.date, 23, 59, 59, 999).getTime() : null;
 }
 
 /**
@@ -193,8 +178,11 @@ export function nextRuns(rule: ScheduleRule, from: number | Date, count: number)
     const at = localMoment(day.year, day.month, day.date, time.hours, time.minutes);
     return at > after ? [new Date(at)] : [];
   }
+  const left = runsLeft(rule);
+  if (left !== null) count = Math.min(count, left);
+  if (count <= 0) return [];
   const out: Date[] = [];
-  const end = endMoment(rule, after);
+  const end = endMoment(rule);
   // Days are walked by the calendar (not by adding 24 hours), so a 23- or 25-hour day doesn't skip or repeat one.
   // Two years is enough to find a run of any rule that can be saved; a start date further away moves the walk there.
   const begin = rule.kind === 'weekly' && rule.from ? parseDate(rule.from) : null;
@@ -212,6 +200,8 @@ export function nextRuns(rule: ScheduleRule, from: number | Date, count: number)
 
 /** The runs in `(after, until]`, oldest first: the ones that were due between two moments. Capped at `limit`. */
 export function runsBetween(rule: ScheduleRule, after: number, until: number, limit = 1_000): Date[] {
+  // An `after` end has only its runs left to give, from wherever it is asked.
+  limit = Math.min(limit, runsLeft(rule) ?? Infinity);
   const out: Date[] = [];
   let from = after;
   while (out.length < limit) {
@@ -281,20 +271,33 @@ function describeRepeat(rule: ScheduleRule): string {
 }
 
 /**
- * Keeps a rule's `after` count going across a save that doesn't change it: its `since` comes from the saved rule when
- * everything else is the same, else stays as given (none: the engine counts from the save).
+ * A saved rule's `after` count as the stored one had it: `done` is Seshboard's, never the caller's. It carries over any
+ * change to the rule (the time, the number of runs); a new `after` end starts at 0.
  */
-export function keepEndsSince(rule: ScheduleRule, before: ScheduleRule | null | undefined): ScheduleRule {
-  if (rule.ends?.kind !== 'after' || before?.ends?.kind !== 'after') return rule;
-  // The words cover every field but a week's start date; key order doesn't matter to them.
-  const bare = (r: ScheduleRule) => `${describeRepeat(r)}|${r.kind === 'weekly' ? (r.from ?? '') : ''}|${(r.ends as { runs: number }).runs}`;
-  return bare(rule) === bare(before) ? { ...rule, ends: { ...rule.ends, since: before.ends.since } } : rule;
+export function carryDone(rule: ScheduleRule, before: ScheduleRule | null | undefined): ScheduleRule {
+  if (rule.ends?.kind !== 'after') return rule;
+  const { done: _, ...ends } = rule.ends;
+  const done = before?.ends?.kind === 'after' ? (before.ends.done ?? 0) : 0;
+  return { ...rule, ends: done > 0 ? { ...ends, done } : ends };
 }
 
-/** How many runs an `after` end has left from `now`; null for a rule without one. */
-export function runsLeft(rule: ScheduleRule, now: number): number | null {
-  // runsBetween steps from run to run, so a count past nextRuns' two-year walk is still whole.
-  return rule.ends?.kind === 'after' ? runsBetween(rule, now, Infinity, rule.ends.runs).length : null;
+/** How many runs an `after` end has left; null for a rule without one. */
+export function runsLeft(rule: ScheduleRule): number | null {
+  return rule.ends?.kind === 'after' ? Math.max(0, rule.ends.runs - (rule.ends.done ?? 0)) : null;
+}
+
+/** A repeating schedule that won't run again: its end date passed, or its runs all happened. */
+export function ended(rule: ScheduleRule, now: number): boolean {
+  return rule.kind !== 'once' && !!rule.ends && nextRuns(rule, now, 1).length === 0;
+}
+
+/**
+ * The latest run in `(after, until]`, for the scheduler, which runs only that one (once for all it missed). An `after`
+ * end with runs left gives it however many came due, since one run uses one; null when none came due.
+ */
+export function latestRunBetween(rule: ScheduleRule, after: number, until: number): Date | null {
+  const { ends, ...open } = rule;
+  return runsBetween(ends?.kind === 'after' && (runsLeft(rule) ?? 0) > 0 ? (open as ScheduleRule) : rule, after, until).at(-1) ?? null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -369,9 +372,9 @@ export function nameFromPrompt(prompt: string, max = 80): string {
 /** The reason a run you skipped (Skip this run) is recorded with. */
 export const SKIPPED_BY_YOU = 'Skipped by you';
 
-/** A one-time schedule (Once) whose run has passed, or one whose end has passed: it won't run again. */
+/** A one-time schedule (Once) whose run has passed: it won't run again. A repeating one that ended is `ended`. */
 export function oneTimeDone(rule: ScheduleRule, now: number): boolean {
-  return (rule.kind === 'once' || !!rule.ends) && nextRuns(rule, now, 1).length === 0;
+  return rule.kind === 'once' && nextRuns(rule, now, 1).length === 0;
 }
 
 /** A run still to come in Upcoming's timeline. `skipped`: you skipped it (Skip this run). */

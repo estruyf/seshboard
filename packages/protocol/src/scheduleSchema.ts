@@ -9,14 +9,18 @@ const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Pick a time');
 
 const LocalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date');
 
-/** When a repeating schedule stops. `since` is the engine's: left out, it counts from the save. */
+/** When a repeating schedule stops. `done` is Seshboard's count of the runs that happened: a save keeps the stored one. */
 const ScheduleEndsSchema = z
   .discriminatedUnion('kind', [
     z.object({ kind: z.literal('date'), date: LocalDate }),
-    z.object({ kind: z.literal('after'), runs: z.number().int().min(1).max(999), since: z.number().optional() }),
+    z.object({
+      kind: z.literal('after'),
+      runs: z.number().int().min(1).max(999),
+      done: z.number().int().min(0).optional().describe("Seshboard's own count of the runs that started so far. Ignored on save: leave it out."),
+    }),
   ])
   .optional()
-  .describe('When it stops: { kind: "date", date: "YYYY-MM-DD" } runs up to and on that local date; { kind: "after", runs: 6 } stops after 6 runs from the save. Leave out to run until deleted. Not for once.');
+  .describe('When it stops: { kind: "date", date: "YYYY-MM-DD" } runs up to and on that local date; { kind: "after", runs: 6 } stops after 6 runs have started (runs skipped, missed or run by hand do not count; changing the number keeps the runs so far). Leave out to run until deleted. Not for once.');
 
 /** On which days and at what local time a schedule runs. A week needs at least one day. */
 export const ScheduleRuleSchema: z.ZodType<ScheduleRule> = z

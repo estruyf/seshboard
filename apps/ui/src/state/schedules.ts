@@ -142,7 +142,7 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
   };
 }
 
-/** The rule the fields make. The count of an `after` end starts at the save (the engine's), unless the rule stays the same. */
+/** The rule the fields make. An `after` end's count (`done`) is the engine's: it keeps the saved one. */
 export function ruleOf(form: ScheduleForm): ScheduleRule {
   if (form.repeat === 'once') return { kind: 'once', date: form.date, time: form.time };
   const ends = form.ends === 'date' ? { ends: { kind: 'date' as const, date: form.endDate } } : form.ends === 'after' ? { ends: { kind: 'after' as const, runs: form.endRuns } } : {};
