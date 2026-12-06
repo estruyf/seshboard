@@ -13688,6 +13688,43 @@ async function runQueueAutoStartStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * The schedule dialog's new repeat options, without saving: Every month on the first working day, then After 10 runs,
+ * reads back in words with its next runs; Every 2 weeks shows its start date. Escape closes it, nothing is saved.
+ */
+async function runScheduleRepeatOptionsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const dialog = '[data-schedule-dialog]';
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-schedule-repeat-')));
+  const said = () => js(`document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? ''`) as Promise<string>;
+  try {
+    openDeepLink(`seshboard://new-session?prompt=${encodeURIComponent('Smoke schedule: monthly report')}&cwd=${encodeURIComponent(folder)}`);
+    if (!(await waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && !document.querySelector('[data-new-session-view] [data-start-menu]')?.disabled`, 5_000))) return 'New session did not open on the temp folder';
+    await js("document.querySelector('[data-new-session-view] [data-start-menu]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-schedule-add]')", 2_000))) return 'Start ▾ has no Schedule…';
+    await js("document.querySelector('[role=menu] [data-schedule-add]').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-repeat="monthly"]')`, 3_000))) return 'Schedule… did not open the dialog';
+    await js(`document.querySelector('${dialog} [data-schedule-repeat="monthly"]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-month="nth"]')`, 2_000))) return 'Every month has no On the …';
+    await js(`document.querySelector('${dialog} [data-schedule-month="nth"]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('On the first working day at ')`, 2_000))) return `On the first working day reads "${await said()}"`;
+    await js(`document.querySelector('${dialog} [data-schedule-ends="after"]').click()`);
+    if (!(await waitInPage(win, `(document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').endsWith(', 10 times') && document.querySelectorAll('${dialog} [data-schedule-next-runs] li').length === 3`, 2_000))) return `After 10 runs reads "${await said()}" without three next runs`;
+    const monthly = await said();
+    await js(`document.querySelector('${dialog} [data-schedule-repeat="weekly"]').click()`);
+    await js(`document.querySelector('${dialog} [data-schedule-every]').click()`);
+    if (!(await waitInPage(win, "[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].some((o) => o.textContent.trim() === '2 weeks')", 2_000))) return 'Every has no 2 weeks';
+    await js("[...document.querySelectorAll('[role=listbox] [role=option], [role=menu] [role=menuitemradio]')].find((o) => o.textContent.trim() === '2 weeks').click()");
+    if (!(await waitInPage(win, `!!document.querySelector('${dialog} [data-schedule-from]') && (document.querySelector('${dialog} [data-schedule-describe]')?.innerText ?? '').startsWith('Every 2 weeks on ')`, 2_000))) return `Every 2 weeks reads "${await said()}" or shows no start date`;
+    const weekly = await said();
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, `!document.querySelector('${dialog}')`, 3_000))) return 'Escape did not close the dialog';
+    return `ok: "${monthly}"; "${weekly}"; nothing saved`;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
  * Scheduled sessions (#173), in the throwaway profile: a demo prompt in New session goes through Start ▾ › Schedule…
  * (every day, a minute from now), and shows on Home. The engine's schedule clock (`smokeScheduleClock`, with
  * `SESHBOARD_STUB_QUEUE`, which also keeps the run from sending anything to Claude) moves on: the run is titled
@@ -19196,6 +19233,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Before the schedules step: it moves the engine's clock a day on, and an off "for 1 hour" is measured on that clock.
   await step('triggers switches: all triggers off for an hour (header, banner, rows, rail), Undo, Change… and Undo, Turn on asks and Skip it turns them on', () => runTriggersSwitchStep(win), { timeoutMs: 60_000 });
   await step('schedules: made in New session, run on a moved clock, paused, deleted and put back', () => runSchedulesStep(win), { timeoutMs: 45_000 });
+  await step('schedules: the dialog\'s new repeat options read back in words (first working day, 10 times, every 2 weeks)', () => runScheduleRepeatOptionsStep(win), { timeoutMs: 30_000 });
   await step('upcoming: the queue, the runs and the schedules, filtered by project, a run skipped and put back, an item started', () => runUpcomingStep(win), { timeoutMs: 45_000 });
   await step('activity: from the sidebar on today, a day with its summary, numbers and sessions, the project filter, Copy for standup, Export, Home\'s card', () => runActivityPageStep(win));
   await step('triggers: Start when… makes an issues trigger, the first check starts nothing, a new issue starts once with claude: working, the Triggers view from the rail lists it, paused starts nothing', () => runTriggersStep(win), { timeoutMs: 60_000 });

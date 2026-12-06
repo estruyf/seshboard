@@ -68,6 +68,17 @@ describe('schedule store', () => {
     expect(again.list().map((s) => s.name)).toEqual(['Standup summary']);
   });
 
+  it('counts an end after a number of runs from its save, and keeps that count while the rule stays the same', () => {
+    let now = local(12, 6, 10);
+    const store = new ScheduleStore(openDb(cachePath()), () => now);
+    const rule = { kind: 'daily' as const, time: '08:00', ends: { kind: 'after' as const, runs: 3 } };
+    const saved = store.save(schedule({ rule }));
+    expect(saved.rule.ends).toEqual({ kind: 'after', runs: 3, since: now });
+    now = local(12, 8, 9);
+    expect(store.save({ ...schedule({ name: 'Renamed', rule }), id: saved.id }).rule.ends).toEqual({ kind: 'after', runs: 3, since: local(12, 6, 10) });
+    expect(store.save({ ...schedule({ rule: { ...rule, time: '09:00' } }), id: saved.id }).rule.ends).toEqual({ kind: 'after', runs: 3, since: now });
+  });
+
   it('refuses a week without days', () => {
     const store = new ScheduleStore(openDb(cachePath()));
     expect(() => store.save(schedule({ rule: { kind: 'weekly', days: [], time: '08:00' } }))).toThrow(/at least one day/);

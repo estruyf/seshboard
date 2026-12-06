@@ -63,7 +63,21 @@ describe('schedule rows', () => {
 
 describe('the schedule dialog', () => {
   it('starts on Monday to Friday at 08:00 with today as the week day and month day', () => {
-    expect(newForm('Standup', NOW)).toEqual({ name: 'Standup', repeat: 'weekdays', days: [1], monthDay: '19', date: '2026-10-19', time: '08:00', missed: 'run' });
+    expect(newForm('Standup', NOW)).toEqual({ name: 'Standup', repeat: 'weekdays', days: [1], every: 1, from: '2026-10-19', monthMode: 'day', monthDay: '19', nth: 1, weekday: 'workday', date: '2026-10-19', time: '08:00', ends: 'never', endDate: '2026-11-19', endRuns: 10, missed: 'run' });
+  });
+
+  it('makes the new rules from its fields, and reads them back', () => {
+    const form = { ...newForm('Report', NOW), time: '10:00' };
+    expect(ruleOf({ ...form, repeat: 'weekly', days: [4], every: 2, from: '2026-10-22' })).toEqual({ kind: 'weekly', days: [4], every: 2, from: '2026-10-22', time: '10:00' });
+    expect(ruleOf({ ...form, repeat: 'monthly', monthMode: 'last' })).toEqual({ kind: 'monthly', day: -1, time: '10:00' });
+    const nth = ruleOf({ ...form, repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
+    expect(nth).toEqual({ kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00', ends: { kind: 'after', runs: 6 } });
+    expect(ruleOf({ ...form, repeat: 'daily', ends: 'date', endDate: '2027-06-30' })).toEqual({ kind: 'daily', time: '10:00', ends: { kind: 'date', date: '2027-06-30' } });
+    // Once never ends.
+    expect(ruleOf({ ...form, repeat: 'once', ends: 'after' })).toEqual({ kind: 'once', date: form.date, time: '10:00' });
+    const back = formOf({ name: 'Report', rule: nth, missed: 'run' } as unknown as Parameters<typeof formOf>[0], NOW);
+    expect(back).toMatchObject({ repeat: 'monthly', monthMode: 'nth', nth: -1, weekday: 5, ends: 'after', endRuns: 6 });
+    expect(formProblem({ ...form, repeat: 'daily', ends: 'date', endDate: '2026-10-18' }, NOW)).toBe('It ends before its next run.');
   });
 
   it('makes the rule from its fields, and keeps them for another repeat', () => {

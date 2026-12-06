@@ -36,6 +36,7 @@ export function nextRunLine(schedule: Schedule, now: number): ScheduleLine | nul
   if (schedule.paused) return { text: schedule.pausedReason && schedule.pausedReason !== 'Folder not found' ? `Paused · ${schedule.pausedReason}` : 'Paused', tone: 'caution' };
   const [next] = nextRuns(schedule.rule, now, 1);
   if (!next && schedule.rule.kind === 'once') return { text: 'Done', tone: 'muted' };
+  if (!next && schedule.rule.ends) return { text: 'Ended', tone: 'muted' };
   return next ? { text: `Next: ${formatNext(next, now)}`, tone: 'muted' } : null;
 }
 
@@ -72,8 +73,8 @@ export function scheduleLabel(schedule: Schedule, now: number, lastState: LastRu
   return parts.join(', ');
 }
 
-/** The dialog's Repeat choices, in the order the control shows them. */
-export type RepeatKind = ScheduleRepeat['kind'];
+/** The dialog's Repeat choices, in the order the control shows them. The nth weekday is a choice under Every month. */
+export type RepeatKind = Exclude<ScheduleRepeat['kind'], 'monthlyNth'>;
 export const REPEAT_LABELS: Record<RepeatKind, string> = { once: 'Once', daily: 'Every day', weekdays: 'Monday to Friday', weekly: 'Every week', monthly: 'Every month' };
 
 /** The dialog's fields, kept apart so switching Repeat back and forth keeps the days and the day of the month. */
@@ -82,8 +83,19 @@ export interface ScheduleForm {
   repeat: RepeatKind;
   /** Every week's days (`getDay()` numbers). */
   days: number[];
+  /** Every week: every 1 to 4 weeks, from a local date (`YYYY-MM-DD`). */
+  every: number;
+  from: string;
+  /** Every month: on a day, on the nth weekday, or on the last day. */
+  monthMode: 'day' | 'nth' | 'last';
   /** Every month's day, as typed. */
   monthDay: string;
+  nth: number;
+  weekday: number | 'workday';
+  /** When it stops: never, after its runs on `endDate`, or after `endRuns` runs. */
+  ends: 'never' | 'date' | 'after';
+  endDate: string;
+  endRuns: number;
   /** Once's date, as `YYYY-MM-DD`. */
   date: string;
   time: string;
@@ -103,7 +115,8 @@ export function inOneHour(now: number): Pick<ScheduleForm, 'date' | 'time'> {
 /** A new schedule's fields: today's day of the week and of the month, at 08:00; Once is an hour from now. */
 export function newForm(name: string, now: number): ScheduleForm {
   const today = new Date(now);
-  return { name, repeat: 'weekdays', days: [today.getDay()], monthDay: String(today.getDate()), date: inOneHour(now).date, time: '08:00', missed: 'run' };
+  const inAMonth = new Date(today.getFullYear(), today.getMonth() + 1, today.getDate());
+  return { name, repeat: 'weekdays', days: [today.getDay()], every: 1, from: dateOf(today), monthMode: 'day', monthDay: String(today.getDate()), nth: 1, weekday: 'workday', date: inOneHour(now).date, time: '08:00', ends: 'never', endDate: dateOf(inAMonth), endRuns: 10, missed: 'run' };
 }
 
 /** A schedule's fields, to change it. */
@@ -112,28 +125,39 @@ export function formOf(schedule: Schedule, now: number): ScheduleForm {
   const { rule } = schedule;
   return {
     ...base,
-    repeat: rule.kind,
+    repeat: rule.kind === 'monthlyNth' ? 'monthly' : rule.kind,
     days: rule.kind === 'weekly' ? [...rule.days] : base.days,
-    monthDay: rule.kind === 'monthly' ? String(rule.day) : base.monthDay,
+    every: rule.kind === 'weekly' ? (rule.every ?? 1) : base.every,
+    from: rule.kind === 'weekly' && rule.from ? rule.from : base.from,
+    monthMode: rule.kind === 'monthlyNth' ? 'nth' : rule.kind === 'monthly' && rule.day === -1 ? 'last' : 'day',
+    monthDay: rule.kind === 'monthly' && rule.day !== -1 ? String(rule.day) : base.monthDay,
+    nth: rule.kind === 'monthlyNth' ? rule.nth : base.nth,
+    weekday: rule.kind === 'monthlyNth' ? rule.weekday : base.weekday,
     date: rule.kind === 'once' ? rule.date : base.date,
     time: rule.time,
+    ends: rule.ends?.kind ?? 'never',
+    endDate: rule.ends?.kind === 'date' ? rule.ends.date : base.endDate,
+    endRuns: rule.ends?.kind === 'after' ? rule.ends.runs : base.endRuns,
     missed: schedule.missed,
   };
 }
 
-/** The rule the fields make. */
+/** The rule the fields make. The count of an `after` end starts at the save (the engine's), unless the rule stays the same. */
 export function ruleOf(form: ScheduleForm): ScheduleRule {
+  if (form.repeat === 'once') return { kind: 'once', date: form.date, time: form.time };
+  const ends = form.ends === 'date' ? { ends: { kind: 'date' as const, date: form.endDate } } : form.ends === 'after' ? { ends: { kind: 'after' as const, runs: form.endRuns } } : {};
   switch (form.repeat) {
-    case 'once':
-      return { kind: 'once', date: form.date, time: form.time };
     case 'daily':
-      return { kind: 'daily', time: form.time };
+      return { kind: 'daily', time: form.time, ...ends };
     case 'weekdays':
-      return { kind: 'weekdays', time: form.time };
+      return { kind: 'weekdays', time: form.time, ...ends };
     case 'weekly':
-      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), time: form.time };
+      // Every week from today needs no start date: it is left out, as before.
+      return { kind: 'weekly', days: [...form.days].sort((a, b) => a - b), ...(form.every > 1 ? { every: form.every, from: form.from } : {}), time: form.time, ...ends };
     case 'monthly':
-      return { kind: 'monthly', day: /^\d{1,2}$/.test(form.monthDay.trim()) ? Number(form.monthDay.trim()) : NaN, time: form.time };
+      if (form.monthMode === 'nth') return { kind: 'monthlyNth', nth: form.nth, weekday: form.weekday, time: form.time, ...ends };
+      if (form.monthMode === 'last') return { kind: 'monthly', day: -1, time: form.time, ...ends };
+      return { kind: 'monthly', day: /^\d{1,2}$/.test(form.monthDay.trim()) ? Number(form.monthDay.trim()) : NaN, time: form.time, ...ends };
   }
 }
 
@@ -146,6 +170,7 @@ export function formProblem(form: ScheduleForm, now: number): string | null {
   if (problem) return problem;
   // A run in the past would never happen.
   if (rule.kind === 'once' && nextRuns(rule, now, 1).length === 0) return 'Pick a time that is still to come.';
+  if (rule.ends && nextRuns(rule, now, 1).length === 0) return 'It ends before its next run.';
   return null;
 }
 

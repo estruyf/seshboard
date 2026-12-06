@@ -7,14 +7,39 @@ import { ruleProblem, type ScheduleRule } from './schedules.ts';
 
 const Time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Pick a time');
 
+const LocalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date');
+
+/** When a repeating schedule stops. `since` is the engine's: left out, it counts from the save. */
+const ScheduleEndsSchema = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('date'), date: LocalDate }),
+    z.object({ kind: z.literal('after'), runs: z.number().int().min(1).max(999), since: z.number().optional() }),
+  ])
+  .optional()
+  .describe('When it stops: { kind: "date", date: "YYYY-MM-DD" } runs up to and on that local date; { kind: "after", runs: 6 } stops after 6 runs from the save. Leave out to run until deleted. Not for once.');
+
 /** On which days and at what local time a schedule runs. A week needs at least one day. */
 export const ScheduleRuleSchema: z.ZodType<ScheduleRule> = z
   .discriminatedUnion('kind', [
-    z.object({ kind: z.literal('once'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date'), time: Time }),
-    z.object({ kind: z.literal('daily'), time: Time }),
-    z.object({ kind: z.literal('weekdays'), time: Time }),
-    z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).max(7), time: Time }),
-    z.object({ kind: z.literal('monthly'), day: z.number().int().min(1).max(31), time: Time }),
+    z.object({ kind: z.literal('once'), date: LocalDate, time: Time }),
+    z.object({ kind: z.literal('daily'), time: Time, ends: ScheduleEndsSchema }),
+    z.object({ kind: z.literal('weekdays'), time: Time, ends: ScheduleEndsSchema }),
+    z.object({
+      kind: z.literal('weekly'),
+      days: z.array(z.number().int().min(0).max(6)).max(7).describe('Days of the week, 0 (Sunday) to 6 (Saturday).'),
+      every: z.number().int().min(1).max(4).optional().describe('Every 1 to 4 weeks (default 1). More than 1 needs from.'),
+      from: LocalDate.optional().describe('The local date (YYYY-MM-DD) it starts from: no runs before it, and every N weeks counts from its week (Monday first).'),
+      time: Time,
+      ends: ScheduleEndsSchema,
+    }),
+    z.object({ kind: z.literal('monthly'), day: z.number().int().min(-1).max(31).describe('Day of the month, 1 to 31 (a short month runs on its last day), or -1 for the last day.'), time: Time, ends: ScheduleEndsSchema }),
+    z.object({
+      kind: z.literal('monthlyNth'),
+      nth: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(-1)]).describe('The first to fourth (1 to 4) or the last (-1).'),
+      weekday: z.union([z.number().int().min(0).max(6), z.literal('workday')]).describe('A day of the week, 0 (Sunday) to 6 (Saturday), or "workday" for Monday to Friday. The last Friday: nth -1, weekday 5. The first working day: nth 1, weekday "workday".'),
+      time: Time,
+      ends: ScheduleEndsSchema,
+    }),
   ])
   .superRefine((rule, ctx) => {
     const problem = ruleProblem(rule);

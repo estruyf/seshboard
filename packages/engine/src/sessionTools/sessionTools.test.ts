@@ -266,6 +266,9 @@ describe('the other saves', () => {
     expect(asks[0]!.card.lines[0]).toMatchObject({ text: 'Runs' });
     expect(asks[0]!.card.blocks).toEqual([{ label: 'Prompt', text: 'Review open pull requests' }]);
     expect(schedules[0]).toMatchObject({ name: 'Morning review', draft: { cwd: ROOT } });
+    // The new repeat options reach the card in words.
+    await tools.run('s1', 'save_schedule', { schedule: { name: 'Release notes', rule: { kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00', ends: { kind: 'after', runs: 6 } }, draft: { prompt: 'Draft the release notes' } } });
+    expect(asks[1]!.card.lines[0]).toMatchObject({ text: 'Runs', detail: 'On the last Friday at 10:00, 6 times' });
   });
 
   it('shows an action’s command in full', async () => {

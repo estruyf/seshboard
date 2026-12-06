@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { describe as describeRule, oneTimeDone, pastRuns, upcomingRuns, formatNext, formatPast, formatRun, nameFromPrompt, nextRuns, ordinal, ruleProblem, runsBetween, runTitle, speakNext, type ScheduleRule } from './schedules.ts';
+import { ScheduleRuleSchema } from './scheduleSchema.ts';
+import { describe as describeRule, keepEndsSince, oneTimeDone, runsLeft, pastRuns, upcomingRuns, formatNext, formatPast, formatRun, nameFromPrompt, nextRuns, ordinal, ruleProblem, runsBetween, runTitle, speakNext, type ScheduleRule } from './schedules.ts';
 
 // Local time is the computer's: these run in real zones with DST (Node picks up a TZ set at runtime, on macOS and
 // Windows alike), and put back what was there.
@@ -154,6 +155,66 @@ describe('a one-time rule', () => {
     expect(describeRule({ kind: 'once', date: '2026-10-21', time: '09:30' })).toBe('Once on Wed 21 Oct at 09:30');
     expect(ruleProblem({ kind: 'once', date: '2026-02-30', time: '09:30' })).toBe('Pick a date.');
     expect(ruleProblem({ kind: 'once', date: '2026-10-21', time: '09:30' })).toBeNull();
+  });
+});
+
+describe('more repeat options (Europe/Brussels)', () => {
+  beforeAll(() => useZone('Europe/Brussels'));
+  // Sunday 6 December 2026, 10:00.
+  const NOW = local(2026, 12, 6, 10);
+
+  it('runs every 2 weeks from the week of its start date, never before it', () => {
+    expect(runs({ kind: 'weekly', days: [4], every: 2, from: '2026-12-07', time: '15:00' }, NOW)).toEqual(['2026-12-10 15:00', '2026-12-24 15:00', '2027-01-07 15:00']);
+    // A start on a Friday skips that week's Thursday, and counts its weeks from that week's Monday.
+    expect(runs({ kind: 'weekly', days: [4], every: 2, from: '2026-12-11', time: '15:00' }, NOW)).toEqual(['2026-12-24 15:00', '2027-01-07 15:00', '2027-01-21 15:00']);
+    // A start date further away than the two-year walk still finds its runs.
+    expect(runs({ kind: 'weekly', days: [1], every: 1, from: '2029-01-01', time: '09:00' }, NOW, 1)).toEqual(['2029-01-01 09:00']);
+  });
+
+  it('runs on the last day, and on the nth or last weekday or working day of the month', () => {
+    expect(runs({ kind: 'monthly', day: -1, time: '16:00' }, local(2027, 1, 31, 17))).toEqual(['2027-02-28 16:00', '2027-03-31 16:00', '2027-04-30 16:00']);
+    expect(runs({ kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00' }, NOW, 2)).toEqual(['2026-12-25 10:00', '2027-01-29 10:00']);
+    expect(runs({ kind: 'monthlyNth', nth: 1, weekday: 'workday', time: '09:00' }, NOW, 2)).toEqual(['2027-01-01 09:00', '2027-02-01 09:00']);
+    expect(runs({ kind: 'monthlyNth', nth: 1, weekday: 1, time: '09:00' }, NOW, 1)).toEqual(['2026-12-07 09:00']);
+    expect(runs({ kind: 'monthlyNth', nth: -1, weekday: 'workday', time: '09:00' }, local(2027, 1, 1), 1)).toEqual(['2027-01-29 09:00']);
+  });
+
+  it('stops on its end date, or after a number of runs from when that end was set', () => {
+    expect(runs({ kind: 'daily', time: '08:00', ends: { kind: 'date', date: '2026-12-08' } }, NOW, 5)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00']);
+    const three: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, since: NOW } };
+    expect(runs(three, NOW, 5)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00', '2026-12-09 08:00']);
+    expect(runs(three, local(2026, 12, 8, 9), 5)).toEqual(['2026-12-09 08:00']);
+    expect(runsLeft(three, local(2026, 12, 8, 9))).toBe(1);
+    expect(runsLeft({ kind: 'daily', time: '08:00' }, NOW)).toBeNull();
+    // A draft without its start counts from the moment asked.
+    expect(runs({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 2 } }, NOW, 5)).toEqual(['2026-12-07 08:00', '2026-12-08 08:00']);
+    // Past its end it is done, like a one-time schedule whose run has passed.
+    expect(oneTimeDone(three, local(2026, 12, 10))).toBe(true);
+    expect(oneTimeDone(three, NOW)).toBe(false);
+    // More monthly runs than one two-year walk holds.
+    expect(runsLeft({ kind: 'monthly', day: 1, time: '09:00', ends: { kind: 'after', runs: 40, since: NOW } }, NOW)).toBe(40);
+  });
+
+  it('keeps an after count across a save that keeps the rule, and starts it again when the rule changes', () => {
+    const saved: ScheduleRule = { kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3, since: NOW } };
+    expect(keepEndsSince({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 3 } }, saved).ends).toEqual({ kind: 'after', runs: 3, since: NOW });
+    expect(keepEndsSince({ kind: 'daily', time: '09:00', ends: { kind: 'after', runs: 3 } }, saved).ends).toEqual({ kind: 'after', runs: 3 });
+    expect(keepEndsSince({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 4 } }, saved).ends).toEqual({ kind: 'after', runs: 4 });
+  });
+
+  it('says the new rules in words, and refuses what can\'t run', () => {
+    expect(describeRule({ kind: 'weekly', days: [1, 4], every: 2, from: '2026-12-07', time: '15:00' })).toBe('Every 2 weeks on Mondays and Thursdays at 15:00');
+    expect(describeRule({ kind: 'monthly', day: -1, time: '16:00' })).toBe('On the last day at 16:00');
+    expect(describeRule({ kind: 'monthlyNth', nth: -1, weekday: 5, time: '10:00' })).toBe('On the last Friday at 10:00');
+    expect(describeRule({ kind: 'monthlyNth', nth: 1, weekday: 'workday', time: '09:00' })).toBe('On the first working day at 09:00');
+    expect(describeRule({ kind: 'daily', time: '08:00', ends: { kind: 'after', runs: 6 } })).toBe('Every day at 08:00, 6 times');
+    expect(describeRule({ kind: 'weekdays', time: '08:00', ends: { kind: 'date', date: '2027-06-30' } })).toBe('Weekdays at 08:00, until Wed 30 Jun');
+    expect(ruleProblem({ kind: 'weekly', days: [1], every: 2, time: '09:00' })).toBe('Pick the date it starts from.');
+    expect(ruleProblem({ kind: 'monthly', day: 0, time: '09:00' })).toBe('Pick a day from 1 to 31.');
+    expect(ruleProblem({ kind: 'monthlyNth', nth: 5, weekday: 1, time: '09:00' })).toBe('Pick the first to fourth, or the last.');
+    expect(ruleProblem({ kind: 'once', date: '2026-12-08', time: '09:00', ends: { kind: 'after', runs: 2 } })).toBe('A one-time schedule has no end.');
+    expect(ScheduleRuleSchema.safeParse({ kind: 'monthlyNth', nth: -1, weekday: 'workday', time: '09:00', ends: { kind: 'after', runs: 6 } }).success).toBe(true);
+    expect(ScheduleRuleSchema.safeParse({ kind: 'monthlyNth', nth: 5, weekday: 1, time: '09:00' }).success).toBe(false);
   });
 });
 

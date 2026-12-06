@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { LaterDraft, Schedule, SCHEDULE_HISTORY, SCHEDULE_SKIPS, ScheduleLastRun, ScheduleMissedSchema, ScheduleRuleSchema, ScheduleSave, type ScheduleSession } from '@seshboard/protocol';
+import { LaterDraft, Schedule, SCHEDULE_HISTORY, SCHEDULE_SKIPS, ScheduleLastRun, ScheduleMissedSchema, ScheduleRuleSchema, ScheduleSave, keepEndsSince, type ScheduleRule, type ScheduleSession } from '@seshboard/protocol';
 
 interface Row {
   id: string;
@@ -29,6 +29,11 @@ export interface StoredSchedule {
  * a queued item's is (`LaterDraft`, images included), the rule and the last run as JSON. `checked_at` is internal: runs
  * due after it and before now are the ones still to deal with.
  */
+/** An `after` end without its start counts from `now`: a new end, or a rule that changed. */
+function countedFrom(rule: ScheduleRule, now: number): ScheduleRule {
+  return rule.ends?.kind === 'after' && rule.ends.since === undefined ? { ...rule, ends: { ...rule.ends, since: now } } : rule;
+}
+
 export class ScheduleStore {
   private readonly statements;
 
@@ -86,6 +91,7 @@ export class ScheduleStore {
     const now = this.now();
     const schedule = Schedule.parse({
       ...parsed,
+      rule: countedFrom(keepEndsSince(parsed.rule, before?.rule), now),
       id: parsed.id ?? randomUUID(),
       pausedReason: parsed.paused ? (before?.pausedReason ?? null) : null,
       lastRun: before?.lastRun ?? null,
