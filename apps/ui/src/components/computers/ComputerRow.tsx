@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw } from 'lucide-react';
-import { COMPUTER_COLORS, COMPUTER_NOTIFY, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
+import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw } from 'lucide-react';
+import { AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -8,6 +8,7 @@ import { useUpdates } from '../../state/updatesStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { ConfirmStrip, RenameField } from '../remote/RemoteRows.tsx';
 import { remoteAge } from '../remote/remoteText.ts';
+import { AGENT_LEVEL_LABEL, agentLevelHint } from '../remote/agentsText.ts';
 import { Button } from '../ui/Button.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
 import { callComputer } from './callComputer.ts';
@@ -30,8 +31,8 @@ const TONE = { link: 'text-link', caution: 'text-caution', ok: 'text-ok', muted:
 
 /**
  * A paired computer in Settings › Remote, Other computers (docs/remote-access.md): its icon in its colour, its name,
- * its state and version with what its updater says, then Update when it is behind, the notifications choice, Open
- * and ⋯ (Rename, Colour, Check for updates, Update to …, Copy its address, Reconnect, Remove). Updating is always
+ * its state and version with what its updater says, then Update when it is behind, the notifications choice, what
+ * agents here may do there (#419), Open and ⋯ (Rename, Colour, Check for updates, Update to …, Copy its address, Reconnect, Remove). Updating is always
  * started here by hand; with sessions working there, a panel under the row asks first and offers to wait for idle.
  */
 export function ComputerRow({
@@ -42,6 +43,7 @@ export function ComputerRow({
   onNotifyShown,
   onChange,
   onError,
+  agentsOff = false,
 }: {
   computer: Computer;
   client: RpcClient<Contract>;
@@ -50,7 +52,9 @@ export function ComputerRow({
   /** Its chip's menu asked for its notifications: the choice opens. */
   notifyOpen: boolean;
   onNotifyShown(): void;
-  onChange(changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify }): void;
+  onChange(changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void;
+  /** Agents across computers are off here (Settings › Remote): the level waits until they are on. */
+  agentsOff?: boolean;
   onError(message: string): void;
 }) {
   const [renaming, setRenaming] = useState(false);
@@ -60,6 +64,9 @@ export function ComputerRow({
   const [sending, setSending] = useState(false);
   const more = useMenu();
   const notify = useMenu();
+  const agentsMenu = useMenu();
+  const agentsButton = useRef<HTMLButtonElement>(null);
+  const agents = computer.agents ?? 'start';
   const moreButton = useRef<HTMLButtonElement>(null);
   const notifyButton = useRef<HTMLButtonElement>(null);
   const ask = useComputers((s) => s.updateAsks.get(computer.id) ?? null);
@@ -237,6 +244,24 @@ export function ComputerRow({
             {NOTIFY_LABEL[computer.notify]}
             <ChevronDown size={11} aria-hidden className="text-faint" />
           </Button>
+          <Button
+            ref={agentsButton}
+            size="sm"
+            variant="quiet"
+            icon={<Bot size={13} aria-hidden />}
+            aria-haspopup="menu"
+            aria-expanded={!!agentsMenu.at}
+            aria-label={`What agents here may do on ${name}: ${AGENT_LEVEL_LABEL[agents]}${agentsOff ? ', but agents across computers are off' : ''}`}
+            data-tooltip={agentsOff ? 'Agents across computers are off. Turn them on above.' : 'What agents here may do there'}
+            onClick={(event) => (agentsMenu.at ? agentsMenu.close() : agentsMenu.openBelow(event.currentTarget))}
+            // The level you set, greyed while the switch over all computers is off (it is kept for when it is on).
+            className={agentsOff ? 'opacity-55' : undefined}
+            data-computer-agents={agents}
+            data-agents-off={agentsOff || undefined}
+          >
+            {AGENT_LEVEL_LABEL[agents]}
+            <ChevronDown size={11} aria-hidden className="text-faint" />
+          </Button>
           <Button size="sm" variant="quiet" onClick={() => useComputers.getState().openPage(computer.id)} data-computer-open>
             Open
           </Button>
@@ -278,6 +303,26 @@ export function ComputerRow({
         />
       )}
       {more.at && <Menu x={more.at.x} y={more.at.y} width={240} label={`More for ${name}`} anchor={moreButton} entries={moreEntries} onClose={more.close} />}
+      {agentsMenu.at && (
+        <Menu
+          x={agentsMenu.at.x}
+          y={agentsMenu.at.y}
+          width={280}
+          label={`What agents here may do on ${name}`}
+          anchor={agentsButton}
+          onClose={agentsMenu.close}
+          entries={[
+            ...AGENT_LEVELS.map((value) => ({
+              label: AGENT_LEVEL_LABEL[value],
+              detail: agentLevelHint(value, `on ${name}`),
+              checked: agents === value,
+              onSelect: () => agents !== value && onChange({ agents: value }),
+              data: { 'data-computer-agents-option': value },
+            })),
+            { note: agentsOff ? 'Agents across computers are off. Turn them on above.' : `${name} decides too: its Paired devices row may allow less.`, tone: 'faint' as const },
+          ]}
+        />
+      )}
       {notify.at && (
         <Menu
           x={notify.at.x}

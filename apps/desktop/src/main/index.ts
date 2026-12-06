@@ -6594,6 +6594,57 @@ async function runComputerUpdateStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Agents across computers (#419) in Settings › Remote: the switch over all computers, and on a paired computer's row
+ * what agents here may do there. It pairs the demo computer, picks Read in the row's Agents menu, turns the switch
+ * off (the row says Off) and on again, and removes the computer. What that computer's agents may do here is on a
+ * Paired devices row of a computer, which the demo has none of; the hub's tests cover it.
+ */
+async function runAgentsAcrossComputersStep(win: BrowserWindow): Promise<string> {
+  const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
+  if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  if (!(await until(() => existsSync(linkFile), 20_000))) return 'the second computer wrote no pairing link';
+  if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
+  if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
+  await click('[data-settings-section="remote"]');
+  if (!(await waitInPage(win, "document.querySelector('[data-remote-agents-switch]')", 5_000))) return 'Other computers has no switch for agents across computers';
+  if ((await js("document.querySelector('[data-remote-agents-switch]').getAttribute('aria-checked')")) !== 'true') return 'agents across computers start off';
+  if (!(await js("Boolean(document.querySelector('[data-remote-agent-limits] [data-agent-messages-per-hour]'))"))) return 'Other computers has no message limits';
+  await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
+  await click('[data-computers-add]');
+  const row = '[data-computer][data-computer-state="connected"]';
+  if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="start"]')`, 20_000))) return `the computer’s row does not say agents may start there: ${await js(`document.querySelector('${row}')?.innerText.replace(/\\s+/g, ' ').slice(0, 200) ?? 'not connected'`)}`;
+  const result = await (async () => {
+    await click(`${row} [data-computer-agents]`);
+    if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"read\"]')", 3_000))) return 'the Agents menu has no Read';
+    const options = (await js("[...document.querySelectorAll('[role=menu] [data-computer-agents-option]')].map((el) => el.dataset.computerAgentsOption).join(', ')")) as string;
+    await shot(win, 'agents-across-computers-menu.png');
+    await click('[role=menu] [data-computer-agents-option="read"]');
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]')`, 5_000))) return 'Read did not stick on the row';
+    await click('[data-remote-agents-switch]');
+    // The row keeps the level you set, greyed while the switch is off.
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"][data-agents-off]')`, 5_000))) return 'the row does not keep Read, greyed, with agents across computers off';
+    await click('[data-remote-agents-switch]');
+    if (!(await waitInPage(win, `document.querySelector('${row} [data-computer-agents="read"]:not([data-agents-off])')`, 5_000))) return 'the row did not show Read plainly again with the switch on';
+    return `ok: the switch on at first with the message limits, the row's Agents menu has ${options}, Read stuck, the switch off kept Read greyed and on again plain`;
+  })();
+  // Clean up: back to Start, the computer removed.
+  await click(`${row} [data-computer-agents]`);
+  await waitInPage(win, "document.querySelector('[role=menu] [data-computer-agents-option=\"start\"]')", 3_000);
+  await click('[role=menu] [data-computer-agents-option="start"]');
+  await click(`${row} [data-computer-more]`);
+  await waitInPage(win, "document.querySelector('[role=menu] [data-computer-forget]')", 3_000);
+  await click('[role=menu] [data-computer-forget]');
+  await waitInPage(win, "document.querySelector('[data-confirm-strip] [data-confirm]')", 2_000);
+  await click('[data-confirm-strip] [data-confirm]');
+  const removed = await waitInPage(win, "!document.querySelector('[data-computer]')", 5_000);
+  pressKey(win, 'Escape');
+  if (!removed) return `${result}; the computer did not go after Remove`;
+  return result.startsWith('ok:') ? `${result}; removed again` : result;
+}
+
+/**
  * Done on another computer: Done in a remote row's menu takes "Upgrade to Node 24" (which no other step uses) out of
  * the list, and it shows under this sidebar's Done with that computer's chip and "Done"; its menu has Reopen, and a
  * click reopens it there and opens it. It pairs the demo computer (All, to list the others' sessions) and removes it.
@@ -13474,6 +13525,42 @@ async function runMenuBarSettingStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Agent links (#419 phase 3): ⋯ › Link with a session… on the open session lists this project's other sessions, a
+ * pick links them without a card, the header shows "Linked with …", and its menu pauses the link and unlinks it. The
+ * link lives in the throwaway profile's cache; nothing is sent to either session.
+ */
+async function runAgentLinksStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!(await waitInPage(win, "!!document.querySelector('[data-current-session]')", 1_000))) await js("document.querySelector('[data-session-list] [data-session-id]')?.click()");
+  const id = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+  if (!id) return 'no open session to link';
+  const view = `[data-current-session="${id}"]`;
+  const chip = `document.querySelector('${view} [data-agent-link]')`;
+  const chipMenu = async (item: string) => {
+    await js(`${chip}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [${item}]')`, 2_000))) return false;
+    await js(`document.querySelector('[role=menu] [${item}]').click()`);
+    return true;
+  };
+  await js(`document.querySelector('${view} [data-more-menu]').click()`);
+  if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-link-session]:not([aria-disabled=true])')", 2_000))) return 'the ⋯ menu has no Link with a session… to pick';
+  await js("document.querySelector('[role=menu] [data-link-session]').click()");
+  if (!(await waitInPage(win, "!!document.querySelector('[data-link-session-dialog] [data-link-session-option]')", 3_000))) return 'Link with a session… listed no session of this project';
+  const peer = (await js("document.querySelector('[data-link-session-option]').dataset.linkSessionOption")) as string;
+  await js("document.querySelector('[data-link-session-option]').click()");
+  if (!(await waitInPage(win, `!document.querySelector('[data-link-session-dialog]') && !!${chip}`, 3_000))) return 'picking a session did not close the dialog and show the chip';
+  if (!(await js(`${chip}.innerText.startsWith('Linked with')`))) return `the chip says "${await js(`${chip}.innerText`)}"`;
+  try {
+    if (!(await chipMenu('data-agent-link-pause')) || !(await waitInPage(win, `!!${chip}?.dataset.agentLinkPaused`, 2_000))) return 'Pause did not mark the link paused';
+    if (!(await chipMenu('data-agent-link-remove')) || !(await waitInPage(win, `!${chip}`, 2_000))) return 'Unlink did not take the chip away';
+  } finally {
+    // Leaves no link behind for later steps, whatever failed.
+    await js(`(async () => { const c = ${chip}; if (c) { c.click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('[role=menu] [data-agent-link-remove]')?.click(); } })()`);
+  }
+  return `ok: Link with a session… linked ${id} with ${peer} without a card, the chip showed, Pause marked it, Unlink removed it`;
+}
+
+/**
  * Keep awake until done (#241), on a stand-in session: the ⋯ menu turns it on and the pill above the message box
  * shows it, main holds sleep off while the session works, the pill turns it off, and once the session is done the flag
  * goes by itself (after the engine's short grace period with `SESHBOARD_STUB_QUEUE`).
@@ -19069,6 +19156,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
   await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
+  await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
   await step('pipelines: the editor keeps a step\'s Starts choice on one row', () => runPipelineEditorStep(win));
   await step('queue: start by itself after a clean finish, not after an error', () => runQueueAutoStartStep(win));
   await step('compacting: the status stays after switching to another session and back', () => runCompactingStep(win));
@@ -19278,6 +19366,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 60_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
+  await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
   await step('computers strip: one line, neutral chips, Mine as a person, the menu from a right-click, "+N" lists the rest', () => runComputersStripStep(win), { timeoutMs: 75_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which

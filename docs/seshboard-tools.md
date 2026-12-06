@@ -8,13 +8,16 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 
 | Tool | Card | What it does | Built on |
 |---|---|---|---|
-| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`) | `createSession`, `computers.call` → `session.create` |
-| `list_computers` | No | The paired computers, whether each is connected and has this project | `computers.status`, `projects.list` there |
+| `start_session` | Yes | A new session for a separate task, here or on another paired computer (`computer`). With `report_back`, a Session update each time its turn ends | `createSession`, `computers.call` → `session.create` |
+| `list_computers` | No | The paired computers, whether each is connected and has this project, and what agents here may do there (what both computers allow, #419) | `computers.status`, `projects.list` and `agents.policy` there |
 | `usage` | No | What is left of the plan's limits for the session's profile, and whether a limit stops sessions now | `usage.get`, `limits.state` |
 | `start_later` | Yes | A start after the usage limit resets (the queue, by itself) or at a time (a one-time schedule) | `later.add` (`queueHeld`), `schedules.save` |
-| `find_sessions`, `read_session` | No | This project's other sessions by words, and a brief of one. Same project only | search, catch-up, session linking |
+| `find_sessions`, `read_session` | No | This project's other sessions by words, and a brief of one. Same project only. With `computer` (or a `remote:` id), this project's sessions on another paired computer, where both computers let agents read; the brief leaves out the folder | search, catch-up, session linking; `sessions.find` and `session.brief` there |
+| `message_session`, `wait_for_session` | No | Message a session this one started, the one that started it, or one it is linked with (`agent_links`, `AgentLinks.allows`; a paused link or one that works only the other way is refused) (here, or on another computer where both computers allow Message, through `session.message` and `session.reply`; to a computer that isn't connected it waits in `agent_outbox` and goes when it connects, for up to a day, and a refusal then comes back to the sender as a note, `Orchestrator.flushOutbox`), as an agent message the other session sees as its own row, not as yours (`writeAgentMessage`); with `wait`, until its turn ends, then its last reply. `wait_for_session` waits for its turn to end and reads it. No card: its start had one. At most 20 messages an hour between two sessions, and 8 without a prompt of yours to either of them, both ways together, both set in Settings › Remote (`MessageLimits`); `session.message` carries `waits`, so a wait back across computers is refused too (waits compare sessions by id, `AgentWaits`); a wait that could never end is refused (`AgentWaits.deadlock`), and one stops when the waiting session's turn ends (#419) | `Orchestrator.messageChild`, `waitFor`, `agentWaits.ts` |
+| `list_links` | No | The sessions this one may message and wait for, each with its id: those it is linked with (both ways or one way, paused), those it started, and the one that started it, here or on another computer (`Orchestrator.linksText`). A refused message_session points the agent at it. A session started from another computer may message its starter there: it is found by its id in the connected computers' lists, and that computer accepts it by its own `started` row (`linkedFromAfar`) | `Orchestrator.linksText`, `peerOf`, `keyOnComputers` |
+| `link_session`, `unlink_session` | `link_session` only | Link this session with another of the same project, on this computer or a paired one (a `remote:` id; `links.create` there, and each computer keeps what it allows: the answer says when a link works only one way), so both may message and wait for each other (#419). A link from ⋯ › Link with a session… needs no card. `unlink_session` removes it without one. The header of both shows "Linked with …" (`data-agent-link`), whose menu pauses or removes it. Started sessions are rows in the same table (`started`), so a session keeps reporting back after a restart and may message the session that started it. A pause or an unlink goes to the other computer too, best effort. A session linked across computers that starts working gets Keep awake until done by itself (`Orchestrator.linkedAcross`), since an agent there may wait on it | `Orchestrator.link`, `agentLinks.ts`, `agentLinks.create` |
 | `notify_me` | No | A push to the paired phone. At most one a minute and ten an hour per session | `RemoteHub.pushNote` |
-| `hand_off` | Yes | A fresh session in the same folder, with the agent's brief and a link to this one, under it | `createSession`, session linking |
+| `hand_off` | Yes | A fresh session in the same folder, with the agent's brief and a link to this one, under it. With `computer`, the fresh session starts on that paired computer, in this project's folder there, through start_session's `computer` and its card (#419) | `createSession`, session linking |
 | `list_canvases`, `canvas_log`, `canvas_guide` | No | The project's canvases ([canvases.md](canvases.md)), the end of one's log, and how to write one | `CanvasHost.list`, `log`, `CANVAS_GUIDE` |
 | `save_canvas` | Yes | Saves the settings of one of your canvases: its projects, the agent and options of the sessions it starts, their instructions, its own settings | `CanvasHost.saveSettings` |
 | `open_canvas`, `canvas_action` | No | Shows a canvas in the session's side panel, and runs one of its actions. A canvas runs only after you trusted it in its panel, which is the gate here | `CanvasHost.open`, `action` |
@@ -33,7 +36,9 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 | `run_action` | The first time | Runs a shell action in a terminal you see, in the session's folder, and returns its exit code and the end of its output. Allowed once, the session runs it again without asking (in memory, per action and command) | `actions.run`, the terminal's exit |
 | `clean_worktrees` | Yes | Removes the project's worktrees whose branches are merged, with nothing uncommitted and no session working, and deletes their branches after a recovery ref | `worktrees.remove` |
 
-An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`.
+An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`, and its `read_session` reads a session it started there.
+
+**Agents across computers** (#419): what agents here may do on a paired computer is checked here first (`agent_access`, direction `out`; `Orchestrator.refusedOut`), then by that computer's own policy for agents from here ([remote-access.md](remote-access.md#the-methods)). Off, Start (the default) or Read. A start or read sends `agent` (this session's id and title), so that computer's "Started by" names this session.
 
 ## The code
 
@@ -71,8 +76,6 @@ An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of i
 
 ## Not yet
 
-- A session on another computer reports no turns to the orchestrator that started it, and `read_session` can't read it from here.
-- The link back on the other computer itself: its session shows who started it (the device), not which session.
 - Agents outside Seshboard: #377.
 
 ## Tests

@@ -118,6 +118,30 @@ export const REMOTE_FEATURE_ORCHESTRATOR = 'session.orchestrator';
 export const REMOTE_FEATURE_AUTOMATION = 'automation';
 
 /**
+ * In `hello`'s `features`: agents across computers (#419). `agents.policy`, `sessions.find` and `session.brief` answer,
+ * and `session.create` takes `agent`, which the computer's policy for agents applies to.
+ */
+export const REMOTE_FEATURE_AGENTS = 'agents';
+
+/**
+ * In `hello`'s `features`: `session.message` and `session.reply` answer (#419), so an agent on another computer can
+ * message a session it started here and read its reply, where the policy for agents allows Message.
+ */
+export const REMOTE_FEATURE_AGENT_MESSAGES = 'agents.messages';
+
+/**
+ * In `hello`'s `features`: `links.create`, `links.update` and `links.remove` answer (#419 phase 3), so a session on
+ * another computer can be linked with one here, and `session.message` and `session.reply` take a linked session.
+ */
+export const REMOTE_FEATURE_AGENT_LINKS = 'agents.links';
+
+/**
+ * In `hello`'s `features`: `pair.back` answers (#419 phase 4), so a computer that just paired with this one can ask it
+ * to pair back, for messages and links both ways. The pairing still waits for Allow on the asking computer.
+ */
+export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
+
+/**
  * The most text of a file `files.read` sends (1 MB) and the largest image `files.image` sends (2.5 MB, 3.4 MB as
  * base64), so an answer stays under the channel's 4 MB line. A bigger text file comes with its size and no content.
  */

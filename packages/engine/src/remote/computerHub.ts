@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  fromBase64Url,
+  type AgentLevel,
   keyPairFromSecret,
   parseRemoteLink,
   REMOTE_DESKTOP_ORIGIN,
@@ -22,10 +24,13 @@ import { checkEvent, checkResult, type CheckedData } from './computerData.ts';
 import { ComputerLink, dialWebSocket, LinkError, pairComputer, type Dial, type LinkFailure, type LinkState } from './computerLink.ts';
 import { ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { computerName } from './computerName.ts';
+import { AgentAccess } from './agentAccess.ts';
 import { CLOSE } from './remoteServer.ts';
 
 export interface ComputerHubOptions {
   db: DatabaseSync;
+  /** A pairing asked to pair back finished (`add` with `pairBack`): the engine asks that computer once it is connected. */
+  onPaired?(computerId: string): void;
   /**
    * This app's device key, which main keeps in the system's keychain: one key for every computer it pairs with, as
    * an SSH key. Asked for only once a computer is paired or pairing starts; null when the keychain can't be used.
@@ -47,6 +52,8 @@ export interface ComputerHubOptions {
  */
 export class ComputerHub {
   private readonly store: ComputerStore;
+  /** What agents here may do on each computer (#419, `agent_access`, direction `out`). */
+  private readonly agentAccess: AgentAccess;
   private readonly dial: Dial;
   private readonly links = new Map<string, LinkEntry>();
   private pairing: ComputerPairing = null;
@@ -56,6 +63,7 @@ export class ComputerHub {
 
   constructor(private readonly options: ComputerHubOptions) {
     this.store = new ComputerStore(options.db, options.now);
+    this.agentAccess = new AgentAccess(options.db);
     this.dial = options.dial ?? dialWebSocket({ origin: REMOTE_DESKTOP_ORIGIN });
   }
 
@@ -76,6 +84,13 @@ export class ComputerHub {
     this.links.clear();
   }
 
+  /** The id of the paired computer with this Remote key (base64url), for a link another computer made (#419); null when none. */
+  idByEngineKey(engineKey: string): { id: string; deviceId: string } | null {
+    const key = fromBase64Url(engineKey);
+    const computer = key ? this.store.find(key) : null;
+    return computer ? { id: computer.id, deviceId: computer.deviceId } : null;
+  }
+
   status(): ComputersStatus {
     return { available: true, computers: this.store.list().map((computer) => this.view(computer)), pairing: this.pairing };
   }
@@ -85,7 +100,7 @@ export class ComputerHub {
    * this returns (`computers.changed` has the code, then the computer or why it failed); a connect link (Show the
    * address to paired phones) moves a paired computer to its new address.
    */
-  async add(text: string): Promise<void> {
+  async add(text: string, options: { pairBack?: boolean } = {}): Promise<void> {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
     if (!link) throw new RpcError('INVALID_LINK', 'That isn’t a link from Seshboard. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
@@ -129,6 +144,8 @@ export class ComputerHub {
         this.links.get(computer.id)?.link.stop();
         this.links.delete(computer.id);
         this.pairing = null;
+        // Paired: it can be asked to pair back once it is connected (#419 phase 4).
+        if (options.pairBack) this.options.onPaired?.(computer.id);
         this.connect(computer, device);
         this.changed();
       },
@@ -138,6 +155,18 @@ export class ComputerHub {
         this.setPairing({ state: 'failed', code: null, message: pairingMessage(error) });
       },
     );
+  }
+
+  /**
+   * Another computer that paired with this one asks to be paired back (`pair.back`, #419 phase 4): pairs with its link,
+   * unless that computer is here already. Allow is still clicked there.
+   */
+  async pairBack(text: string): Promise<boolean> {
+    const hash = text.indexOf('#');
+    const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
+    if (link?.kind === 'pair' && this.store.find(link.enginePublicKey)) return false;
+    await this.add(text);
+    return true;
   }
 
   /** Stops pairing, or clears what a failed one said. */
@@ -151,16 +180,18 @@ export class ComputerHub {
   forget(id: string): void {
     this.links.get(id)?.link.stop();
     this.links.delete(id);
+    this.agentAccess.remove('out', id);
     if (this.store.remove(id)) this.changed();
   }
 
   /** Names or colours a computer here only, or picks which of its notifications show; an empty name goes back to its own. */
-  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify }): void {
+  update(id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }): void {
     const computer = this.store.list().find((c) => c.id === id);
     if (!computer) throw new RpcError('NOT_FOUND', 'This computer isn’t paired');
     if (changes.name !== undefined) this.store.setLabel(id, changes.name.trim() === computer.name ? '' : changes.name);
     if (changes.color !== undefined) this.store.setColor(id, changes.color);
     if (changes.notify !== undefined) this.store.setNotify(id, changes.notify);
+    if (changes.agents !== undefined) this.agentAccess.set('out', id, { ...this.agentAccess.get('out', id), level: changes.agents });
     this.changed();
   }
 
@@ -269,7 +300,7 @@ export class ComputerHub {
     const entry = this.links.get(computer.id);
     const state = entry?.state ?? { kind: 'connecting' as const };
     const name = shownName(computer);
-    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
+    const base = { id: computer.id, name, ownName: computer.name, renamed: computer.label !== null, color: computer.color, notify: computer.notify, agents: this.agentAccess.get('out', computer.id).level, mineHere: this.store.mineOn(computer.id), address: computer.address, pairedAt: computer.pairedAt, lastSeen: entry?.lastSeen ?? null, problem: entry?.listProblem ?? entry?.problem ?? null };
     switch (state.kind) {
       case 'connected':
         return { ...base, state: 'connected', message: null, retryAt: null, version: state.version, features: state.features, update: entry?.update ?? null, lastSeen: null };

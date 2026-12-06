@@ -34,6 +34,7 @@ export type PaletteDialog =
   | { kind: 'rename-project'; root: string }
   | { kind: 'revert-all'; cwd: string; paths: string[] }
   | { kind: 'transcript-diagnosis'; sessionId: string; title: string | null }
+  | { kind: 'link-session'; sessionId: string }
   | { kind: 'share-memory'; root: string; memoryPath: string; name: string }
   | { kind: 'copy-section'; root: string; file: string }
   | { kind: 'memory-import'; source: { kind: 'export'; paths: string[] } | { kind: 'paste' } }

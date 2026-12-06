@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp, OrchestratorInfo } from '@seshboard/protocol/client';
-import { goToOrchestrator, orchestratorOfWorker, startedBy, workerTitle, orchestratorRowLine, overviewGroups, projectOrchestrator, workerNote, workerStatus } from './orchestrator.ts';
+import { goToOrchestrator, linkCandidates, linksOf, linksWith, orchestratorOfWorker, startedBy, workerTitle, orchestratorRowLine, overviewGroups, projectOrchestrator, workerNote, workerStatus } from './orchestrator.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 
 const row = (id: string, over: Partial<SessionRowData> = {}): SessionRowData => ({
@@ -113,5 +113,27 @@ describe('the sessions that were started, for the sidebar tree', () => {
     expect(workerTitle([info], 'not-listed-yet', started)).toBe('Just started');
     expect(workerTitle([info], 'child', started)).toBe('PR 2575 · open review points');
     expect(workerTitle([info], 'other', started)).toBeNull();
+  });
+});
+
+describe('agent links (#419)', () => {
+  const link = { id: 1, sessionId: 'a', peerSessionId: 'b', peerTitle: 'Mac side', peerComputerId: null, peerDeviceId: null, kind: 'link' as const, direction: 'both' as const, paused: false, createdBy: 'you' as const };
+
+  it('finds a session’s links from either end', () => {
+    expect(linksOf([link], 'a')).toEqual([{ link, otherId: 'b', otherTitle: 'Mac side' }]);
+    expect(linksOf([link], 'b')).toEqual([{ link, otherId: 'a', otherTitle: null }]);
+    expect(linksOf([link], 'c')).toEqual([]);
+  });
+
+  it('finds the links with a paired computer', () => {
+    const there = { ...link, id: 2, peerSessionId: 'remote:c1:r9', peerComputerId: 'c1' };
+    expect(linksWith([link, there, { ...there, id: 3, peerComputerId: 'c2' }], 'c1')).toEqual([there]);
+  });
+
+  it('offers this project’s other sessions, not linked yet, newest first, by words in the title', () => {
+    const s = (id: string, title: string, updatedAt: number, projectRoot = '/p') => ({ id, title, projectRoot, updatedAt });
+    const sessions = [s('a', 'Windows side', 1), s('b', 'Mac side', 2), s('c', 'Fix login', 3), s('d', 'Docs', 4), s('e', 'Other', 5, '/q')];
+    expect(linkCandidates(sessions, 'a', '/p', [link], '').map((x) => x.id)).toEqual(['d', 'c']);
+    expect(linkCandidates(sessions, 'a', '/p', [link], ' LOGIN ').map((x) => x.id)).toEqual(['c']);
   });
 });

@@ -33,6 +33,7 @@ import { CloneProjectDialog } from './components/clone/CloneProjectDialog.tsx';
 import { useClone, useCloneSync } from './state/cloneStore.ts';
 import { AddProjectDialog } from './components/projects/AddProjectDialog.tsx';
 import { BackupDialogs } from './components/backup/BackupDialogs.tsx';
+import { PairBackHost } from './components/remote/PairBackHost.tsx';
 import { ProjectsView } from './components/projects/ProjectsView.tsx';
 import { useProjectPage } from './state/projectPageStore.ts';
 import { useWorktreesSync } from './state/worktreesStore.ts';
@@ -384,6 +385,7 @@ export function App() {
       {adding && <AddProjectDialog onClose={() => useProjects.getState().showAdd(false)} />}
       {cloning && <CloneProjectDialog />}
       <BackupDialogs />
+      <PairBackHost />
       <ThemeImportDialogs />
       <FocusGateDialog />
       <RepoTrustDialog />

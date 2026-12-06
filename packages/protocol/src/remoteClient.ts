@@ -31,6 +31,8 @@ export { checkRemoteSessions, unreadableLine, type CheckedSessions } from './rem
 export { remoteOrchestratorOf, remoteOrchestratorOfWorker, remoteOverview, type RemoteOverviewGroup, type RemoteOverviewRow, type RemoteWorker } from './remoteOrchestrator.ts';
 export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts';
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
+export { parseAgentMessage, type AgentMessageView } from './agentMessage.ts';
+export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';
 export { parseGithubBlocks, withoutContext, type GithubBlock } from './githubContext.ts';
 export type { Pipeline, PipelineClaudeStep, PipelinePushStep, PipelineRunStatus, PipelineStep, PipelineStepStatus, PipelineWait, PushPreview, StepVerdict } from './pipelineSchema.ts';
 export { mostUrgent, outOfRounds, roundOf, runProgress, sidebarTree, stepStateWord, stepTitle, type SidebarTree, type TreeRow, type TreeStatus } from './pipelines.ts';

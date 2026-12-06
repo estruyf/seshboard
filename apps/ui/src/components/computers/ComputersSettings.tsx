@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link2 } from 'lucide-react';
-import type { ComputerColor, ComputerNotify } from '@seshboard/protocol/client';
+import type { AgentLevel, ComputerColor, ComputerNotify } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useComputers } from '../../state/computersStore.ts';
+import { useRemote } from '../../state/remoteStore.ts';
+import { Checkbox } from '../ui/Checkbox.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ComputerRow } from './ComputerRow.tsx';
@@ -22,20 +24,24 @@ export function ComputersSettings() {
   const lists = useComputers((s) => s.lists);
   // Notifications in a computer's chip menu opens here at it: its row opens the choice.
   const notifyFor = useComputers((s) => s.notifyFor);
+  const agentsOff = useRemote((s) => s.status?.settings.agents === false);
+  // That computer can only pair back while Remote here is on and reachable.
+  const reachable = useRemote((s) => !!s.status?.settings.enabled && !!s.status.address);
+  const [pairBack, setPairBack] = useState(true);
   const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
   if (!status || !client) return <p className="text-ui text-muted">Checking…</p>;
   if (!status.available) return <Notice>Other computers aren't available in this build of Seshboard.</Notice>;
   const { pairing, computers } = status;
 
-  const update = (id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify }) => {
+  const update = (id: string, changes: { name?: string; color?: ComputerColor; notify?: ComputerNotify; agents?: AgentLevel }) => {
     setError(null);
     void client.call('computers.update', { id, ...changes }).catch((e: Error) => setError(e.message));
   };
 
   const add = () => {
     setError(null);
-    void client.call('computers.add', { link: link.trim() }).then(
+    void client.call('computers.add', { link: link.trim(), ...(reachable && pairBack ? { pairBack: true } : {}) }).then(
       () => setLink(''),
       (e: Error) => setError(e.message),
     );
@@ -54,6 +60,7 @@ export function ComputersSettings() {
               notifyOpen={notifyFor === computer.id}
               onNotifyShown={() => useComputers.getState().clearNotifyFor()}
               onChange={(changes) => update(computer.id, changes)}
+              agentsOff={agentsOff}
               onError={setError}
             />
           ))}
@@ -71,6 +78,11 @@ export function ComputersSettings() {
           Connect
         </Button>
       </form>
+      {reachable && (
+        <Checkbox checked={pairBack} onChange={setPairBack} tooltip="Once it's paired, that computer pairs with this one too, so agents can message both ways. Click Allow here when it asks." dataAttrs={{ 'data-computers-pair-back': true }}>
+          Also let it reach this computer
+        </Checkbox>
+      )}
       <p className="text-meta text-muted">On the other computer: turn Remote on, click Pair a device, then Copy link.</p>
       {error && <Notice tone="error">{error}</Notice>}
       {pairing?.state === 'connecting' && <Notice>Connecting to the other computer…</Notice>}

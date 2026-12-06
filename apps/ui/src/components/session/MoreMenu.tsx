@@ -1,4 +1,4 @@
-import { Blocks, Bot, Check, Code, Coffee, Copy, Ellipsis, Minimize2, NotebookPen, Pencil, Play, ScrollText, Square, Stethoscope } from 'lucide-react';
+import { Blocks, Bot, Check, Code, Coffee, Copy, Ellipsis, Link2, Minimize2, NotebookPen, Pencil, Play, ScrollText, Square, Stethoscope } from 'lucide-react';
 import { claudeOnlyLine, PROVIDER_SHORT_NAMES, type OptionalProvider, type ProviderFeature } from '@seshboard/protocol/client';
 import { useRef, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -256,6 +256,13 @@ export function MoreMenu({
       disabled: !projectRoot,
       onSelect: () => projectRoot && startAfter({ id: sessionId, projectRoot }),
       data: { 'data-start-after': true, 'data-tooltip': 'Queue a prompt that starts by itself once this session finishes' },
+    },
+    {
+      label: 'Link with a session…',
+      icon: <Link2 size={13} />,
+      disabled: !client || title === null,
+      onSelect: () => usePaletteBus.getState().showDialog({ kind: 'link-session', sessionId }),
+      data: { 'data-link-session': true, 'data-tooltip': "Let this session's agent and another session's message each other and wait for replies" },
     },
     {
       label: 'Keep awake until done',

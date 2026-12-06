@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, ExternalLink, Globe, Laptop, Pencil, ShieldCheck, Smartphone } from 'lucide-react';
+import { Bot, Check, ChevronRight, Copy, ExternalLink, Globe, Laptop, Pencil, ShieldCheck, Smartphone } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { RemoteSettings as Settings, RemoteStatus, RemoteTunnel } from '@seshboard/protocol/client';
 import { REMOTE_LOG_FILE } from '@seshboard/protocol/bridge';
@@ -14,6 +14,8 @@ import { useRemote } from '../../state/remoteStore.ts';
 import { useFlash } from '../ui/useFlash.ts';
 import { LinkDialog, PairDialog } from './PairDialog.tsx';
 import { ConfirmStrip, ConnectedNow, ListRow, RenameField } from './RemoteRows.tsx';
+import { AgentsStrip } from './AgentsStrip.tsx';
+import { AGENT_LEVEL_LABEL } from './agentsText.ts';
 import { addressCanChange, connectionLine, remoteStatusView, type StatusAction, type StatusTone, type StatusView } from './remoteStatusView.ts';
 import { remoteAge, TUNNELS } from './remoteText.ts';
 
@@ -169,6 +171,14 @@ export function RemoteSettings() {
           </h3>
           <p className="text-ui text-muted">Follow Seshboard on another computer from here. Claude keeps running there.</p>
         </div>
+        <Toggle
+          label="Let agents work across computers"
+          detail='Claude in a session here can start, find and read sessions on a paired computer, and agents there can here, as far as each computer allows. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.'
+          checked={settings.agents !== false}
+          attr="data-remote-agents-switch"
+          onChange={(agents) => configure({ agents })}
+        />
+        {settings.agents !== false && <AgentLimits settings={settings} configure={configure} />}
         <ComputersSettings />
       </section>
 
@@ -252,6 +262,39 @@ function AddressField({ address }: { address: string }) {
   );
 }
 
+/**
+ * How many messages one session may send another (#419): in an hour, and without a prompt of yours in between. Saved
+ * on Enter or when the field loses focus; an empty or wrong value goes back to what was saved.
+ */
+function AgentLimits({ settings, configure }: { settings: Settings; configure(change: Partial<Settings>): void }) {
+  const row = (label: string, value: number, max: number, key: 'agentMessagesPerHour' | 'agentMessagesWithoutYou') => <LimitField key={key} label={label} value={value} max={max} attr={key} onSave={(next) => configure({ [key]: next })} />;
+  return (
+    <div className="grid gap-1.5" data-remote-agent-limits>
+      <p className="text-ui font-medium">Messages between sessions</p>
+      {row('At most this many an hour', settings.agentMessagesPerHour ?? 20, 500, 'agentMessagesPerHour')}
+      {row('At most this many before you write again', settings.agentMessagesWithoutYou ?? 8, 100, 'agentMessagesWithoutYou')}
+      <p className="text-meta text-muted">Per pair of sessions, so two agents can’t keep talking on your tokens. Past it, the agent tells you.</p>
+    </div>
+  );
+}
+
+function LimitField({ label, value, max, attr, onSave }: { label: string; value: number; max: number; attr: string; onSave(value: number): void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const save = () => {
+    const next = Number(draft);
+    if (Number.isInteger(next) && next >= 1 && next <= max) {
+      if (next !== value) onSave(next);
+    } else setDraft(String(value));
+  };
+  return (
+    <label className="flex items-center gap-2">
+      <input value={draft} inputMode="numeric" spellCheck={false} aria-label={label} onChange={(event) => setDraft(event.target.value)} onBlur={save} onKeyDown={(event) => event.key === 'Enter' && save()} className={`${field} max-w-16 flex-none`} {...{ [`data-${attr.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`]: true }} />
+      <span className="text-ui text-muted">{label}</span>
+    </label>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // Paired devices
 
@@ -260,6 +303,7 @@ const DEVICE_ICON = { phone: Smartphone, browser: Laptop, computer: Laptop } as 
 function Devices({ status, client, onPair, onError }: { status: RemoteStatus; client: Client | null; onPair(): void; onError(message: string): void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const [agentsOf, setAgentsOf] = useState<string | null>(null);
   const revokeButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const connected = new Set(status.connections.map((c) => c.deviceId));
   const { devices } = status;
@@ -311,6 +355,23 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                 }
                 actions={
                   <>
+                    {device.agents && (
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        icon={<Bot size={13} aria-hidden />}
+                        aria-expanded={agentsOf === device.id}
+                        aria-label={`What agents on ${device.name} may do here: ${AGENT_LEVEL_LABEL[device.agents.level]}${status.settings.agents === false ? ', but agents across computers are off' : ''}`}
+                        data-tooltip={status.settings.agents === false ? 'Agents across computers are off. Turn them on above.' : 'What its agents may do here'}
+                        onClick={() => setAgentsOf(agentsOf === device.id ? null : device.id)}
+                        // The level you set, greyed while the switch over all computers is off.
+                        className={status.settings.agents === false ? 'opacity-55' : undefined}
+                        data-remote-agents={device.agents.level}
+                        data-agents-off={status.settings.agents === false || undefined}
+                      >
+                        {AGENT_LEVEL_LABEL[device.agents.level]}
+                      </Button>
+                    )}
                     <Button size="sm" variant="quiet" icon={<Pencil size={12} aria-hidden />} onClick={() => setRenaming(device.id)} data-remote-rename>
                       Rename
                     </Button>
@@ -327,7 +388,7 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                   </>
                 }
                 confirm={
-                  revoking === device.id && (
+                  revoking === device.id ? (
                     <ConfirmStrip
                       question={`Revoke ${device.name}? It disconnects now and has to pair again.`}
                       action="Revoke"
@@ -338,7 +399,16 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                         void client?.call('remote.revoke', { deviceId: device.id }).catch((e: Error) => onError(e.message));
                       }}
                     />
-                  )
+                  ) : agentsOf === device.id && device.agents ? (
+                    <AgentsStrip
+                      name={device.name}
+                      policy={device.agents}
+                      projects={status.agentProjects ?? []}
+                      enabled={status.settings.agents !== false}
+                      onChange={(policy) => void client?.call('remote.setAgents', { deviceId: device.id, policy }).catch((e: Error) => onError(e.message))}
+                      onClose={() => setAgentsOf(null)}
+                    />
+                  ) : null
                 }
               />
             );

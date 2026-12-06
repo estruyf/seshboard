@@ -266,6 +266,8 @@ export interface PaletteApi {
   quoteInReply(): void;
   copySessionId(): void;
   checkTranscript(): void;
+  /** Link with a session…: this session and another of the project may message each other (#419). */
+  linkSession(): void;
   toggleTerminal(): void;
   newTerminalTab(): void;
   toggleChanges(): void;
@@ -1053,6 +1055,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'copy-last-reply', title: 'Copy last reply', group: 'session', icon: Copy, keywords: 'clipboard markdown answer', when: (ctx) => !!session(ctx)?.hasReply, run: (api) => api.copyLastReply() },
   { id: 'preview-last-file', title: 'Preview last written file', group: 'session', icon: Eye, keywords: 'markdown html code preview plan readme file open written', when: (ctx) => session(ctx) !== null && ctx.lastPreviewableFile !== null, run: (api) => api.previewLastFile() },
   { id: 'copy-session-id', title: 'Copy session id', group: 'session', icon: Hash, keywords: 'clipboard uuid resume', when: (ctx) => session(ctx) !== null, run: (api) => api.copySessionId() },
+  { id: 'link-session', title: 'Link with a session…', group: 'session', icon: Link2, keywords: 'agent message together other half pair', when: (ctx) => session(ctx) !== null && ctx.connected, run: (api) => api.linkSession() },
   { id: 'check-transcript', title: 'Check transcript…', group: 'session', icon: Stethoscope, keywords: 'diagnose empty missing messages error debug compacted', when: (ctx) => session(ctx) !== null && ctx.connected, run: (api) => api.checkTranscript() },
   { id: 'toggle-terminal', title: 'Toggle terminal', group: 'session', shortcut: keysFor('terminal.toggle'), icon: SquareTerminal, keywords: 'shell panel', when: (ctx) => session(ctx) !== null, run: (api) => api.toggleTerminal() },
   { id: 'new-terminal-tab', title: 'New terminal tab', group: 'session', icon: Plus, keywords: 'shell', when: (ctx) => withCwd(ctx) && ctx.connected, run: (api) => api.newTerminalTab() },

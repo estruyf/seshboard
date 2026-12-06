@@ -1,7 +1,8 @@
-import { ArrowUp, ChevronRight, CircleAlert, CircleCheck, Clock, GitPullRequest, LoaderCircle, Waypoints } from 'lucide-react';
-import { remoteOverview, workersLine, type RemoteOrchestrator, type RemoteOverviewGroup, type RemoteOverviewRow, type RemoteSessions, type WorkerState } from '@seshboard/protocol/remote-client';
+import { ArrowUp, ChevronRight, CircleAlert, CircleCheck, Clock, GitPullRequest, Link2, LoaderCircle, Waypoints } from 'lucide-react';
+import { remoteOverview, workersLine, type RemoteAgentLink, type RemoteOrchestrator, type RemoteOverviewGroup, type RemoteOverviewRow, type RemoteSessions, type WorkerState } from '@seshboard/protocol/remote-client';
 import { Sheet } from './Sheet.tsx';
 import { Button } from './ui.tsx';
+import { linkLine } from '../lib/agentLinks.ts';
 
 // The orchestrator (docs/orchestrator.md) on the phone, as on the computer: a bar under an orchestrator's header with
 // its one line ("2 working · 1 waiting on you"), which opens the overview: the sessions it started, by what needs you
@@ -62,6 +63,41 @@ export function BackToOrchestrator({ title, onOpen }: { title: string; onOpen: (
           <span className="min-w-0 truncate">{title}</span>
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Under the header of a linked session (#419 phase 3): one row per session whose agent may message it. A session on
+ * this computer that the list has opens; one on another computer only says where it runs. Pause and Unlink stay on
+ * the computer.
+ */
+export function AgentLinksBar({ links, canOpen, onOpen }: { links: readonly RemoteAgentLink[]; canOpen: (sessionId: string) => boolean; onOpen: (sessionId: string) => void }) {
+  return (
+    <div className="border-b border-border bg-sidebar px-3 py-1.5 sm:px-6" data-remote-agent-links>
+      <ul className="mx-auto flex w-full max-w-3xl flex-col">
+        {links.map((link, i) => {
+          const { text, note } = linkLine(link);
+          const body = (
+            <>
+              <Link2 className={`size-4 shrink-0 ${link.paused ? 'text-faint' : 'text-muted'}`} aria-hidden />
+              <span className="min-w-0 truncate">{text}</span>
+              {note && <span className="shrink-0 text-meta text-faint">{note}</span>}
+            </>
+          );
+          return (
+            <li key={`${link.sessionId ?? link.title}-${i}`} data-remote-agent-link={link.sessionId ?? 'elsewhere'}>
+              {link.sessionId && canOpen(link.sessionId) ? (
+                <Button variant="quiet" size="md" onClick={() => onOpen(link.sessionId!)} className="-ml-1 min-w-0 gap-2 px-2!" aria-label={`Open ${text}`}>
+                  {body}
+                </Button>
+              ) : (
+                <div className="flex min-h-9 min-w-0 items-center gap-2 px-1 text-ui text-muted">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

@@ -730,7 +730,7 @@ function SessionOverview({ rows, now, scrollRef }: { rows: readonly ManagerRow[]
 function keepNote(row: ManagerRow): string {
   switch (row.keep) {
     case 'open-elsewhere':
-      return 'is open in another window';
+      return 'is running in another app or terminal';
     case 'queued':
       return 'has a queued prompt';
     case 'draft':

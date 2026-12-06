@@ -26,6 +26,7 @@ import { RenameProjectDialog } from '../projects/RenameProjectDialog.tsx';
 import { GithubStartDialog } from '../github/GithubStartDialog.tsx';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
 import { TranscriptDiagnosisDialog } from '../transcript/TranscriptDiagnosisDialog.tsx';
+import { LinkSessionDialog } from '../orchestrator/AgentLinks.tsx';
 
 const shortTitle = (title: string) => (title.length > 60 ? `${title.slice(0, 59)}…` : title);
 
@@ -114,6 +115,8 @@ export function PaletteDialogs() {
         />
       );
     }
+    case 'link-session':
+      return <LinkSessionDialog sessionId={dialog.sessionId} onClose={close} />;
     case 'transcript-diagnosis':
       return <TranscriptDiagnosisDialog sessionId={dialog.sessionId} title={dialog.title} onClose={close} />;
     case 'share-memory':

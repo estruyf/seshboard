@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PIPELINES, checkRemoteSessions, RemoteSessions, type Pipeline, type PipelineRunState, type SessionHostInfo, type SessionSummary, type TranscriptMessage } from '@seshboard/protocol';
-import { projectIdOf, remoteMessage, remoteRuns, remoteSessions } from './remoteView.ts';
+import { agentLinksOf, projectIdOf, remoteMessage, remoteRuns, remoteSessions, type LinkWithComputer } from './remoteView.ts';
 
 const msg = (role: TranscriptMessage['role'], blocks: TranscriptMessage['blocks']): TranscriptMessage => ({ uuid: 'm1', role, timestamp: 1, parentToolUseId: null, model: null, blocks });
 const user = (text: string) => remoteMessage(msg('user', [{ type: 'text', text }]));
@@ -212,5 +212,26 @@ describe('remoteSessions with runs', () => {
   it('sends no runs from an engine without pipelines', () => {
     const list = remoteSessions({ summaries: [summary('parent', null)], live: [], hosts: [] }, { archiveAfterDays: 7, scope: 'switchboard', projectNames: new Map(), now: NOW });
     expect(list).not.toHaveProperty('runs');
+  });
+});
+
+describe('agentLinksOf (#419 phase 3)', () => {
+  const link = (over: Partial<LinkWithComputer>): LinkWithComputer => ({ id: 1, sessionId: 'a', peerSessionId: 'b', peerTitle: 'B as linked', peerComputerId: null, peerDeviceId: null, kind: 'link', direction: 'out', paused: false, createdBy: 'you', computer: null, ...over });
+  const titles = new Map([
+    ['a', 'Windows side'],
+    ['b', 'Mac side'],
+  ]);
+
+  it('reads a link here from both ends, with each session’s own title and an id to open', () => {
+    expect(agentLinksOf([link({})], 'a', titles)).toEqual([{ sessionId: 'b', title: 'Mac side', computer: null, paused: false, direction: 'out' }]);
+    expect(agentLinksOf([link({})], 'b', titles)).toEqual([{ sessionId: 'a', title: 'Windows side', computer: null, paused: false, direction: 'in' }]);
+    expect(agentLinksOf([link({})], 'c', titles)).toEqual([]);
+  });
+
+  it('names the computer of a peer elsewhere, without an id the phone can’t open', () => {
+    const there = link({ peerSessionId: 'remote:c1:b', peerComputerId: 'c1', computer: 'Studio Mac', paused: true, direction: 'both' });
+    expect(agentLinksOf([there], 'a', titles)).toEqual([{ sessionId: null, title: 'B as linked', computer: 'Studio Mac', paused: true, direction: 'both' }]);
+    // A row of a link across computers is only read from this computer's end.
+    expect(agentLinksOf([there], 'remote:c1:b', titles)).toEqual([]);
   });
 });

@@ -1,0 +1,30 @@
+import { MessagesSquare } from 'lucide-react';
+import type { AgentMessageView } from '@seshboard/protocol/client';
+import { useSessions } from '../../state/sessionsStore.ts';
+
+/**
+ * A message another session's agent sent this one (#419, message_session): a dashed row with who sent it, not a prompt
+ * card, since you didn't write it. The sender opens on a click when it runs on this computer.
+ */
+export function AgentMessageNote({ message }: { message: AgentMessageView }) {
+  return (
+    <div className="flex min-w-0 items-start gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-meta text-muted" data-agent-message={message.sessionId}>
+      <MessagesSquare size={13} aria-hidden className="mt-0.5 shrink-0 text-faint" />
+      <div className="min-w-0 flex-1">
+        <p className="[overflow-wrap:anywhere]">
+          {'Message from '}
+          {message.computer ? (
+            <span className="text-ui font-semibold text-text">{message.title}</span>
+          ) : (
+            <button type="button" className="text-ui font-semibold text-text hover:underline" onClick={() => useSessions.getState().select(message.sessionId)} data-agent-message-open={message.sessionId}>
+              {message.title}
+            </button>
+          )}
+          {message.computer ? ` on ${message.computer}` : ''}
+          {', an agent'}
+        </p>
+        <p className="mt-1 text-ui whitespace-pre-wrap text-text [overflow-wrap:anywhere] select-text">{message.text}</p>
+      </div>
+    </div>
+  );
+}

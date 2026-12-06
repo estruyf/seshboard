@@ -737,6 +737,15 @@ export const SessionRow = memo(function SessionRow({
             <span className="min-w-0 truncate">
               {!filtered && `${projectName} · `}
               <span className={status === 'needs-you' ? 'font-medium text-warn' : ''}>{reviewText}</span>
+              {/* Who started it from afar stays on this line too (#419: a session another computer started). */}
+              {starter && !remote?.fromOthers && (
+                <>
+                  {' · '}
+                  <span className="text-remote" data-row-started-by={remote?.mine ? 'me' : 'other'}>
+                    {starter}
+                  </span>
+                </>
+              )}
             </span>
           </span>
         ) : waitingFor ? (

@@ -172,6 +172,7 @@ const PLANS: Record<string, Plan> = {
   'preview-last-file': 'here',
   'copy-session-id': 'here',
   'check-transcript': 'here',
+  'link-session': 'here',
   'toggle-terminal': 'here',
   'new-terminal-tab': 'here',
   'show-side-panel': 'here',

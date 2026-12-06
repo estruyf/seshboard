@@ -37,8 +37,9 @@ import type { RemoteAppUpdate, RemoteLimitStanding, TranscriptUpdate } from '@se
 import { createAppStateStore } from '../db/appState.ts';
 import { commitAll, fileDiff, git, listChanges } from '../git/gitChanges.ts';
 import { openCacheDatabase } from '../db/database.ts';
+import { DeviceStore } from './devices.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines } from './remoteHub.ts';
-import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type SessionChoice } from './remoteView.ts';
+import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
 import { generateVapidKeys } from './webPush.ts';
 
@@ -109,7 +110,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean } } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[] } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -134,6 +135,8 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   const created: Array<{ root: string; prompt: string; model: string | null; choice?: SessionChoice; images?: RemoteImage[]; orchestrator?: boolean; title?: string }> = [];
   const queued: Array<{ root: string; prompt: string; choice: SessionChoice }> = [];
   const calls: string[] = [];
+  /** Agent links the fake orchestrator keeps: `<session here>\n<session there>`. */
+  const linked = new Set<string>();
   /** How often the triggers list was built for a phone. */
   let automationReads = 0;
   /** How each session stands with its usage limit. */
@@ -168,6 +171,8 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   const fromDevice: RemoteFromDevice[] = [];
   const runs = options.runs ?? [];
   const ran: Array<Parameters<RemotePipelines['run']>[0]> = [];
+  // A computer paired before this version (#419): agents across computers start off.
+  if (options.pairedComputer) new DeviceStore(cache.db).add('Studio Mac', new Uint8Array(32).fill(3), 'computer');
   const hub = new RemoteHub({
     db: cache.db,
     appState,
@@ -282,6 +287,26 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
       };
     },
     catchUp: () => card,
+    findSessions: async (root, query, limit) => (calls.push(`find ${root} ${query ?? '-'} ${limit}`), [{ id: SESSION, title: 'Add a line', updatedAt: 5 }]),
+    brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
+    agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
+    lastReply: async () => 'myapp://auth/callback',
+    ...(options.links ? { links: () => options.links! } : {}),
+    pairBack: async (link) => (calls.push(`pair back ${link}`), link !== 'known'),
+    agentLinks: {
+      create: (args) => {
+        calls.push(`link ${args.sessionId} with ${args.peer.sessionId}: ${args.inAllowed ? 'in' : 'refused'} by ${args.createdBy}`);
+        if (!args.inAllowed) return null;
+        linked.add(`${args.sessionId}\n${args.peer.sessionId}`);
+        return { direction: 'in' };
+      },
+      changed: (_deviceId, sessionId, peerId, change) => {
+        calls.push(`link ${sessionId} with ${peerId}: ${change === 'removed' ? 'removed' : `paused ${change.paused}`}`);
+        if (change === 'removed') linked.delete(`${sessionId}\n${peerId}`);
+      },
+      allows: (sessionId, peerId) => linked.has(`${sessionId}\n${peerId}`),
+    },
+    agentWaits: (agentSessionId, sessionId, waits) => (calls.push(`waits ${agentSessionId} ${sessionId} ${waits}`), agentSessionId === 'stuck' ? 'That session is waiting for your reply. Finish your turn to answer it.' : null),
     ask: (sessionId, question, threadId) => (calls.push(`ask ${sessionId} ${question} ${threadId ?? 'new'}`), { threadId: threadId ?? 't1', id: `q${calls.length}`, at: 5 }),
     askThreads: () => ({ threads: [{ id: 't1', title: 'Why?', createdAt: 1, items: [{ id: 'q0', question: 'Why?', answer: 'Because.', at: 1 }] }] }),
     changes: async () => listChanges(repo, 'uncommitted'),
@@ -324,7 +349,7 @@ async function setup(options: { copilotProfile?: boolean; codexProfile?: boolean
   });
   const port = await freePort();
   const on = (change: Partial<RemoteSettings> = {}) => hub.configure({ enabled: true, port, ...change });
-  return { hub, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
+  return { hub, db: cache.db, dir, port, updateRuns, on, watching, transcriptListeners, sent, sentImages, answered, created, queued, calls, reads: () => automationReads, limitOf, repo, appState, pushes, pushBodies, permissions, fromDevice, ran };
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
@@ -555,6 +580,178 @@ describe('Remote hub', () => {
       { sessionId: SESSION, messageUuid: null, requestId: 'r1', device: 'Phone', deviceId, answer: { toolName: 'Bash', allowed: false } },
       { sessionId: 'new', messageUuid: null, requestId: null, device: 'Phone', deviceId, answer: null },
     ]);
+  });
+
+  it('applies the policy for agents to calls from an agent on another computer (#419)', async () => {
+    const { hub, dir, port, on, created, calls } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const deviceId = hub.status().devices[0]!.id;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    const web = projectIdOf(ROOT);
+
+    // Nothing set: agents start, as before, in the mode the session would get anyway; a person's start isn't checked.
+    expect(await remote.call('agents.policy', {})).toEqual({ enabled: true, level: 'start', projects: 'all', modeCap: 'none' });
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto', agent });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('auto');
+    hub.agentAccess.set('in', deviceId, { level: 'start', projects: 'all', modeCap: 'acceptEdits' });
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto', agent });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('acceptEdits');
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'auto' });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('auto');
+    await expect(remote.call('sessions.find', { projectId: web, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not find or read/) });
+    await expect(remote.call('session.brief', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+    // Read: finds and briefs, in the projects picked only.
+    hub.agentAccess.set('in', deviceId, { level: 'read', projects: [web], modeCap: 'default' });
+    expect(await remote.call('sessions.find', { projectId: web, query: 'line', agent })).toEqual({ sessions: [{ id: SESSION, title: 'Add a line', updatedAt: 5, did: 'Added a line to a.txt' }] });
+    expect(calls.at(-1)).toBe(`find ${ROOT} line 10`);
+    expect(await remote.call('session.brief', { sessionId: SESSION, agent })).toEqual({ brief: expect.stringContaining(SESSION) });
+    await expect(remote.call('session.brief', { sessionId: 'nope', agent })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // A session the list leaves out (not started in Seshboard here) can still be read, as sessions.find finds it.
+    expect((await remote.call('sessions.list', {})).sessions.map((s) => s.id)).not.toContain(HIDDEN);
+    expect(await remote.call('session.brief', { sessionId: HIDDEN, agent })).toEqual({ brief: expect.stringContaining(HIDDEN) });
+    await expect(remote.call('sessions.find', { projectId: projectIdOf(FIRST), agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/this project/) });
+    await remote.call('session.create', { projectId: web, prompt: 'x', permissionMode: 'acceptEdits', agent });
+    expect(created.at(-1)?.choice?.permissionMode).toBe('default');
+
+    // Off, or the switch over all computers off: nothing an agent asks goes through.
+    hub.agentAccess.set('in', deviceId, { level: 'off', projects: 'all', modeCap: 'acceptEdits' });
+    const before = created.length;
+    await expect(remote.call('session.create', { projectId: web, prompt: 'x', agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(created).toHaveLength(before);
+    expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toMatch(/refused start for "Windows login fix"/);
+  });
+
+  it('sets what a computer’s agents may do here, and shows it on its row (#419)', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    await pair(hub, port);
+    const phone = hub.status().devices[0]!;
+    // A phone has no agents: no level on its row, and none to set.
+    expect(phone.agents).toBeUndefined();
+    expect(() => hub.setAgents(phone.id, { level: 'read', projects: 'all', modeCap: 'auto' })).toThrow(/Only a computer/);
+    expect(() => hub.setAgents('nope', { level: 'read', projects: 'all', modeCap: 'auto' })).toThrow(/No such device/);
+    expect(hub.status().agentProjects).toEqual([{ id: projectIdOf(FIRST), name: 'Api' }, { id: projectIdOf(ROOT), name: 'Web' }]);
+    const mac = hub.devices.add('Studio Mac', new Uint8Array(32).fill(7), 'computer');
+    expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'start', projects: 'all', modeCap: 'none' });
+    hub.setAgents(mac.id, { level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+    expect(hub.status().devices.find((d) => d.id === mac.id)!.agents).toEqual({ level: 'read', projects: [projectIdOf(ROOT)], modeCap: 'default' });
+    // Removing the device takes its row along, so pairing it again starts from the default.
+    hub.revoke(mac.id);
+    expect(hub.agentAccess.get('in', mac.id)).toEqual({ level: 'start', projects: 'all', modeCap: 'none' });
+  });
+
+  it('takes a message from an agent there for a session it started here, at the Message level only (#419)', async () => {
+    const { hub, db, port, on, calls } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    const message = { sessionId: SESSION, text: 'Which callback URL?', agent };
+    // Not started by that session yet: refused, whatever the level.
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('wasn’t started by your session') });
+    db.prepare('INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, 1, ?, ?)').run(SESSION, device.id, device.name, 'a1', 'Windows login fix');
+    await expect(remote.call('session.message', { ...message, agent: { sessionId: 'a2', title: 'Other' } })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await remote.call('session.message', message);
+    expect(calls.at(-1)).toBe(`agent message to ${SESSION}: Message from the session "Windows login fix" (a1) on Phone (an agent, not the user). Reply by finishing your turn: your last reply goes back to it.\n\nWhich callback URL?`);
+    expect(await remote.call('session.reply', { sessionId: SESSION, agent })).toEqual({ reply: 'myapp://auth/callback' });
+    // A wait is passed on; one that would never end is refused.
+    await remote.call('session.message', { ...message, waits: true });
+    expect(calls).toContain(`waits a1 ${SESSION} true`);
+    db.prepare('UPDATE remote_session_origins SET agent_session_id = ? WHERE session_id = ?').run('stuck', SESSION);
+    await expect(remote.call('session.message', { ...message, agent: { sessionId: 'stuck', title: 'Stuck' } })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('waiting for your reply') });
+    db.prepare('UPDATE remote_session_origins SET agent_session_id = ? WHERE session_id = ?').run('a1', SESSION);
+    // Read is not enough.
+    hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('may not message sessions') });
+    await expect(remote.call('session.reply', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('links a session here with one on a computer, as far as the policy allows, and takes its messages then (#419 phase 3)', async () => {
+    const { hub, db, port, on, calls } = await setup();
+    await on();
+    const paired = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    const peer = { sessionId: 'w1', title: 'Windows side' };
+    // A phone can't link.
+    await expect(paired.remote.call('links.create', { sessionId: SESSION, peer })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('Only Seshboard on another computer') });
+    db.prepare("UPDATE remote_devices SET kind = 'computer' WHERE id = ?").run(device.id);
+    const { remote } = await paired.reconnect();
+    hub.agentAccess.set('in', device.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
+    await expect(remote.call('links.create', { sessionId: SESSION, peer })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('can’t message that computer back') });
+    await expect(remote.call('links.create', { sessionId: 'nope', peer })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    hub.agentAccess.set('in', device.id, { level: 'message', projects: 'all', modeCap: 'acceptEdits' });
+    expect(await remote.call('links.create', { sessionId: SESSION, peer, agent: { sessionId: 'w1', title: 'Windows side' } })).toEqual({ direction: 'in' });
+    // A session the list leaves out (not started in Seshboard here) can be linked and messaged too (finding D).
+    expect(await remote.call('links.create', { sessionId: HIDDEN, peer })).toEqual({ direction: 'in' });
+    await remote.call('session.message', { sessionId: HIDDEN, text: 'Hello', agent: peer });
+    expect(calls.at(-1)).toContain(`agent message to ${HIDDEN}`);
+    expect(calls).toContain(`link ${SESSION} with w1: in by agent`);
+    // Linked, not started by it: its messages and replies come through.
+    const message = { sessionId: SESSION, text: 'Ready?', agent: peer };
+    await remote.call('session.message', message);
+    expect(calls.at(-1)).toContain(`agent message to ${SESSION}`);
+    expect(await remote.call('session.reply', { sessionId: SESSION, agent: peer })).toEqual({ reply: 'myapp://auth/callback' });
+    await remote.call('links.update', { sessionId: SESSION, peerSessionId: 'w1', paused: true });
+    await remote.call('links.remove', { sessionId: SESSION, peerSessionId: 'w1' });
+    expect(calls.slice(-2)).toEqual([`link ${SESSION} with w1: paused true`, `link ${SESSION} with w1: removed`]);
+    await expect(remote.call('session.message', message)).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringContaining('isn’t linked with it') });
+  });
+
+  it('pairs back with a computer that asks, and refuses a phone (#419 phase 4)', async () => {
+    const { hub, db, port, on, calls } = await setup();
+    await on();
+    const paired = await pair(hub, port);
+    await expect(paired.remote.call('pair.back', { link: 'https://x/#p.y' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    db.prepare("UPDATE remote_devices SET kind = 'computer' WHERE id = ?").run(hub.status().devices[0]!.id);
+    const { remote } = await paired.reconnect();
+    expect(await remote.call('pair.back', { link: 'https://x/#p.y' })).toEqual({ started: true });
+    expect(await remote.call('pair.back', { link: 'known' })).toEqual({ started: false });
+    expect(calls).toContain('pair back https://x/#p.y');
+  });
+
+  it('lists a session’s links for the phone, with the other computer’s name (#419 phase 3)', async () => {
+    const links: LinkWithComputer[] = [{ id: 1, sessionId: SESSION, peerSessionId: 'remote:c1:w1', peerTitle: 'Windows side', peerComputerId: 'c1', peerDeviceId: null, kind: 'link', direction: 'both', paused: false, createdBy: 'you', computer: 'Studio PC' }];
+    const { hub, port, on } = await setup({ links });
+    await on();
+    const { remote } = await pair(hub, port);
+    const listed = (await remote.call('sessions.list', {})).sessions.find((s) => s.id === SESSION)!;
+    expect(listed.agentLinks).toEqual([{ sessionId: null, title: 'Windows side', computer: 'Studio PC', paused: false, direction: 'both' }]);
+  });
+
+  it('turns agents across computers off for someone who had already paired a computer, and leaves it on otherwise (#419)', async () => {
+    expect((await setup({ pairedComputer: true })).hub.status().settings.agents).toBe(false);
+    // Decided once and saved, so a computer paired later doesn't turn it off at the next start.
+    const fresh = await setup();
+    expect(fresh.hub.status().settings.agents).toBe(true);
+    expect((fresh.appState.get('remote.settings') as { agents?: boolean }).agents).toBe(true);
+  });
+
+  it('keeps the server and its address when only the agents switch or a message limit changes (#419)', async () => {
+    const { hub, on } = await setup();
+    await on();
+    const address = hub.status().address;
+    const applied: string[] = [];
+    const apply = (hub as unknown as { apply: () => Promise<void> }).apply.bind(hub);
+    (hub as unknown as { apply: () => Promise<void> }).apply = async () => (applied.push('apply'), apply());
+    await hub.configure({ agents: false });
+    await hub.configure({ agentMessagesWithoutYou: 3, agentMessagesPerHour: 10 });
+    expect(applied).toEqual([]);
+    expect(hub.status()).toMatchObject({ address, settings: { agents: false, agentMessagesWithoutYou: 3 } });
+    // A setting the server uses still restarts it.
+    await hub.configure({ port: hub.status().settings.port });
+    expect(applied).toEqual(['apply']);
+  });
+
+  it('refuses every agent call while agents across computers are off (#419)', async () => {
+    const { hub, port, on } = await setup();
+    await on({ agents: false });
+    const { remote } = await pair(hub, port);
+    hub.agentAccess.set('in', hub.status().devices[0]!.id, { level: 'read', projects: 'all', modeCap: 'acceptEdits' });
+    expect(await remote.call('agents.policy', {})).toMatchObject({ enabled: false, level: 'read' });
+    await expect(remote.call('sessions.find', { projectId: projectIdOf(ROOT), agent: { sessionId: 'a1', title: 'x' } })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/are off on/) });
   });
 
   it('starts and queues sessions with what the phone chose, and the project\'s defaults for the rest', async () => {
