@@ -781,7 +781,8 @@ describe('Companions: scope (only the projects you picked, as they are now)', ()
     expect(toolCalls).toMatchObject([{ tool: 'repo_info', acting: { projectRoot: APP.root } }]);
   });
 
-  it('checks its own tool calls against its projects as they are now: other folders are refused, commands ask', async () => {
+  // The fixture's roots are POSIX paths, which Windows resolves onto a drive. scopeGuard.test.ts covers Windows paths.
+  it.skipIf(process.platform === 'win32')('checks its own tool calls against its projects as they are now: other folders are refused, commands ask', async () => {
     const { companions } = setup();
     const { id } = await companions.create({ ...DRAFT, projects: null });
     const folder = companions.folderOf(id);
