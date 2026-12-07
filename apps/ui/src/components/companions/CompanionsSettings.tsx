@@ -89,7 +89,8 @@ export function CompanionsSettings() {
   // The one picked, or the first when it was deleted or none is picked yet.
   const selected = companions.find((c) => c.id === selectedId) ?? companions[0]!;
   return (
-    <div className="flex flex-col gap-4">
+    // `@container`: the list and the form stack when the page is narrow.
+    <div className="@container flex flex-col gap-4">
       <AnimationsSetting />
       <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] items-start gap-3 @max-[560px]:grid-cols-1" data-companions-settings>
         <ul role="list" aria-label="Companions" className="sticky top-0 flex flex-col gap-0.5 @max-[560px]:static" data-companion-settings-list>
@@ -254,26 +255,27 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           <VoiceSelect value={voice} onChange={setVoice} />
         </div>
 
-        <label htmlFor={`${id}-persona`} className="pt-1 text-ui text-text">
-          Persona
-        </label>
-        <div className="flex flex-col gap-1">
-          <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} aria-describedby={`${id}-persona-hint`} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />
-          <p id={`${id}-persona-hint`} className="text-meta text-muted">
-            How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.
-          </p>
-        </div>
-
         <span className="pt-1 text-ui text-text">Model</span>
         <Select label="Model" value={model} options={[{ value: '', label: 'Default' }, ...agent.models.map((m) => ({ value: m.value, label: m.displayName }))]} onChange={setModel} className={SELECT_FIELD} dataAttrs={{ 'data-companion-settings-model': true }} />
 
         {agent.efforts.length > 0 && <span className="pt-1 text-ui text-text">Effort</span>}
         {agent.efforts.length > 0 && <Select label="Effort" value={effort} options={[{ value: '', label: 'Default' }, ...agent.efforts.map((e) => ({ value: e, label: e === 'xhigh' ? 'Extra high' : e[0]!.toUpperCase() + e.slice(1) }))]} onChange={setEffort} className={SELECT_FIELD} />}
 
-        <label htmlFor={`${id}-instructions`} className="pt-1 text-ui text-text">
+        {/* Persona and Instructions take the card's full width: they hold sentences, not a value. */}
+        <label htmlFor={`${id}-persona`} className="col-span-full -mb-2 text-ui text-text">
+          Persona
+        </label>
+        <div className="col-span-full flex flex-col gap-1">
+          <textarea id={`${id}-persona`} value={persona} maxLength={MAX_COMPANION_PERSONA} onChange={(e) => setPersona(e.target.value)} rows={2} aria-describedby={`${id}-persona-hint`} placeholder="A patient senior engineer who explains trade-offs and likes small steps." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-persona />
+          <p id={`${id}-persona-hint`} className="text-meta text-muted">
+            How it writes and the angle it takes, never what it may do. Its chat reads it when it starts or resumes.
+          </p>
+        </div>
+
+        <label htmlFor={`${id}-instructions`} className="col-span-full -mb-2 text-ui text-text">
           Instructions
         </label>
-        <textarea id={`${id}-instructions`} value={instructions} maxLength={MAX_COMPANION_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} rows={3} placeholder="How it works for you." className={`${FIELD} w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-instructions />
+        <textarea id={`${id}-instructions`} value={instructions} maxLength={MAX_COMPANION_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} rows={4} placeholder="How it works for you." className={`${FIELD} col-span-full w-full resize-y px-2.5 py-1.5 text-ui`} data-companion-settings-instructions />
       </div>
       <div className="flex items-center justify-end gap-2">
         {error && (

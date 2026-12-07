@@ -157,6 +157,15 @@ function ConversationViewPreview({ mode }: { mode: ConversationView }) {
   );
 }
 
+/**
+ * Every settings page shares one column: it grows with the window up to 56rem (about 830px of
+ * content), so two-column forms have room. Long help text stays at a readable line length.
+ */
+const SETTINGS_WIDTH = 'max-w-4xl';
+const SETTINGS_PAGE = 'px-5 sm:px-8 [&_p.text-muted]:max-w-[80ch] [&_p.text-faint]:max-w-[80ch]';
+/** Pages with tables or lists that use more than the shared column. */
+const WIDE_PAGES: Partial<Record<string, string>> = { sessions: 'max-w-5xl', sync: 'max-w-5xl', pipelines: 'max-w-6xl' };
+
 function Section({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
   // minmax(0, 1fr): a long path or command inside wraps or truncates instead of widening the page.
@@ -987,11 +996,11 @@ export function SettingsView() {
           </div>
           <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             {searching ? (
-              <div className="mx-auto min-w-0 max-w-2xl px-8">
+              <div className={`mx-auto min-w-0 ${SETTINGS_PAGE} ${SETTINGS_WIDTH}`}>
                 <SettingsSearchResults query={query} groups={groups} pages={SETTINGS_SECTIONS} listId={listId} activeIndex={active} onHover={setActive} onChoose={choose} />
               </div>
             ) : (
-              <div className={`mx-auto min-w-0 px-8 ${shown === 'sessions' ? 'max-w-5xl' : shown === 'pipelines' ? 'max-w-6xl' : shown === 'sync' ? 'max-w-5xl' : shown === 'diagnostics' ? 'max-w-3xl' : 'max-w-2xl'}`} data-settings-page={shown}>
+              <div className={`mx-auto min-w-0 ${SETTINGS_PAGE} ${WIDE_PAGES[shown] ?? SETTINGS_WIDTH}`} data-settings-page={shown}>
                 <SectionPage section={shown} scrollRef={scroller} />
               </div>
             )}

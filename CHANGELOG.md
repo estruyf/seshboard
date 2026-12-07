@@ -85,6 +85,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Wider Settings.** Settings pages now grow with the window to about 860px, so forms have room. In Settings › Companions, Persona and Instructions use the full width of the card, and the list stacks above the card in a narrow window.
 - **Skip after active hours too.** With **When turned on again** on Skip in **Settings › Triggers**, or a trigger's own **After a pause, time off or quiet hours** on Skip, what came in outside the active hours in **Settings › Triggers** is now skipped when they begin. Before, it started.
 - **Settings › Sync in parts.** Sync now has a list on the left, as Pipelines does: Overview, Projects, Devices and Activity, one at a time. Overview shows what needs you, with the first three projects to link and a row that opens the rest in Projects, and the sync's settings (What to sync, Profiles, the passphrase, Turn off sync) right under it. The status and Sync now stay on top.
 
