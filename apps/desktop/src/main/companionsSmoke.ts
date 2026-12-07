@@ -200,6 +200,13 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const peekText = (await js(win, `${peek}.querySelector('[data-companion-peek-text]').innerText`)) as string;
     if (!peekText.startsWith(`${name} wants to start a session in `)) return `the peek's question reads ${JSON.stringify(peekText)}, not as ${name}`;
     if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return body.top - face.top <= 1 && body.height >= 40; })()`))) return 'the peek does not show the top two thirds of the body';
+    // The whole peek shows, in a large window and in the smallest one, with the question on three lines at most.
+    const inside = `(() => { const r = ${peek}?.querySelector('[role=status]')?.getBoundingClientRect(); const o = ${peek}?.getBoundingClientRect(); const t = ${peek}?.querySelector('[data-companion-peek-text]'); return !!r && !!o && o.left >= 0 && o.top >= 0 && o.right <= innerWidth && r.bottom <= innerHeight && t.clientHeight <= 3 * parseFloat(getComputedStyle(t).lineHeight) + 1; })()`;
+    const [startW = 1280, startH = 820] = win.getContentSize();
+    for (const [w, h] of [[900, 560], [startW, startH]] as const) {
+      win.setContentSize(w, h);
+      if (!(await waitInPage(win, `innerWidth === ${w} && ${inside}`, 3_000))) return `the peek runs past the window at ${w}×${h} (${String(await js(win, `JSON.stringify(${peek}?.getBoundingClientRect())`))})`;
+    }
     await deps.shotBoth('companion-peek');
     deps.setPrefs({ notificationsPausedUntil: Date.now() + 10 * 60_000 });
     if (!(await waitInPage(win, `!${peek}`, 3_000))) {
