@@ -88,7 +88,15 @@ export function CompanionsSettings() {
     requestAnimationFrame(() => document.querySelector(`[data-companion-settings="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: 'nearest' }));
     useCompanions.getState().setFocus(null);
   }, [focus]);
-  if (!companions.length) return <p className="text-ui text-muted" data-companion-settings-empty>No companions yet. A companion is an agent you name: it starts sessions in its projects for you and keeps notes across jobs.</p>;
+  // Animations shows without companions too: Settings search finds it, and it lands on its row.
+  if (!companions.length) {
+    return (
+      <div className="flex flex-col gap-4">
+        <AnimationsSetting />
+        <p className="text-ui text-muted" data-companion-settings-empty>No companions yet. A companion is an agent you name: it starts sessions in its projects for you and keeps notes across jobs.</p>
+      </div>
+    );
+  }
   // The one picked, or the first when it was deleted or none is picked yet.
   const selected = companions.find((c) => c.id === selectedId) ?? companions[0]!;
   return (

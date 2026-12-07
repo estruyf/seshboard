@@ -4870,8 +4870,8 @@ async function runSettingsGroupsStep(win: BrowserWindow): Promise<string> {
   if (bottom.pages.join(',') !== 'backup,sync,diagnostics,about') return `the bottom block holds ${bottom.pages.join(', ')}`;
   if (bottom.border !== '1px') return `the bottom block's top border is ${bottom.border}`;
   const pageCount = layout.reduce((n, g) => n + g.pages.length, 0);
-  // 22 with Canvases (#384), 23 with Triggers.
-  if (pageCount !== 23) return `the menu lists ${pageCount} pages, not 23`;
+  // 22 with Canvases (#384), 23 with Triggers, 24 with Companions.
+  if (pageCount !== 24) return `the menu lists ${pageCount} pages, not 24`;
 
   // ↓ from the last page of App lands on Conversation: the Claude header is skipped.
   await js(`document.querySelector('${nav} [data-settings-section="focus"]').focus()`);
@@ -10394,7 +10394,7 @@ async function runUnsentStep(win: BrowserWindow): Promise<string> {
   )) as string | null;
   if (!other) return (await clear(), 'ok: only one session, nothing to switch to');
   if (!(await waitInPage(win, `${row}?.hasAttribute('data-has-draft') && !!${row}?.querySelector('[data-row-pen]')`, 6_000))) return (await js(`${row}?.click()`), await clear(), 'the row did not show the pen');
-  const busy = (await js(`/Waiting for you|Claude is working/.test(${row}.getAttribute('aria-label'))`)) as boolean;
+  const busy = (await js(`/Claude is working/.test(${row}.getAttribute('aria-label')) || ['question', 'permission'].includes(${row}.dataset.attention)`)) as boolean;
   const compact = (await js(`!${row}.querySelector('[data-row-draft]') && ${row}.offsetHeight < 40`)) as boolean;
   if (!busy && !compact && !(await js(`${row}.querySelector('[data-row-draft]')?.innerText.startsWith('Draft: Smoke unsent')`))) return (await js(`${row}?.click()`), await clear(), 'the row did not show the "Draft:" line');
   if (!(await js(`${row}.getAttribute('aria-label').includes('unsent message')`))) return (await js(`${row}?.click()`), await clear(), 'the row does not say "unsent message"');
@@ -11314,6 +11314,8 @@ async function runQuickQuestionStep(win: BrowserWindow): Promise<string> {
   };
   pressKey(win, 'N', ['meta']);
   if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [data-quick-question]')", 3_000))) return 'New session did not offer Quick question';
+  // The remembered folder arrives a moment after the view opens; a profile with none keeps the field empty.
+  await waitInPage(win, "!!document.querySelector('[data-folder-select]')?.dataset.value", 1_000);
   const before = (await js("document.querySelector('[data-folder-select]').dataset.value")) as string;
   const box = '[data-new-session-view] [data-composer]';
   const boxText = (await js(`document.querySelector(${JSON.stringify(box)})?.value ?? ''`)) as string;
@@ -11374,7 +11376,7 @@ async function runQuickQuestionStep(win: BrowserWindow): Promise<string> {
   pressKey(win, 'N', ['meta']);
   if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [data-quick-question]')", 3_000))) return 'New session did not open again';
   // The remembered folder arrives a moment after the view opens.
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await waitInPage(win, `document.querySelector('[data-quick-question]').getAttribute('aria-pressed') !== 'true' && (document.querySelector('[data-folder-select]')?.dataset.value ?? '') === ${JSON.stringify(before)}`, 3_000);
   const reopened = (await js("({ question: document.querySelector('[data-quick-question]').getAttribute('aria-pressed') === 'true', folder: document.querySelector('[data-folder-select]').dataset.value })")) as { question: boolean; folder: string };
   if (reopened.question || reopened.folder !== before) return `⌘N reopened New session on ${reopened.question ? 'Quick question' : reopened.folder || 'no folder'}, not on ${before || 'no folder'}`;
   if (boxText) {
@@ -13160,7 +13162,7 @@ function runMenuBarPanelStep(win: BrowserWindow): Promise<string> {
     const finished = (await js("JSON.stringify([...document.querySelectorAll('[data-menubar-section=\"finished\"] [data-menubar-session]')].map((r) => r.dataset.menubarSession))")) as string;
     const finishedIds = JSON.parse(finished) as string[];
     if (finishedIds.length > 5) return `failed: ${finishedIds.length} finished rows, more than five`;
-    const unreadInSidebar = (await win.webContents.executeJavaScript(`JSON.stringify(${JSON.stringify(finishedIds)}.filter((id) => !(document.querySelector('[data-session-list] [data-session-id="' + id + '"]')?.getAttribute('aria-label') ?? '').includes('New activity since you last looked')))`)) as string;
+    const unreadInSidebar = (await win.webContents.executeJavaScript(`JSON.stringify(${JSON.stringify(finishedIds)}.filter((id) => document.querySelector('[data-session-list] [data-session-id="' + id + '"]')?.dataset.attention !== 'review'))`)) as string;
     if (finishedIds.length && JSON.parse(unreadInSidebar).length) return `failed: finished rows the sidebar doesn't show as unread: ${unreadInSidebar}`;
     const focusOnRow = await js("document.activeElement?.hasAttribute('data-menubar-row') === true");
     if (!focusOnRow) return 'failed: focus did not start on the first row';
@@ -13437,6 +13439,11 @@ async function runComposerScreenshotStep(win: BrowserWindow): Promise<string> {
   const scope = '[data-current-session]';
   const button = `document.querySelector('${scope} [data-screenshot]')`;
   const thumbs = `document.querySelectorAll('${scope} [data-attachments] img').length`;
+  // Back on the session the first steps opened: a step before may have left another view (a stand-in, New session) open.
+  if (smokeSessionId && (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) !== smokeSessionId) {
+    openDeepLink(`seshboard://session/${smokeSessionId}`);
+    await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000);
+  }
   if (!(await waitInPage(win, `!!${button} && !${button}.disabled`, 5_000))) return `failed: the session's message box has no screenshot button that works (${await js(`${button}?.outerHTML.slice(0, 200) ?? 'none'`)})`;
   if (!(await js(`${button}.getAttribute('aria-keyshortcuts')`))) return 'failed: the screenshot button does not name its shortcut';
   if (((await js(thumbs)) as number) !== 0) return 'failed: the message box already had images attached';
@@ -13554,6 +13561,11 @@ async function runQuickStartFinderStep(win: BrowserWindow): Promise<string> {
     });
   } finally {
     smokeFinderFolder = null;
+    // Back on the session the first steps opened: later steps work in it, and New session would stay on screen.
+    if (smokeSessionId) {
+      openDeepLink(`seshboard://session/${smokeSessionId}`);
+      await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000);
+    }
     try {
       rmSync(folder, { recursive: true, force: true });
     } catch {
@@ -13579,6 +13591,9 @@ async function runQuickStartActionOrderStep(): Promise<string> {
     const scores = quickStartActions.scores(Date.now());
     showQuickStartPanel(false);
     if (!(await waitInPage(panel, `!!${row}`, 5_000))) return 'failed: the panel did not show its actions again';
+    // The panel keeps its rows while it reads the scores again, so wait for the order to follow them.
+    const inOrder = `(() => { const shown = ${ids}; const scores = ${JSON.stringify(scores)}; return shown.join() === [...shown].sort((x, y) => (scores[y] ?? 0) - (scores[x] ?? 0)).join(); })()`;
+    await waitInPage(panel, inOrder, 3_000);
     const shown = (await js(ids)) as string[];
     const expected = [...shown].sort((x, y) => (scores[y] ?? 0) - (scores[x] ?? 0));
     if (shown.join() !== expected.join()) return `failed: the actions are ${shown.join(', ')}, their scores say ${expected.join(', ')}`;
@@ -15864,7 +15879,7 @@ async function runHomeReviewStep(win: BrowserWindow): Promise<string> {
     const list = document.querySelector('[data-session-list]');
     if (!list) return null;
     list.scrollTop = 0;
-    const rows = [...list.querySelectorAll('[data-session-id][data-indexed="true"]')].filter((r) => r.closest('[data-row-wrap]') && !/Claude is working|Waiting for you/.test(r.getAttribute('aria-label') ?? '') && !${JSON.stringify(running)}.includes(r.dataset.sessionId));
+    const rows = [...list.querySelectorAll('[data-session-id][data-indexed="true"]')].filter((r) => r.closest('[data-row-wrap]') && !/Claude is working/.test(r.getAttribute('aria-label') ?? '') && !['question', 'permission'].includes(r.dataset.attention) && !${JSON.stringify(running)}.includes(r.dataset.sessionId));
     return (rows.find((r) => r.dataset.sessionId !== ${JSON.stringify(smokeSessionId)}) ?? rows[0])?.dataset.sessionId ?? null;
   })()`)) as string | null;
   if (!id) return 'no idle session in the sidebar to review';
@@ -15893,7 +15908,7 @@ async function runHomeReviewStep(win: BrowserWindow): Promise<string> {
   })()`);
   if (!revealed) return "the smoke session's row is not in the sidebar";
   await js(`${row}.focus(); ${row}.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', bubbles: true }))`);
-  if (!(await waitInPage(win, `/New activity since you last looked/.test(${row}?.getAttribute('aria-label') ?? '')`, 2_000))) return 'U did not mark the smoke session unread';
+  if (!(await waitInPage(win, `${row}?.dataset.attention === 'review'`, 2_000))) return 'U did not mark the smoke session unread';
   if (!(await goHome(win))) return 'Home did not open';
   const card = `document.querySelector('[data-home-lane="review"] [data-home-review="${id}"]')`;
   if (!(await waitInPage(win, `!!${card}`, 3_000))) return `To review does not list the unread session (${String(await js("document.querySelector('[data-home-lane=\"review\"]')?.innerText ?? 'no lane'"))})`;
@@ -18020,7 +18035,7 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
   const id = (await js(`(() => {
     const header = document.querySelector('[data-archived-toggle]');
     const top = header ? header.getBoundingClientRect().top : Infinity;
-    return [...document.querySelectorAll('[data-session-id]')].find((r) => r.getBoundingClientRect().top < top && r.dataset.indexed === 'true' && r.dataset.sessionId !== ${JSON.stringify(smokeSessionId)} && !/Claude is working|Waiting for you/.test(r.getAttribute('aria-label') ?? ''))?.dataset.sessionId ?? null;
+    return [...document.querySelectorAll('[data-session-id]')].find((r) => r.getBoundingClientRect().top < top && r.dataset.indexed === 'true' && r.dataset.sessionId !== ${JSON.stringify(smokeSessionId)} && !/Claude is working/.test(r.getAttribute('aria-label') ?? '') && !['question', 'permission'].includes(r.dataset.attention))?.dataset.sessionId ?? null;
   })()`)) as string | null;
   if (!id) return 'ok: skipped, no finished session in the main list';
   // The pointer away from the list first: a step before may have left it on a row.
@@ -18057,7 +18072,7 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
   // 3. A working session: Archive asks first, and Cancel keeps it where it is. The demo lists none (its working sessions
   // are on the second profile), so there one is made to look busy: an entry in the made-up home's live registry, kept
   // alive by this process, and taken away after.
-  const working$ = `[...document.querySelectorAll('[data-session-id]')].find((r) => /Claude is working|Waiting for you/.test(r.getAttribute('aria-label') ?? '') && r.closest('[data-row-wrap]'))?.dataset.sessionId ?? null`;
+  const working$ = `[...document.querySelectorAll('[data-session-id]')].find((r) => (/Claude is working/.test(r.getAttribute('aria-label') ?? '') || ['question', 'permission'].includes(r.dataset.attention)) && r.closest('[data-row-wrap]'))?.dataset.sessionId ?? null`;
   let busy = (await js(working$)) as string | null;
   let registryEntry: string | null = null;
   const configDir = process.env.CLAUDE_CONFIG_DIR;
@@ -18088,7 +18103,8 @@ async function runQuickActionsStep(win: BrowserWindow): Promise<string> {
   }
 
   // 4. U on the focused row marks it unread; ⌘Z takes it back.
-  const unread = (target: string) => `/New activity since you last looked/.test(${row(target)}?.getAttribute('aria-label') ?? '')`;
+  // An unread row waits for a review: its label says "to review" (Settings › Attention), its data-attention says review.
+  const unread = (target: string) => `(${row(target)}?.dataset.attention === 'review')`;
   if (await js(unread(id))) return 'ok: the read session was unread already';
   const key = (key: string, mod = false) => js(`${row(id)}.focus(); ${row(id)}.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, ${MOD_KEY_PROPERTY}: ${mod} }))`);
   await key('u');

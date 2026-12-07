@@ -162,8 +162,10 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await deps.shot('companion-row.png');
     // Its face in the sidebar: a playful face by default, asleep while nothing runs; on its page the 96px one.
     if (!(await waitInPage(win, `${row}?.querySelector('[data-companion-avatar="face"]') && ${row}.dataset.companionFace === 'idle'`, 3_000))) return `its sidebar row has no face asleep (${String(await js(win, `${row}?.dataset.companionFace`))})`;
-    // Lively (the default): the row's face plays the idle loop too, as on its page.
-    if (!(await waitInPage(win, `!!${row}?.querySelector('[data-companion-avatar="face"].companion-loop-idle.companion-loop-small')`, 3_000))) return `its sidebar row's face does not breathe (${String(await js(win, `${row}?.querySelector('[data-companion-avatar]')?.className`))})`;
+    // Lively (the default): the row's face plays the idle loop too, as on its page. With Reduce motion on (as on the
+    // macOS and Windows runners) faces stay still, so there is no loop to see.
+    const reduced = await js(win, "matchMedia('(prefers-reduced-motion: reduce)').matches");
+    if (!reduced && !(await waitInPage(win, `!!${row}?.querySelector('[data-companion-avatar="face"].companion-loop-idle.companion-loop-small')`, 3_000))) return `its sidebar row's face does not breathe (${String(await js(win, `${row}?.querySelector('[data-companion-avatar]')?.className`))})`;
     if (!(await js(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-page-avatar] [data-avatar-size="96"]')`))) return 'its page has no 96px face';
     await deps.shotBoth('companion-faces');
 

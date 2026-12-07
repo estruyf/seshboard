@@ -98,6 +98,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Start syncing works on a computer with a long name.** A computer name over 60 characters became the device name, and setting up sync refused it. The name is now cut to fit.
+- **Settings search finds Companion animations before you have a companion.** The setting now shows on Settings › Companions with no companions yet.
 - **Settings sync no longer goes back and forth between computers.** Sessions kept asking to restart for "New settings from" another computer after every sync, even with nothing changed. A `settings.json` that is a link (into a dotfiles folder, for example) now syncs through the link instead of reading as deleted. The same settings in another key order or spacing are no change, and a session only asks to restart when its settings really changed. Plugin marketplaces from a folder on one computer stay on that computer.
 - **Companions keep their place on the rail.** Companions you drag above Sessions stay there after a restart, even when device sync brings in preferences from a computer without them. With a companion's chat open, only its face is highlighted on the rail, not Sessions too.
 - **A companion stays in the projects you picked.** Change its projects in Settings › Companions and its next message already works from the new list, even while its chat is open. It no longer reads, lists or offers work in other folders, and each command it runs itself asks you first, also read-only ones such as `gh` or `git`.

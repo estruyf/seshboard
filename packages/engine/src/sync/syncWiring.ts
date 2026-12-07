@@ -141,8 +141,11 @@ const codexLocked = (home: string) => {
   }
 };
 
-/** This computer's name without `.local`, for its first device name. */
-const computerName = () => hostname().replace(/\.local$/i, '') || 'This computer';
+/**
+ * This computer's name without `.local`, for its first device name. At most 60 characters, as `sync.setUp` takes:
+ * a CI runner's host name is longer, and Start syncing sent it back and was refused.
+ */
+export const syncComputerName = (host = hostname()) => host.replace(/\.local$/i, '').slice(0, 60).trim() || 'This computer';
 
 export function createSync(deps: SyncDeps) {
   const state = new SyncStateStore(deps.db);
@@ -235,7 +238,7 @@ export function createSync(deps: SyncDeps) {
     allSources: () => sources(true),
     partOn: (id) => state.what().parts[partOf(id).key] !== false,
     appVersion: deps.appVersion,
-    defaultDeviceName: computerName(),
+    defaultDeviceName: syncComputerName(),
     log: deps.log,
     changed: deps.broadcast.changed,
     applied: deps.broadcast.applied,
