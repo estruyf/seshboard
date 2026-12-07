@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AvatarState, NamedCompanion } from '@seshboard/protocol/client';
 import { companionPace, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
-import { companionAvatarState, companionQuestions, loopingCompanion } from '../../state/companions.ts';
+import { companionAvatarState } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
@@ -40,17 +40,6 @@ export function useAvatarState(companion: NamedCompanion | null): AvatarState {
   const statusOf = useStatusOf();
   const starting = useCompanions((s) => (companion ? s.starting.has(companion.id) : false));
   return useMemo(() => (companion ? companionAvatarState(companion, statusOf, starting) : 'idle'), [companion, statusOf, starting]);
-}
-
-/**
- * The one companion of the sidebar and the rail whose face may loop (`loopingCompanion`): the one with the oldest
- * question, else the first that works. Idle ones never loop in lists.
- */
-export function useLoopingCompanion(): string | null {
-  const companions = useCompanions((s) => s.companions);
-  const permissions = useHosts((s) => s.permissions);
-  const faces = useCompanionFaces();
-  return useMemo(() => loopingCompanion(companions, faces, companionQuestions(companions, permissions.values())), [companions, faces, permissions]);
 }
 
 /** Every companion's face now, by id. */

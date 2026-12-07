@@ -63,14 +63,24 @@ describe('companion motion', () => {
     expect(motionClasses({ mode: 'calm', hopping: false, blinks: true })).toBe('companion-blinks');
   });
 
-  it('loops every state from 64px when Lively, and at 32px only working and question', () => {
+  it('loops every state from 32px when Lively (the sidebar and the rail too), and none below', () => {
     for (const state of ['idle', 'working', 'question', 'done', 'error', 'looking'] as const) {
       expect(loopState({ mode: 'lively', state, size: 96, loop: true })).toBe(state);
-      expect(loopState({ mode: 'lively', state, size: 32, loop: true })).toBe(state === 'working' || state === 'question' ? state : null);
+      expect(loopState({ mode: 'lively', state, size: 32, loop: true })).toBe(state);
+      // Calm, Off and Reduce motion: no loop on a row either.
+      expect(loopState({ mode: 'calm', state, size: 32, loop: true })).toBeNull();
+      expect(loopState({ mode: motionMode('lively', true), state, size: 32, loop: true })).toBeNull();
       expect(loopState({ mode: 'lively', state, size: 24, loop: true })).toBeNull();
       expect(loopState({ mode: 'lively', state, size: 96, loop: false })).toBeNull();
     }
     expect(motionClasses({ mode: 'lively', hopping: false, loop: 'question', size: 32 })).toBe('companion-loop companion-loop-question companion-loop-small');
+    expect(motionClasses({ mode: 'lively', hopping: false, loop: 'idle', size: 32 })).toBe('companion-loop companion-loop-idle companion-loop-small');
+    // Off (or Reduce motion): a still face, whatever the state or the change of state.
+    expect(motionClasses({ mode: motionMode('lively', true), hopping: true, loop: 'working', size: 32, shake: true })).toBe('');
+    // The row's face carries its state's loop as classes, for the CSS to play.
+    const row = render({ state: 'idle', size: 32, motion: motionClasses({ mode: 'lively', hopping: false, loop: loopState({ mode: 'lively', state: 'idle', size: 32, loop: true }), size: 32 }) });
+    expect(row).toContain('companion-loop-idle companion-loop-small');
+    expect(row).toContain('data-avatar-state="idle"');
     expect(render({ state: 'working', size: 96, motion: motionClasses({ mode: 'lively', hopping: false, loop: 'working', size: 96 }) })).toContain('companion-loop-working');
   });
 

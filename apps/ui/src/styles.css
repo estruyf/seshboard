@@ -1210,10 +1210,10 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
     translate: 0 0;
   }
   25% {
-    translate: -3px 0;
+    translate: calc(-1 * var(--companion-scan, 3px)) 0;
   }
   75% {
-    translate: 3px 0;
+    translate: var(--companion-scan, 3px) 0;
   }
 }
 .companion-loop-working .companion-dot {
@@ -1282,7 +1282,20 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 .companion-loop-question .companion-eyes {
   animation: companion-blink calc(2.4s * var(--companion-tempo)) linear infinite;
 }
-/* At 32px: only a small bounce every few seconds (and the eyes' scan while working). */
+/*
+ * At 32px (the sidebar's rows and the rail): no sign, so the body and the eyes carry the state, a little wider in the
+ * drawing's units so it reads at that size. Idle breathes, working scans, a question bounces every few seconds, done
+ * jumps three times, a new error shakes once, looking sweeps its eyes.
+ */
+.companion-loop-small.companion-loop-idle .companion-body {
+  animation-duration: calc(4s * var(--companion-tempo));
+}
+.companion-loop-small.companion-loop-working .companion-eyes {
+  --companion-scan: 6px;
+}
+.companion-loop-small.companion-loop-looking .companion-eyes {
+  --companion-sweep: 6px;
+}
 .companion-loop-small.companion-loop-question .companion-body {
   animation: companion-bounce-small calc(3.6s * var(--companion-tempo)) ease-out infinite;
 }

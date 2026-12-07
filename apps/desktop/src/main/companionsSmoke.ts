@@ -159,6 +159,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await deps.shot('companion-row.png');
     // Its face in the sidebar: a playful face by default, asleep while nothing runs; on its page the 96px one.
     if (!(await waitInPage(win, `${row}?.querySelector('[data-companion-avatar="face"]') && ${row}.dataset.companionFace === 'idle'`, 3_000))) return `its sidebar row has no face asleep (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    // Lively (the default): the row's face plays the idle loop too, as on its page.
+    if (!(await waitInPage(win, `!!${row}?.querySelector('[data-companion-avatar="face"].companion-loop-idle.companion-loop-small')`, 3_000))) return `its sidebar row's face does not breathe (${String(await js(win, `${row}?.querySelector('[data-companion-avatar]')?.className`))})`;
     if (!(await js(win, `!!document.querySelector('[data-current-session="${ownId}"] [data-companion-page-avatar] [data-avatar-size="96"]')`))) return 'its page has no 96px face';
     await deps.shotBoth('companion-faces');
 
@@ -309,6 +311,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-rail-switch]').click()`);
     const onRail = `document.querySelector('[data-nav-rail] [data-nav-companion="${name}"]')`;
     if (!(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar][data-avatar-size="32"]') && ${onRail}.getAttribute('aria-label').startsWith('${name}, ') && ${settingsCard}.querySelector('[data-companion-settings-rail-switch]')?.dataset.companionSettingsRailSwitch === 'on'`, 3_000))) return 'Show on the rail did not pin its face to the rail';
+    // Its face on the rail plays its state's loop, as in the sidebar.
+    if (!(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar].companion-loop.companion-loop-small')`, 3_000))) return `its face on the rail does not move with its state (${String(await js(win, `${onRail}?.querySelector('[data-companion-avatar]')?.className`))})`;
     // It starts right under Sessions; ⌥↑ moves it above Sessions, as any item.
     const railOrder = `[...document.querySelectorAll('[data-nav-rail] [data-nav-item], [data-nav-rail] [data-nav-companion-slot]')].map((b) => b.dataset.navItem ?? 'companion')`;
     const sessionsAt = `${railOrder}.indexOf('sessions')`;

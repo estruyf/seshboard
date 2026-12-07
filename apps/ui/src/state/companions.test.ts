@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession, loopingCompanion } from './companions.ts';
+import { companionActivity, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -152,21 +152,6 @@ describe('the corner peek', () => {
   it('hides a dismissed question until the next one', () => {
     expect(peekOf(questions, { ...base, dismissed: new Set(['r1']) })).toEqual({ question: questions[1], more: 0 });
     expect(peekOf(questions, { ...base, dismissed: new Set(['r1', 'r2']) })).toBeNull();
-  });
-});
-
-describe('which face loops in the sidebar and on the rail', () => {
-  const companions = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
-  it('is the one with the oldest question, else the first that asks, else the first that works', () => {
-    const faces = new Map([['a', 'working'], ['b', 'question'], ['c', 'question']] as const);
-    expect(loopingCompanion(companions, faces, [{ companionId: 'c' }, { companionId: 'b' }])).toBe('c');
-    expect(loopingCompanion(companions, faces, [])).toBe('b');
-    expect(loopingCompanion(companions, new Map([['a', 'idle'], ['b', 'working'], ['c', 'working']] as const), [])).toBe('b');
-  });
-
-  it('is none while they are idle, done, failed or looking', () => {
-    expect(loopingCompanion(companions, new Map([['a', 'idle'], ['b', 'done'], ['c', 'error']] as const), [])).toBeNull();
-    expect(loopingCompanion(companions, new Map([['a', 'looking']] as const), [])).toBeNull();
   });
 });
 

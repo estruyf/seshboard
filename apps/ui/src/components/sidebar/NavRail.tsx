@@ -43,7 +43,7 @@ import { NavPeek, usePeek } from './NavPeek.tsx';
 import { railPinned } from '@seshboard/protocol/client';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { RailCompanion } from '../companions/RailCompanions.tsx';
-import { useCompanionFaces, useLoopingCompanion } from '../companions/useCompanionFace.ts';
+import { useCompanionFaces } from '../companions/useCompanionFace.ts';
 
 const ICONS: Record<NavRailItem, ReactNode> = {
   home: <House size={17} aria-hidden />,
@@ -151,7 +151,6 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   // Companions pinned to the rail (#424): each a place of its own (`@id`), under Sessions until you drag it elsewhere.
   const companions = useCompanions((s) => s.companions);
   const faces = useCompanionFaces();
-  const looping = useLoopingCompanion();
   const pinned = railPinned(companions);
   const pinnedSlots = pinned.map((c) => `@${c.id}` as const);
   const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
@@ -401,7 +400,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     if (entry.kind === 'canvas') return canvasButton(shownCanvases.find((c) => c.id === entry.id)!, index);
     if (entry.kind === 'companion') {
       const c = pinned.find((p) => `@${p.id}` === entry.id)!;
-      return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} loop={c.id === looping} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
+      return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
     }
     return itemButton(entry.id, looks[entry.id], index, true);
   });

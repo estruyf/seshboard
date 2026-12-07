@@ -24,15 +24,13 @@ export interface Moment {
 
 /**
  * The state whose loop an avatar plays, or null. Lively only, where the view lets it loop (`loop`: its own page, the
- * corner peek, and the one companion of the sidebar and the rail that may). From 64px every state loops; at 32px only
- * working (the eyes scan) and question (a small bounce); smaller, none. Done settles after its three plays.
+ * corner peek, the sidebar's rows and the rail). From 32px every state loops, at 32px with smaller motion and no sign
+ * (`companion-loop-small` in styles.css); smaller, none. Done settles after its three plays.
  */
 export function loopState(options: { mode: CompanionAnimations; state: AvatarState | 'default'; size: AvatarSize; loop: boolean; settled?: boolean }): AvatarState | null {
   const { mode, state, size } = options;
   if (mode !== 'lively' || !options.loop || options.settled || state === 'default') return null;
-  if (size >= 64) return state;
-  if (size === 32 && (state === 'working' || state === 'question')) return state;
-  return null;
+  return size >= 32 ? state : null;
 }
 
 /**

@@ -198,14 +198,3 @@ export function peekOf(questions: readonly PeekQuestion[], options: { openSessio
   const shown = questions.filter((q) => q.companionId !== open && !options.dismissed.has(q.requestId));
   return shown.length ? { question: shown[0]!, more: shown.length - 1 } : null;
 }
-
-/**
- * The one companion whose face may loop in the sidebar and on the rail (#424): the one with the oldest open question,
- * else the first in the list that asks, else the first that works. Idle (or done, failed, looking) ones never loop in
- * lists; null when none asks or works.
- */
-export function loopingCompanion(companions: ReadonlyArray<Pick<NamedCompanion, 'id'>>, faces: ReadonlyMap<string, AvatarState>, questions: ReadonlyArray<Pick<PeekQuestion, 'companionId'>>): string | null {
-  const oldest = questions.find((q) => faces.get(q.companionId) === 'question');
-  if (oldest) return oldest.companionId;
-  return companions.find((c) => faces.get(c.id) === 'question')?.id ?? companions.find((c) => faces.get(c.id) === 'working')?.id ?? null;
-}

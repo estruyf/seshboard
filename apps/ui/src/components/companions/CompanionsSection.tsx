@@ -6,7 +6,7 @@ import { companionAvatarState, companionRowState } from '../../state/companions.
 import { editCompanion, openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { useLoopingCompanion, useStatusOf } from './useCompanionFace.ts';
+import { useStatusOf } from './useCompanionFace.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
@@ -24,8 +24,6 @@ export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
   // Its own chat is not in the list: its status comes from its host and cards (`useStatusOf`).
   const statusOf = useStatusOf();
-  // At most one face loops in the list (and on the rail): the one with the oldest question.
-  const looping = useLoopingCompanion();
   if (!companions.length) return null;
   return (
     <section aria-label="Companions" className="group/companions shrink-0 px-2 pb-1.5" data-sidebar-companions>
@@ -38,7 +36,7 @@ export function CompanionsSection() {
       </div>
       <ul className="flex flex-col">
         {companions.map((c) => (
-          <CompanionRow key={c.id} companion={c} statusOf={statusOf} loop={c.id === looping} />
+          <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
         ))}
       </ul>
     </section>
@@ -48,7 +46,7 @@ export function CompanionsSection() {
 /** The sessions waiting on you named under a companion's row; more say how many and open the companion. */
 const NEEDS_SHOWN = 2;
 
-function CompanionRow({ companion, statusOf, loop }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined; loop: boolean }) {
+function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined }) {
   const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const projects = useProjects((s) => s.projects);
@@ -88,8 +86,8 @@ function CompanionRow({ companion, statusOf, loop }: { companion: NamedCompanion
         data-companion-face={face}
         data-companion-unread={state.unread || undefined}
       >
-        {/* Its face, with the state's eyes; its name and state are in the text beside it. */}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={loop} />
+        {/* Its face, moving with its state as the Animations setting says; its name and state are in the text beside it. */}
+        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-body font-semibold text-text">{companion.name}</span>

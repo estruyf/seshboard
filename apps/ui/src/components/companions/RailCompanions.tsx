@@ -19,11 +19,11 @@ export interface RailSlotProps {
 }
 
 /**
- * A companion pinned to the rail: its 32px face with its live state and the "?" badge (the initial and its status dot
+ * A companion pinned to the rail: its 32px face with its live state, moving as in the sidebar, and the "?" badge (the initial and its status dot
  * for Plain initial). A click opens its page; the tooltip and the label say its name and state; drag it anywhere on
  * the rail, as an item; the context menu unpins it.
  */
-export function RailCompanion({ companion, face, loop, slot }: { companion: NamedCompanion; face: AvatarState; loop: boolean; slot: RailSlotProps }) {
+export function RailCompanion({ companion, face, slot }: { companion: NamedCompanion; face: AvatarState; slot: RailSlotProps }) {
   const selected = useSessions((s) => s.view === 'session' && companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const moment = useCompanionMoment(companion);
@@ -64,7 +64,7 @@ export function RailCompanion({ companion, face, loop, slot }: { companion: Name
       >
         {slot.mark && <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-ink ${slot.mark === 'before' ? '-top-[3px]' : '-bottom-[3px]'}`} data-nav-drop={slot.mark} />}
         {selected && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={loop} moments moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
+        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop moments moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
       </button>
       {menu && (
         <Menu

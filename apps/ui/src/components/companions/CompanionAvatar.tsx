@@ -12,8 +12,8 @@ const HOP_MS = 260;
  * A companion's avatar (#424), in this window's mode, moving as Settings › Companions › Animations says (Off with
  * Reduce motion). A change of state plays one hop, with the new eyes at its top. `alive` (the companion's own page)
  * adds a blink every 4 to 7 seconds, pupils that follow the cursor a little, and its moments; `moments` gives the
- * moments alone (the rail). `loop` lets Lively play the state's loop (the page, the corner peek, the one companion of
- * the sidebar and the rail that may).
+ * moments alone (the rail). `loop` lets Lively play the state's loop (the page, the corner peek, the sidebar's rows and
+ * the rail).
  */
 export function CompanionAvatar({ companion, state, size, labelled = true, alive = false, moments = alive, loop = false, moment = null, className = '' }: { companion: AvatarCompanion; state: AvatarState | 'default'; size: AvatarSize; labelled?: boolean; alive?: boolean; moments?: boolean; loop?: boolean; moment?: Moment | null; className?: string }) {
   const dark = useDarkMode();
@@ -31,7 +31,7 @@ export function CompanionAvatar({ companion, state, size, labelled = true, alive
   playedOnce.seen(key, state);
   const [, setPlayed] = useState(0);
   const settled = shown === 'done' && playedOnce.has(key, 'done');
-  const shake = shown === 'error' && size >= 64 && !playedOnce.has(key, 'error');
+  const shake = shown === 'error' && size >= 32 && !playedOnce.has(key, 'error');
 
   // Its moments (Lively): one every few minutes at most, never during a question or an error.
   const scheduler = useRef<MomentScheduler | null>(null);
