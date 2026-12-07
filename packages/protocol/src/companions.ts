@@ -431,6 +431,62 @@ export function ruleLine(rule: Pick<CompanionRule, 'tool' | 'choice' | 'projectR
   return `${choice} · ${RULE_TOOL_LABELS[rule.tool]} in ${rule.projectRoot === null ? 'all projects' : nameOf(rule.projectRoot)}`;
 }
 
+// --- How much on its own: presets of rules ----------------------------------------------------------------------------
+
+/**
+ * Three ready sets of rules, picked in New companion and over the Rules in Settings: every start and message asks,
+ * starts and messages go on their own, or the automation does too. Each is Allow for some tools in all of its projects
+ * (`projectRoot: null`) and nothing else; the tools that always ask are never in one.
+ */
+export type AutonomyPreset = 'ask' | 'sessions' | 'automation';
+export const AUTONOMY_PRESETS: readonly AutonomyPreset[] = ['ask', 'sessions', 'automation'];
+
+/** What each preset is called and what it does, in a line. */
+export const AUTONOMY_PRESET_TEXT: Record<AutonomyPreset, { label: string; line: string }> = {
+  ask: { label: 'Ask me every time', line: 'Each start, message and automation change waits for your Allow on a card.' },
+  sessions: { label: 'Start and steer sessions on its own', line: 'It starts sessions and messages them without a card. Automation still asks.' },
+  automation: { label: 'Also run automation', line: 'It also runs and saves pipelines, triggers, schedules and actions without a card.' },
+};
+
+/** The tools a preset allows, in `RULE_TOOLS` order. */
+export function presetTools(preset: AutonomyPreset): RuleTool[] {
+  if (preset === 'ask') return [];
+  if (preset === 'sessions') return ['start_session', 'message_session'];
+  return RULE_TOOLS.filter((tool) => ruleChoicesFor(tool).includes('allow'));
+}
+
+/**
+ * The preset `rules` match, or `custom`: a rule for one project, a Block, or a set of Allows no preset has. An Ask for
+ * all projects is the same as no rule, and so is an Allow for a tool that always asks (it asks all the same).
+ */
+export function autonomyPresetOf(rules: readonly Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>[]): AutonomyPreset | 'custom' {
+  if (rules.some((r) => r.projectRoot !== null || r.choice === 'block')) return 'custom';
+  const allowed = new Set(rules.filter((r) => r.choice === 'allow' && !ALWAYS_ASK.includes(r.tool)).map((r) => r.tool));
+  return AUTONOMY_PRESETS.find((preset) => {
+    const tools = presetTools(preset);
+    return tools.length === allowed.size && tools.every((t) => allowed.has(t));
+  }) ?? 'custom';
+}
+
+/** One `companions.setRule` call: `choice: null` removes the rule. */
+export interface RuleChange {
+  projectRoot: string | null;
+  tool: RuleTool;
+  choice: RuleChoice | null;
+}
+
+/**
+ * The `companions.setRule` calls that turn `rules` into `preset`: every rule the preset doesn't have goes (rules for
+ * one project and Blocks too), then each Allow it lacks is added. Nothing for rules that already match.
+ */
+export function presetChanges(rules: readonly Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>[], preset: AutonomyPreset): RuleChange[] {
+  const tools = presetTools(preset);
+  const keeps = (r: Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>) => r.projectRoot === null && r.choice === 'allow' && tools.includes(r.tool);
+  const removed = rules.filter((r) => !keeps(r)).map((r): RuleChange => ({ projectRoot: r.projectRoot, tool: r.tool, choice: null }));
+  const added = tools.filter((tool) => !rules.some((r) => keeps(r) && r.tool === tool)).map((tool): RuleChange => ({ projectRoot: null, tool, choice: 'allow' }));
+  return [...removed, ...added];
+}
+
 /** A started session's kind: a session it started, an orchestrator it started, or one of its own (a new chat). */
 export type CompanionSessionKind = 'worker' | 'orchestrator' | 'own';
 

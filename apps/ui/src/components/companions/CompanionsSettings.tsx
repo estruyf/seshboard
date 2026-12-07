@@ -21,6 +21,9 @@ import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import type { CompanionAnimations } from '@seshboard/protocol/bridge';
+import { autonomyPresetOf } from '@seshboard/protocol/client';
+import { Notice } from '../ui/Notice.tsx';
+import { AutonomyLimits, AutonomyPicker, usePresetApply } from './AutonomyPresets.tsx';
 
 /** How much every companion's face moves (#424): one setting for all of them. */
 const ANIMATION_CHOICES = [
@@ -196,6 +199,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         <span className="text-meta text-muted">{companion.paused ? 'Paused' : 'On'}</span>
         <Switch checked={!companion.paused} label={`${companion.name} starts sessions`} onChange={(on) => void client?.call('companions.setPaused', { id: companion.id, paused: !on }).catch((e: Error) => toast(`Could not change ${companion.name}: ${e.message}`))} dataAttrs={{ 'data-companion-settings-pause': true }} />
       </div>
+
+      <NoRulesHint companion={companion} />
 
       <div className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-start gap-x-4 gap-y-3 @max-[560px]:grid-cols-1">
         <label htmlFor={`${id}-name`} className="pt-1 text-ui text-text">
@@ -380,10 +385,9 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
     <div className="flex flex-col gap-2" data-companion-rules>
       <div>
         <h4 className="text-ui font-semibold text-text">Rules</h4>
-        <p className="text-meta text-muted">
-          Each start, message and automation change asks you on a card, unless a rule here allows or blocks it. Whatever the rules say, {companion.name} never starts a session that bypasses permission prompts (Auto at most), and deleting automation and cleaning up worktrees always ask.
-        </p>
+        <p className="text-meta text-muted">Each start, message and automation change asks you on a card, unless a rule here allows or blocks it.</p>
       </div>
+      <AutonomySetting companion={companion} />
       {companion.rules.length > 0 && (
         <ul role="list" className="flex flex-col">
           {companion.rules.map((rule) => (
@@ -422,5 +426,55 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * How much on its own, over the Rules: the three presets, the one the rules match picked, or none and "Custom" when
+ * they match none. Picking one replaces the rules with the preset's; each rule stays editable below.
+ */
+function AutonomySetting({ companion }: { companion: NamedCompanion }) {
+  const { pending, apply } = usePresetApply(companion);
+  const current = autonomyPresetOf(companion.rules);
+  const value = pending ?? current;
+  return (
+    <div className="flex flex-col gap-1.5" aria-busy={pending ? true : undefined} data-companion-autonomy={value}>
+      <span className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-ui font-medium text-text">How much on its own</span>
+        {value === 'custom' && (
+          <span className="text-meta text-muted" data-companion-autonomy-custom>
+            Custom: set by the rules below.
+          </span>
+        )}
+        {pending && <span className="text-meta text-muted">Saving…</span>}
+      </span>
+      <AutonomyPicker value={value} onChange={(preset) => void apply(preset)} hook="companion-settings-preset" />
+      <AutonomyLimits />
+    </div>
+  );
+}
+
+/**
+ * Near the top of a companion with no rules: it asks before every start and message, with one button that lets it
+ * start and steer sessions on its own. Dismiss puts it away for that companion.
+ */
+function NoRulesHint({ companion }: { companion: NamedCompanion }) {
+  const dismissed = usePreferences((s) => s.prefs.companionRulesHintDismissed);
+  const update = usePreferences((s) => s.update);
+  const { pending, apply } = usePresetApply(companion);
+  if (companion.rules.length > 0 || dismissed.includes(companion.id)) return null;
+  return (
+    <Notice
+      tone="info"
+      onDismiss={() => update({ companionRulesHintDismissed: [...dismissed, companion.id] })}
+      actions={
+        <Button size="sm" disabled={!!pending} aria-busy={pending ? true : undefined} onClick={() => void apply('sessions')} data-companion-rules-hint-apply>
+          {pending ? 'Saving…' : 'Let it start and steer sessions'}
+        </Button>
+      }
+      data-companion-rules-hint
+    >
+      {companion.name} asks you before every start and message. Let it act on its own?
+    </Notice>
   );
 }

@@ -800,6 +800,8 @@ export interface Preferences {
   githubHintSeen: string[];
   /** Settings › Profiles: providers whose "found on this Mac" offer was put away with Not now (`copilot`). */
   providerOffersDismissed: string[];
+  /** Settings › Companions: companions (their ids) whose "asks you before every start" hint was put away. */
+  companionRulesHintDismissed: string[];
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
   /** The sidebar's View button: group the sessions by state, by project or by computer. */
@@ -938,6 +940,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hiddenMods: [],
   githubHintSeen: [],
   providerOffersDismissed: [],
+  companionRulesHintDismissed: [],
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
@@ -1204,6 +1207,8 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.hiddenMods = [...new Set(raw.hiddenMods.filter((m): m is string => typeof m === "string" && m.length > 0 && m.length <= 400))].slice(0, 500);
   if (Array.isArray(raw.providerOffersDismissed))
     out.providerOffersDismissed = [...new Set(raw.providerOffersDismissed.filter((p): p is string => typeof p === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(p)))].slice(0, 20);
+  if (Array.isArray(raw.companionRulesHintDismissed))
+    out.companionRulesHintDismissed = [...new Set(raw.companionRulesHintDismissed.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
   if (Array.isArray(raw.githubHintSeen))
     out.githubHintSeen = [...new Set(raw.githubHintSeen.filter((r): r is string => typeof r === "string" && r.length > 0 && r.length <= 4096))].slice(-500);
   if (oneOf(["recent", "quickest"] as const, raw.sidebarSort))

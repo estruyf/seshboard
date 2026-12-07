@@ -80,15 +80,25 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open its dialog';
     const suggested = (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-name]').value`)) as string;
     if (!suggested) return 'New companion suggested no name';
+    // Step 1, Who: a bad name holds up Next.
+    const dialogStep = (n: number) => waitInPage(win, `document.querySelector('[data-companion-dialog]')?.dataset.companionStep === '${n}'`, 3_000);
+    const clickNext = () => js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
+    if (!(await dialogStep(1))) return 'New companion did not open on its first step';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', 'Big Smokey');
-    if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').disabled`, 2_000))) return 'a name with a space did not disable Create';
+    if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').disabled`, 2_000))) return 'a name with a space did not disable Next';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
-    await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
     await setFieldValue(win, '[data-companion-dialog] [data-companion-persona]', 'A patient senior engineer who likes small steps.');
+    if (!(await js(win, `!!document.querySelector('[data-companion-dialog] [data-companion-voice]') && !document.querySelector('[data-companion-dialog] [data-companion-back]')`))) return 'step 1 has no voice, or has Back';
+    await deps.shotBoth('companion-new-who');
+    await clickNext();
+    // Step 2, Where: the projects, the agent and its instructions.
+    if (!(await dialogStep(2))) return 'Next did not go to step 2 (Where)';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
     // Only the ones I pick: a dropdown with a search field, its picks summed up on the button. Then back to All.
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="pick"]').click()`);
     const picker = `document.querySelector('[data-companion-dialog] [data-companion-project-picker]')`;
     if (!(await waitInPage(win, `!!${picker}`, 3_000))) return 'Only the ones I pick shows no project picker';
+    if (!(await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').disabled`))) return 'Next is not held up with no project picked';
     await js(win, `${picker}.click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-project-multi-search]')`, 3_000))) return 'the project picker has no search field';
     // The search finds a project by its name: the last one listed, which then is the first left.
@@ -104,6 +114,24 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog]')`, 1_000))) return 'Escape in the project picker closed New companion';
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="all"]').click()`);
+    await deps.shotBoth('companion-new-where');
+    // Back keeps what step 1 holds.
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-back]').click()`);
+    if (!(await dialogStep(1)) || (await js(win, `document.querySelector('[data-companion-dialog] [data-companion-name]').value`)) !== name) return 'Back did not go to step 1 with its name kept';
+    await clickNext();
+    if (!(await dialogStep(2))) return 'Next did not go back to step 2';
+    await clickNext();
+    // Step 3, How much on its own: three presets, Ask me every time picked, and what always asks.
+    if (!(await dialogStep(3))) return 'Next did not go to step 3 (How much on its own)';
+    const presets = (await js(win, `[...document.querySelectorAll('[data-companion-dialog] [data-companion-preset]')].map((r) => r.dataset.companionPreset + ':' + r.getAttribute('aria-checked'))`)) as string[];
+    if (presets.join() !== 'ask:true,sessions:false,automation:false') return `step 3's presets are ${presets.join()}`;
+    if (!(await js(win, `document.querySelector('[data-companion-dialog] [data-companion-autonomy-limits]')?.innerText.includes('always ask')`))) return 'step 3 does not say what always asks';
+    if (await js(win, `(() => { const d = document.querySelector('[data-companion-dialog] form'); return d.scrollWidth > d.clientWidth + 1; })()`)) return 'step 3 scrolls sideways';
+    // A preset picked, then back to Ask: the later steps count on a card for each start.
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-preset="sessions"]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-companion-dialog] [data-companion-preset="sessions"]').getAttribute('aria-checked') === 'true'`, 2_000))) return 'picking Start and steer sessions did not take';
+    await deps.shotBoth('companion-new-how');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-preset="ask"]').click()`);
     await deps.shot('companion-new.png');
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create did not close the dialog and show the companion in the sidebar';
@@ -259,8 +287,13 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="initial"]') && !${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Plain initial did not show the initial or still offers a body';
     await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="face"]').click()`);
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="face"]') && !!${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Playful face did not come back with its body';
+    // No rules yet: the hint near the top, and Ask me every time picked over the Rules.
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rules-hint]') && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'ask' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 3_000))) return 'a companion with no rules shows no hint, or its preset is not Ask me every time';
+    await deps.shotBoth('companion-settings-hint');
     await js(win, `${settingsCard}.querySelector('[data-companion-rule-add]').click()`);
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rule="start_session:all"]')`, 3_000))) return 'Add rule did not add Allow · Start sessions in all projects';
+    // One Allow is no preset: Custom, and the hint goes.
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'custom' && !!${settingsCard}.querySelector('[data-companion-autonomy-custom]') && !${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'one Allow rule did not show Custom, or the hint stayed';
     const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length;
     deps.tool(ownId, 'start_session', { project: project.path, title: 'Allowed by a rule', prompt: 'Go.' });
     const allowedStart = await until(() => lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_session').length > startsBefore, 8_000);
@@ -296,6 +329,20 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.trim() === 'Allow')`)) return 'Delete automation offers Allow';
     await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await waitInPage(win, `!document.querySelector('[role=listbox]')`, 2_000);
+    // How much on its own: Start and steer sessions sets its two Allows; Also run automation never allows what always asks.
+    const ruleKeys = `[...${settingsCard}.querySelectorAll('[data-companion-rule]')].map((r) => r.dataset.companionRule).sort().join()`;
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="sessions"]').click()`);
+    if (!(await waitInPage(win, `${ruleKeys} === 'message_session:all,start_session:all' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'sessions' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return `Start and steer sessions left the rules ${String(await js(win, ruleKeys))}`;
+    await deps.shotBoth('companion-settings-presets');
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="automation"]').click()`);
+    if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'automation' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return 'Also run automation did not take';
+    if (await js(win, `${ruleKeys}.includes('delete:') || ${ruleKeys}.includes('clean_worktrees:')`)) return 'Also run automation allowed deleting or cleaning up worktrees';
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="ask"]').click()`);
+    if (!(await waitInPage(win, `${ruleKeys} === '' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'ask' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return 'Ask me every time did not remove the rules';
+    // The hint is back with no rules; Dismiss puts it away.
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'the hint did not come back with no rules';
+    await js(win, `${settingsCard}.querySelector('[data-companion-rules-hint] [aria-label="Dismiss"]').click()`);
+    if (!(await waitInPage(win, `!${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'Dismiss did not put the hint away';
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
 
@@ -313,7 +360,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's three steps (Who, Where, How much on its own) created Smokey with its role and persona, Back kept its name and step 3 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Delete automation offered no Allow; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
@@ -377,9 +424,11 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
   const row = `document.querySelector('[data-sidebar-companions] [data-companion-row="${name}"]')`;
   try {
     if (!(await deps.paletteCommand('New companion', 'new-companion'))) return 'the palette did not run New companion… again';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-name]')`, 3_000))) return 'New companion did not open again';
+    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
     const picker = `document.querySelector('[data-companion-dialog] [data-companion-profile]')`;
     if (!(await waitInPage(win, `!!${picker}`, 8_000))) return 'New companion offers no agent with a Vibe profile added';
-    await setFieldValue(win, '[data-companion-dialog] [data-companion-name]', name);
     await js(win, `${picker}.click()`);
     const option = `document.querySelector('[role=listbox] [role=option]:has([data-companion-profile-mark="vibe"])')`;
     if (!(await waitInPage(win, `!!${option}`, 3_000))) return 'the agent list has no Vibe profile with Mistral\'s mark';
@@ -387,6 +436,8 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
     await js(win, `${option}.click()`);
     if (!(await waitInPage(win, `${picker}.dataset.value === ${JSON.stringify(profileId)}`, 3_000))) return 'picking the Vibe profile did not take';
     await deps.shot('companion-new-vibe.png');
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-next]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog] [data-companion-save]')`, 3_000))) return 'Next did not reach Create on Vibe';
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-save]').click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-companion-dialog]') && !!${row}`, 8_000))) return 'Create on Vibe did not show the companion in the sidebar';
     type Start = { kind: string; sessionId: string; cwd: string; appendSystem?: string; profileId?: string | null };

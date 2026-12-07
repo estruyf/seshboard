@@ -6077,6 +6077,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-autonomy",
+      "name": "How much a companion does on its own: New companion in three steps (Who, Where, How much on its own) with three presets (Ask me every time; Start and steer sessions on its own; Also run automation), the same presets over the Rules in Settings › Companions, showing Custom when the rules match none, and a hint on a companion with no rules that lets it start and steer sessions; deleting automation and cleaning up worktrees always ask",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-agent",
       "name": "A companion runs on the agent you pick: any profile that starts sessions (Claude Code, Mistral Vibe, GitHub Copilot, Codex), with its mark, models and effort; changing it starts a fresh chat on the new agent with its notes and a link to the old chat; the background look runs on its own agent where it can (Claude Code, Mistral Vibe) and Settings says when it can't",
       "page": "sessions/orchestrator"

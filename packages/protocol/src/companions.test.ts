@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveRailPin, parseCompanionAddress, pinToRail, railPinCount, railPinned, resolveRule, ruleChoicesFor, ruleLine, unpinFromRail, type CompanionRule } from './companions.ts';
+import { ALWAYS_ASK, AUTONOMY_PRESETS, moveRailPin, parseCompanionAddress, pinToRail, presetChanges, autonomyPresetOf, presetTools, railPinCount, railPinned, resolveRule, ruleChoicesFor, ruleLine, unpinFromRail, type AutonomyPreset, type CompanionRule, type RuleTool } from './companions.ts';
 
 const rule = (over: Partial<CompanionRule>): CompanionRule => ({ companionId: 'c1', projectRoot: null, tool: 'start_session', choice: 'allow', lastAppliedAt: null, ...over });
 
@@ -51,5 +51,55 @@ describe('companions pinned to the rail', () => {
     expect(moveRailPin(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
     expect(moveRailPin(['a', 'b', 'c'], 'a', 9)).toEqual(['b', 'c', 'a']);
     expect(unpinFromRail(['a', 'b', 'c'], 'b')).toEqual(['a', 'c']);
+  });
+});
+
+describe('how much on its own: presets', () => {
+  const allow = (tool: RuleTool, projectRoot: string | null = null) => rule({ tool, projectRoot, choice: 'allow' });
+  const apply = (rules: CompanionRule[], preset: AutonomyPreset): CompanionRule[] => {
+    let next = [...rules];
+    for (const c of presetChanges(rules, preset)) {
+      next = next.filter((r) => !(r.tool === c.tool && r.projectRoot === c.projectRoot));
+      if (c.choice) next.push(rule({ tool: c.tool, projectRoot: c.projectRoot, choice: c.choice }));
+    }
+    return next;
+  };
+
+  it('maps each preset to its Allows in all projects', () => {
+    expect(presetTools('ask')).toEqual([]);
+    expect(presetTools('sessions')).toEqual(['start_session', 'message_session']);
+    expect(presetTools('automation')).toEqual(['start_session', 'start_orchestrator', 'message_session', 'save_pipeline', 'run_pipeline', 'save_trigger', 'save_schedule', 'save_action', 'set_paused', 'check_trigger_now', 'run_schedule_now', 'run_action']);
+  });
+
+  it('never allows a tool that always asks', () => {
+    for (const preset of AUTONOMY_PRESETS) {
+      for (const tool of ALWAYS_ASK) expect(presetTools(preset)).not.toContain(tool);
+      expect(presetChanges([], preset).filter((c) => c.choice === 'allow' && ALWAYS_ASK.includes(c.tool))).toEqual([]);
+    }
+  });
+
+  it('reads each preset back from its own rules', () => {
+    for (const preset of AUTONOMY_PRESETS) expect(autonomyPresetOf(apply([], preset))).toBe(preset);
+    expect(autonomyPresetOf([])).toBe('ask');
+  });
+
+  it('says Custom for a rule for one project, a Block, or Allows no preset has', () => {
+    expect(autonomyPresetOf([allow('start_session')])).toBe('custom');
+    expect(autonomyPresetOf([allow('start_session', '/w/app'), allow('message_session', '/w/app')])).toBe('custom');
+    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), rule({ tool: 'delete', choice: 'block' })])).toBe('custom');
+    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), allow('run_pipeline')])).toBe('custom');
+  });
+
+  it('treats an Ask for all projects, and an Allow on what always asks, as no rule', () => {
+    expect(autonomyPresetOf([rule({ tool: 'run_pipeline', choice: 'ask' })])).toBe('ask');
+    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), allow('delete')])).toBe('sessions');
+  });
+
+  it('turns any rules into the preset, and changes nothing that already matches', () => {
+    const mixed = [allow('start_session', '/w/app'), rule({ tool: 'delete', choice: 'block' }), allow('message_session'), allow('run_action')];
+    for (const preset of AUTONOMY_PRESETS) expect(autonomyPresetOf(apply(mixed, preset))).toBe(preset);
+    expect(apply(mixed, 'ask')).toEqual([]);
+    expect(presetChanges(apply([], 'sessions'), 'sessions')).toEqual([]);
+    expect(presetChanges([allow('message_session')], 'sessions')).toEqual([{ projectRoot: null, tool: 'start_session', choice: 'allow' }]);
   });
 });
