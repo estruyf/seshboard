@@ -93,8 +93,18 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
     if (!logged.text.includes('[error] smoke: something broke')) return `console: ${logged.text}`;
     const gone = await run('click', { ref: 'e999' });
     if (!gone.error || !gone.text.includes('new snapshot')) return `a gone ref: ${gone.text}`;
+    // The session's History starts on this session's pages, the agent's open marked as the agent's.
+    const page = `document.querySelector('[data-current-session="${sessionId}"] [data-web-preview-more]')`;
+    await js(`${page}?.click()`);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-page-history]')", 3_000))) return 'the session\'s page menu has no History…';
+    await js("document.querySelector('[data-page-history]').click()");
+    const agentRow = `[...document.querySelectorAll('[data-browser-history-dialog="${sessionId}"] [data-browser-history-visit]')].find((r) => r.textContent.includes('Smoke form') && r.querySelector('[data-browser-history-agent]'))`;
+    const listed = await waitInPage(win, agentRow, 3_000);
+    const rowsText = String(await js("[...document.querySelectorAll('[data-browser-history-visit]')].map((r) => r.textContent).join(' | ')"));
+    await js("document.querySelector('[data-browser-history-search]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))");
+    if (!listed) return `the session's History did not list the agent's page as the agent's (rows: ${rowsText})`;
     await deps.shot('browser-agent');
-    return `ok: opened ${url} in the session's tab, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
+    return `ok: opened ${url} in the session's tab, listed in the session's History as the agent's, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
   } finally {
     server.close();
     deps.setPrefs(before);

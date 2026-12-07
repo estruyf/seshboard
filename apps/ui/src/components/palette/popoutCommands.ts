@@ -199,6 +199,7 @@ const PLANS: Record<string, Plan> = {
   'browser-open-bookmark': 'here',
   'browser-address': 'here',
   'browser-find': 'here',
+  'browser-history': 'here',
   'browser-back': 'here',
   'browser-forward': 'here',
   'browser-stop': 'here',

@@ -1,6 +1,7 @@
 import type { BrowserAgentTarget, BrowserAgentTargetRequest } from '@seshboard/protocol/bridge';
 import { previewAllowed, useWebPreview } from '../../state/webPreviewStore.ts';
 import { frontTab } from './browserTabs.ts';
+import { markAgentOpen } from '../../state/browserHistory.ts';
 import { previewPage } from './webPreviewPages.ts';
 
 /*
@@ -51,8 +52,15 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
     const profileId = request.profileId ?? null;
     const key = agentKey(sessionId, profileId);
     const own = agentTabs.get(key);
-    if (tabExists(own)) store.navigate(own!, request.open);
-    else agentTabs.set(key, store.openTab(sessionId, request.open, { profileId }));
+    // The pages it lands on go in the history as the agent's (`markAgentOpen`), marked before the load starts.
+    if (tabExists(own)) {
+      markAgentOpen(own!);
+      store.navigate(own!, request.open);
+    } else {
+      const id = store.openTab(sessionId, request.open, { profileId });
+      markAgentOpen(id);
+      agentTabs.set(key, id);
+    }
     currentTabs.set(sessionId, agentTabs.get(key)!);
     // The panel shows the agent's tab in front, so you can watch it.
     useWebPreview.getState().open(sessionId);

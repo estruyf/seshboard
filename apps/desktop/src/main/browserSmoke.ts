@@ -236,6 +236,72 @@ export async function runBrowserSuggestionsStep(win: BrowserWindow, deps: Browse
 }
 
 /**
+ * "browser history": a new tab opens two local pages; Back's right click lists the first and goes back to it; the
+ * page menu's History… lists both under Today (newest first) with a search, ⌘Y opens it too, × removes one page and
+ * Clear all history… (after its confirm) empties it. Needs "browser view" first. Clears the run's history at the end.
+ */
+export async function runBrowserHistoryStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const address = '[data-browser-view] [data-browser-address]';
+  const dialog = '[data-browser-history-dialog]';
+  const rows = `[...document.querySelectorAll('${dialog} [data-browser-history-visit]')]`;
+  const texts = async () => String(await js(`${rows}.map((r) => r.textContent).join(' | ')`));
+  if (!(await js(`!!${q('[data-browser-tab-list]')}`))) await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, q('[data-browser-tab-list] [data-browser-open-tab]'), 3_000))) return 'no Browser view (run "browser view" first)';
+  const url = await site();
+  await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
+  if (!(await waitInPage(win, `${q(address)} && !${q(address)}.value`, 3_000))) return 'Open tab gave no empty address bar';
+  try {
+    // Each page loaded (its title in the tab's row) before the next, so it is an entry in the tab's own history.
+    const current = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.getAttribute('aria-current') === 'page')`;
+    for (const [path, title] of [['two', 'Smoke browser two'], ['profile', 'Smoke profile']] as const) {
+      await setFieldValue(win, address, `${url}${path}`);
+      await js(`${q(address)}.form.requestSubmit()`);
+      if (!(await waitInPage(win, `${current}?.textContent.includes(${JSON.stringify(title)})`, 5_000))) return `the tab did not open /${path} (tab: ${String(await js(`${current}?.textContent`))})`;
+    }
+    if (!(await waitInPage(win, `!${q('[data-browser-view] [data-web-preview-back]')}.disabled`, 3_000))) return 'Back stayed off after a second page';
+    // Back's list: a right click shows the page behind, and picking it goes there.
+    await js(`${q('[data-browser-view] [data-web-preview-back]')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }))`);
+    const entry = `[...document.querySelectorAll('[data-browser-nav-entry]')].find((e) => e.textContent.includes('Smoke browser two'))`;
+    if (!(await waitInPage(win, entry, 3_000))) return `Back's right click did not list the page behind (entries: ${String(await js(`[...document.querySelectorAll('[data-browser-nav-entry]')].map((e) => e.textContent).join(' | ')`))})`;
+    await js(`${entry}.click()`);
+    if (!(await waitInPage(win, `${q(address)}.value.endsWith('/two')`, 5_000))) return 'picking the page in Back\'s list did not go back to it';
+    // History… from the page menu: both pages under Today, the newest visit first.
+    await js(`${q('[data-browser-view] [data-web-preview-more]')}.click()`);
+    if (!(await waitInPage(win, q('[data-page-history]'), 3_000))) return 'the page menu has no History…';
+    await js(`${q('[data-page-history]')}.click()`);
+    if (!(await waitInPage(win, `!!${q('[data-browser-history-dialog="all"]')} && ${rows}.length >= 2`, 3_000))) return `History… did not list the pages (rows: ${await texts()})`;
+    if (!(await js(`${q(`${dialog} [data-browser-history-day]`)}?.textContent.includes('Today')`))) return 'the visits are not under Today';
+    await deps.shot('browser-history');
+    if (!(await waitInPage(win, q(dialog), 2_000))) return 'History closed during the screenshot';
+    const first = String(await js(`${rows}[0]?.textContent ?? ''`));
+    if (!first.includes('/two')) return `the newest visit is not first (rows: ${await texts()})`;
+    await setFieldValue(win, `${dialog} [data-browser-history-search]`, 'smoke profile');
+    if (!(await waitInPage(win, `${rows}.length > 0 && ${rows}.every((r) => r.textContent.includes('/profile'))`, 3_000))) return `the search did not narrow the list to the page (rows: ${await texts()})`;
+    // × removes the page from the history.
+    await js(`${rows}[0].querySelector('[data-browser-history-remove]').click()`);
+    if (!(await waitInPage(win, `${rows}.length === 0 && !!${q(`${dialog} [data-browser-history-empty]`)}`, 3_000))) return `× did not remove the page (rows: ${await texts()})`;
+    await js(`${q(`${dialog} [data-browser-history-search]`)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!${q(dialog)}`, 3_000))) return 'Escape did not close History';
+    // ⌘Y opens it again, from the page's address bar.
+    await js(`${q(address)}.focus(); ${q(address)}.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', code: 'KeyY', ${MOD_KEY_PROPERTY}: true, bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!!${q(dialog)} && ${rows}.length > 0`, 3_000))) return '⌘Y did not open History';
+    if (await js(`${rows}.some((r) => r.textContent.includes('/profile'))`)) return 'the removed page came back';
+    // Clear all history…, after its confirm.
+    await js(`${q('[data-browser-history-clear-all]')}.click()`);
+    if (!(await waitInPage(win, q('[data-browser-history-confirm="all"] [data-confirm]'), 3_000))) return 'Clear all history… did not ask first';
+    await js(`${q('[data-browser-history-confirm="all"] [data-confirm]')}.click()`);
+    if (!(await waitInPage(win, `${rows}.length === 0 && !!${q(`${dialog} [data-browser-history-empty]`)}`, 3_000))) return `Clear all history did not empty it (rows: ${await texts()})`;
+    return 'ok: Back listed the page behind and went to it, History… listed the pages under Today, newest first, searched, removed one, ⌘Y opened it and Clear all emptied it';
+  } finally {
+    await js(`${q(dialog)} && document.querySelector('${dialog} [data-browser-history-search]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    // Closed again, so later steps find the short page's tab alone.
+    const tab = `[...document.querySelectorAll('[data-browser-tab-list] [data-browser-tab]')].find((t) => t.getAttribute('aria-current') === 'page')`;
+    await js(`${tab}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  }
+}
+
+/**
  * "browser search": with search off (the default), words in the address bar are refused, and the notice points to
  * Settings › Browser. With a custom engine (the local server's `/search?q=%s`), the placeholder names it and the same
  * words open its results. Needs "browser view" first.

@@ -175,6 +175,13 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
   ipcMain.on(IpcChannel.webPreviewCancelPick, (event, contentsId: unknown) => {
     if (event.sender.getType() === 'window' && guestOf(event.sender, contentsId)) cancelPick(contentsId as number);
   });
+  // A page's back and forward list, for the menus on Back and Forward (a long press or a right click).
+  ipcMain.handle(IpcChannel.webPreviewNavigation, (event, contentsId: unknown) => {
+    const guest = event.sender.getType() === 'window' ? guestOf(event.sender, contentsId) : null;
+    if (!guest || guest.isDestroyed()) return null;
+    const history = guest.navigationHistory;
+    return { entries: history.getAllEntries().map((entry) => ({ url: entry.url, title: entry.title })), index: history.getActiveIndex() };
+  });
 
   ipcMain.on(IpcChannel.webPreviewShowDownload, (event, path: unknown) => {
     if (event.sender.getType() === 'window' && typeof path === 'string' && downloaded.has(path)) shell.showItemInFolder(path);

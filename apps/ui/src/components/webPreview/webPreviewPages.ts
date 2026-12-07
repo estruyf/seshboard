@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { browserProfilePartition } from '@seshboard/protocol/client';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
 import { noteVisit } from '../../state/browserHistory.ts';
-import type { PickedElement } from '@seshboard/protocol/bridge';
+import type { PageNavigation, PickedElement } from '@seshboard/protocol/bridge';
 import { BROWSER_OWNER, nextZoom } from './browserTabs.ts';
 import { crashReloadDelay } from './crashRecovery.ts';
 
@@ -22,6 +22,7 @@ interface WebviewElement extends HTMLElement {
   canGoForward(): boolean;
   goBack(): void;
   goForward(): void;
+  goToIndex(index: number): void;
   reload(): void;
   reloadIgnoringCache(): void;
   stop(): void;
@@ -139,14 +140,16 @@ class PreviewPage {
       element.addEventListener(name, listener as EventListener);
       this.off.push(() => element.removeEventListener(name, listener as EventListener));
     };
-    // Each also goes in the history (`noteVisit`): an address opened counts as a visit, a new title only names it.
+    // Each also goes in the history (`noteVisit`): an address opened counts as a visit, a new title only names it. The
+    // engine folds a reload, or a move to another anchor, into the tab's last visit.
+    const visitTab = { id: sessionId, owner: tab?.owner ?? BROWSER_OWNER, profileId: this.profileId };
     const title = throttled<string>(NOTE_MS, (text) => {
       useWebPreview.getState().titled(sessionId, text);
-      noteVisit(this.pageUrl(), text, false, this.profileId);
+      noteVisit(this.pageUrl(), text, false, visitTab);
     });
     const address = throttled<string>(NOTE_MS, (url) => {
       useWebPreview.getState().shown(sessionId, url);
-      noteVisit(url, '', true, this.profileId);
+      noteVisit(url, '', true, visitTab);
       this.sync();
     });
     this.off.push(title.cancel, address.cancel);
@@ -359,6 +362,19 @@ class PreviewPage {
 
   back = () => this.call((e) => e.goBack());
   forward = () => this.call((e) => e.goForward());
+  /** Goes to an entry of the page's back and forward list (the menus on Back and Forward). */
+  goToIndex = (index: number) => this.call((e) => e.goToIndex(index));
+
+  /** The page's back and forward list, from main; null before it is attached or outside the app. */
+  async navigation(): Promise<PageNavigation | null> {
+    const id = this.contentsId();
+    if (id === null || !window.seshboard?.pageNavigation) return null;
+    try {
+      return await window.seshboard.pageNavigation(id);
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Its `<webview>`'s contents id, or null before it is attached. Not only once `ready`: main sends a page's icon as

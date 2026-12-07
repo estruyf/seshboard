@@ -1366,4 +1366,28 @@ export const migrations: readonly string[] = [
   CREATE INDEX companion_asks_from ON companion_asks (from_session_id, at);
   CREATE INDEX companion_asks_companion ON companion_asks (companion_session_id, state);
   `,
+  // v89: the browser's history as a list of visits (the History view): each page a tab opened, when, and where (the
+  // Browser view, or a session and its project), and whether the session's agent opened it. Kept on this computer only,
+  // capped by count and age (`visits.ts`). The icons are kept once per site. Nothing else has these: keep them when rebuilding.
+  `
+  CREATE TABLE browser_visits (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    url        TEXT NOT NULL,
+    origin     TEXT,
+    title      TEXT NOT NULL,
+    visited_at INTEGER NOT NULL,
+    tab_id     TEXT NOT NULL,
+    session_id TEXT,
+    project    TEXT,
+    by_agent   INTEGER NOT NULL DEFAULT 0,
+    profile_id TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX browser_visits_at ON browser_visits (visited_at);
+  CREATE INDEX browser_visits_session ON browser_visits (session_id, visited_at);
+  CREATE INDEX browser_visits_tab ON browser_visits (tab_id, id);
+  CREATE TABLE browser_visit_icons (
+    origin  TEXT PRIMARY KEY,
+    favicon TEXT NOT NULL
+  );
+  `,
 ];

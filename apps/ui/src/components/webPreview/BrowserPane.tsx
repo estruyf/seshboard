@@ -2,7 +2,9 @@ import { AppWindow, ArrowLeft, ArrowRight, ChevronDown, ChevronUp, Code, Copy, E
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type RefObject, type MouseEvent, type ReactNode } from 'react';
 import { browserNavigation, searchEngineName, copiedAddress, siteActionsFor, type BrowserHistoryEntry, loadErrorText, shortUrl, type SiteAction, webPageUrl, WEB_PREVIEW_PHONE_WIDTH } from '@seshboard/protocol/client';
 import { formatKeys, keysFor, matches } from '../../lib/shortcuts.ts';
-import { askClearData, askRename, copyAddress, findInPage, openInSystemBrowser, pickElement, reloadPage, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
+import { askClearData, askRename, copyAddress, findInPage, openInSystemBrowser, pickElement, reloadPage, showHistory, toggleDevTools, toggleMute, zoomPage } from '../../state/browserActions.ts';
+import { useBrowserHistoryDialog } from '../../state/browserHistoryDialog.ts';
+import { HistoryDialog } from './HistoryDialog.tsx';
 import { popOutBrowser } from '../../state/browserWindow.ts';
 import { browserPopoutSession } from '../../state/popoutsStore.ts';
 import { bookmarkPage, useBookmarkOf } from '../../state/browserBookmarksStore.ts';
@@ -17,6 +19,7 @@ import { Kbd } from '../ui/Kbd.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { addressSuggestions, autoPick, type AddressSuggestion } from './addressSuggestions.ts';
+import { navEntries, type NavEntry } from './navEntries.ts';
 import { tabMenu } from './tabMenu.tsx';
 import { ProfileMark, ProfileSwitch, profileSwitchMenu, useNewTabMenu } from './ProfileMenus.tsx';
 import { useBrowserProfiles } from '../../state/browserProfilesStore.ts';
@@ -63,6 +66,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
   const search = useMemo(() => ({ engine: searchEngine, customUrl: searchCustomUrl }), [searchEngine, searchCustomUrl]);
   const searchName = browser ? searchEngineName(searchEngine, searchCustomUrl) : null;
   const page = usePageState(tab?.id ?? null);
+  const historyOpen = useBrowserHistoryDialog((s) => tab !== null && s.tabId === tab.id);
   // What is being typed in the address bar; null shows the page's own address.
   const [draft, setDraft] = useState<string | null>(null);
   const [refused, setRefused] = useState<Refusal | null>(null);
@@ -223,8 +227,8 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
         data-web-preview-toolbar=""
       >
         {lead}
-        <Button variant="quiet" size="sm" iconOnly icon={<ArrowLeft size={13} aria-hidden />} aria-label="Back" disabled={!page.back} onClick={() => tab && previewPage(tab.id)?.back()} data-web-preview-back="" />
-        <Button variant="quiet" size="sm" iconOnly icon={<ArrowRight size={13} aria-hidden />} aria-label="Forward" disabled={!page.forward} onClick={() => tab && previewPage(tab.id)?.forward()} className="@max-[360px]/toolbar:hidden" data-web-preview-forward="" />
+        <NavButton direction="back" tabId={tab?.id ?? null} disabled={!page.back} />
+        <NavButton direction="forward" tabId={tab?.id ?? null} disabled={!page.forward} className="@max-[360px]/toolbar:hidden" />
         {page.loading ? (
           <Button variant="quiet" size="sm" iconOnly icon={<X size={13} aria-hidden />} aria-label="Stop loading" onClick={() => tab && previewPage(tab.id)?.stop()} data-web-preview-stop="" />
         ) : (
@@ -404,6 +408,7 @@ export function BrowserPane({ tab, tabs, onNewTab, offers = [], lead, trail, emp
           />
         )}
         {more && tab && <Menu x={more.x} y={more.y} entries={pageMenu(tab, bookmarked)} label="Page menu" onClose={() => setMore(null)} />}
+        {historyOpen && tab && <HistoryDialog tabId={tab.id} onClose={() => useBrowserHistoryDialog.getState().close()} />}
         {trail}
         {/* Loading: a short segment that runs along the toolbar's bottom edge. */}
         {page.loading && <div aria-hidden className="page-progress absolute inset-x-0 -bottom-px h-0.5" data-web-preview-progress="" />}
@@ -687,6 +692,7 @@ function pageMenu(tab: BrowserTab, bookmarked: boolean): MenuEntry[] {
     'separator',
     { label: 'Rename tab…', icon: <Pencil size={13} aria-hidden />, onSelect: () => askRename(tab), data: { 'data-page-rename': true } },
     { label: 'Copy address', icon: <Copy size={13} aria-hidden />, disabled: blank, onSelect: () => copyAddress(tab) },
+    { label: 'History…', icon: <History size={13} aria-hidden />, hint: formatKeys(keysFor('browser.history')), onSelect: () => showHistory(tab), data: { 'data-page-history': true } },
     'separator',
     { label: 'Hard reload', icon: <RotateCw size={13} aria-hidden />, hint: formatKeys(keysFor('browser.hard-reload')), disabled: blank, onSelect: () => reloadPage(tab, true), data: { 'data-page-hard-reload': true } },
     { label: 'Find in page', icon: <Search size={13} aria-hidden />, disabled: blank, onSelect: () => findInPage(tab), data: { 'data-page-find': true } },
@@ -701,6 +707,83 @@ function pageMenu(tab: BrowserTab, bookmarked: boolean): MenuEntry[] {
     { label: 'Clear data for this site…', icon: <LogOut size={13} aria-hidden />, disabled: blank, onSelect: () => askClearData(tab), data: { 'data-page-clear-site': true } },
     { label: 'Clear all browsing data…', icon: <Trash2 size={13} aria-hidden />, onSelect: () => askClearData(null), data: { 'data-page-clear-all': true } },
   ];
+}
+
+/** How long a press on Back or Forward is held before it shows the list of pages, as in a browser. */
+const LONG_PRESS_MS = 450;
+
+/**
+ * Back or Forward: a click goes one page; a long press or a right click (Shift+F10 from the keyboard) lists the tab's
+ * pages that way, nearest first (`navEntries`), and one of them goes straight there.
+ */
+function NavButton({ direction, tabId, disabled, className = '' }: { direction: 'back' | 'forward'; tabId: string | null; disabled: boolean; className?: string }) {
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: NavEntry[] } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The click that ends a long press is not a step back.
+  const held = useRef(false);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const showList = async (x: number, y: number) => {
+    const page = tabId ? previewPage(tabId) : undefined;
+    const nav = await page?.navigation();
+    const entries = nav ? navEntries(nav, direction) : [];
+    if (entries.length) setMenu({ x, y, entries });
+  };
+  const label = direction === 'back' ? 'Back' : 'Forward';
+  return (
+    <>
+      <Button
+        variant="quiet"
+        size="sm"
+        iconOnly
+        icon={direction === 'back' ? <ArrowLeft size={13} aria-hidden /> : <ArrowRight size={13} aria-hidden />}
+        aria-label={label}
+        data-tooltip={`${label}. Hold or right-click for the list`}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        disabled={disabled}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          held.current = false;
+          const rect = event.currentTarget.getBoundingClientRect();
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => {
+            held.current = true;
+            void showList(rect.left, rect.bottom + 4);
+          }, LONG_PRESS_MS);
+        }}
+        onPointerUp={() => clearTimeout(timer.current)}
+        onPointerLeave={() => clearTimeout(timer.current)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          void showList(event.clientX || rect.left, event.clientX ? event.clientY : rect.bottom + 4);
+        }}
+        onClick={() => {
+          if (held.current) return void (held.current = false);
+          const page = tabId ? previewPage(tabId) : undefined;
+          if (direction === 'back') page?.back();
+          else page?.forward();
+        }}
+        className={className}
+        {...{ [direction === 'back' ? 'data-web-preview-back' : 'data-web-preview-forward']: '' }}
+      />
+      {menu && tabId && (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          width={300}
+          label={direction === 'back' ? 'Pages back' : 'Pages forward'}
+          entries={menu.entries.map((entry) => ({
+            label: entry.title || shortUrl(entry.url),
+            icon: <Globe size={13} aria-hidden />,
+            onSelect: () => previewPage(tabId)?.goToIndex(entry.index),
+            data: { 'data-browser-nav-entry': String(entry.index) },
+          }))}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
+  );
 }
 
 /** Find in page: the word to look for, the count of matches, and steps through them. Escape closes it. */

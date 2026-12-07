@@ -252,6 +252,7 @@ On Windows and Linux, ⌘ is Ctrl, ⌥ is Alt and ⇧ is Shift, and the app show
 | ⌘D | Bookmark the page, or edit its bookmark (while a page or its address bar has focus) |
 | ⌘R | Reload the page (with a browser page on screen; The page on screen, wherever the focus is) |
 | ⌘⇧R | Hard reload the page (with a browser page on screen; Skips the cache, so changed scripts, styles and pictures load fresh) |
+| ⌘Y | Browser history (with a browser on screen; The pages you opened, by day. In a session's browser it starts on that session's) |
 | ⌘[ | Back in the page (while a page has focus) |
 | ⌘] | Forward in the page (while a page has focus) |
 | ⌘J or ⌃` | Show or hide the terminal |

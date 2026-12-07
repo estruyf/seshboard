@@ -234,6 +234,7 @@ describe('the shortcut registry', () => {
       'browser.new-tab': [at({ view: 'browser' }), HOME],
       'browser.address': [SESSION, at({ view: 'usage' })],
       'browser.find': [at({ view: 'browser' }), HOME],
+      'browser.history': [at({ view: 'browser' }), HOME],
       'browser.move-tab': [at({ view: 'browser' }), HOME],
       'browser.reopen-tab': [at({ view: 'browser' }), SESSION],
       activity: [SESSION, at({ view: 'browser' })],

@@ -6,6 +6,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Browser history.** History… in the browser's ⋯ menu, or ⌘Y, lists the pages you opened by day, newest first, with a search on title and address. A click opens the page in the tab. In a session's browser it starts on that session's pages, with All for the rest; in the Browser view each page from a session names its project and session. Pages the agent opened are marked. Remove one page, clear a day, or clear all history. It stays on this computer and keeps 90 days.
+- **Back and Forward lists.** Hold or right-click Back or Forward in the browser to pick a page further back or ahead in the tab.
 - **Open the Finder folder from Quick start.** Press ⌃⌥Space over Finder and Quick start offers Open Finder folder first: ↩ opens New session in the folder you are looking at, or in the one folder you selected. macOS asks once to let Seshboard control Finder.
 - **Quick start's Actions follow your use.** The actions you use most, and most recently, move to the top, so ↩ picks the one you reach for. An action you stop using sinks over a few weeks.
 - **Companions.** A companion is an agent you name, such as Nova, that stays in Seshboard and works across your projects: all of them, or the ones you pick. Create one with **New companion…** in the command palette. It sits at the top of the sidebar with how it and its sessions are doing. Tell it what you need, and it starts sessions in the right project for you, after you allow each one on a card, then follows them and reads what they did. It keeps notes across jobs, which you can open and edit from its menu. A session it started says "Started by Nova" above its conversation.

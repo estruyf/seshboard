@@ -1268,6 +1268,15 @@ export const SHORTCUTS = [
     note: "Skips the cache, so changed scripts, styles and pictures load fresh",
   },
   {
+    id: "browser.history",
+    keys: ["mod+y"],
+    action: "Browser history",
+    section: "general",
+    context: "With a browser on screen",
+    note: "The pages you opened, by day. In a session's browser it starts on that session's",
+    when: (ctx) => inSession(ctx) || ctx.view === "browser",
+  },
+  {
     id: "browser.back",
     keys: ["mod+["],
     action: "Back in the page",

@@ -340,6 +340,23 @@ export const BrowserHistoryEntry = z.object({
 export type BrowserHistoryEntry = z.infer<typeof BrowserHistoryEntry>;
 
 /**
+ * One page a browser tab opened, for the History view: when, where (the Browser view, or a session and its project) and
+ * whether the session's agent opened it. Kept on this computer only.
+ */
+export const BrowserVisit = z.object({
+  id: z.number().int(),
+  url: z.string().min(1).max(8000),
+  title: z.string().max(500),
+  favicon: z.string().nullable(),
+  visitedAt: z.number().int(),
+  sessionId: z.string().nullable(),
+  project: z.string().nullable(),
+  byAgent: z.boolean(),
+  profileId: z.string().nullable(),
+});
+export type BrowserVisit = z.infer<typeof BrowserVisit>;
+
+/**
  * A browser bookmark: a link to find again (⌘D or the star), in a folder ('' for none), shown for one project (its
  * root) or everywhere (null). Not kept open, unlike a favourite. `favicon` as a favourite's.
  */
@@ -718,7 +735,40 @@ export const contract = {
     'browser.favorites.save': { params: z.object({ favorite: BrowserFavorite.omit({ createdAt: true }) }), result: z.object({}) },
     'browser.favorites.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /** A page opened in the browser (`counted`), or its title as it changes (not counted again), for the history. */
-    'browser.history.visit': { params: z.object({ url: z.string().min(1).max(8000), title: z.string().max(500), counted: z.boolean(), profileId: z.string().max(100).nullable().optional() }), result: z.object({}) },
+    'browser.history.visit': {
+      params: z.object({
+        url: z.string().min(1).max(8000),
+        title: z.string().max(500),
+        counted: z.boolean(),
+        profileId: z.string().max(100).nullable().optional(),
+        /** The tab that opened it, for the History view's visits; without one only the suggestions keep it. */
+        tabId: z.string().min(1).max(100).optional(),
+        /** The session whose browser it is; null for the Browser view. */
+        sessionId: z.string().max(200).nullable().optional(),
+        /** That session's folder. */
+        project: z.string().max(4096).nullable().optional(),
+        /** The session's agent opened it (the `browser` tools' open). */
+        byAgent: z.boolean().optional(),
+      }),
+      result: z.object({}),
+    },
+    /** The site's icon, for the History view: kept once per site. */
+    'browser.history.icon': { params: z.object({ url: z.string().min(1).max(8000), favicon: z.string().max(65_536).regex(/^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i) }), result: z.object({}) },
+    /** The History view's visits, newest first: those whose title or address holds `query`, of one session when given. */
+    'browser.history.list': {
+      params: z.object({ query: z.string().max(500).optional(), sessionId: z.string().max(200).optional(), limit: z.number().int().min(1).max(2000) }),
+      result: z.object({ visits: z.array(BrowserVisit) }),
+    },
+    /** Removes one visit from the history. */
+    'browser.history.remove': { params: z.object({ id: z.number().int() }), result: z.object({}) },
+    /**
+     * Clears the visits in [from, to) (a day), of one session when given; with neither, all history, the address bar's
+     * suggestions with it.
+     */
+    'browser.history.clear': {
+      params: z.object({ from: z.number().int().optional(), to: z.number().int().optional(), sessionId: z.string().max(200).optional() }),
+      result: z.object({ removed: z.number().int() }),
+    },
     /** The pages in the history whose address or title holds `query`, most opened and most recent first. */
     'browser.history.search': { params: z.object({ query: z.string().max(500), limit: z.number().int().min(1).max(100), profileId: z.string().max(100).nullable().optional() }), result: z.object({ entries: z.array(BrowserHistoryEntry) }) },
 

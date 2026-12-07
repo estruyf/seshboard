@@ -9,6 +9,7 @@ import { currentPageTab, openBrowserView, openFavorite } from './browserViewStor
 import { usePaletteBus } from './paletteBus.ts';
 import { useSessions } from './sessionsStore.ts';
 import { toast } from './toastStore.ts';
+import { useBrowserHistoryDialog } from './browserHistoryDialog.ts';
 import { browserOn, useWebPreview } from './webPreviewStore.ts';
 
 /*
@@ -113,6 +114,9 @@ export function pageToReload(): BrowserTab | null {
   const tab = (focusedId ? web.tabs.find((t) => t.id === focusedId) : undefined) ?? (browserPopoutSession ? frontTab(web, browserPopoutSession) : currentPageTab()) ?? null;
   return tab?.url ? tab : null;
 }
+
+/** History…: the dialog over the tab's browser, whose pages open in the tab (`HistoryDialog`). */
+export const showHistory = (tab: Pick<BrowserTab, 'id'>): void => useBrowserHistoryDialog.getState().show(tab.id);
 
 /** Find in page: opens the page's find bar, or puts the focus back in it. */
 export const findInPage = (tab: Pick<BrowserTab, 'id'>): void => previewPage(tab.id)?.openFind();
@@ -238,7 +242,8 @@ export type BrowserAction =
   | 'devtools'
   | 'pick-element'
   | 'clear-site'
-  | 'clear-all';
+  | 'clear-all'
+  | 'history';
 
 /** Reopen closed tab from the palette: the one closed last here (the Browser view's, or the session's), else any. */
 function reopenHere(): void {
@@ -287,6 +292,8 @@ export function runBrowserAction(action: BrowserAction): void {
       return;
     case 'find':
       return findInPage(tab);
+    case 'history':
+      return showHistory(tab);
     case 'reload':
     case 'hard-reload':
       return reloadPage(tab, action === 'hard-reload');

@@ -227,6 +227,7 @@ import { ProviderNotes } from './providers/providerNotes.ts';
 import { ProviderForks } from './providers/providerForks.ts';
 import { BrowserFavorites } from './browser/favorites.ts';
 import { BrowserHistory } from './browser/history.ts';
+import { BrowserVisits } from './browser/visits.ts';
 import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
@@ -789,6 +790,7 @@ export function createEngine(options: EngineOptions): Engine {
   const pinnedTabs = new PinnedTabs(cache.db);
   const browserFavorites = new BrowserFavorites(cache.db);
   const browserHistory = new BrowserHistory(cache.db);
+  const browserVisits = new BrowserVisits(cache.db);
   const browserBookmarks = new BrowserBookmarks(cache.db);
   const browserProfiles = new BrowserProfiles(cache.db);
   const providerOptions: ProviderOptions = {
@@ -5165,7 +5167,17 @@ export function createEngine(options: EngineOptions): Engine {
     'browser.favorites.list': () => ({ favorites: browserFavorites.list() }),
     'browser.favorites.save': ({ favorite }) => (browserFavorites.save(favorite), {}),
     'browser.favorites.remove': ({ id }) => (browserFavorites.remove(id), {}),
-    'browser.history.visit': ({ url, title, counted, profileId }) => (browserHistory.visit(url, title, counted, Date.now(), profileId ?? null), {}),
+    'browser.history.visit': ({ url, title, counted, profileId, tabId, sessionId, project, byAgent }) => {
+      browserHistory.visit(url, title, counted, Date.now(), profileId ?? null);
+      // The History view's visits: a page opened is one (a reload or an anchor folds into the tab's last), a title names it.
+      if (tabId && counted) browserVisits.record({ url, title, tabId, sessionId: sessionId ?? null, project: project ?? null, byAgent: byAgent ?? false, profileId: profileId ?? null });
+      else if (tabId) browserVisits.title(tabId, url, title);
+      return {};
+    },
+    'browser.history.icon': ({ url, favicon }) => (browserVisits.icon(url, favicon), {}),
+    'browser.history.list': ({ query, sessionId, limit }) => ({ visits: browserVisits.list({ query, sessionId }, limit) }),
+    'browser.history.remove': ({ id }) => (browserVisits.remove(id), {}),
+    'browser.history.clear': ({ from, to, sessionId }) => ({ removed: browserVisits.clear({ from, to, sessionId }) }),
     'browser.history.search': ({ query, limit, profileId }) => ({ entries: browserHistory.search(query, limit, profileId ?? null) }),
     'browser.bookmarks.list': () => ({ bookmarks: browserBookmarks.list() }),
     'browser.bookmarks.save': ({ bookmark }) => (browserBookmarks.save(bookmark), {}),
@@ -5176,9 +5188,16 @@ export function createEngine(options: EngineOptions): Engine {
       return { profile };
     },
     'browser.profiles.update': ({ id, ...change }) => (browserProfileChange(() => browserProfiles.update(id, change)), {}),
-    'browser.profiles.delete': ({ id }) => (browserProfileChange(() => browserProfiles.remove(id)), {}),
+    'browser.profiles.delete': ({ id }) => {
+      browserProfileChange(() => browserProfiles.remove(id));
+      browserVisits.forget(id);
+      return {};
+    },
     'browser.profiles.reset': ({ id, history }) => {
-      if (history) browserHistory.forget(id);
+      if (history) {
+        browserHistory.forget(id);
+        browserVisits.forget(id);
+      }
       return {};
     },
     'limits.state': () => limits.state(),

@@ -992,6 +992,21 @@
       "page": "browser/tabs-and-pages"
     },
     {
+      "id": "feature:browser-history",
+      "name": "Browser history: the pages you opened by day, with search, This session or All in a session's browser, the agent's pages marked, and clear a page, a day or all of it",
+      "page": "browser/tabs-and-pages"
+    },
+    {
+      "id": "palette:browser-history",
+      "name": "Browser history",
+      "page": "browser/tabs-and-pages"
+    },
+    {
+      "id": "feature:browser-back-forward-list",
+      "name": "Hold or right-click Back or Forward for the tab's pages that way",
+      "page": "browser/tabs-and-pages"
+    },
+    {
       "id": "palette:reload-browser-page",
       "name": "Reload page",
       "page": "browser/tabs-and-pages"
@@ -1239,6 +1254,11 @@
     {
       "id": "shortcut:browser.find",
       "name": "Browser: find in the page",
+      "page": "browser/tabs-and-pages"
+    },
+    {
+      "id": "shortcut:browser.history",
+      "name": "Browser: history",
       "page": "browser/tabs-and-pages"
     },
     {

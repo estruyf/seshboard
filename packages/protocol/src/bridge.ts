@@ -114,6 +114,7 @@ export const IpcChannel = {
   webPreviewSessionPage: "seshboard:web-preview-session-page",
   webPreviewPickElement: "seshboard:web-preview-pick-element",
   webPreviewCancelPick: "seshboard:web-preview-cancel-pick",
+  webPreviewNavigation: "seshboard:web-preview-navigation",
   browserAgentTarget: "seshboard:browser-agent-target",
   browserAgentTargetReply: "seshboard:browser-agent-target-reply",
   showInMain: "seshboard:show-in-main",
@@ -275,6 +276,12 @@ export type WebPreviewEvent =
   | { kind: 'quote'; contentsId: number; text: string; url: string }
   /** Add element to message, from a session's page: the element under the right-click. */
   | { kind: 'element'; contentsId: number; element: PickedElement };
+
+/** A page's back and forward list (`pageNavigation`): its entries, oldest first, and the index of the one showing. */
+export interface PageNavigation {
+  entries: Array<{ url: string; title: string }>;
+  index: number;
+}
 
 /** An element of a session's page, for its message: where it is, its HTML and how it looks. */
 export interface PickedElement {
@@ -1742,6 +1749,11 @@ export interface SeshboardBridge {
   pickElement(contentsId: number): Promise<PickedElement | null>;
   /** Ends the pick on that page, if one is running. */
   cancelPick(contentsId: number): void;
+  /**
+   * A page's back and forward list, as Chromium keeps it: every entry (oldest first) and the one showing. Null for a
+   * page that isn't one of this window's. For the menus on Back and Forward.
+   */
+  pageNavigation(contentsId: number): Promise<PageNavigation | null>;
   /** The browser tools: main asks for (and, to open, makes) the page a session's tools work on. */
   onBrowserAgentTarget(listener: (request: BrowserAgentTargetRequest) => Promise<BrowserAgentTarget>): () => void;
   /**
