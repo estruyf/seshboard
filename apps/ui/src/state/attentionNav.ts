@@ -75,6 +75,32 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
     agentId: null,
     createdAt: Date.now() - minutesAgo * 60_000,
   });
+  // Summaries of stand-in sessions: the engine indexes only real transcripts, so a stand-in a companion started, or its
+  // chat, gets one here, copied from a listed session, as the engine would send it (`startedByCompanion`, `unread`).
+  // `ask` puts a question in one, as its agent would.
+  let summaries: string[] = [];
+  let asked: string[] = [];
+  smoke.summaries = {
+    seed: (list: Array<{ id: string; title: string; cwd: string; unread: boolean; startedByCompanion: string | null }>) => {
+      const model = [...useSessions.getState().sessions.values()][0];
+      if (!model) return false;
+      const now = Date.now();
+      const upserted = list.map((s) => ({ ...model, id: s.id, title: s.title, cwd: s.cwd, projectRoot: s.cwd, unread: s.unread, startedByCompanion: s.startedByCompanion, updatedAt: now, archivedAt: null, restoredAt: null, pinned: false, parentId: null, origin: 'app' as const, inApp: true }));
+      useSessions.getState().applyChanged([{ upserted, removed: [], complete: true }]);
+      summaries = [...new Set([...summaries, ...list.map((s) => s.id)])];
+      return true;
+    },
+    ask: (sessionId: string, question: string) => {
+      useHosts.getState().addPermission(request(sessionId, 'AskUserQuestion', 1, { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }));
+      asked.push(`smoke-attention-${sessionId}`);
+    },
+    clear: () => {
+      for (const id of asked) useHosts.getState().removePermission(id);
+      if (summaries.length) useSessions.getState().applyChanged([{ upserted: [], removed: summaries, complete: true }]);
+      summaries = [];
+      asked = [];
+    },
+  };
   smoke.attention = {
     /** A question (31 minutes ago), an OK (22), an error and a review, on these sessions. */
     seed: (ids: { question: string; permission: string; review: string; error: string }) => {
@@ -105,3 +131,4 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
     },
   };
 }
+

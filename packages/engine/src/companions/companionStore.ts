@@ -64,6 +64,15 @@ export interface StoredCompanionSession {
  * `companions`, `companion_projects` and `companion_sessions` (#424): each companion, the projects it reaches and the
  * sessions it started. User data: they survive a restart and a cache rebuild.
  */
+/**
+ * The companion that started a session (a worker or an orchestrator, not one of its own chats), read straight from the
+ * table: the session index asks it for every summary, before the store exists, and it must see a start at once.
+ */
+export function companionStarterOf(db: DatabaseSync): (sessionId: string) => string | null {
+  const one = db.prepare("SELECT companion_id AS id FROM companion_sessions WHERE session_id = ? AND kind != 'own' LIMIT 1");
+  return (sessionId) => (one.get(sessionId) as { id: string } | undefined)?.id ?? null;
+}
+
 export class CompanionStore {
   private readonly statements;
   /** Read once: every start of a session asks whether it is a companion's. */

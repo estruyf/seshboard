@@ -9,7 +9,7 @@ import type { ProviderFiles } from '../providers/provider.ts';
 import { coalesce } from '../util/coalesce.ts';
 
 /** What the index derives from disk; user flags are added on the way out (see `decorate`). */
-type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId' | 'startedBy' | 'startedByAgent'>;
+type RawSummary = Omit<SessionSummary, 'pinned' | 'archivedAt' | 'restoredAt' | 'viewedAt' | 'unread' | 'inApp' | 'parentId' | 'startedBy' | 'startedByAgent' | 'startedByCompanion'>;
 
 interface Flags {
   pinned: boolean;
@@ -92,6 +92,11 @@ export interface SessionIndexOptions {
   startedBy?: (sessionId: string) => string | null;
   /** The session on that device whose agent started it (`SessionSummary.startedByAgent`). */
   startedByAgent?: (sessionId: string) => string | null;
+  /**
+   * The companion that started it (`SessionSummary.startedByCompanion`). Such a session is never unread: the companion
+   * hears when its turn ends and its reply is what is new for you.
+   */
+  startedByCompanion?: (sessionId: string) => string | null;
   /** Safety-net full rescan, in case file events were missed. */
   refreshIntervalMs?: number;
   /** How long a change of only the time and size may wait (`ACTIVITY_DELAY_MS`; tests shorten it). */
@@ -220,7 +225,8 @@ export class SessionIndex {
     const { hiddenAt: _hidden, ...flags } = this.flags.get(raw.id) ?? NO_FLAGS;
     const seen = flags.viewedAt ?? this.options.baseline;
     const inApp = raw.origin === 'app' || (this.options.isContinued?.(raw.id) ?? false);
-    return { ...raw, ...flags, unread: raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null };
+    const startedByCompanion = this.options.startedByCompanion?.(raw.id) ?? null;
+    return { ...raw, ...flags, unread: startedByCompanion === null && raw.updatedAt > seen + UNREAD_SLACK_MS, inApp, parentId: this.options.parentOf?.(raw.id) ?? raw.forkedFrom ?? null, startedBy: this.options.startedBy?.(raw.id) ?? null, startedByAgent: this.options.startedByAgent?.(raw.id) ?? null, startedByCompanion };
   }
 
   /** The transcript file behind a session, when known. */

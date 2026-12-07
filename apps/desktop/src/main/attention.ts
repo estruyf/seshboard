@@ -54,6 +54,8 @@ export class Attention {
   private readonly summaries = new Map<string, Pick<SessionSummary, 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>>();
   /** When each host started, for how long one waits that has nothing else to go by. */
   private readonly hostStarted = new Map<string, number>();
+  /** Sessions a companion started (`SessionSummary.startedByCompanion`): the companion's reply tells you they finished. */
+  private readonly companionStarted = new Set<string>();
   /** Another provider's sessions (Codex, Copilot), from their hosts: their news names that provider. */
   private readonly providers = new Map<string, OptionalProvider>();
 
@@ -68,14 +70,20 @@ export class Attention {
     this.titles.set(sessionId, title);
   }
 
-  /** A session's summary, as the engine lists it: whether its finished turn is read decides whether it waits for a review. */
-  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt'>): void {
+  /**
+   * A session's summary, as the engine lists it: whether its finished turn is read decides whether it waits for a review.
+   * One a companion started is its companion's to tell you about: its finished turns send nothing of their own.
+   */
+  setSummary(summary: Pick<SessionSummary, 'id' | 'title' | 'unread' | 'updatedAt' | 'archivedAt' | 'remindAt' | 'remindedAt' | 'startedByCompanion'>): void {
     this.titles.set(summary.id, summary.title);
+    if (summary.startedByCompanion) this.companionStarted.add(summary.id);
+    else this.companionStarted.delete(summary.id);
     this.summaries.set(summary.id, { unread: summary.unread, updatedAt: summary.updatedAt, archivedAt: summary.archivedAt, remindAt: summary.remindAt ?? null, remindedAt: summary.remindedAt ?? null });
   }
 
   removeSummary(sessionId: string): void {
     this.summaries.delete(sessionId);
+    this.companionStarted.delete(sessionId);
   }
 
   title(sessionId: string): string {
@@ -101,6 +109,7 @@ export class Attention {
       return [{ kind: 'failed', sessionId: info.sessionId, title: 'Usage limit reached', body: this.label(info.sessionId, info.cwd) }];
     }
     if (busy && info.state === 'idle') {
+      if (this.companionStarted.has(info.sessionId)) return [];
       return [{ kind: 'finished', sessionId: info.sessionId, title: `${agentName(provider)} finished`, body: this.label(info.sessionId, info.cwd), cwd: info.cwd }];
     }
     if (info.state === 'error' && previous !== 'error') {

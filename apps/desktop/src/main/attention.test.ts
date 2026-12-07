@@ -215,3 +215,28 @@ describe('Attention: a companion’s chat', () => {
     expect(a.label('s2', '/work/app')).toBe('Fix login · app');
   });
 });
+
+describe('Attention: a session a companion started', () => {
+  const summary = (startedByCompanion: string | null) => ({ id: 's1', title: 'Widen settings pages', unread: false, updatedAt: 1, archivedAt: null, remindAt: null, remindedAt: null, startedByCompanion });
+
+  it('sends nothing when its turn finishes: its companion tells you', () => {
+    const a = new Attention();
+    a.setSummary(summary('nova'));
+    a.onHost(host('running'));
+    expect(a.onHost(host('idle'))).toEqual([]);
+  });
+
+  it('still asks for you when it waits on a permission, and still says when it failed', () => {
+    const a = new Attention();
+    a.setSummary(summary('nova'));
+    expect(a.onPermission(request('r1')).map((e) => e.kind)).toEqual(['needs-you']);
+    expect(a.onHost(host('error', { error: 'boom' })).map((e) => e.kind)).toEqual(['failed']);
+  });
+
+  it('notifies as before for a session you started', () => {
+    const a = new Attention();
+    a.setSummary(summary(null));
+    a.onHost(host('running'));
+    expect(a.onHost(host('idle')).map((e) => e.kind)).toEqual(['finished']);
+  });
+});

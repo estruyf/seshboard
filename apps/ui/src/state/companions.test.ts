@@ -3,6 +3,8 @@ import { companionProjectsLine, companionNameError, startedBy, suggestCompanionN
 import type { RowStatus } from './sidebarRows.ts';
 import { companionActivity, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession, loopingCompanion } from './companions.ts';
 
+const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
+
 describe('companions in the UI', () => {
   it('tells a companion’s sessions from the others by their folder', () => {
     const companions = [{ folder: '/home/me/.seshboard/companions/c1' }];
@@ -11,11 +13,19 @@ describe('companions in the UI', () => {
     expect(isCompanionSession('/home/me/work/app', companions)).toBe(false);
   });
 
-  it('says what the row shows: its own state, lifted by what its sessions need', () => {
-    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Idle' });
-    expect(companionRowState('running', true, [])).toEqual({ status: 'running', line: 'Working' });
-    expect(companionRowState('idle', true, ['running', 'running', 'needs-you', 'idle'])).toEqual({ status: 'needs-you', line: '2 working · 1 needs you' });
-    expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started' });
+  it('says what the row shows: its own state, a new reply, and what its sessions need', () => {
+    expect(companionRowState('idle', true, [])).toEqual({ status: 'idle', line: 'Idle', unread: false, needs: [] });
+    expect(companionRowState('running', true, [])).toEqual({ status: 'running', line: 'Working', unread: false, needs: [] });
+    expect(companionRowState('idle', true, started('running', 'background', 'needs-you', 'idle'))).toEqual({ status: 'needs-you', line: '2 working', unread: false, needs: [{ sessionId: 'w2', title: 'Task 2' }] });
+    expect(companionRowState(undefined, false, [])).toEqual({ status: null, line: 'Not started', unread: false, needs: [] });
+  });
+
+  it('shows a reply you have not read on the companion, not on the session it started', () => {
+    // The started session finished (idle: never unread, the engine keeps it read); the companion replied about it.
+    expect(companionRowState('unread', true, started('idle'))).toEqual({ status: 'unread', line: 'New reply', unread: true, needs: [] });
+    expect(companionRowState('unread', true, started('running'))).toMatchObject({ line: 'New reply · 1 working', unread: true });
+    // A session waiting on you lifts the row to Needs you, and names that session.
+    expect(companionRowState('unread', true, started('needs-you'))).toEqual({ status: 'needs-you', line: 'New reply', unread: true, needs: [{ sessionId: 'w0', title: 'Task 0' }] });
   });
 
   it('offers companions in the @ list and reads an @ message, never to its own session', () => {

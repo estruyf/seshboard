@@ -45,6 +45,9 @@ export function CompanionsSection() {
   );
 }
 
+/** The sessions waiting on you named under a companion's row; more say how many and open the companion. */
+const NEEDS_SHOWN = 2;
+
 function CompanionRow({ companion, statusOf, loop }: { companion: NamedCompanion; statusOf: (sessionId: string) => RowStatus | undefined; loop: boolean }) {
   const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
@@ -55,7 +58,13 @@ function CompanionRow({ companion, statusOf, loop }: { companion: NamedCompanion
   const openIn = useOpenIn();
   const menu = useMenu();
   const [confirm, setConfirm] = useState(false);
-  const state = companionRowState(companion.sessionId ? statusOf(companion.sessionId) : undefined, companion.sessionId !== null, companion.started.map((s) => statusOf(s.sessionId)));
+  const state = companionRowState(
+    companion.sessionId ? statusOf(companion.sessionId) : undefined,
+    companion.sessionId !== null,
+    [...companion.started].sort((a, b) => a.startedAt - b.startedAt).map((s) => ({ sessionId: s.sessionId, title: s.title, status: statusOf(s.sessionId) })),
+  );
+  // A renamed session goes by its name now; only the waiting ones' titles are read, so other sessions don't redraw it.
+  const needTitles = useSessions((s) => state.needs.map((n) => s.sessions.get(n.sessionId)?.title ?? n.title).join('\n')).split('\n');
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
   const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
   const face = companionAvatarState(companion, statusOf, starting);
@@ -72,22 +81,50 @@ function CompanionRow({ companion, statusOf, loop }: { companion: NamedCompanion
         onContextMenu={openMenu}
         aria-busy={starting || undefined}
         aria-current={selected || undefined}
-        aria-label={`${companion.name}, ${where}, ${line}`}
+        aria-label={`${companion.name}, ${where}, ${line}${state.unread ? ', unread' : ''}`}
         className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-8 pl-2.5 text-left ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
         data-companion-row={companion.name}
         data-companion-state={state.status ?? 'none'}
         data-companion-face={face}
+        data-companion-unread={state.unread || undefined}
       >
         {/* Its face, with the state's eyes; its name and state are in the text beside it. */}
         <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={loop} />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-body font-semibold text-text">{companion.name}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-body font-semibold text-text">{companion.name}</span>
+            {/* A reply you haven't read: the blue dot of an unread session. */}
+            {state.unread && <span className="size-2 shrink-0 rounded-full bg-unread" data-tooltip="New reply" aria-hidden data-companion-unread-dot />}
+          </span>
           <span className="truncate text-meta text-muted">
             {where} · {line}
           </span>
         </span>
       </button>
-      <span className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/companion:opacity-100 group-focus-within/companion:opacity-100">
+      {/* A session it started that waits on you (a permission, a question): named here, one click away. */}
+      {state.needs.length > 0 && (
+        <ul className="flex flex-col pb-0.5 pl-[3.25rem]">
+          {state.needs.slice(0, NEEDS_SHOWN).map((n, i) => (
+            <li key={n.sessionId}>
+              <button type="button" onClick={() => useSessions.getState().select(n.sessionId)} className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left hover:bg-border/45" data-companion-needs={n.sessionId}>
+                <span className="relative flex size-2 shrink-0" aria-hidden>
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-warn opacity-60" />
+                  <span className="relative size-2 rounded-full bg-warn" />
+                </span>
+                <span className="min-w-0 truncate text-meta text-warn">{needTitles[i] ?? n.title} needs you</span>
+              </button>
+            </li>
+          ))}
+          {state.needs.length > NEEDS_SHOWN && (
+            <li>
+              <button type="button" onClick={() => void openCompanion(companion.id)} className="w-full rounded-md px-1.5 py-0.5 text-left text-meta text-muted hover:bg-border/45" data-companion-needs-more>
+                {state.needs.length - NEEDS_SHOWN} more need you
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+      <span className="absolute top-5 right-1 -translate-y-1/2 opacity-0 group-hover/companion:opacity-100 group-focus-within/companion:opacity-100">
         <Button
           variant="quiet"
           size="sm"

@@ -45,18 +45,27 @@ export function companionEntries(companions: readonly Pick<NamedCompanion, 'fold
 export interface CompanionRowState {
   /** The icon's state: its own session's, or Needs you when one of its sessions waits on you. */
   status: RowStatus;
-  /** "2 working · 1 needs you", or "Idle"; "Not started" without a session. */
+  /** "New reply · 2 working", or "Idle"; "Not started" without a session. */
   line: string;
+  /**
+   * Its own chat has a reply you haven't read (a summary after a Session update, say). The sessions it started are
+   * never unread themselves (the companion owns their attention), so this is where something new shows.
+   */
+  unread: boolean;
+  /** The sessions it started that wait on you (a permission or a question), oldest start first: the row links each. */
+  needs: Array<{ sessionId: string; title: string }>;
 }
 
-export function companionRowState(own: RowStatus | undefined, hasSession: boolean, started: ReadonlyArray<RowStatus | undefined>): CompanionRowState {
-  const working = started.filter((s) => s === 'running').length;
-  const needsYou = started.filter((s) => s === 'needs-you').length;
-  const parts = [working ? `${working} working` : null, needsYou ? `${needsYou} need${needsYou === 1 ? 's' : ''} you` : null].filter(Boolean);
-  const status: RowStatus = own === 'needs-you' || needsYou ? 'needs-you' : own === 'running' ? 'running' : (own ?? null);
-  if (!hasSession) return { status: null, line: 'Not started' };
-  if (parts.length) return { status, line: parts.join(' · ') };
-  return { status, line: own === 'running' ? 'Working' : own === 'needs-you' ? 'Needs you' : 'Idle' };
+export function companionRowState(own: RowStatus | undefined, hasSession: boolean, started: ReadonlyArray<{ sessionId: string; title: string; status: RowStatus | undefined }>): CompanionRowState {
+  const working = started.filter((s) => s.status === 'running' || s.status === 'background').length;
+  const needs = started.filter((s) => s.status === 'needs-you').map((s) => ({ sessionId: s.sessionId, title: s.title }));
+  const unread = hasSession && own === 'unread';
+  const status: RowStatus = own === 'needs-you' || needs.length ? 'needs-you' : own === 'running' ? 'running' : (own ?? null);
+  if (!hasSession) return { status: null, line: 'Not started', unread: false, needs };
+  // What waits on you is named on lines of its own under the row, so the line says the rest.
+  const ownWord = own === 'needs-you' ? 'Needs you' : own === 'running' ? 'Working' : unread ? 'New reply' : null;
+  const parts = [ownWord, working ? `${working} working` : null].filter(Boolean);
+  return { status, line: parts.length ? parts.join(' · ') : 'Idle', unread, needs };
 }
 
 /**

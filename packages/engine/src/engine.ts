@@ -191,7 +191,7 @@ import { LinkStore } from './links/linkStore.ts';
 import { Orchestrator, type OrchestratorAgent } from './orchestrator/orchestrator.ts';
 import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
-import { CompanionStore } from './companions/companionStore.ts';
+import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
 import { companionsOn, CompanionsSeen, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { lastTurn } from './catchUp/turn.ts';
@@ -952,6 +952,7 @@ export function createEngine(options: EngineOptions): Engine {
     parentOf: (id) => runStore.parentOf(id) ?? claudeApp.parentOf(id),
     startedBy: deviceStarter(cache.db, (id) => runStore.parentOf(id)),
     startedByAgent: agentStarterId(cache.db),
+    startedByCompanion: companionStarterOf(cache.db),
     db: cache.db,
     source,
     projectsDirs: () => [
@@ -2035,6 +2036,7 @@ export function createEngine(options: EngineOptions): Engine {
       computers: (sessionId, root) => withCompanionsThere(orchestrator.listComputers(sessionId, root), sessionId),
     },
     changed: () => broadcast('companions.changed', { companions: companions.infos() }),
+    adopted: (sessionId) => sessions.republish(sessionId),
     log,
   });
   /** The companions other computers listed last (#424), so a message still finds one's chat while its computer is away. */

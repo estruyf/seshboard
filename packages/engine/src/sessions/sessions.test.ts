@@ -10,6 +10,7 @@ import { openCacheDatabase } from '../db/database.ts';
 import { coalesce } from '../util/coalesce.ts';
 import { removeDir } from '../util/removeDir.ts';
 import { SessionIndex } from './sessionIndex.ts';
+import { CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
 import { MultiProfileSource } from '../profiles/profileSources.ts';
 import { diagnoseTranscript, transcriptFindings } from './transcriptDiagnosis.ts';
 import { diffTranscript, TranscriptHub, withNotices } from './transcriptHub.ts';
@@ -59,7 +60,7 @@ function fakeSource(initial: RawSessionInfo[]) {
   return { source, infos, messages };
 }
 
-function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), 'cache.sqlite')), activityDelayMs?: number) {
+function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), 'cache.sqlite')), activityDelayMs?: number, startedByCompanion?: (id: string) => string | null) {
   const projectsDir = join(tempDir(), 'projects');
   mkdirSync(join(projectsDir, '-repo'), { recursive: true });
   const fake = fakeSource(infos);
@@ -75,6 +76,7 @@ function setup(infos: RawSessionInfo[], db = openCacheDatabase(join(tempDir(), '
     onChange: (c) => changes.push(c),
     onTranscriptChanged: (id) => transcriptChanges.push(id),
     ...(activityDelayMs !== undefined ? { activityDelayMs } : {}),
+    ...(startedByCompanion ? { startedByCompanion } : {}),
   });
   cleanups.push(() => {
     if (db.db.isOpen) db.close();
@@ -171,6 +173,18 @@ describe('SessionIndex', () => {
     expect(again.index.get(ID_A)!.restoredAt).toBeGreaterThan(0);
     expect(again.index.get(ID_B)).toMatchObject({ unread: false });
     expect(again.index.get(ID_B)!.archivedAt).toBeGreaterThan(0);
+  });
+
+  it('never marks a session a companion started unread: the companion owns its attention', async () => {
+    const db = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
+    const t = setup([info(ID_A, { lastModified: 9_000 }), info(ID_B, { lastModified: 9_000 })], db, undefined, companionStarterOf(db.db));
+    const store = new CompanionStore(db.db);
+    store.addSession('nova', { sessionId: ID_A, projectRoot: '/work/app', title: 'Widen settings pages' });
+    // Its own chat is the companion's: that one turns unread as any session does.
+    store.addSession('nova', { sessionId: ID_B, projectRoot: '/companions/nova', title: 'Nova', kind: 'own' });
+    await t.index.refresh();
+    expect(t.index.get(ID_A)).toMatchObject({ unread: false, startedByCompanion: 'nova' });
+    expect(t.index.get(ID_B)).toMatchObject({ unread: true, startedByCompanion: null });
   });
 
   it('keeps a note on a session, through Done and a restart, until you clear it', async () => {

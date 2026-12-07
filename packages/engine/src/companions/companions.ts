@@ -160,6 +160,8 @@ export interface CompanionsDeps {
     message(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
+  /** A session it started was stored: its summary goes out again, no longer unread (`startedByCompanion`). */
+  adopted?(sessionId: string): void;
   /** The message limits of Settings › Remote (#419), which messages to a companion count against too. */
   messageLimits?(): { perHour: number; withoutYou: number };
   /** Tokens of these sessions, today and over the last 7 days (Usage's by-session rows). */
@@ -652,6 +654,7 @@ export class Companions {
     }
     if ('held' in started) return { text: `The orchestrator can’t start now: ${started.held} Tell the user, and try again later.` };
     this.deps.store.addSession(companion.id, { sessionId: started.sessionId, projectRoot: project.root, title, kind: 'orchestrator' });
+    this.deps.adopted?.(started.sessionId);
     this.deps.changed();
     return { text: `Started an orchestrator in ${project.name} as session ${started.sessionId}. It starts its own sessions; list_sessions, read_session and message_session follow it.` };
   }
@@ -818,6 +821,7 @@ export class Companions {
    */
   private adopt(companionId: string, sessionId: string, projectRoot: string, title: string, reportBack: boolean, linked = false): void {
     this.deps.store.addSession(companionId, { sessionId, projectRoot, title });
+    this.deps.adopted?.(sessionId);
     const chat = this.deps.store.get(companionId)?.sessionId ?? null;
     if (this.deps.links && chat) {
       if (!linked) this.deps.links.startedBy(chat, sessionId, title, reportBack);

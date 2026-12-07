@@ -299,6 +299,11 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
 
+    // The companion owns the attention of what it started: the finished session waits for no review, its reply shows on
+    // its row, and the session's question is named there.
+    const quiet = await runCompanionAttention(win, deps, { name, row, workerId, ownId, ownFolder, projectPath: project.path });
+    if (!quiet.startsWith('ok')) return quiet;
+
     // Delete… from its menu, after a confirmation.
     await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
     if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'its row has no Delete… in its menu';
@@ -308,7 +313,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
@@ -317,6 +322,46 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `[...document.querySelectorAll('[data-companion-dialog] button, [data-companion-delete-confirm] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
     project.remove();
     await deps.home();
+  }
+}
+
+/**
+ * A session a companion started finishes its turn: it waits for no review of its own (no review mark on its row, not in
+ * Waiting for you), while the companion's reply marks the companion's row (a blue dot, "New reply"). Then the session
+ * asks for something: the companion's row names it, and a click opens it. The engine indexes only real transcripts, so the stand-ins' summaries are
+ * seeded in the window as the engine sends them (its rule is unit tested in `sessions.test.ts`).
+ */
+async function runCompanionAttention(win: BrowserWindow, deps: CompanionsSmoke, ids: { name: string; row: string; workerId: string; ownId: string; ownFolder: string; projectPath: string }): Promise<string> {
+  const { name, row, workerId, ownId } = ids;
+  // Away from the companion's chat, so its reply is not read at once.
+  await deps.home();
+  await deps.endTurn(workerId, 'Widened the settings pages.');
+  const seeded = await js(win, `window.__smoke.summaries.seed(${JSON.stringify([
+    { id: workerId, title: 'Widen settings pages', cwd: ids.projectPath, unread: false, startedByCompanion: name },
+    { id: ownId, title: name, cwd: ids.ownFolder, unread: true, startedByCompanion: null },
+  ])})`);
+  if (!seeded) return 'no listed session to copy a summary from';
+  try {
+    const workerRow = `document.querySelector('[data-session-list] [data-session-id="${workerId}"]')`;
+    if (!(await waitInPage(win, `${workerRow}?.dataset.indexed === 'true'`, 5_000))) return 'the started session’s summary did not reach its row';
+    if (!(await waitInPage(win, `!!${row}?.dataset.companionUnread`, 5_000))) return `the companion’s row shows no new reply (${String(await js(win, `${row}?.innerText`))})`;
+    const attention = (await js(win, `${workerRow}?.dataset.attention ?? null`)) as string | null;
+    if (attention) return `the session the companion started waits for you itself (${attention})`;
+    if (!(await js(win, `${row}.innerText.includes('New reply') && !!${row}.querySelector('[data-companion-unread-dot]')`))) return `the companion’s row does not say New reply (${String(await js(win, `${row}.innerText`))})`;
+    await deps.shotBoth('companion-new-reply');
+    // The session asks a question (seeded in the window): the companion's row names it.
+    await js(win, `window.__smoke.summaries.ask(${JSON.stringify(workerId)}, 'Widen the dialogs too?')`);
+    const needs = `document.querySelector('[data-sidebar-companions] [data-companion-needs="${workerId}"]')`;
+    if (!(await waitInPage(win, `!!${needs}`, 8_000))) return 'the companion’s row does not name its session that needs you';
+    if (!(await js(win, `${needs}.innerText.endsWith('needs you')`))) return `its line reads ${JSON.stringify(await js(win, `${needs}.innerText`))}`;
+    await deps.shotBoth('companion-needs-you');
+    await js(win, `${needs}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('[data-session-list] [data-session-id="${workerId}"]')?.getAttribute('aria-current') === 'true'`, 5_000))) return `the line did not open the session (open: ${String(await js(win, `[...document.querySelectorAll('[data-current-session]')].map((e) => e.dataset.currentSession).join(', ')`))})`;
+    await js(win, 'window.__smoke.summaries.clear()');
+    if (!(await waitInPage(win, `!${needs}`, 5_000))) return 'the line stayed after the question went';
+    return `ok: the session ${name} started finished without waiting for a review, ${name}’s row said New reply, and named the session when it asked for something, which a click opened`;
+  } finally {
+    await js(win, 'window.__smoke.summaries.clear()');
   }
 }
 
