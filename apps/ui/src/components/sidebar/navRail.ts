@@ -95,6 +95,15 @@ export function navClick(item: NavList, current: { panelOpen: boolean; list: Nav
   return current.list === item ? 'close' : 'switch';
 }
 
+/**
+ * Whether an item with a list is the selected one: the panel shows its list. Sessions gives way to a companion on the
+ * rail while that companion's chat is open (`companionOpen`), so only one place on the rail is selected.
+ */
+export function navItemSelected(item: NavList, current: { panelOpen: boolean; list: NavList; companionOpen: boolean }): boolean {
+  if (!current.panelOpen || current.list !== item) return false;
+  return !(item === 'sessions' && current.companionOpen);
+}
+
 /** The hidden items after a check in the Customize menu: hidden again or shown again, in the default order. */
 export const toggleNavItem = (hidden: readonly NavRailItem[], item: NavRailItem): NavRailItem[] =>
   NAV_RAIL_ITEMS.filter((id) => (id === item ? !hidden.includes(id) : hidden.includes(id)));

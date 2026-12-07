@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NAV_RAIL_ITEMS } from '@seshboard/protocol/bridge';
-import { bottomStart, moveNavItem, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions, type NavRailEntry } from './navRail.ts';
+import { bottomStart, moveNavItem, navClick, navItemSelected, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions, type NavRailEntry } from './navRail.ts';
 
 const ALL = { browser: true, computers: true, running: true };
 /** The rows as short text: ids, `|` for the line after Home, `~` for the space. */
@@ -67,6 +67,19 @@ describe('bottomStart', () => {
     expect(bottomStart(NAV_RAIL_ITEMS)).toBe(7);
     expect(bottomStart(['home', 'projects', 'sessions'])).toBe(3);
     expect(bottomStart(['projects', 'running'])).toBe(0);
+  });
+});
+
+describe('navItemSelected', () => {
+  it('selects the item whose list the panel shows', () => {
+    expect(navItemSelected('sessions', { panelOpen: true, list: 'sessions', companionOpen: false })).toBe(true);
+    expect(navItemSelected('sessions', { panelOpen: false, list: 'sessions', companionOpen: false })).toBe(false);
+    expect(navItemSelected('browser', { panelOpen: true, list: 'sessions', companionOpen: false })).toBe(false);
+  });
+
+  it('leaves Sessions unselected while a companion on the rail has its chat open', () => {
+    expect(navItemSelected('sessions', { panelOpen: true, list: 'sessions', companionOpen: true })).toBe(false);
+    expect(navItemSelected('browser', { panelOpen: true, list: 'browser', companionOpen: true })).toBe(true);
   });
 });
 

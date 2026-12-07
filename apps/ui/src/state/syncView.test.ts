@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionHostInfo, SyncIssue, SyncStatus } from '@seshboard/protocol/client';
-import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections } from './syncView.ts';
+import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, preferencesFromSync, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections, withLocalCompanionSlots } from './syncView.ts';
 
 const NOW = 1_800_000_000_000;
 const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
@@ -94,6 +94,19 @@ describe('sync wording', () => {
     expect(passphraseStrength('short').ok).toBe(false);
     expect(passphraseStrength('correct horse battery').label).toBe('Strong');
     expect(passphraseStrength('abcdefgh').label).toMatch(/^Weak/);
+  });
+
+  it('keeps the left rail’s companions on this device: not synced, and kept where they are when a sync comes in', () => {
+    expect(syncedPreferences({ navRailOrder: ['home', '@a', '@b', 'sessions', 'browser'] }).navRailOrder).toEqual(['home', 'sessions', 'browser']);
+    // Dragged above Sessions here; the other device's order (moved Browser up) has none of them.
+    expect(withLocalCompanionSlots(['home', 'browser', 'sessions'], ['home', '@a', '@b', 'sessions', 'browser'])).toEqual(['home', '@a', '@b', 'browser', 'sessions']);
+    // At the very top, under Sessions, and after an item the other device no longer has.
+    expect(withLocalCompanionSlots(['home', 'sessions'], ['@a', 'home', 'sessions', '@b'])).toEqual(['@a', 'home', 'sessions', '@b']);
+    expect(withLocalCompanionSlots(['home', 'sessions'], ['home', 'sessions', 'running', '@a'])).toEqual(['home', 'sessions', '@a']);
+    // Another device's companions never come in.
+    expect(withLocalCompanionSlots(['home', '@other', 'sessions'], ['home', 'sessions'])).toEqual(['home', 'sessions']);
+    expect(preferencesFromSync({ theme: 'dark', navRailOrder: ['home', 'sessions'] }, { navRailOrder: ['home', '@a', 'sessions'] })).toEqual({ navRailOrder: ['home', '@a', 'sessions'], theme: 'dark' });
+    expect(preferencesFromSync({ theme: 'dark' }, { navRailOrder: ['home', '@a', 'sessions'] })).toEqual({ theme: 'dark' });
   });
 
   it('leaves this device’s own preferences out, and adds or replaces only themes that differ', () => {

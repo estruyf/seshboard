@@ -4,7 +4,7 @@ import { useHosts } from './hostsStore.ts';
 import { secondaryWindow } from './popoutsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { restartForSync, useSync } from './syncStore.ts';
-import { hostBusy, sortedThemes, syncedPreferences, themesToApply } from './syncView.ts';
+import { hostBusy, preferencesFromSync, sortedThemes, syncedPreferences, themesToApply } from './syncView.ts';
 import { useThemes } from './themeStore.ts';
 
 /** The imported themes' files (main keeps them; built-in ones come with every Seshboard). */
@@ -41,7 +41,7 @@ export function useSyncSync(): void {
     if (!secondaryWindow) {
       offs.push(
         client.on('sync.appSettings', ({ preferences, themes }) => {
-          if (preferences) usePreferences.getState().update(syncedPreferences(preferences));
+          if (preferences) usePreferences.getState().update(preferencesFromSync(preferences, usePreferences.getState().prefs));
           if (themes) for (const theme of themesToApply(themes, importedThemes())) void window.seshboard?.addTheme(theme.raw, theme.how).catch(() => {});
         }),
       );

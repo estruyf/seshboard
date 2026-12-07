@@ -321,6 +321,21 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await js(win, `${railOrder}[${sessionsAt} + 1] === 'companion'`))) return `its face is not under Sessions on the rail: ${String(await js(win, `JSON.stringify(${railOrder})`))}`;
     await js(win, `${onRail}.focus(); ${onRail}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', altKey: true, bubbles: true }))`);
     if (!(await waitInPage(win, `${railOrder}[${sessionsAt} - 1] === 'companion'`, 3_000))) return `⌥↑ did not move its face above Sessions: ${String(await js(win, `JSON.stringify(${railOrder})`))}`;
+    // Its chat open with the panel on the sessions list: only its face is selected on the rail, not Sessions too.
+    const sessionsItem = `document.querySelector('[data-nav-rail] [data-nav-item="sessions"]')`;
+    // Home puts the panel on the sessions list; Sessions opens the panel if it is closed. Then Sessions is the selected one.
+    await js(win, `document.querySelector('[data-nav-rail] [data-go-home]').click()`);
+    if (await waitInPage(win, `document.querySelector('[data-sidebar]')?.dataset.sidebarState !== 'open'`, 1_000)) await js(win, `${sessionsItem}.click()`);
+    if (!(await waitInPage(win, `${sessionsItem}?.dataset.selected === 'true'`, 3_000))) return `Sessions is not selected with the panel on the sessions list (panel ${String(await js(win, `document.querySelector('[data-sidebar]')?.dataset.sidebarState`))})`;
+    await js(win, `${onRail}.click()`);
+    if (!(await waitInPage(win, `${onRail}?.dataset.selected === 'true' && !!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'a click on its face did not open its chat and select the face';
+    if (await js(win, `${sessionsItem}.dataset.selected === 'true' || document.querySelectorAll('[data-nav-rail] [data-nav-current]').length !== 1`)) return 'Sessions is selected on the rail too while the companion’s chat is open';
+    await deps.shot('companion-rail-selected');
+    // Back to Settings › Companions, through its row's Edit…, for the rest of the step.
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit… after its chat opened from the rail';
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard} && !!${onRail}`, 5_000))) return 'Edit… did not open Settings › Companions again';
     await js(win, `${onRail}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 160 }))`);
     if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-nav-companion-unpin]')`, 2_000))) return 'its face on the rail has no Unpin from rail';
     await js(win, `document.querySelector('[role=menu] [data-nav-companion-unpin]').click()`);

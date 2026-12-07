@@ -173,13 +173,41 @@ export function sizeText(bytes: number): string {
 
 /** Seshboard's preferences that mean the same on every device: not a pause of notifications, not internal counters. */
 const LOCAL_PREFERENCES = new Set(['notificationsPausedUntil', 'fileLinkClickRevision', 'updateChannel']);
+/** A companion's place on the left rail (`@id`): companions live on one device, so their places don't sync. */
+const isCompanionSlot = (slot: unknown) => typeof slot === 'string' && slot.startsWith('@');
 export function syncedPreferences(prefs: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.keys(prefs)
       .filter((key) => !LOCAL_PREFERENCES.has(key))
       .sort()
-      .map((key) => [key, prefs[key]]),
+      .map((key) => [key, key === 'navRailOrder' && Array.isArray(prefs[key]) ? (prefs[key] as unknown[]).filter((slot) => !isCompanionSlot(slot)) : prefs[key]]),
   );
+}
+
+/**
+ * The left rail's order another device synced (`incoming`), with this device's companions (`@id`) kept where they are
+ * in `local`: each after the item it follows here, at the top when nothing comes before it. Without this, a sync from
+ * a device without them drops them back under Sessions.
+ */
+export function withLocalCompanionSlots(incoming: readonly string[], local: readonly string[]): string[] {
+  const out = incoming.filter((slot) => !isCompanionSlot(slot));
+  let at = 0;
+  for (const slot of local) {
+    if (isCompanionSlot(slot)) {
+      if (!out.includes(slot)) out.splice(at++, 0, slot);
+      continue;
+    }
+    const found = out.indexOf(slot);
+    if (found !== -1) at = found + 1;
+  }
+  return out;
+}
+
+/** Preferences another device synced, as this device applies them (`syncedPreferences`, the rail's companions kept). */
+export function preferencesFromSync(incoming: Record<string, unknown>, local: { navRailOrder: readonly string[] }): Record<string, unknown> {
+  const synced = syncedPreferences(incoming);
+  if (Array.isArray(synced.navRailOrder)) synced.navRailOrder = withLocalCompanionSlots(synced.navRailOrder as string[], local.navRailOrder);
+  return synced;
 }
 
 /** The name of a theme file, as the theme list keys them. */

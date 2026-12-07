@@ -38,7 +38,7 @@ import { canvasMarks, canvasOn, navCanvasIds, removeFromBar, showOnBar } from '.
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { useMyCanvases } from '../canvas/useMyCanvases.ts';
 import { openCanvasView, useCanvasView } from '../../state/canvasViewStore.ts';
-import { bottomStart, isCanvasSlot, isCompanionSlot, moveNavItem, NAV_RAIL_NAMES, navClick, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions } from './navRail.ts';
+import { bottomStart, isCanvasSlot, isCompanionSlot, moveNavItem, NAV_RAIL_NAMES, navClick, navItemSelected, navRailEntries, navRailIds, resetNav, stepNavItem, toggleNavItem, withCanvases, withCompanions } from './navRail.ts';
 import { NavPeek, usePeek } from './NavPeek.tsx';
 import { railPinned } from '@seshboard/protocol/client';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -153,6 +153,8 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const faces = useCompanionFaces();
   const pinned = railPinned(companions);
   const pinnedSlots = pinned.map((c) => `@${c.id}` as const);
+  // A pinned companion's chat is open: its face is the selected place, not Sessions (as `RailCompanion` marks it).
+  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId));
   const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
   // The canvases you picked get a button of their own: below the Canvases item, or wherever you dragged them.
   const canvasView = useCanvasView((s) => s.id);
@@ -325,7 +327,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
    */
   const itemButton = (id: NavRailItem | 'settings', look: ItemLook, index: number, movable: boolean) => {
     // Computers opens a menu: pressed while it shows, never a list.
-    const selected = look.selected ?? (id === 'computers' ? computers.open : id !== 'home' && panelOpen && list === id);
+    const selected = look.selected ?? (id === 'computers' ? computers.open : id !== 'home' && navItemSelected(id as NavList, { panelOpen, list, companionOpen }));
     const hint = !selected && !!look.current;
     const kbd = look.shortcut ? formatKeys(keysFor(look.shortcut)) : undefined;
     const mark = movable ? drag.markFor(id) : null;
