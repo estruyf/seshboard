@@ -320,8 +320,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-rail-switch]').click()`);
     const onRail = `document.querySelector('[data-nav-rail] [data-nav-companion="${name}"]')`;
     if (!(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar][data-avatar-size="32"]') && ${onRail}.getAttribute('aria-label').startsWith('${name}, ') && ${settingsCard}.querySelector('[data-companion-settings-rail-switch]')?.dataset.companionSettingsRailSwitch === 'on'`, 3_000))) return 'Show on the rail did not pin its face to the rail';
-    // Its face on the rail plays its state's loop, as in the sidebar.
-    if (!(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar].companion-loop.companion-loop-small')`, 3_000))) return `its face on the rail does not move with its state (${String(await js(win, `${onRail}?.querySelector('[data-companion-avatar]')?.className`))})`;
+    // Its face on the rail plays its state's loop, as in the sidebar (not with Reduce motion on, as on the runners).
+    if (!reduced && !(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar].companion-loop.companion-loop-small')`, 3_000))) return `its face on the rail does not move with its state (${String(await js(win, `${onRail}?.querySelector('[data-companion-avatar]')?.className`))})`;
     // It starts right under Sessions; ⌥↑ moves it above Sessions, as any item.
     const railOrder = `[...document.querySelectorAll('[data-nav-rail] [data-nav-item], [data-nav-rail] [data-nav-companion-slot]')].map((b) => b.dataset.navItem ?? 'companion')`;
     const sessionsAt = `${railOrder}.indexOf('sessions')`;
