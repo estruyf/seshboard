@@ -5246,7 +5246,21 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   await showSessionsList(win);
-  if (!(await waitInPage(win, "document.querySelector('[data-sidebar-onboarding]')", 3_000))) return 'a new profile did not offer to add a project';
+  // A project an earlier step added and left (a folder a trigger was saved for, say) is taken off first: this step
+  // starts from a profile without projects. Only the throwaway profile's list changes.
+  if (!(await waitInPage(win, "document.querySelector('[data-sidebar-onboarding]')", 1_000))) {
+    await click('[data-open-projects]');
+    await waitInPage(win, "document.querySelector('[data-project-row]')", 3_000);
+    const left = (await js("[...document.querySelectorAll('[data-project-row]')].map((r) => r.dataset.projectRow)")) as string[];
+    // Through Projects, so the UI's list knows too (the engine alone does not tell it).
+    for (const root of left) {
+      const problem = await removeProjectInProjects(win, root);
+      if (problem) return `${problem} (${root}, left by an earlier step)`;
+    }
+    if (left.length) console.log(`[smoke] projects: took off ${left.join(', ')}, left by earlier steps`);
+    await showSessionsList(win);
+  }
+  if (!(await waitInPage(win, "document.querySelector('[data-sidebar-onboarding]')", 3_000))) return `a new profile did not offer to add a project (projects: ${String(await js("[...document.querySelectorAll('[data-project-row]')].map((r) => r.dataset.projectRow).join(', ')"))})`;
   await click('[data-open-projects]');
   if (!(await waitInPage(win, "document.querySelector('[data-projects-view] [data-no-projects]')", 3_000))) return 'the Projects view did not open empty';
   const viewWidth = (await js("Math.round(document.querySelector('[data-projects-view]').getBoundingClientRect().width)")) as number;
@@ -6690,7 +6704,7 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
   await setFieldValue(win, '[data-computers-link]', readFileSync(linkFile, 'utf8').trim());
   await click('[data-computers-add]');
   const settingsRow = '[data-computer][data-computer-state="connected"]';
-  if (!(await waitInPage(win, `document.querySelector('${settingsRow}')`, 20_000))) return 'the second computer did not connect';
+  if (!(await waitInPage(win, `document.querySelector('${settingsRow}')`, 20_000))) return `the second computer did not connect: ${await js("document.querySelector('[data-computers-settings]')?.innerText.replace(/\\s+/g, ' ').slice(0, 200)")}`;
   const computerId = (await js(`document.querySelector('${settingsRow}').dataset.computer`)) as string;
   pressKey(win, 'Escape');
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) await js("document.querySelector('[data-close-settings]')?.click()");
@@ -14683,6 +14697,8 @@ async function runTriggerPriorityStep(win: BrowserWindow): Promise<string> {
       await pick('sort', sortBefore);
       await c.client.call('triggers.saveSettings', { settings: { maxAtOnce: settingsBefore.maxAtOnce, highSlots: settingsBefore.highSlots, projectOrder: settingsBefore.projectOrder } }).catch((e: Error) => console.error(`[smoke] priority cleanup: settings: ${e.message}`));
       await c.client.call('triggers.delete', { id: otherTrigger.id }).catch((e: Error) => console.error(`[smoke] priority cleanup: trigger: ${e.message}`));
+      // Saving its trigger made the folder a project: take it off the list too, or later steps see a project.
+      engine.send({ type: 'smokeProject', path: other, add: false });
       rmSync(other, { recursive: true, force: true });
     }
   });
