@@ -1,4 +1,5 @@
-import { Bell, BellOff, Moon, Play, Volume2 } from 'lucide-react';
+import { CompanionViewHoldChoice } from '../companions/WaitingElsewhere.tsx';
+import { Bell, BellOff, Bot, Moon, Play, Volume2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isPaused, NO_SOUND, soundEventOn, NOTIFICATION_PAUSES, pauseLabel, resolveSound, type NotificationPause, type NotificationPermission, type SoundEvent, type SoundList } from '@seshboard/protocol/bridge';
 import { currentPlatform } from '../../lib/platform.ts';
@@ -173,6 +174,14 @@ export function NotificationsSettings() {
       </section>
 
       <DoNotDisturbCard />
+
+      {/* A companion's view (#424): what it holds of what comes from outside its world. */}
+      <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label="While you're in a companion's view" data-companion-view-hold-card>
+        <CardHeader label="While you're in a companion's view" detail="Holds notifications and sounds from outside the companion's world. When you leave, one notification says what came in. Its own questions always come through." icon={<Bot size={16} aria-hidden />} />
+        <div className="border-t border-border px-4 py-2.5">
+          <CompanionViewHoldChoice />
+        </div>
+      </section>
 
       <section className="overflow-hidden rounded-xl border border-border bg-card" aria-label="Sounds" data-sounds-card>
         <CardHeader label="Sounds" detail="The sound for each moment. Sound in Per state picks which ones play. Works with notifications on or off." icon={<Volume2 size={16} aria-hidden />} />

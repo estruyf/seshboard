@@ -29,6 +29,7 @@ import { setSyncSecret, syncSecret } from './syncSecrets.ts';
 import { seshboardHome } from './seshboardHome.ts';
 import { adoptLegacyEnv, cameFromSwitchboard, legacyDataFolder } from './rename.ts';
 import { DEEP_LINK_SCHEME, isShowLink, LEGACY_DEEP_LINK_SCHEME, linkFromArgv, parseDeepLink } from './deepLink.ts';
+import { parseCompanionView } from './companionHold.ts';
 import { Notifier, type RecordedAlert } from './notifier.ts';
 import { Presence } from './presence.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
@@ -707,6 +708,11 @@ const WINDOW_BUTTONS = { main: { x: 16, y: 13 }, popout: { x: 16, y: 18 } } as c
 
 ipcMain.on(IpcChannel.focusSession, (event, sessionId: unknown) => {
   focusedSessions.set(event.sender.id, typeof sessionId === 'string' ? sessionId : null);
+});
+
+// A companion's view came on, switched or went (#424): the notifier holds what comes from outside its world.
+ipcMain.on(IpcChannel.companionView, (_event, view: unknown) => {
+  notifier?.setCompanionView(parseCompanionView(view));
 });
 
 // The VS Code companion sent context and asked to see it: the editor is in front, so take focus from it.

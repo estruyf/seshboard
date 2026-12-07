@@ -1,3 +1,4 @@
+import { CompanionQuestionView } from '../companions/CompanionQuestionCard.tsx';
 import { Bot, ChevronRight, ClipboardList, Info, MessagesSquare } from 'lucide-react';
 import { useThemes } from '../../state/themeStore.ts';
 import { languageFromPath } from '../../lib/highlight.ts';
@@ -391,6 +392,8 @@ function BuiltInItem({
 }) {
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
+  // A companion's question in its own chat: its card while it waits, then one line (#424).
+  if (item.kind === 'companion-question') return <CompanionQuestionView item={item} cwd={cwd} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';

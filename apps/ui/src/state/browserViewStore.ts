@@ -4,6 +4,7 @@ import { useBrowserFavorites } from './browserFavoritesStore.ts';
 import { BROWSER_OWNER, favoriteTab, frontTab, type BrowserTab } from '../components/webPreview/browserTabs.ts';
 import { showInMain } from './popoutsStore.ts';
 import { useSessions } from './sessionsStore.ts';
+import { useCompanionView } from './companionViewStore.ts';
 import { listAfterMove, type SidebarList } from './panelList.ts';
 import { browserOn, useWebPreview } from './webPreviewStore.ts';
 
@@ -109,7 +110,9 @@ export function currentPageTab(): BrowserTab | null {
  */
 export function followView(): () => void {
   return useSessions.subscribe((state, previous) => {
-    const next = listAfterMove(previous.view, state.view);
+    const after = listAfterMove(previous.view, state.view);
+    // In a companion's view the sessions' place is the companion's world (back from Settings over it, say).
+    const next = after === 'sessions' && useCompanionView.getState().id !== null ? 'companion' : after;
     const { list, setList } = useSidebarList.getState();
     if (next && list !== next) setList(next);
   });

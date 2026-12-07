@@ -124,6 +124,22 @@ export function companionActivity(
   return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
 }
 
+/**
+ * The Activity folded to one line in a companion's view (#424, board 8): what it did last, newest first ("Started Docs:
+ * new pages · asked you something · finished Date library check"), at most `max` parts; its line when it did nothing yet.
+ */
+export function activityStrip(activity: { rows: readonly ActivityRow[]; questions: ReadonlyArray<{ own: boolean }>; line: string }, max = 3): string {
+  const parts: string[] = [];
+  if (activity.questions.some((q) => q.own)) parts.push('asked you something');
+  for (const row of activity.rows) {
+    if (parts.length >= max) break;
+    parts.push(row.state === 'working' ? `Started ${row.title}` : row.state === 'waiting' ? `${row.title} waits for you` : row.state === 'failed' ? `${row.title} failed` : `finished ${row.title}`);
+  }
+  if (!parts.length) return activity.line;
+  const text = parts.join(' · ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** Which of its sessions the Activity lists: the ones that need attention (Active), or all of them. */
 export type ActivityFilter = 'active' | 'all';
 

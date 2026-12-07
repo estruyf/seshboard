@@ -1,6 +1,9 @@
 import { useState, type DragEvent, type MouseEvent } from 'react';
 import { AVATAR_STATE_WORDS, RAIL_PIN_LIMIT, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
-import { openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { useCompanionView } from '../../state/companionViewStore.ts';
+import { enterCompanionView } from '../../state/companionViewActions.ts';
+import { companionColorVars } from './companionAsk.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -20,11 +23,14 @@ export interface RailSlotProps {
 
 /**
  * A companion pinned to the rail: its 32px face with its live state, moving as in the sidebar, and the "?" badge (the initial and its status dot
- * for Plain initial). A click opens its page; the tooltip and the label say its name and state; drag it anywhere on
- * the rail, as an item; the context menu unpins it.
+ * for Plain initial). A click enters its view (`companionView.ts`); the tooltip and the label say its name and state;
+ * drag it anywhere on the rail, as an item; the context menu unpins it. In another companion's view it keeps its face
+ * but doesn't loop (`quiet`).
  */
-export function RailCompanion({ companion, face, slot }: { companion: NamedCompanion; face: AvatarState; slot: RailSlotProps }) {
-  const selected = useSessions((s) => s.view === 'session' && companion.sessionId !== null && s.selectedId === companion.sessionId);
+export function RailCompanion({ companion, face, slot, quiet = false }: { companion: NamedCompanion; face: AvatarState; slot: RailSlotProps; quiet?: boolean }) {
+  const inView = useCompanionView((s) => s.id === companion.id);
+  const chatOpen = useSessions((s) => s.view === 'session' && companion.sessionId !== null && s.selectedId === companion.sessionId);
+  const selected = inView || chatOpen;
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const moment = useCompanionMoment(companion);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -50,7 +56,8 @@ export function RailCompanion({ companion, face, slot }: { companion: NamedCompa
         data-nav-companion-slot={slot.slot}
         data-companion-face={face}
         data-selected={selected || undefined}
-        onClick={() => void openCompanion(companion.id)}
+        data-companion-view-on={inView || undefined}
+        onClick={() => void enterCompanionView(companion.id)}
         onContextMenu={onContextMenu}
         onKeyDown={(event) => {
           if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
@@ -63,8 +70,9 @@ export function RailCompanion({ companion, face, slot }: { companion: NamedCompa
         className={`relative flex size-9 shrink-0 items-center justify-center rounded-[9px] ${selected ? 'bg-selected' : 'hover:bg-border/50'} ${slot.dragging ? 'shadow-lg ring-1 ring-border' : ''}`}
       >
         {slot.mark && <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-ink ${slot.mark === 'before' ? '-top-[3px]' : '-bottom-[3px]'}`} data-nav-drop={slot.mark} />}
-        {selected && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop moments moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
+        {/* In its view the bar at the rail's edge is in its colour (`--companion-light`/`-dark`, as its answers' boxes). */}
+        {selected && <span aria-hidden className={`absolute inset-y-2 -left-2 w-[3px] rounded-r ${inView ? '' : 'bg-text'}`} style={inView ? companionColorVars(companion.color) : undefined} data-companion-bar={inView || undefined} data-nav-current />}
+        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={!quiet} moments={!quiet} moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
       </button>
       {menu && (
         <Menu
@@ -74,7 +82,7 @@ export function RailCompanion({ companion, face, slot }: { companion: NamedCompa
           label={companion.name}
           onClose={() => setMenu(null)}
           entries={[
-            { label: `Open ${companion.name}`, onSelect: () => void openCompanion(companion.id), data: { 'data-nav-companion-open': true } },
+            { label: `Open ${companion.name}`, onSelect: () => void enterCompanionView(companion.id), data: { 'data-nav-companion-open': true } },
             { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id), data: { 'data-nav-companion-unpin': true } },
           ]}
         />

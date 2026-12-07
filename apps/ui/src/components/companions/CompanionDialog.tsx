@@ -11,7 +11,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { LookRadios, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
+import { LookRadios, useOtherBodies, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { applyPreset, AutonomyLimits, AutonomyPicker } from './AutonomyPresets.tsx';
 import { toast } from '../../state/toastStore.ts';
 import { lookDraft } from '../../state/companions.ts';
@@ -175,11 +175,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
 
             <div className="flex flex-col gap-1.5">
               <span className="text-ui font-medium text-text">Look</span>
-              <LookRadios name={name} look={look} onChange={setLook} others={otherBodies} />
-              <span className="flex flex-wrap items-center gap-2">
-                <span className="text-meta text-muted">Voice</span>
-                <VoiceSelect value={voice} onChange={setVoice} />
-              </span>
+              <LookRadios name={name} look={look} onChange={setLook} others={otherBodies} voice={voice} onVoice={setVoice} />
             </div>
 
             <div className="flex flex-col gap-1.5">

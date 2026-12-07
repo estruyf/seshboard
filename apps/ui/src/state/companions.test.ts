@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession, activityStrip } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -166,3 +166,14 @@ describe('the Started list of a companion’s Activity', () => {
   });
 });
 
+
+describe('activityStrip', () => {
+  const row = (title: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId: title, title, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 1 });
+  it('says what it did last, newest first, at most three parts', () => {
+    expect(activityStrip({ rows: [row('Docs: new pages', 'working'), row('Date library', 'done'), row('Login', 'failed'), row('Old', 'done')], questions: [{ own: true }], line: '' })).toBe('Asked you something · Started Docs: new pages · finished Date library');
+    expect(activityStrip({ rows: [row('Upgrade', 'waiting')], questions: [], line: '' })).toBe('Upgrade waits for you');
+  });
+  it('falls back to its line when it did nothing yet', () => {
+    expect(activityStrip({ rows: [], questions: [], line: 'No sessions yet' })).toBe('No sessions yet');
+  });
+});

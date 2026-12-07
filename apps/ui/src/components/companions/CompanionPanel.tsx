@@ -1,0 +1,245 @@
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { LogOut, MoreHorizontal, NotebookPen, Settings } from 'lucide-react';
+import type { NamedCompanion } from '@seshboard/protocol/client';
+import { useEngineConnection } from '../../engine/useEngine.ts';
+import { shortAge } from '../../lib/format.ts';
+import { companionPanel, needsCount, panelStateLine, reachLine } from '../../state/companionPanel.ts';
+import { useCompanionView } from '../../state/companionViewStore.ts';
+import { leaveCompanionView, openInCompanionView, showCompanionChat } from '../../state/companionViewActions.ts';
+import { editCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { useHosts } from '../../state/hostsStore.ts';
+import { useRows } from '../../state/rowsStore.ts';
+import type { SessionRowData } from '../../state/sessionsStore.ts';
+import { useSessions } from '../../state/sessionsStore.ts';
+import { toast } from '../../state/toastStore.ts';
+import { Menu, useMenu } from '../Menu.tsx';
+import { useOpenIn } from '../OpenInButton.tsx';
+import { SessionRow } from '../sidebar/Sidebar.tsx';
+import { useSessionMenu } from '../sidebar/useSessionMenu.tsx';
+import { Button } from '../ui/Button.tsx';
+import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
+
+/** Re-renders the ages once a minute. */
+function useMinute(): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** Its menu's and footer's actions: pause or resume, its notes (its folder), its settings, the rail. */
+function useCompanionActions(companion: NamedCompanion) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const openIn = useOpenIn();
+  return {
+    pause: () => void client?.call('companions.setPaused', { id: companion.id, paused: !companion.paused }).catch((e: Error) => toast(`Could not ${companion.paused ? 'resume' : 'pause'} ${companion.name}: ${e.message}`)),
+    notes: () => void openIn(companion.folder).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)),
+    settings: () => editCompanion(companion.id),
+  };
+}
+
+/** The companion's ⋯ menu (the panel's header and its chat's): Pause, Notes, Settings, and its place on the rail. */
+export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTMLElement): void; node: ReactNode } {
+  const actions = useCompanionActions(companion);
+  const menu = useMenu();
+  const node = menu.at && (
+    <Menu
+      x={menu.at.x}
+      y={menu.at.y}
+      width={200}
+      label={companion.name}
+      onClose={menu.close}
+      entries={[
+        { label: companion.paused ? 'Resume' : 'Pause', detail: companion.paused ? undefined : 'It starts no sessions until you resume it', onSelect: actions.pause, data: { 'data-companion-view-pause': companion.paused ? 'resume' : 'pause' } },
+        { label: 'Notes', onSelect: actions.notes, data: { 'data-companion-view-notes': true } },
+        { label: 'Settings', onSelect: actions.settings, data: { 'data-companion-view-settings': true } },
+        companion.pinnedToRail ? { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id) } : { label: 'Pin to rail', onSelect: () => pinCompanion(companion.id) },
+      ]}
+    />
+  );
+  return {
+    openBelow: (el) => {
+      const rect = el.getBoundingClientRect();
+      menu.openAt(rect.left, rect.bottom + 4);
+    },
+    node,
+  };
+}
+
+/**
+ * The panel of a companion's view (#424, board 8): its face and state, its chat, and its world in sections (Needs you,
+ * Running, Done today), with Notes, Settings and Leave at the foot. The sidebar's rows and group headers, so it reads as
+ * one of the lists; the companion's colour shows only in its face.
+ */
+export function CompanionPanel() {
+  const id = useCompanionView((s) => s.id);
+  const companion = useCompanions((s) => s.companions.find((c) => c.id === id) ?? null);
+  if (!companion) return null;
+  return <Panel companion={companion} />;
+}
+
+function Panel({ companion }: { companion: NamedCompanion }) {
+  const now = useMinute();
+  const face = useAvatarState(companion);
+  const moment = useCompanionMoment(companion);
+  const statusOf = useStatusOf();
+  const rows = useRows((s) => s.rows);
+  const permissions = useHosts((s) => s.permissions);
+  const selectedId = useSessions((s) => s.selectedId);
+  const chatAt = useSessions((s) => (companion.sessionId ? (s.sessions.get(companion.sessionId)?.updatedAt ?? null) : null));
+  const actions = useCompanionActions(companion);
+  const menu = useCompanionMenu(companion);
+  const [doneOpen, setDoneOpen] = useState(false);
+  const rowOf = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  const sections = useMemo(() => companionPanel(companion, statusOf, (sid) => rowOf.get(sid)?.updatedAt ?? null, permissions.values(), now), [companion, statusOf, rowOf, permissions, now]);
+  const order = useMemo(() => [...sections.needs, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
+  const menus = useSessionMenu(order);
+  const waitingTool = useMemo(() => new Map([...permissions.values()].map((p) => [p.sessionId, p.toolName])), [permissions]);
+  const needs = needsCount(sections);
+
+  const sessionRows = (list: typeof sections.needs, section: string) =>
+    list.flatMap((s) => {
+      const row = rowOf.get(s.sessionId);
+      if (!row) return [];
+      // A session not indexed yet has no title of its own: the one the companion gave it.
+      const data = row.summary ? row : { ...row, title: s.title };
+      return [
+        <li key={s.sessionId} data-companion-panel-session={s.sessionId} data-companion-panel-section={section}>
+          <SessionRow
+            data={data}
+            selected={selectedId === s.sessionId}
+            archived={false}
+            picked={false}
+            picking={false}
+            now={now}
+            tabbable
+            waitingFor={s.status === 'needs-you' ? (waitingTool.get(s.sessionId) === 'AskUserQuestion' ? 'Question' : 'Approval') : null}
+            onClick={(_event: MouseEvent, row: SessionRowData) => openInCompanionView(row.id)}
+            onTogglePick={() => {}}
+            onMenu={menus.openSessionMenu}
+            onMiddleClick={menus.middleClick}
+          />
+        </li>,
+      ];
+    });
+
+  const header = (label: string, count: number, tone: 'needs-you' | 'working' | 'neutral', hook: string) => (
+    <div className="flex items-end px-2.5 pt-3 pb-1">
+      <SectionHeader tone={count > 0 ? tone : 'neutral'} count={count || null} className="h-[22px] flex-1" data-companion-panel-group={hook}>
+        {label}
+      </SectionHeader>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-companion-panel={companion.name}>
+      {/* Its face, name and state, with its menu. */}
+      <div className="flex shrink-0 items-start gap-3 px-4 pt-4 pb-3" data-companion-panel-header>
+        <CompanionAvatar companion={companion} state={face} size={64} loop moments moment={moment} />
+        <div className="min-w-0 flex-1 pt-1">
+          <h2 className="truncate text-title font-semibold text-text">{companion.name}</h2>
+          <p className="truncate text-meta text-muted" data-companion-panel-state>
+            {panelStateLine(face, sections.running.length, companion.paused)}
+          </p>
+          <p className="truncate text-meta text-muted" data-companion-panel-reach>
+            {reachLine(companion.projects)}
+          </p>
+        </div>
+        <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} data-companion-panel-menu />
+      </div>
+      <nav aria-label={`${companion.name}'s world`} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {/* Its chat: selected while the main area shows it. */}
+        <button
+          type="button"
+          onClick={showCompanionChat}
+          aria-current={selectedId === companion.sessionId ? 'page' : undefined}
+          className={`flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${selectedId === companion.sessionId ? 'bg-selected' : 'hover:bg-border/45'}`}
+          data-companion-panel-chat
+          data-selected={selectedId === companion.sessionId || undefined}
+        >
+          <CompanionAvatar companion={companion} state={face} size={24} labelled={false} />
+          <span className="min-w-0 flex-1 truncate text-body font-medium text-text">Chat with {companion.name}</span>
+          {chatAt !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{shortAge(chatAt, now)}</span>}
+        </button>
+
+        {/* Needs you shows even when empty: it says so. */}
+        {header('Needs you', needs, 'needs-you', 'needs-you')}
+        {needs === 0 ? (
+          <p className="px-2.5 py-1 text-meta text-muted" data-companion-panel-nothing>
+            Nothing needs you
+          </p>
+        ) : (
+          <ul className="flex flex-col" data-companion-panel-needs>
+            {sections.own.map((q) => (
+              <li key={q.requestId}>
+                <button type="button" onClick={showCompanionChat} className="relative flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-border/45" data-companion-panel-own={q.requestId}>
+                  <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-warn" />
+                  <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-body text-text">{q.text}</span>
+                    <span className="block truncate text-meta text-muted">
+                      {companion.name} asks · {shortAge(q.at, now)}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+            {sessionRows(sections.needs, 'needs-you')}
+          </ul>
+        )}
+
+        {sections.running.length > 0 && (
+          <>
+            {header('Running', sections.running.length, 'working', 'running')}
+            <ul className="flex flex-col" data-companion-panel-running>
+              {sessionRows(sections.running, 'running')}
+            </ul>
+          </>
+        )}
+
+        {sections.doneToday.length > 0 && (
+          <>
+            <div className="flex items-end px-2.5 pt-3 pb-1">
+              <SectionHeader
+                count={sections.doneToday.length}
+                className="h-[22px] flex-1"
+                toggle={{ expanded: doneOpen, leading: true, onToggle: () => setDoneOpen((o) => !o), tooltip: doneOpen ? 'Hide' : 'Show', data: { 'data-companion-panel-done-toggle': true } }}
+                action={
+                  <button type="button" onClick={() => setDoneOpen((o) => !o)} className="ml-auto text-meta font-medium tracking-normal text-muted normal-case hover:text-text" aria-expanded={doneOpen}>
+                    {doneOpen ? 'Hide' : 'Show'}
+                  </button>
+                }
+                data-companion-panel-group="done-today"
+              >
+                Done today
+              </SectionHeader>
+            </div>
+            {doneOpen && (
+              <ul className="flex flex-col" data-companion-panel-done>
+                {sessionRows(sections.doneToday, 'done-today')}
+              </ul>
+            )}
+          </>
+        )}
+      </nav>
+      <footer className="flex h-10 shrink-0 items-center gap-1 px-2 text-meta" data-companion-panel-footer>
+        <Button variant="quiet" size="sm" icon={<NotebookPen size={13} aria-hidden />} onClick={actions.notes} data-companion-panel-notes>
+          Notes
+        </Button>
+        <Button variant="quiet" size="sm" icon={<Settings size={13} aria-hidden />} onClick={actions.settings} data-companion-panel-settings>
+          Settings
+        </Button>
+        <Button variant="quiet" size="sm" icon={<LogOut size={13} aria-hidden />} kbd="Esc" onClick={() => leaveCompanionView()} className="ml-auto" data-companion-view-leave>
+          Leave
+        </Button>
+      </footer>
+      {menu.node}
+      {menus.overlays}
+    </div>
+  );
+}

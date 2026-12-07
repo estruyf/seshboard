@@ -59,6 +59,7 @@ import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Kbd } from '../ui/Kbd.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { CompanionPanel } from '../companions/CompanionPanel.tsx';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import { ProjectFilter, useProjectIconEntries, type RemoteProjectSummary, type SourceSummary } from './ProjectMenu.tsx';
 import { Menu } from '../Menu.tsx';
@@ -1782,6 +1783,8 @@ export function Sidebar() {
       {showTabs && <BrowserTabList />}
       {viewList && <div ref={setSlot} className="flex min-h-0 flex-1 flex-col" data-panel-view={list} data-panel-projects={list === 'projects' || undefined} />}
       {list === 'canvases' && <CanvasList />}
+      {/* A companion's view (#424): only its world. */}
+      {list === 'companion' && <CompanionPanel />}
       {list === 'running' && (
         <div className="flex min-h-0 flex-1 flex-col" data-panel-running>
           <div className="flex h-10 shrink-0 items-center px-2">
