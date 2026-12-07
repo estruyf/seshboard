@@ -193,6 +193,18 @@ describe('Companions: tools', () => {
     expect(sent[1]!.text).toContain('Fixed the redirect');
   });
 
+  it('hears from what it started by default, and not with report_back: false', async () => {
+    const { companions, sent } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const started = await companions.run(id, 'own-1', 'start_session', { title: 'Fix', prompt: 'Go.' });
+    expect(started.text).toContain('Session update');
+    companions.turnEnded('worker-1', 'clean', card('finished', ['Fixed the redirect']));
+    expect(sent.filter((m) => m.sessionId === 'own-1' && isSessionUpdate(m.text))).toHaveLength(1);
+    await companions.run(id, 'own-1', 'start_session', { title: 'Quiet', prompt: 'Go.', report_back: false });
+    companions.turnEnded('worker-2', 'clean', card('finished', ['Done']));
+    expect(sent.filter((m) => m.sessionId === 'own-1' && isSessionUpdate(m.text))).toHaveLength(1);
+  });
+
   it('writes a topic file and its line in the index in one call, and reads either', async () => {
     const { companions } = setup();
     const { id } = await companions.create(DRAFT);

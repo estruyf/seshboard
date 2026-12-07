@@ -572,8 +572,11 @@ export class Companions {
   }
 
   private async startSession(companion: StoredCompanion, sessionId: string, raw: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const args = readStartArgs(raw);
-    if ('error' in args) return fail(args.error);
+    const read = readStartArgs(raw);
+    if ('error' in read) return fail(read.error);
+    // A companion owns the attention of what it starts (the session is never unread), so it hears when each turn ends
+    // unless it says report_back: false.
+    const args = { ...read, reportBack: raw.report_back !== false };
     if (companion.paused) return fail(`The user paused ${companion.name}: it starts no sessions until they resume it. Tell the user what you would start.`);
     const project = this.project(companion, raw.project);
     if ('error' in project) return fail(project.error);

@@ -256,7 +256,7 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
     name: 'start_session',
     title: 'Start a session',
     description:
-      'Asks the user to start a new agent session in one of your projects, for one task. The user allows or denies it on a card, and the call waits for that answer. It uses the project’s own mode, model and worktree base; in a git repository it works in its own worktree. Its header says you started it. With report_back, Seshboard sends you a Session update each time its turn ends, which costs you a turn.',
+      'Asks the user to start a new agent session in one of your projects, for one task. The user allows or denies it on a card, and the call waits for that answer. It uses the project’s own mode, model and worktree base; in a git repository it works in its own worktree. Its header says you started it. Seshboard sends you a Session update each time its turn ends, which costs you a turn: tell the user what is new. Set report_back to false to follow it yourself instead.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -267,7 +267,7 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         model: text('A model for this task. Leave out for the project’s default.'),
         workspace: { type: 'string', enum: ['worktree', 'current'], description: 'Its own worktree (the default in a git repository), or the project’s folder as it is' },
         computer: text('Another computer paired with Seshboard, by its name from list_computers, to start it in the same project there. Leave out for this computer.'),
-        report_back: { type: 'boolean', description: 'Get a Session update each time its turn ends (finished, failed or waiting for the user). Leave out unless you need to follow it.' },
+        report_back: { type: 'boolean', description: 'Get a Session update each time its turn ends (finished, failed or waiting for the user). On by default; false leaves it to list_sessions and wait_for_session.' },
       },
       required: ['title', 'prompt'],
       additionalProperties: false,
