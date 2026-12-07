@@ -124,6 +124,19 @@ export function companionActivity(
   return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
 }
 
+/** Which of its sessions the Activity lists: the ones that need attention (Active), or all of them. */
+export type ActivityFilter = 'active' | 'all';
+
+/**
+ * The rows the Activity's Started list shows under a filter. Active keeps the sessions working or waiting for you; done
+ * and failed ones are hidden (failed still shows in the card's line), and `hidden` counts them for the heading.
+ */
+export function filterActivityRows(rows: readonly ActivityRow[], filter: ActivityFilter): { shown: ActivityRow[]; hidden: number } {
+  if (filter === 'all') return { shown: [...rows], hidden: 0 };
+  const shown = rows.filter((r) => r.state === 'working' || r.state === 'waiting');
+  return { shown, hidden: rows.length - shown.length };
+}
+
 /**
  * A companion's face now (#424), from what is known already: its own session's row (needs you, running, failed,
  * finished and unread), the sessions it started, whether its session is starting, and its background look (running, or

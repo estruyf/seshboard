@@ -276,6 +276,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     orchestratorId = /as session (\S+)\./.exec(orchestratorText)?.[1] ?? '';
     if (!orchestratorId) return `start_orchestrator said: ${orchestratorText}`;
     if (!(await waitInPage(win, `!!${activity}?.querySelector('[data-companion-activity-row="${orchestratorId}"]')`, 5_000))) return 'the orchestrator did not show in its Activity';
+    const filtered = await activityFilterAndWidth(win, deps, activity, ownId, workerId, project.path);
+    if (filtered) return filtered;
 
     // Settings › Companions from Edit…: a rule that allows starting sessions, then a start goes without a card.
     await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
@@ -479,5 +481,47 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
   } finally {
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});
     vibe.remove();
+  }
+}
+
+/**
+ * The Activity card at the message box's width (wide and narrow, no sideways scroll), and its Started list: only the
+ * active sessions by default, "N done hidden" in its heading, All for the done ones too. The worker it started goes idle
+ * (done) here; the step closes it at the end anyway.
+ */
+async function activityFilterAndWidth(win: BrowserWindow, deps: CompanionsSmoke, activity: string, ownId: string, workerId: string, cwd: string): Promise<string | null> {
+  const area = `document.querySelector('[data-current-session="${ownId}"]')`;
+  const rowOf = (id: string) => `${activity}?.querySelector('[data-companion-activity-row="${id}"]')`;
+  const [width, height] = win.getContentSize() as [number, number];
+  const aligned = async (label: string) => {
+    const r = (await js(
+      win,
+      `(() => { const f = ${area}.querySelector('[data-companion-activity-frame]').getBoundingClientRect(); const c = ${area}.querySelector('[data-composer-area] > div:not([data-composer-fade])').getBoundingClientRect(); return { f: [f.left, f.width], c: [c.left, c.width], sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth || ${activity}.scrollWidth > ${activity}.clientWidth }; })()`,
+    )) as { f: [number, number]; c: [number, number]; sideways: boolean };
+    if (Math.abs(r.f[0] - r.c[0]) > 1 || Math.abs(r.f[1] - r.c[1]) > 1) return `${label}: the Activity card (${r.f.join(', ')}) is not at the message box's place and width (${r.c.join(', ')})`;
+    if (r.sideways) return `${label}: the Activity card scrolls sideways`;
+    return null;
+  };
+  try {
+    deps.host(workerId, cwd, 'idle');
+    if (!(await waitInPage(win, `!${rowOf(workerId)} && ${activity}.querySelector('[data-companion-activity-count]')?.innerText.includes('1 done hidden')`, 5_000))) {
+      return `the done session did not hide under Active (${String(await js(win, `${activity}?.querySelector('[data-companion-activity-sessions]')?.innerText ?? 'none'`))})`;
+    }
+    for (const [label, w] of [['wide', 1400], ['narrow', 720]] as const) {
+      win.setContentSize(w, height);
+      await js(win, `${activity}.querySelector('[data-companion-activity-filter="active"]').click()`);
+      if (!(await waitInPage(win, `!${rowOf(workerId)}`, 3_000))) return 'Active did not hide the done session';
+      const off = await aligned(label);
+      if (off) return off;
+      await deps.shot(`companion-activity-active-${label}.png`);
+      await js(win, `${activity}.querySelector('[data-companion-activity-filter="all"]').click()`);
+      if (!(await waitInPage(win, `!!${rowOf(workerId)} && !${activity}.querySelector('[data-companion-activity-count]').innerText.includes('hidden')`, 3_000))) return 'All did not show the done session';
+      await deps.shot(`companion-activity-all-${label}.png`);
+    }
+    // Back to Active for the steps after.
+    await js(win, `${activity}.querySelector('[data-companion-activity-filter="active"]').click()`);
+    return null;
+  } finally {
+    win.setContentSize(width, height);
   }
 }

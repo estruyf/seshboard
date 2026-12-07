@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -152,6 +152,17 @@ describe('the corner peek', () => {
   it('hides a dismissed question until the next one', () => {
     expect(peekOf(questions, { ...base, dismissed: new Set(['r1']) })).toEqual({ question: questions[1], more: 0 });
     expect(peekOf(questions, { ...base, dismissed: new Set(['r1', 'r2']) })).toBeNull();
+  });
+});
+
+describe('the Started list of a companion’s Activity', () => {
+  it('lists only working and waiting sessions under Active, and counts the rest as hidden', () => {
+    const row = (sessionId: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId, title: sessionId, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 0 });
+    const rows = [row('a', 'working'), row('b', 'done'), row('c', 'waiting'), row('d', 'failed'), row('e', 'done')];
+    expect(filterActivityRows(rows, 'active')).toEqual({ shown: [rows[0], rows[2]], hidden: 3 });
+    expect(filterActivityRows(rows, 'all')).toEqual({ shown: rows, hidden: 0 });
+    expect(filterActivityRows([row('b', 'done')], 'active')).toEqual({ shown: [], hidden: 1 });
+    expect(filterActivityRows([], 'active')).toEqual({ shown: [], hidden: 0 });
   });
 });
 
