@@ -318,6 +318,8 @@ function setup(
     sessionsServer?: HostManagerDeps['sessionsServer'];
     isOrchestrator?: HostManagerDeps['isOrchestrator'];
     appendSystemFor?: HostManagerDeps['appendSystemFor'];
+    systemOutdated?: HostManagerDeps['systemOutdated'];
+    scopeGuardFor?: HostManagerDeps['scopeGuardFor'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
   } = {},
@@ -401,6 +403,8 @@ function setup(
     sessionsServer: opts.sessionsServer,
     isOrchestrator: opts.isOrchestrator,
     appendSystemFor: opts.appendSystemFor,
+    systemOutdated: opts.systemOutdated,
+    scopeGuardFor: opts.scopeGuardFor,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
     upNext: opts.upNext,
@@ -800,6 +804,47 @@ describe('HostManager', () => {
     await t.manager.send({ sessionId: 'its-session', text: 'Say hi', attachments: [], fork: false });
     expect(t.queries[3]!.options.mcpServers).toBeUndefined();
     expect(t.queries[3]!.options.systemPrompt).toMatchObject({ append: expect.stringContaining('Branch from dev.') });
+    t.manager.closeAll();
+  });
+
+  it('restarts an idle companion before its next message when its scope changed, so it reads the new one', async () => {
+    let scope = 'Projects you reach (all the user added): app, site, other';
+    const t = setup({
+      cwds: { nova: '/companions/nova' },
+      appendSystemFor: (id) => (id === 'nova' ? `${scope}\n\nNotes.` : null),
+      systemOutdated: (id, startedWith) => id === 'nova' && !(startedWith ?? '').startsWith(scope),
+    });
+    await t.manager.send({ sessionId: 'nova', text: 'Hi', attachments: [], fork: false });
+    await until(() => lastState(t.infos, 'nova') === 'idle');
+    // Unchanged: the next message goes to the same process.
+    await t.manager.send({ sessionId: 'nova', text: 'Again', attachments: [], fork: false });
+    await until(() => lastState(t.infos, 'nova') === 'idle' && t.queries[0]!.received.length === 2);
+    expect(t.queries).toHaveLength(1);
+    scope = 'Projects you reach: app';
+    await t.manager.send({ sessionId: 'nova', text: 'Check the open issues', attachments: [], fork: false });
+    await until(() => t.queries.length === 2 && t.queries[1]!.received.length === 1);
+    expect(t.queries[0]!.inputEnded || t.queries[0]!.closed).toBe(true);
+    expect(t.queries[1]!.options).toMatchObject({ resume: 'nova', systemPrompt: { append: expect.stringContaining('Projects you reach: app') } });
+    expect(t.queries[1]!.options.systemPrompt).not.toMatchObject({ append: expect.stringContaining('all the user added') });
+    t.manager.closeAll();
+  });
+
+  it("gives a companion's own session a PreToolUse hook that reads its scope at each call, and no other session one", async () => {
+    let reach = '/work/app';
+    const t = setup({
+      cwds: { nova: '/companions/nova', plain: '/work/app' },
+      scopeGuardFor: (cwd) => (cwd === '/companions/nova' ? (name, input) => (name === 'Bash' ? { decision: 'ask', reason: 'Asks.' } : typeof input.file_path === 'string' && !input.file_path.startsWith(reach) ? { decision: 'deny', reason: 'Outside.' } : null) : undefined),
+    });
+    await t.manager.send({ sessionId: 'plain', text: 'Hi', attachments: [], fork: false });
+    expect(t.queries[0]!.options.hooks).toBeUndefined();
+    await t.manager.send({ sessionId: 'nova', text: 'Hi', attachments: [], fork: false });
+    const hook = t.queries[1]!.options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const call = (tool_name: string, tool_input: Record<string, unknown>) => hook({ hook_event_name: 'PreToolUse', tool_name, tool_input } as never, undefined, { signal: new AbortController().signal });
+    await expect(call('Read', { file_path: '/work/app/a.ts' })).resolves.toEqual({});
+    await expect(call('Read', { file_path: '/work/other/a.ts' })).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'Outside.' } });
+    await expect(call('Bash', { command: 'gh repo list' })).resolves.toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+    reach = '/work/other';
+    await expect(call('Read', { file_path: '/work/other/a.ts' })).resolves.toEqual({});
     t.manager.closeAll();
   });
 

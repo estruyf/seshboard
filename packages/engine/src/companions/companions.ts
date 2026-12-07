@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   COMPANION_GREETING,
@@ -7,6 +8,7 @@ import {
   companionMessageFrom,
   companionTarget,
   companionNameError,
+  companionRoleText,
   companionSystemText,
   isSameOrInside,
   MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
@@ -64,6 +66,7 @@ import {
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
+import { companionScopeCheck, type ScopeCheck } from './scopeGuard.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
 export interface CompanionsDeps {
@@ -193,6 +196,8 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
   if (nameError) return { error: nameError };
   if (draft.instructions.length > MAX_COMPANION_INSTRUCTIONS) return { error: `Instructions have at most ${MAX_COMPANION_INSTRUCTIONS} characters.` };
   if ((draft.persona ?? '').length > MAX_COMPANION_PERSONA) return { error: `A persona has at most ${MAX_COMPANION_PERSONA} characters.` };
+  // An empty pick would be stored as no rows, which reads back as All projects: refuse it rather than widen the scope.
+  if (draft.projects !== null && draft.projects.length === 0) return { error: 'Pick at least one project, or All projects.' };
   const projects = draft.projects === null ? null : [...new Set(draft.projects)];
   return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}) };
 }
@@ -480,6 +485,28 @@ export class Companions {
   systemTextFor(sessionId: string): string | null {
     const companion = this.ofSession(sessionId);
     return companion ? this.systemText(companion) : null;
+  }
+
+  /**
+   * Whether a companion's running session started with a system text that no longer says who it is and what it reaches
+   * (you picked other projects, renamed it, changed its instructions): its host then restarts before the next message,
+   * so the agent reads its scope as it is now. Its notes index is left out, so writing notes never restarts it.
+   */
+  systemOutdated(sessionId: string, startedWith: string | null): boolean {
+    const companion = this.ofSession(sessionId);
+    if (!companion) return false;
+    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    return !(startedWith ?? '').startsWith(role);
+  }
+
+  /**
+   * The scope hook of a companion's own session (`cwd` in its folder): a path outside its projects as they are now is
+   * refused, and each shell command asks. Null for a session that is no companion's.
+   */
+  scopeCheck(cwd: string, name: string, input: Record<string, unknown>): ScopeCheck {
+    const companion = this.ofFolder(cwd);
+    if (!companion) return null;
+    return companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...this.projectsOf(companion).map((p) => p.root)], process.platform, homedir());
   }
 
   // --- Its tools -----------------------------------------------------------------------------------------------------
@@ -845,9 +872,16 @@ export class Companions {
     this.items.delete(itemId);
   }
 
+  /** Whether a folder is in one of the projects the companion reaches now (its picks can change while it runs). */
+  private inScope(companion: StoredCompanion, root: string): boolean {
+    return this.projectsOf(companion).some((p) => isSameOrInside(root, p.root));
+  }
+
   private listSessions(companion: StoredCompanion): string {
-    const started = this.deps.store.sessionsOf(companion.id);
-    if (!started.length) return 'You have not started any sessions yet. start_session starts one.';
+    const all = this.deps.store.sessionsOf(companion.id).filter((s) => s.kind !== 'own');
+    // Sessions it started in a project it no longer reaches stay out of sight: their work is no longer its business.
+    const started = all.filter((s) => this.inScope(companion, s.projectRoot));
+    if (!started.length) return all.length ? 'None of the sessions you started are in your projects now. start_session starts one.' : 'You have not started any sessions yet. start_session starts one.';
     const names = new Map(this.deps.projects().map((p) => [p.root, p.name]));
     const lines = started.map((s) => {
       const status = this.deps.status(s.sessionId);
@@ -904,7 +938,7 @@ export class Companions {
     const other = this.deps.session(id);
     // Only in its projects: a session elsewhere may hold what it has no business reading.
     const root = other?.projectRoot ?? this.deps.store.starterOf(id)?.projectRoot ?? null;
-    if (!root || !this.projectsOf(companion).some((p) => isSameOrInside(root, p.root))) return fail('No session with that id in your projects. find_sessions lists them.');
+    if (!root || !this.inScope(companion, root)) return fail('No session with that id in your projects. find_sessions lists them.');
     return { text: await this.deps.brief(sessionId, id, other?.title || this.deps.store.starterOf(id)?.title || 'A session') };
   }
 
@@ -912,8 +946,10 @@ export class Companions {
   private startedOf(companion: StoredCompanion, session: unknown): { id: string; title: string } | { error: string } {
     const id = typeof session === 'string' ? session.trim() : '';
     if (!id) return { error: 'Give the session’s id, as start_session or list_sessions gave it.' };
-    const own = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id);
-    return own ? { id, title: own.title } : { error: 'You can only message and wait for a session you started. read_session reads the others.' };
+    const own = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id && s.kind !== 'own');
+    if (!own) return { error: 'You can only message and wait for a session you started. read_session reads the others.' };
+    if (!this.inScope(companion, own.projectRoot)) return { error: `"${own.title}" is in a project you no longer reach. Tell the user instead.` };
+    return { id, title: own.title };
   }
 
   private async message(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
@@ -959,6 +995,7 @@ export class Companions {
   private async messageVia(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>, links: NonNullable<CompanionsDeps['links']>): Promise<OrchestratorToolResult> {
     const id = typeof args.session === 'string' ? args.session.trim() : '';
     const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id && s.kind !== 'own');
+    if (started && !this.inScope(companion, started.projectRoot)) return fail(`"${started.title}" is in a project you no longer reach. Tell the user instead.`);
     if (started) {
       const body = typeof args.text === 'string' ? args.text.trim() : '';
       const asked = `${sessionId}\n${id}`;

@@ -187,6 +187,16 @@ export interface HostManagerDeps {
   sessionsServer?: (sessionId: () => string | null, cwd: string | null) => Promise<McpStdioServer | null>;
   isOrchestrator?: (sessionId: string) => boolean;
   appendSystemFor?: (sessionId: string) => string | null;
+  /**
+   * Whether the text a running session started with (`appendSystemFor` then) no longer says what it should: a
+   * companion whose projects you changed. Before the next message, an idle host restarts on the same session to read it.
+   */
+  systemOutdated?: (sessionId: string, startedWith: string | null) => boolean;
+  /**
+   * A session in `cwd` that checks each tool call against a scope (a companion's own, in its folder): the check, read
+   * at each call. Undefined for every other session, which gets no hook.
+   */
+  scopeGuardFor?: (cwd: string) => ((toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string } | null) | undefined;
   /** Who asks on a session's own cards when it is not "Claude Code": a companion's own chat asks as the companion ("Nova"). */
   askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
@@ -306,6 +316,8 @@ export class HostManager {
   private warm: Warm | undefined;
   /** When this app stopped a session's process; its registry entry lingers until the process exits. */
   private readonly closedAt = new Map<string, number>();
+  /** The text each running process started with after Claude Code's prompt, for `systemOutdated`. */
+  private readonly startedSystem = new Map<string, string | null>();
   /**
    * What each session last ran with. Claude Code resumes in its own defaults (and the project's), so a
    * resume after Stop, the idle reaper, a rewind or an app restart would otherwise drop back to them.
@@ -454,6 +466,7 @@ export class HostManager {
    * A fork, or an idle session, just sends.
    */
   async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+    if (!params.fork) await this.refreshSystem(params.sessionId);
     const [host] = await Promise.all([this.ensureHost(params.sessionId, params.fork, 'This session is open in another Claude Code window. Fork it to continue here.'), this.deps.links?.warm(params.text)]);
     const mode = params.mode ?? 'queue';
     let messageUuid: string;
@@ -474,6 +487,20 @@ export class HostManager {
       if (saved?.model || saved?.effort) this.settings.set(sessionId, { model: saved.model, effort: saved.effort });
     } else this.deps.onContinued?.(sessionId);
     return { sessionId, messageUuid, queued };
+  }
+
+  /**
+   * Claude Code reads its system prompt only when its process starts. When the text a running session started with is
+   * out of date (a companion whose projects you changed), an idle process stops here, so the send after it resumes the
+   * session with the text as it is now. A busy one, or one with background tasks, keeps going: stopping it would cut
+   * its work short, and the check runs again at the next message.
+   */
+  private async refreshSystem(sessionId: string): Promise<void> {
+    const host = this.hosts.get(sessionId);
+    if (!host?.active || host.busy || host.info.backgroundTasks.length > 0 || this.starting.has(sessionId)) return;
+    if (!this.deps.systemOutdated?.(sessionId, this.startedSystem.get(sessionId) ?? null)) return;
+    this.deps.log('info', `Restarting ${sessionId}: the text after its system prompt changed`);
+    await this.release(sessionId);
   }
 
   /**
@@ -1254,6 +1281,7 @@ export class HostManager {
 
   /** Forgets what a session ran with (it was moved to the Trash). */
   forget(sessionId: string): void {
+    this.startedSystem.delete(sessionId);
     this.lastMode.delete(sessionId);
     this.picks.delete(sessionId);
     this.settings.delete(sessionId);
@@ -1427,6 +1455,7 @@ export class HostManager {
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),
         skimMarks: this.skimMarks,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
+        ...(this.deps.scopeGuardFor?.(config.cwd) ? { scopeGuard: this.deps.scopeGuardFor(config.cwd) } : {}),
       },
       {
         info: (info) => this.onInfo(host, info),
@@ -1461,6 +1490,7 @@ export class HostManager {
     if (config.mode === 'resume') host.restoreQueue(this.deps.upNext?.list(config.sessionId) ?? []);
     hostRef = host;
     this.hosts.set(config.sessionId, host);
+    this.startedSystem.set(config.sessionId, config.appendSystem ?? null);
     host.start();
     return host;
   }

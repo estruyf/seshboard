@@ -2197,6 +2197,9 @@ export function createEngine(options: EngineOptions): Engine {
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
     appendSystemFor: (id) => companions.systemTextFor(id) ?? orchestrator.systemTextFor(id),
+    systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
+    // A companion's own session keeps to its projects as they are at each call (#424): the hook reads them then.
+    scopeGuardFor: (cwd) => (companions.ofFolder(cwd) ? (name, input) => companions.scopeCheck(cwd, name, input) : undefined),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     planModeInstructionsFor: (cwd) => projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).planModeInstructions?.trim() || null,
     models: appState.get('models') as ModelOption[] | null,
@@ -2242,6 +2245,7 @@ export function createEngine(options: EngineOptions): Engine {
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
     appendSystemFor: (id) => companions.systemTextFor(id) ?? orchestrator.systemTextFor(id),
+    systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),
     profileOf: providerProfileOf,

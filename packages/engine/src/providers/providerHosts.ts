@@ -54,6 +54,8 @@ export interface ProviderHostsDeps {
   sessionsServer?(sessionId: () => string | null, cwd: string | null): Promise<McpStdioServer | null>;
   isOrchestrator?(sessionId: string): boolean;
   appendSystemFor?(sessionId: string): string | null;
+  /** Whether the text a running session started with is out of date (a companion's projects changed): it then resumes anew before the next message. */
+  systemOutdated?(sessionId: string, startedWith: string | null): boolean;
   /** Who asks on a session's own cards in place of its agent's name: a companion's own chat asks as the companion. */
   askerFor?(sessionId: string): string | null;
   /** The provider profile a session belongs to (to resume it with that profile's login). */
@@ -195,6 +197,10 @@ export class ProviderHosts {
    * waits in Up next, `steer` joins the turn at its next step, `now` stops the turn and goes first.
    */
   async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+    // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
+    // changed), an idle session closes here and resumes below with the text as it is now.
+    const running = this.hosts.get(params.sessionId);
+    if (running && !running.inTurn && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [host] = await Promise.all([this.hosts.get(params.sessionId) ?? this.resume(params.sessionId), this.warm(params.text)]);
     const mode = params.mode ?? 'queue';
     if (host.inTurn && mode !== 'steer') {

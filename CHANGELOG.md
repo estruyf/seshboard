@@ -94,6 +94,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A companion stays in the projects you picked.** Change its projects in Settings › Companions and its next message already works from the new list, even while its chat is open. It no longer reads, lists or offers work in other folders, and each command it runs itself asks you first, also read-only ones such as `gh` or `git`.
 - **New sessions start at once again with device sync on.** Start waited up to three seconds for sync to pull your other devices' changes, so it stayed greyed out before the session opened. Sync now pulls while you write the prompt, and Start no longer waits for it.
 - **Ignore in Settings › Sync › Projects.** With Show all on, a project you ignore now says "ignored on this device" and loses its Ignore button. Before, it looked as if Ignore did nothing. Clone here and Locate… still link it later.
 - **A project tag stays a pill.** A project picked with **@** in New session stays a pill when you go to another tab and come back. Before, it turned into plain text.

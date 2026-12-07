@@ -701,3 +701,98 @@ describe('Companions: @Nova in a session, answered back there', () => {
     expect(companions.asks('s-2')).toMatchObject([{ state: 'failed', error: 'Nova was deleted.' }]);
   });
 });
+
+describe('Companions: scope (only the projects you picked, as they are now)', () => {
+  it('writes only the picked projects into its prompt, and says to stay in them', async () => {
+    const { companions, own } = setup();
+    await companions.create({ ...DRAFT, projects: [APP.root] });
+    const text = own[0]!.appendSystem;
+    expect(text).toContain('Projects you reach:\n- app (/work/app)');
+    expect(text).not.toContain('(all the user added)');
+    expect(text).not.toContain('/work/site');
+    expect(text).not.toContain('/work/other');
+    expect(text).toContain('Work only in this project (app)');
+    expect(text).toContain('not even read-only ones such as git or gh');
+  });
+
+  it('refuses an empty pick, which would be stored as All projects', async () => {
+    const { companions } = setup();
+    expect(readCompanionDraft({ ...DRAFT, projects: [] }, [])).toEqual({ error: 'Pick at least one project, or All projects.' });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect(() => companions.update(id, { ...DRAFT, projects: [] })).toThrow('Pick at least one project');
+    expect(companions.infos()[0]!.projects).toEqual([APP.root]);
+  });
+
+  it('keeps "Only the ones I pick" when it is narrowed from All projects, and the next resume reads the new scope', async () => {
+    const { companions, own } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: null });
+    expect(own[0]!.appendSystem).toContain('(all the user added)');
+    companions.update(id, { ...DRAFT, projects: [APP.root] });
+    expect(companions.infos()[0]!.projects).toEqual([APP.root]);
+    const text = companions.systemTextFor('own-1')!;
+    expect(text).toContain('- app (/work/app)');
+    expect(text).not.toContain('/work/other');
+  });
+
+  it('says its running session started with an old scope, but not after notes change', async () => {
+    const { companions, own } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: null });
+    const startedWith = own[0]!.appendSystem;
+    expect(companions.systemOutdated('own-1', startedWith)).toBe(false);
+    // Writing notes changes the text after the role, which never restarts it.
+    await companions.run(id, 'own-1', 'write_notes', { path: 'projects/app.md', text: 'Uses pnpm.' });
+    expect(companions.systemOutdated('own-1', startedWith)).toBe(false);
+    companions.update(id, { ...DRAFT, projects: [APP.root] });
+    expect(companions.systemOutdated('own-1', startedWith)).toBe(true);
+    expect(companions.systemOutdated('own-1', companions.systemTextFor('own-1'))).toBe(false);
+    // New instructions are a new role too; a session that is no companion's never is.
+    companions.update(id, { ...DRAFT, projects: [APP.root], instructions: 'Use main.' });
+    expect(companions.systemOutdated('own-1', companions.systemTextFor('own-1')!.replace('Use main.', 'Branch from dev.'))).toBe(true);
+    expect(companions.systemOutdated('someone-else', null)).toBe(false);
+  });
+
+  it('refuses projects it no longer reaches in every tool, with the scope as it is at the call', async () => {
+    const { companions, sessions, started, orchestrators, toolCalls } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: null });
+    // While it reaches all: a session in other.
+    await companions.run(id, 'own-1', 'start_session', { project: 'other', title: 'Elsewhere fix', prompt: 'Go.' });
+    expect(started).toHaveLength(1);
+    companions.update(id, { ...DRAFT, projects: [APP.root] });
+    sessions.set('secret', { projectRoot: OTHER.root, title: 'Elsewhere', profileId: null });
+    expect((await companions.run(id, 'own-1', 'list_projects', {})).text).toBe('- app (/work/app)');
+    expect((await companions.run(id, 'own-1', 'start_session', { project: 'other', title: 'X', prompt: 'Go.' })).text).toContain('"other" is not one of your projects');
+    expect(started).toHaveLength(1);
+    expect(await companions.run(id, 'own-1', 'start_orchestrator', { project: 'other', goal: 'Do it' })).toMatchObject({ error: true });
+    expect(orchestrators).toEqual([]);
+    const found = (await companions.run(id, 'own-1', 'find_sessions', {})).text;
+    expect(found).toContain('old-1');
+    expect(found).not.toContain('secret');
+    expect(await companions.run(id, 'own-1', 'find_sessions', { project: 'other' })).toMatchObject({ error: true });
+    expect(await companions.run(id, 'own-1', 'read_session', { session: 'secret' })).toMatchObject({ error: true });
+    // The session it started in other while it reached it: out of its list, and it can't message or wait for it.
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('None of the sessions you started are in your projects now.');
+    expect((await companions.run(id, 'own-1', 'message_session', { session: 'worker-1', text: 'Hi' })).text).toContain('a project you no longer reach');
+    expect((await companions.run(id, 'own-1', 'wait_for_session', { session: 'worker-1' })).text).toContain('a project you no longer reach');
+    for (const tool of ['list_pipelines', 'save_trigger', 'run_action', 'repo_info', 'list_triggers', 'clean_worktrees']) {
+      expect(await companions.run(id, 'own-1', tool, { project: 'other' }), tool).toMatchObject({ error: true });
+    }
+    expect(toolCalls).toEqual([]);
+    await companions.run(id, 'own-1', 'repo_info', {});
+    expect(toolCalls).toMatchObject([{ tool: 'repo_info', acting: { projectRoot: APP.root } }]);
+  });
+
+  it('checks its own tool calls against its projects as they are now: other folders are refused, commands ask', async () => {
+    const { companions } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: null });
+    const folder = companions.folderOf(id);
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/work/other/README.md' })).toBeNull();
+    companions.update(id, { ...DRAFT, projects: [APP.root] });
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/work/app/src/index.ts' })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Read', { file_path: join(folder, 'notes.md') })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/work/other/README.md' })).toMatchObject({ decision: 'deny' });
+    expect(companions.scopeCheck(folder, 'Grep', { pattern: 'TODO', path: '/work/site' })).toMatchObject({ decision: 'deny' });
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh repo list' })).toMatchObject({ decision: 'ask' });
+    // A session that is no companion's gets no check.
+    expect(companions.scopeCheck(APP.root, 'Read', { file_path: '/work/other/README.md' })).toBeNull();
+  });
+});

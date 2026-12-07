@@ -158,12 +158,33 @@ export function companionMessageFrom(text: string, session: { title: string } | 
 /** The first message a new companion gets, so its session exists and it says hello. */
 export const COMPANION_GREETING = 'You were just set up in Seshboard. Say hello in one or two sentences: your name, and which projects you reach. Do not call any tools.';
 
-/** What goes after the agent's own system prompt in a companion's session: who it is, what it reaches, your instructions and its notes. */
-export function companionSystemText(c: { name: string; projects: ReadonlyArray<{ name: string; root: string }>; allProjects: boolean; instructions: string; notes: string; notesPath: string; voice?: CompanionVoice; persona?: string }): string {
+/** What a companion's system text is built from: its settings, the projects it reaches now, and its notes index. */
+export interface CompanionSystemInput {
+  name: string;
+  projects: ReadonlyArray<{ name: string; root: string }>;
+  allProjects: boolean;
+  instructions: string;
+  notes: string;
+  notesPath: string;
+  voice?: CompanionVoice;
+  persona?: string;
+}
+
+/**
+ * Everything of a companion's system text but its notes: who it is, what it reaches, your instructions. Its session
+ * restarts with a new one when this changes (you picked other projects), so the agent never works from an old scope.
+ * The notes stay out: they change with every write_notes, and read_notes has the latest anyway.
+ */
+export function companionRoleText(c: Omit<CompanionSystemInput, 'notes'>): string {
   const reach = c.projects.length ? c.projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : '- none yet: the user adds projects in Seshboard';
+  const names = c.projects.map((p) => p.name).join(', ');
   const lines = [
     `You are ${c.name}, a companion in Seshboard. You stay across many jobs and work across the user's projects. You coordinate work; you do not do it yourself.`,
     `Projects you reach${c.allProjects ? ' (all the user added)' : ''}:\n${reach}`,
+    // Picked projects are a limit, not a hint: the user chose them so it stays out of the others, also when it only reads.
+    c.allProjects
+      ? '- Work only in these projects. Do not offer work in folders or repositories that are not in this list.'
+      : `- Work only in ${c.projects.length === 1 ? 'this project' : 'these projects'}${names ? ` (${names})` : ''}: the user picked ${c.projects.length === 1 ? 'it' : 'them'} for you. Do not read, list, search or run commands in other folders or repositories, not even read-only ones such as git or gh, and do not offer work outside ${c.projects.length === 1 ? 'it' : 'them'}. If a question needs another project, say it is outside your projects: the user adds it in Settings › Companions.`,
     '- Your own folder is not a project. Read files in a project to plan or to answer, but do not edit files or run commands that change anything: start a session for that, with the start_session tool, in the right project. The user allows each start on a card.',
     '- A session you start knows nothing of this conversation: give it everything it needs in the prompt. Follow it with list_sessions, read_session, message_session and wait_for_session.',
     '- find_sessions and read_session read any session of your projects, to answer questions about past work.',
@@ -179,6 +200,12 @@ export function companionSystemText(c: { name: string; projects: ReadonlyArray<{
   if (voice) lines.push(voice);
   const instructions = c.instructions.trim();
   if (instructions) lines.push(`Instructions from the user:\n${instructions}`);
+  return lines.join('\n\n');
+}
+
+/** What goes after the agent's own system prompt in a companion's session: `companionRoleText`, then its notes index. */
+export function companionSystemText(c: CompanionSystemInput): string {
+  const lines = [companionRoleText(c)];
   const notes = c.notes.trim();
   if (!notes) lines.push('You have no notes yet.');
   else if (notes.length > NOTES_INDEX_MAX) {

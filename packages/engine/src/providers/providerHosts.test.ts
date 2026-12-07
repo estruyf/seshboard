@@ -133,6 +133,29 @@ describe('ProviderHosts companions (#424)', () => {
     ]);
   });
 
+  it('resumes an idle companion anew before its next message when its scope changed, and not while it is unchanged', async () => {
+    const started: Array<{ instructions: unknown; resume: unknown }> = [];
+    let scope = 'You are Nova. Projects you reach (all the user added): app, other.';
+    const { hosts, driver, turn } = setup([], {
+      sessionCwd: () => '/home/.seshboard/companions/nova',
+      appendSystemFor: (id) => (id === ID ? scope : null),
+      systemOutdated: (id, startedWith) => id === ID && startedWith !== scope,
+    });
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push({ instructions: config.instructions, resume: config.resume ?? null }), start(config, events));
+    await hosts.create({ profileId: 'work-copilot', cwd: '/home/.seshboard/companions/nova', prompt: 'Hello', attachments: [], model: null, appendSystem: scope });
+    turn.end();
+    await send(hosts, 'Still here?');
+    turn.end();
+    expect(started).toHaveLength(1);
+    scope = 'You are Nova. Projects you reach: app.';
+    await send(hosts, 'Check the open issues');
+    expect(started).toEqual([
+      { instructions: 'You are Nova. Projects you reach (all the user added): app, other.', resume: null },
+      { instructions: 'You are Nova. Projects you reach: app.', resume: ID },
+    ]);
+  });
+
   it("looks around only where the driver can, in a fork with the look's server, with the tokens it reports", async () => {
     const { hosts, driver } = setup([], { sessionCwd: () => '/home/.seshboard/companions/nova' });
     expect(hosts.canLook('work-copilot')).toBe(false);

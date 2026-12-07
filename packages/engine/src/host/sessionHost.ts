@@ -123,6 +123,11 @@ export interface HostConfig {
   browser?: McpStdioServer | null;
   /** Only tools that read (`isReadOnlyTool`), through a PreToolUse hook: a read-only pipeline step (#179). */
   readOnly?: boolean;
+  /**
+   * A PreToolUse check for each call, read when the call comes (a companion's scope, which can change while it runs):
+   * `deny` refuses it, `ask` shows its card whatever the settings allow, null lets the usual permissions decide.
+   */
+  scopeGuard?: (toolName: string, input: Record<string, unknown>) => { decision: 'deny' | 'ask'; reason: string } | null;
   /** Let the agent mark its key sentences (Settings › Conversation): `SKIM_MARKS_PROMPT` goes after Claude Code's prompt. */
   skimMarks?: boolean;
   /** The orchestrator's tools (docs/orchestrator.md): Seshboard's `orchestrator` MCP server, tied to this session. */
@@ -229,6 +234,14 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
       const tool = hook as { tool_name?: string; tool_input?: unknown };
       const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: READ_ONLY_STEP_REASON }) } };
+    };
+    options.hooks = { PreToolUse: [{ hooks: [guard] }] };
+  } else if (config.scopeGuard) {
+    const check = config.scopeGuard;
+    const guard: HookCallback = async (hook) => {
+      const tool = hook as { tool_name?: string; tool_input?: unknown };
+      const said = check(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>);
+      return said ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: said.decision, permissionDecisionReason: said.reason } } : {};
     };
     options.hooks = { PreToolUse: [{ hooks: [guard] }] };
   }
