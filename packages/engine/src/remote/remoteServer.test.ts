@@ -125,6 +125,7 @@ async function setup(options: { backoff?: Backoff; onBlocked?: () => void } = {}
       'companion.start': () => ({ sessionId: 's' }),
       'companion.rename': () => ({}),
       'companion.pause': () => ({}),
+      'companion.asks': () => ({ asks: [] }),
       'companion.notes': () => ({ text: '' }),
       'companion.activity': () => ({ today: 0, week: 0 }),
       'companion.suggestion': () => ({}),

@@ -129,3 +129,16 @@ describe('labels', () => {
     expect(uniqueLabel('Fix', ['Fix', 'Fix (2)'])).toBe('Fix (3)');
   });
 });
+
+describe('a message to a companion from a session', () => {
+  it('shows without the note for the companion, old wording or new', async () => {
+    const { companionMessageFrom } = await import('./companions.ts');
+    const sent = `${companionMessageFrom('can you tell me a joke?', { title: 'Joke request' })}\n\n${writeStub('Joke request', ID)}`;
+    expect(sent).toContain('(Sent from the session "Joke request".');
+    expect(parseBriefs(sent).text).toBe('can you tell me a joke?');
+    const old = `can you tell me a joke?\n\n(Sent from the session "Joke request", linked below: read_session reads more of it.)\n\n${writeStub('Joke request', ID)}`;
+    expect(parseBriefs(old).text).toBe('can you tell me a joke?');
+    // Without a brief nothing is taken off.
+    expect(parseBriefs('(Sent from the session "x".)').text).toBe('(Sent from the session "x".)');
+  });
+});

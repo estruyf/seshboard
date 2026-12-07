@@ -298,6 +298,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       notes: () => '',
       activity: () => ({ today: 0, week: 0 }),
       answer: async () => {},
+      asks: (sessionId) => [{ id: 'a1', companionId: 'c1', companionName: 'Nova', fromSessionId: sessionId, text: 'Is it green?', attachments: 0, at: 1, state: 'answered', answer: 'Yes.', error: null, doneAt: 2 }],
     },
     brief: async (sessionId, label) => `Brief of ${label} (${sessionId})`,
     agentMessage: async (sessionId, text) => void calls.push(`agent message to ${sessionId}: ${text}`),
@@ -1370,6 +1371,21 @@ describe('Remote hub', () => {
     hub.limitsChanged();
     await until(() => heard.length >= 2);
     expect(heard).toEqual([`${SESSION}:null`, `${SESSION}:7000`]);
+  });
+
+  it('gives a phone the @Nova questions of a session it may see, and tells it when they change', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    expect((await remote.call('companion.asks', { sessionId: SESSION })).asks.map((a) => a.answer)).toEqual(['Yes.']);
+    await expect(remote.call('companion.asks', { sessionId: HIDDEN })).rejects.toThrow();
+    const heard: string[] = [];
+    remote.on('companion.asks', (event) => heard.push(`${event.sessionId}:${event.asks.map((a) => a.state).join()}`));
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.companionAsksChanged(HIDDEN, []);
+    hub.companionAsksChanged(SESSION, [{ id: 'a2', companionId: 'c1', companionName: 'Nova', fromSessionId: SESSION, text: 'And now?', attachments: 0, at: 3, state: 'working', answer: null, error: null, doneAt: null }]);
+    await until(() => heard.length > 0);
+    expect(heard).toEqual([`${SESSION}:working`]);
   });
 
   it('tells a phone watching a session that its catch-up changed', async () => {

@@ -88,6 +88,7 @@ import {
   remoteOnlyBranches,
   NOTE_FILE_MAX,
   type NamedCompanion,
+  type CompanionAsk,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -248,6 +249,8 @@ export interface RemoteHubOptions {
     notes(id: string, path?: string): string;
     activity(id: string): { today: number; week: number };
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
+    /** What you asked companions from a session (`@Nova …`) and their answers. */
+    asks?(sessionId: string): readonly CompanionAsk[];
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
@@ -787,6 +790,11 @@ export class RemoteHub {
   catchUpChanged(sessionId: string, card: CatchUp | null): void {
     if (card && this.finishing.has(sessionId)) this.sendFinished(sessionId);
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('catchup.changed', { sessionId, catchUp: remoteCatchUp(card) });
+  }
+
+  /** The asks from a session (`@Nova …`) changed: phones watching it get them. */
+  companionAsksChanged(sessionId: string, asks: readonly CompanionAsk[]): void {
+    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.asks', { sessionId, asks: [...asks] });
   }
 
   /** A prompt opened: paired phones that want it get a push. */
@@ -1757,6 +1765,10 @@ export class RemoteHub {
         }
         this.log('info', `Remote: ${device.name} answered a companion's suggestion: ${action}`);
         return {};
+      },
+      'companion.asks': ({ sessionId }) => {
+        this.checkSession(sessionId);
+        return { asks: [...(this.options.companions?.asks?.(sessionId) ?? [])] };
       },
       'companion.notes': ({ id, path }) => {
         try {

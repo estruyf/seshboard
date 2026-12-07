@@ -1,5 +1,5 @@
 import { faceSvg, facePaint, isCompanionBody, isCompanionColor } from '@seshboard/protocol/remote-client';
-import type { RemoteCompanion, RemoteSessions } from '@seshboard/protocol/remote-client';
+import type { AvatarState, RemoteCompanion, RemoteCompanionAsk, RemoteSessions } from '@seshboard/protocol/remote-client';
 
 /*
  * Companions (#424) on the phone: the strip on Home, the group at the top of the drawer, "Started by Nova" and the
@@ -106,4 +106,57 @@ export function phoneFace(c: Pick<RemoteCompanion, 'state'>): 'question' | 'work
 export function faceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color' | 'state'>, dark: boolean): string | null {
   if (c.appearance !== 'face' || !isCompanionBody(c.body) || !isCompanionColor(c.color)) return null;
   return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, phoneFace(c), 32, facePaint(c.color, dark)))}`;
+}
+
+/*
+ * `@Nova …` in a session (#424): your question and the companion's box, apart from the transcript, where you asked.
+ */
+
+/** The face its box shows: done eyes for an answer, error eyes when it failed, working while it works. */
+export const ASK_FACE: Record<RemoteCompanionAsk['state'], AvatarState> = { waiting: 'working', working: 'working', answered: 'done', failed: 'error', stopped: 'idle' };
+
+/** What the box says while there is no answer to show (null: the answer is the content). As on the computer. */
+export function askLine(ask: Pick<RemoteCompanionAsk, 'state' | 'answer' | 'error'>, name: string): string | null {
+  switch (ask.state) {
+    case 'waiting':
+      return `${name} will get to it after its current turn`;
+    case 'working':
+      return `${name} is on it…`;
+    case 'failed':
+      return `${name} couldn't answer: ${ask.error ?? 'something went wrong.'}`;
+    case 'stopped':
+      return `${name} stopped before answering.`;
+    case 'answered':
+      return ask.answer?.trim() ? null : `${name} finished without an answer.`;
+  }
+}
+
+/** A row of the conversation: one of the transcript's items, or a question you asked a companion. */
+export type ConversationRow<I> = { kind: 'item'; key: string; item: I } | { kind: 'ask'; key: string; ask: RemoteCompanionAsk };
+
+/**
+ * The transcript's items with the asks put in by time: each before the first item that came after it (an item's time is
+ * its message's, by the key's uuid), the rest at the end. Items without a time stay where they are.
+ */
+export function withCompanionAsks<I extends { key: string }>(items: readonly I[], asks: readonly RemoteCompanionAsk[], timeOf: ReadonlyMap<string, number | null>): ConversationRow<I>[] {
+  const rows: ConversationRow<I>[] = items.map((item) => ({ kind: 'item', key: item.key, item }));
+  if (!asks.length) return rows;
+  const out: ConversationRow<I>[] = [];
+  const left = [...asks].sort((a, b) => a.at - b.at);
+  for (const row of rows) {
+    const at = timeOf.get(row.key.split(':')[0]!) ?? null;
+    while (at !== null && left.length && left[0]!.at < at) {
+      const ask = left.shift()!;
+      out.push({ kind: 'ask', key: `companion-ask:${ask.id}`, ask });
+    }
+    out.push(row);
+  }
+  for (const ask of left) out.push({ kind: 'ask', key: `companion-ask:${ask.id}`, ask });
+  return out;
+}
+
+/** A companion's 24px face in a state, as an image's address; null for one without a face (the initial is drawn). */
+export function boxFaceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color'>, state: AvatarState, dark: boolean): string | null {
+  if (c.appearance !== 'face' || !isCompanionBody(c.body) || !isCompanionColor(c.color)) return null;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, state, 24, facePaint(c.color, dark)))}`;
 }

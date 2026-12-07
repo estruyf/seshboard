@@ -62,7 +62,7 @@ import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitP
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
-import { MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS } from './companions.ts';
+import { COMPANION_ASK_STATES, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
@@ -222,6 +222,20 @@ const NamedCompanionSchema = z.object({
   persona: z.string().max(MAX_COMPANION_PERSONA),
   pinnedToRail: z.boolean(),
   railOrder: z.number().int().nullable(),
+});
+/** A question you sent a companion from a session (`@Nova …`), and its answer (`CompanionAsk`). */
+const CompanionAskSchema = z.object({
+  id: z.string(),
+  companionId: z.string(),
+  companionName: z.string(),
+  fromSessionId: z.string(),
+  text: z.string(),
+  attachments: z.number().int(),
+  at: z.number(),
+  state: z.enum(COMPANION_ASK_STATES as [CompanionAskState, ...CompanionAskState[]]),
+  answer: z.string().nullable(),
+  error: z.string().nullable(),
+  doneAt: z.number().nullable(),
 });
 /** What New companion and Edit save; the engine checks the name against the others. */
 const CompanionDraftSchema = z.object({
@@ -1729,7 +1743,9 @@ export const contract = {
      * You address a companion (`@Nova …` in a session's message box): your words go to its session, with that session
      * linked (`fromSessionId`). Its session's id (one starts when it has none).
      */
-    'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string() }) },
+    'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string(), askId: z.string().nullable() }) },
+    /** The questions you sent companions from a session (`@Nova …`) and their answers, oldest first. */
+    'companions.asks': { params: z.object({ sessionId: SessionId }), result: z.object({ asks: z.array(CompanionAskSchema) }) },
     /** Pauses or resumes a companion: paused, it starts no sessions. */
     /** The companions pinned to the nav rail, in order (at most `RAIL_PIN_LIMIT`); the others are unpinned. */
     'companions.setRailPins': { params: z.object({ ids: z.array(z.string().min(1).max(100)).max(RAIL_PIN_LIMIT) }), result: z.object({}) },
@@ -2316,6 +2332,8 @@ export const contract = {
     /** An orchestrator was started, or one started, queued or lost a session. */
     'orchestrator.changed': z.object({ orchestrators: z.array(OrchestratorInfoSchema), started: z.array(StartedChildSchema).optional(), links: z.array(AgentLinkSchema).optional() }),
     'companions.changed': z.object({ companions: z.array(NamedCompanionSchema) }),
+    /** A session's asks of companions changed (one was sent, picked up, answered, failed or stopped): all of them. */
+    'companions.asks': z.object({ sessionId: z.string(), asks: z.array(CompanionAskSchema) }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),

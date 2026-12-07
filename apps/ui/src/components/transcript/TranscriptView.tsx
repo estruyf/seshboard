@@ -27,7 +27,8 @@ import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { realBranch, useSessions } from '../../state/sessionsStore.ts';
 import { companionAddressIn, companionOfFolder } from '../../state/companions.ts';
-import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { useCompanions } from '../../state/companionsStore.ts';
+import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
 import { CompanionActivity } from '../companions/CompanionActivity.tsx';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
@@ -120,7 +121,7 @@ import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
 import { backgroundSummary } from './backgroundTasks.ts';
 import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.tsx';
-import { buildDisplayItems, groupActivity, type RenderItem } from './displayItems.ts';
+import { buildDisplayItems, groupActivity, withCompanionAsks, type RenderItem } from './displayItems.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, latestTests } from './skim.ts';
@@ -890,9 +891,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const skimming = conversationView === 'skim';
   // Skim folds a finished turn's messages between tool calls; the turn Claude is on shows everything.
   const folded = useMemo(() => (skimming ? foldedMessages(items, turns, openTurn) : NO_MESSAGES), [skimming, items, turns, openTurn]);
+  // What you asked companions from here (`@Nova …`), each with its answer, where you asked it.
+  const companionAsks = useSessionCompanionAsks(sessionId);
   const renderItems = useMemo<RenderItem[]>(
-    () => (toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items),
-    [items, toolActivity, memoryFolders, folded],
+    () => withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks),
+    [items, toolActivity, memoryFolders, folded, companionAsks],
   );
   /** The first answer after your first message: Auto's line goes above it (-1 before Claude answers). */
   const firstAnswer = useMemo(() => {
@@ -1528,8 +1531,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId);
     if (addressed) {
       const { companion } = addressed;
-      await client.call('companions.message', { id: companion.id, text: addressed.text, fromSessionId: sessionId, attachments });
-      toast(`Sent to ${companion.name}`, { actions: [{ label: 'Open', onSelect: () => void openCompanion(companion.id), data: { 'data-companion-sent-open': companion.name } }] });
+      // Your question shows here at once, then its answer under it (`CompanionAskView`); none of it reaches this session's agent.
+      const local = optimisticAsk({ id: `local-${crypto.randomUUID()}`, companionId: companion.id, companionName: companion.name, fromSessionId: sessionId, text: addressed.text.trim(), attachments: attachments.length, at: Date.now() });
+      useCompanionAsks.getState().optimistic(local);
+      try {
+        await client.call('companions.message', { id: companion.id, text: addressed.text, fromSessionId: sessionId, attachments });
+      } finally {
+        useCompanionAsks.getState().settle(sessionId, local.id);
+      }
       return;
     }
     const typedFast = !otherProvider && !fork && attachments.length === 0 ? fastCommand(text) : null;

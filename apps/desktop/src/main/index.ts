@@ -19352,6 +19352,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
         };
       },
       host: (sessionId, cwd, state) => engine.send({ type: 'smokeQueueHost', sessionId, cwd, state }),
+      endTurn: async (sessionId, reply) => void (await engine.send({ type: 'smokePipelineTurn', sessionId, outcome: 'clean', reply })),
       note: (text) => console.log(`[smoke] ${text}`),
       setPrefs: (patch) => updatePreferences(patch),
       shotBoth: async (name) => {

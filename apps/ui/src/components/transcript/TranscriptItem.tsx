@@ -9,6 +9,7 @@ import { memo, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseActionResults, parseAgentMessage, parseBriefs, parseGithubBlocks, parseRunBriefs, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
+import { CompanionAskView } from '../companions/CompanionReplies.tsx';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -306,7 +307,7 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   // So is what another session's agent sent it (message_session).
   const message = useMemo(() => (item.subagent ? null : parseAgentMessage(item.text)), [item.text, item.subagent]);
   if (update) return <SessionUpdateNote update={update} />;
-  if (message) return <AgentMessageNote message={message} />;
+  if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat.
     <div className="flex justify-end">
@@ -388,6 +389,8 @@ function BuiltInItem({
   live?: LiveTurnInfo | null;
   reveal?: boolean;
 }) {
+  // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
+  if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';

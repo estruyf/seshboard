@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { RemoteCompanion } from '@seshboard/protocol/remote-client';
-import { companionActivity, companionBadge, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
+import type { RemoteCompanion, RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
+import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionActivity, companionBadge, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
 
 const companion = (over: Partial<RemoteCompanion> = {}): RemoteCompanion => ({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], ...over });
 
@@ -59,5 +59,33 @@ describe('faces on the phone', () => {
     expect(decodeURIComponent(image!)).toContain('#f5eee2');
     expect(faceImage({ appearance: 'initial', body: 'cup', color: 'amber', state: 'idle' }, false)).toBeNull();
     expect(faceImage({ state: 'idle' }, false)).toBeNull();
+  });
+});
+
+describe('@Nova in a session, on the phone', () => {
+  const ask = (over: Partial<RemoteCompanionAsk> = {}): RemoteCompanionAsk => ({ id: 'a1', companionId: 'c1', companionName: 'Nova', fromSessionId: 's1', text: 'Green?', attachments: 0, at: 15, state: 'working', answer: null, error: null, doneAt: null, ...over });
+
+  it('puts each question before the first item that came after it, the rest at the end', () => {
+    const items = [{ key: 'm1' }, { key: 'm2:0' }, { key: 'm3' }];
+    const times = new Map<string, number | null>([['m1', 10], ['m2', 20], ['m3', null]]);
+    const rows = withCompanionAsks(items, [ask({ id: 'late', at: 99 }), ask()], times);
+    expect(rows.map((r) => r.key)).toEqual(['m1', 'companion-ask:a1', 'm2:0', 'm3', 'companion-ask:late']);
+    expect(withCompanionAsks(items, [], times).map((r) => r.kind)).toEqual(['item', 'item', 'item']);
+  });
+
+  it('says where the companion stands until it answers, as on the computer', () => {
+    expect(askLine(ask(), 'Nova')).toBe('Nova is on it…');
+    expect(askLine(ask({ state: 'waiting' }), 'Nova')).toBe('Nova will get to it after its current turn');
+    expect(askLine(ask({ state: 'failed', error: 'Nova was deleted.' }), 'Nova')).toBe("Nova couldn't answer: Nova was deleted.");
+    expect(askLine(ask({ state: 'stopped' }), 'Nova')).toBe('Nova stopped before answering.');
+    expect(askLine(ask({ state: 'answered', answer: 'Yes.' }), 'Nova')).toBeNull();
+    expect(ASK_FACE.answered).toBe('done');
+    expect(ASK_FACE.failed).toBe('error');
+  });
+
+  it('draws its 24px face in the answer’s state, or none for the initial', () => {
+    const image = boxFaceImage({ appearance: 'face', body: 'blob', color: 'teal' }, 'done', false);
+    expect(decodeURIComponent(image!)).toContain('width="24"');
+    expect(boxFaceImage({ appearance: 'initial', color: 'teal' }, 'done', false)).toBeNull();
   });
 });

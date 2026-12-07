@@ -6093,7 +6093,12 @@
     },
     {
       "id": "feature:companion-address",
-      "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions, and a toast opens its chat",
+      "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-asks",
+      "name": "@Nova in a session: your question shows there under \"To Nova\", then the companion's answer comes back under it in its own box, in its colour, with its face, the time and Open Nova's chat; \"Nova is on it\" while it works, \"after its current turn\" while it's busy, and why when it couldn't answer; long answers fold with Show all; a message a companion sends a session uses the same box; on your phone too; kept across restarts",
       "page": "sessions/orchestrator"
     },
     {

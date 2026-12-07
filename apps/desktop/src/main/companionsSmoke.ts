@@ -18,6 +18,8 @@ export interface CompanionsSmoke {
   logs: { starts: string; tools: string };
   /** A throwaway git repository, added as a project in the engine only; `remove` takes both away. */
   project(): { path: string; remove(): void };
+  /** Ends a stand-in's turn with a reply, as its agent would (the engine's `smokePipelineTurn`). */
+  endTurn(sessionId: string, reply: string): Promise<void>;
   /** A stand-in session's state (the engine's `smokeQueueHost`). */
   host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
   /** The session the next steps work in, opened again at the end. */
@@ -193,7 +195,24 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!${option}`, 5_000))) return 'the @ list did not offer the companion';
     await js(win, `${option}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
     if (!(await waitInPage(win, `document.querySelector('${box}').value === '@${name} '`, 3_000))) return `picking the companion put ${JSON.stringify(await js(win, `document.querySelector('${box}').value`))} in the box`;
-    await setFieldValue(win, box, '');
+    // Sent, it goes to the companion's stand-in, not this session's: your question shows here at once, and the
+    // companion's answer comes back under it, in its box, when its turn ends.
+    const sendsToWorker = () => lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === workerId).length;
+    const workerSends = sendsToWorker();
+    const ownSends = lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length;
+    await setFieldValue(win, box, `@${name} Is the smoke build green?`);
+    await js(win, `document.querySelector('[data-current-session="${workerId}"] [data-composer-submit]').click()`);
+    const asked = `document.querySelector('[data-current-session="${workerId}"] [data-companion-ask]')`;
+    if (!(await waitInPage(win, `!!${asked} && ${asked}.innerText.includes('Is the smoke build green?')`, 5_000))) return 'your @ question did not show in the session';
+    if (!(await until(() => lines<{ kind: string; sessionId: string; text?: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length > ownSends, 5_000))) return 'the @ question did not reach the companion';
+    const reply = `document.querySelector('[data-current-session="${workerId}"] [data-companion-reply]')`;
+    if (!(await waitInPage(win, `${reply}?.getAttribute('data-companion-reply') === 'working' && ${reply}.innerText.includes('is on it')`, 5_000))) return `no "is on it" under the question (${String(await js(win, `${reply}?.innerText ?? 'no box'`))})`;
+    await deps.endTurn(ownId, 'Yes, **all green**.');
+    const answeredBox = `${reply}?.getAttribute('data-companion-reply') === 'answered' && ${reply}.innerText.includes('all green')`;
+    if (!(await waitInPage(win, answeredBox, 5_000))) return `the companion's answer did not come back in its box (${String(await js(win, `${reply}?.innerText ?? 'no box'`))})`;
+    if (!(await js(win, `!!${reply}.querySelector('[data-companion-avatar][data-avatar-size="24"]') && getComputedStyle(${reply}).getPropertyValue('--companion').trim() !== ''`))) return 'its box has no 24px face or no --companion colour';
+    if (sendsToWorker() !== workerSends) return "the @ question went to the session's own agent too";
+    await deps.shotBoth('companion-ask');
     await js(win, `${bar}.querySelector('[data-started-by-companion-open]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'Open in "Started by" did not open the companion';
 
@@ -289,7 +308,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion created Smokey with its role and persona; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings added an Allow rule, the next start had no card, and the rule said when it applied; Delete automation offered no Allow; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');

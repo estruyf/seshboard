@@ -48,6 +48,7 @@ import {
   type ModelOption,
   type RpcServer,
   type AskEvent,
+  type CompanionAsk,
   type ApiRetry,
   type SessionHostInfo,
   type TerminalInfo,
@@ -726,6 +727,10 @@ export function createEngine(options: EngineOptions): Engine {
       remote?.catchUpChanged(sessionId, card);
     }
     if (name === 'session.ask') remote?.askEvent(payload as AskEvent);
+    if (name === 'companions.asks') {
+      const { sessionId, asks } = payload as { sessionId: string; asks: CompanionAsk[] };
+      remote?.companionAsksChanged(sessionId, asks);
+    }
     // Pipeline runs are part of a phone's list, and what they say is a push.
     if (name === 'runs.changed' || name === 'runs.removed') remote?.sessionsChanged();
     // So are the orchestrators: a start, a queued one and a pull request change the overview there.
@@ -1413,6 +1418,15 @@ export function createEngine(options: EngineOptions): Engine {
    */
   const hostEvents: Required<Pick<HostManagerDeps, 'onInfo' | 'onStream' | 'onMessages' | 'onNotice' | 'onRetract' | 'onClosed' | 'onPermission' | 'onPermissionResolved' | 'onTurnEnd' | 'onCreated' | 'onContinued'>> = {
     onInfo: (info) => {
+      // An ask of a companion that waited in its Up next goes to it as the queue moves on.
+      // Hosts closing at shutdown still report, after the database closed: nothing to move on then.
+      if (info.queue) {
+        try {
+          companions.queueChanged(info.sessionId, info.queue.map((q) => q.id));
+        } catch {
+          // The cache is closed.
+        }
+      }
       // While this app runs a turn, the live messages show it: the file is read once the turn ends or waits for you.
       transcripts.running(info.sessionId, info.state === 'running' || info.state === 'starting');
       // A turn that ended, or a session that closed or failed, writes nothing more.
@@ -1908,9 +1922,11 @@ export function createEngine(options: EngineOptions): Engine {
         appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text })}\n`);
         return;
       }
-      await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
+      const sent = await hosts.send({ sessionId, text, attachments, fork: false, mode: 'queue' });
       sessions.wake(sessionId);
+      return { queued: sent.queued, id: sent.messageUuid };
     },
+    asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
     stub: (label, id) => writeStub(label, id),
     askMessage: async (fromSessionId, name, text) =>
       (
@@ -1922,7 +1938,8 @@ export function createEngine(options: EngineOptions): Engine {
           card: simpleCard('message', 'Allow', [['To', name]], [{ label: 'Message', text: text.slice(0, 40_000) }]),
         })
       ).allowed,
-    lastReply: async (id) => lastTurn(await source.messages(id))?.finalText ?? null,
+    // The smoke test's stand-in companion answers with what the step gave it (`smokePipelineTurn`).
+    lastReply: async (id) => smokeReplies.get(id) ?? lastTurn(await source.messages(id))?.finalText ?? null,
     messageLimits: () => {
       const settings = remote?.status().settings;
       return { perHour: settings?.agentMessagesPerHour ?? MESSAGES_PER_HOUR, withoutYou: settings?.agentMessagesWithoutYou ?? MESSAGES_WITHOUT_YOU };
@@ -4105,6 +4122,7 @@ export function createEngine(options: EngineOptions): Engine {
         setPaused: (id, paused) => companions.setPaused(id, paused),
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
+        asks: (sessionId) => companions.asks(sessionId),
         activity: (id) => {
           const a = companions.activity(id);
           return { today: a.own.today + a.started.today, week: a.own.week + a.started.week };
@@ -5636,7 +5654,7 @@ export function createEngine(options: EngineOptions): Engine {
     'companions.message': async ({ id, text, fromSessionId, attachments }) => {
       const from = fromSessionId ? { sessionId: fromSessionId, title: sessions.get(fromSessionId)?.title || 'A session' } : null;
       try {
-        return { sessionId: await companions.messageFromUser(id, text, from, attachments) };
+        return await companions.messageFromUser(id, text, from, attachments);
       } catch (error) {
         if (error instanceof RpcError) throw error;
         throw new RpcError('INVALID', (error as Error).message);
@@ -5674,6 +5692,7 @@ export function createEngine(options: EngineOptions): Engine {
       }
       return {};
     },
+    'companions.asks': ({ sessionId }) => ({ asks: companions.asks(sessionId) }),
     'companions.setRailPins': ({ ids }) => {
       try {
         companions.setRailPins(ids);
@@ -6794,6 +6813,8 @@ export function createEngine(options: EngineOptions): Engine {
       const cwd = smokeHosts.get(sessionId)?.cwd ?? options.dataDir;
       standInHost({ sessionId, cwd, state: 'idle' });
       await runner?.turnEnded(sessionId, outcome, null);
+      // A companion's own stand-in answers what it was asked from a session (`@Nova …`).
+      companions.turnEnded(sessionId, outcome, null);
     },
     wake: () => {
       scheduler.wake();

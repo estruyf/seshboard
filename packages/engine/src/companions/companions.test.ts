@@ -254,11 +254,11 @@ describe('Companions: addressed by you and by other sessions', () => {
   it('takes your @ message with the session you wrote in linked, and starts its session again when it has none', async () => {
     const { companions, sent, own } = setup();
     const { id } = await companions.create(DRAFT);
-    expect(await companions.messageFromUser(id, 'check the build', { sessionId: 's-9', title: 'Fix login' })).toBe('own-1');
+    expect((await companions.messageFromUser(id, 'check the build', { sessionId: 's-9', title: 'Fix login' })).sessionId).toBe('own-1');
     expect(sent[0]).toEqual({ sessionId: 'own-1', text: expect.stringContaining('check the build') });
     expect(sent[0]!.text).toContain('[link Fix login s-9]');
     companions.sessionRemoved('own-1');
-    expect(await companions.messageFromUser(id, 'hello again', null)).toBe('own-2');
+    expect(await companions.messageFromUser(id, 'hello again', null)).toEqual({ sessionId: 'own-2', askId: null });
     expect(own[1]!.prompt).toBe('hello again');
   });
 
@@ -409,7 +409,7 @@ describe('Companions: on another agent', () => {
     expect(companions.infos()[0]!.sessionId).toBe('own-1');
     companions.update(id, { ...DRAFT, profileId: 'vibe-1' });
     expect(companions.infos()[0]!.sessionId).toBeNull();
-    expect(await companions.messageFromUser(id, 'hello on Vibe', null)).toBe('own-2');
+    expect((await companions.messageFromUser(id, 'hello on Vibe', null)).sessionId).toBe('own-2');
     expect(own[1]!.prompt).toContain('hello on Vibe');
     expect(own[1]!.prompt).toContain('[link Nova own-1]');
     expect(own[1]!.appendSystem).toContain('You are Nova');
@@ -605,5 +605,87 @@ describe('OrchestratorBridge: the companion role', () => {
     // Not a companion's tool.
     expect(await bridge.handle({ id: 2, token, tool: 'hand_off', args: {} })).toMatchObject({ error: true });
     expect(toolsFor('companion').specs.map((s) => s.name)).toEqual(expect.arrayContaining(['start_session', 'write_notes', 'notify_me', 'usage']));
+  });
+});
+
+describe('Companions: @Nova in a session, answered back there', () => {
+  /** A send that queues while the companion's turn runs, as the host does. */
+  function busySetup() {
+    let busy = false;
+    let queueId = 0;
+    const replies = new Map<string, string | null>();
+    const changes: Array<{ sessionId: string; states: string[] }> = [];
+    const env = setup({
+      send: async () => (busy ? { queued: true, id: `q-${++queueId}` } : ((busy = true), { queued: false, id: `m-${++queueId}` })),
+      lastReply: async (id) => replies.get(id) ?? null,
+      asksChanged: (sessionId, asks) => void changes.push({ sessionId, states: asks.map((a) => a.state) }),
+    });
+    return { ...env, replies, changes, idle: () => (busy = false) };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('keeps one ask with its answer, apart from the transcript', async () => {
+    const { companions, replies, sent } = busySetup();
+    const { id } = await companions.create(DRAFT);
+    const { askId } = await companions.messageFromUser(id, 'check the build', { sessionId: 's-1', title: 'Fix login' }, [{ type: 'image', mediaType: 'image/png', data: 'x' }]);
+    expect(companions.asks('s-1')).toMatchObject([{ id: askId, companionName: 'Nova', text: 'check the build', attachments: 1, state: 'working', answer: null }]);
+    replies.set('own-1', 'The build is green.');
+    companions.turnEnded('own-1', 'clean', null);
+    await settle();
+    expect(companions.asks('s-1')).toMatchObject([{ state: 'answered', answer: 'The build is green.' }]);
+    expect(companions.asks('s-1')[0]!.doneAt).not.toBeNull();
+    // Nothing went to the session you asked in.
+    expect(sent.every((m) => m.sessionId !== 's-1')).toBe(true);
+  });
+
+  it('answers two asks in a row, each with its own turn, and waits while the companion is busy', async () => {
+    const { companions, replies, changes, idle } = busySetup();
+    const { id } = await companions.create(DRAFT);
+    await companions.messageFromUser(id, 'first', { sessionId: 's-1', title: 'A' }, []);
+    await companions.messageFromUser(id, 'second', { sessionId: 's-1', title: 'A' }, []);
+    expect(companions.asks('s-1').map((a) => a.state)).toEqual(['working', 'waiting']);
+    expect(changes.at(-1)).toEqual({ sessionId: 's-1', states: ['working', 'waiting'] });
+    replies.set('own-1', 'One.');
+    companions.turnEnded('own-1', 'clean', null);
+    await settle();
+    // The turn that ends before the queue moves on answers the first only.
+    expect(companions.asks('s-1').map((a) => [a.state, a.answer])).toEqual([['answered', 'One.'], ['waiting', null]]);
+    idle();
+    companions.queueChanged('own-1', []);
+    expect(companions.asks('s-1')[1]!.state).toBe('working');
+    replies.set('own-1', 'Two.');
+    companions.turnEnded('own-1', 'clean', null);
+    await settle();
+    expect(companions.asks('s-1').map((a) => a.answer)).toEqual(['One.', 'Two.']);
+  });
+
+  it('fails on an error, stops on a stop, and says so when it finished without an answer', async () => {
+    const { companions, idle } = busySetup();
+    const { id } = await companions.create(DRAFT);
+    for (const [ended, state] of [['error', 'failed'], ['stopped', 'stopped'], ['clean', 'answered']] as const) {
+      idle();
+      await companions.messageFromUser(id, ended, { sessionId: `s-${ended}`, title: 'A' }, []);
+      companions.turnEnded('own-1', ended, null);
+      await settle();
+      expect(companions.asks(`s-${ended}`)[0]!.state).toBe(state);
+    }
+    expect(companions.asks('s-error')[0]!.error).toBeTruthy();
+    expect(companions.asks('s-clean')[0]!.answer).toBe('');
+  });
+
+  it('drops the asks of a deleted session, fails the open ones of a deleted companion, and keeps them across a restart', async () => {
+    const { companions, store, idle, changes } = busySetup();
+    const { id } = await companions.create(DRAFT);
+    await companions.messageFromUser(id, 'one', { sessionId: 's-1', title: 'A' }, []);
+    idle();
+    await companions.messageFromUser(id, 'two', { sessionId: 's-2', title: 'B' }, []);
+    companions.sessionRemoved('s-1');
+    expect(companions.asks('s-1')).toEqual([]);
+    expect(changes.at(-1)).toEqual({ sessionId: 's-1', states: [] });
+    // A restart: a new store on the same database still has it.
+    const again = new CompanionStore((store as unknown as { db: import('node:sqlite').DatabaseSync }).db);
+    expect(again.asksFrom('s-2').map((a) => a.text)).toEqual(['two']);
+    companions.remove(id);
+    expect(companions.asks('s-2')).toMatchObject([{ state: 'failed', error: 'Nova was deleted.' }]);
   });
 });

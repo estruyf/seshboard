@@ -4,6 +4,7 @@ import { parseAgentMessage, parseBriefs, parseGithubBlocks, parseSessionUpdate, 
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
 import { editLines, type resultsByCall } from '../lib/transcript.ts';
 import { Markdown } from './Markdown.tsx';
+import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { toast } from './Toasts.tsx';
 
@@ -14,10 +15,10 @@ import { toast } from './Toasts.tsx';
  * under a finished reply puts all of it in the message box; your messages and Claude's replies are `data-quote-source`,
  * so a selection in them can be quoted too (`SelectionQuote`). Listen reads a finished reply aloud (`ReadAloud`).
  */
-export function ItemView({ item, results, live, onRead, onQuote }: { item: TranscriptItem; results: ReturnType<typeof resultsByCall>; live: boolean; onRead?: () => void; onQuote?: (text: string) => void }) {
+export function ItemView({ item, results, live, onRead, onQuote, companionOf, onOpenSession }: { item: TranscriptItem; results: ReturnType<typeof resultsByCall>; live: boolean; onRead?: () => void; onQuote?: (text: string) => void; /** The companion whose own session this is, for a message one sends (its box, not the dashed note). */ companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession?: ((sessionId: string) => void) | null }) {
   switch (item.kind) {
     case 'message':
-      return <UserMessage message={item.message} />;
+      return <UserMessage message={item.message} companionOf={companionOf} onOpenSession={onOpenSession ?? null} />;
     case 'notice':
       return <p className="text-center text-meta break-words whitespace-pre-wrap text-muted">{item.text}</p>;
     case 'text':
@@ -103,11 +104,17 @@ function NoteMessage({ who, lines, data }: { who: string; lines: string[]; data:
   );
 }
 
-function UserMessage({ message }: { message: RemoteMessage }) {
+function UserMessage({ message, companionOf, onOpenSession }: { message: RemoteMessage; companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession: ((sessionId: string) => void) | null }) {
   const sent = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
   const update = parseSessionUpdate(sent);
   if (update) return <NoteMessage who={`Session update: ${update.title}`} lines={update.lines} data={{ 'data-session-update': update.sessionId }} />;
   const fromAgent = parseAgentMessage(sent);
+  // A companion's message (`message_session`, on this computer) comes in its own box; other agents keep the note.
+  const companion = fromAgent && !fromAgent.computer ? (companionOf?.(fromAgent.sessionId) ?? null) : null;
+  if (fromAgent && companion) {
+    const open = onOpenSession ? () => onOpenSession(fromAgent.sessionId) : null;
+    return <CompanionBox companion={companion} name={companion.name} face="done" at={message.timestamp} text={fromAgent.text} line={null} onOpen={open} data={{ 'data-agent-message': fromAgent.sessionId, 'data-companion-message': companion.name }} />;
+  }
   if (fromAgent) return <NoteMessage who={`Message from ${fromAgent.title}${fromAgent.computer ? ` on ${fromAgent.computer}` : ''}, an agent`} lines={[fromAgent.text]} data={{ 'data-agent-message': fromAgent.sessionId }} />;
   // A linked session's brief and an attached issue are one line each here; what you typed shows as it is.
   const text = withoutContext(sent);

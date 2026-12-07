@@ -146,9 +146,13 @@ export function parseCompanionAddress<C extends { name: string }>(text: string, 
   return companion && rest ? { companion, text: rest } : null;
 }
 
-/** What a companion gets when you address it from a session (`@Nova …`): your words, then that session as a link it reads. */
+/**
+ * What a companion gets when you address it from a session (`@Nova …`): your words, then a note for it on where they
+ * came from, then that session as a link it reads. The note is for the companion only: `parseBriefs` takes it off
+ * the message you see, where the Linked row already says it.
+ */
 export function companionMessageFrom(text: string, session: { title: string } | null): string {
-  return session ? `${text.trim()}\n\n(Sent from the session "${session.title.replace(/\s+/g, ' ').trim()}", linked below: read_session reads more of it.)` : text.trim();
+  return session ? `${text.trim()}\n\n(Sent from the session "${session.title.replace(/\s+/g, ' ').trim()}". Its brief is below. To read more of it, use read_session.)` : text.trim();
 }
 
 /** The first message a new companion gets, so its session exists and it says hello. */
@@ -464,3 +468,40 @@ export function moveRailPin(pins: readonly string[], id: string, to: number): st
 
 /** "Pin to rail" in a companion's menu, with how full the rail is: "2 of 3". */
 export const railPinCount = (pins: readonly string[]): string => `${pins.length} of ${RAIL_PIN_LIMIT}`;
+
+// --- @Nova in a session ----------------------------------------------------------------------------------------------
+
+/**
+ * Where an ask stands (`@Nova …` in a session): waiting while the companion is busy with a turn before it, working
+ * while its turn on it runs, then answered, failed or stopped.
+ */
+export type CompanionAskState = 'waiting' | 'working' | 'answered' | 'failed' | 'stopped';
+export const COMPANION_ASK_STATES: readonly CompanionAskState[] = ['waiting', 'working', 'answered', 'failed', 'stopped'];
+
+/**
+ * A question you sent a companion from a session (`@Nova …`), and its answer: kept per session, apart from its
+ * transcript, and drawn in it where you asked. The session's own agent never reads it.
+ */
+export interface CompanionAsk {
+  id: string;
+  companionId: string;
+  /** Its name when you asked (it stays readable after the companion is deleted). */
+  companionName: string;
+  /** The session you asked in. */
+  fromSessionId: string;
+  /** Your words, without the `@Nova`. */
+  text: string;
+  /** How many pictures went with it. */
+  attachments: number;
+  at: number;
+  state: CompanionAskState;
+  /** Its reply of that turn; empty: it finished without one. Null until it is answered. */
+  answer: string | null;
+  /** Why it failed. */
+  error: string | null;
+  /** When it was answered, failed or stopped. */
+  doneAt: number | null;
+}
+
+/** Whether an ask still waits for its answer. */
+export const isOpenAsk = (ask: Pick<CompanionAsk, 'state'>): boolean => ask.state === 'waiting' || ask.state === 'working';

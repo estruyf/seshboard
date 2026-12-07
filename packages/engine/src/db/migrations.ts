@@ -1344,4 +1344,26 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companions ADD COLUMN rail_pin INTEGER;
   `,
+  // v88: what you asked a companion from a session (`@Nova …`, #424) and its answer, per session and apart from its
+  // transcript, as side questions are. `companion_session_id` is the companion's session that got it; `queue_id` its
+  // place in that session's Up next while it waits. What nothing else has: it survives a cache rebuild.
+  `
+  CREATE TABLE companion_asks (
+    id                   TEXT PRIMARY KEY,
+    companion_id         TEXT NOT NULL,
+    companion_name       TEXT NOT NULL,
+    companion_session_id TEXT,
+    from_session_id      TEXT NOT NULL,
+    text                 TEXT NOT NULL,
+    attachments          INTEGER NOT NULL DEFAULT 0,
+    at                   INTEGER NOT NULL,
+    state                TEXT NOT NULL,
+    queue_id             TEXT,
+    answer               TEXT,
+    error                TEXT,
+    done_at              INTEGER
+  );
+  CREATE INDEX companion_asks_from ON companion_asks (from_session_id, at);
+  CREATE INDEX companion_asks_companion ON companion_asks (companion_session_id, state);
+  `,
 ];

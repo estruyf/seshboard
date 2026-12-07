@@ -1445,3 +1445,22 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
     transition: none;
   }
 }
+
+/*
+ * A companion's message box (#424, `CompanionReplyBox`): its colour as `--companion`, from the light or dark value the
+ * box carries by the mode, so switching needs no render. A tint of it on the card and a border; the text keeps the text
+ * colour.
+ */
+[data-companion-box] {
+  --companion: var(--companion-light);
+  background: color-mix(in srgb, var(--companion) 8%, var(--sb-card));
+  border: 1px solid color-mix(in srgb, var(--companion) 35%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  [data-companion-box] {
+    --companion: var(--companion-dark);
+  }
+}
+.theme-dark [data-companion-box] {
+  --companion: var(--companion-dark);
+}

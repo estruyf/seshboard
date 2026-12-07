@@ -53,6 +53,7 @@ import {
   resolveRule,
   type ImageAttachment,
   type NamedCompanion,
+  type CompanionAsk,
   type LaterDraft,
   type OrchestratorToolResult,
   type SessionStartAsk,
@@ -62,7 +63,7 @@ import {
 } from '@seshboard/protocol';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
-import type { CompanionStore, StoredCompanion } from './companionStore.ts';
+import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
 export interface CompanionsDeps {
@@ -95,8 +96,13 @@ export interface CompanionsDeps {
   brief(from: string, sessionId: string, label: string): Promise<string>;
   /** A project's sessions, newest first; with `query`, those whose conversation has it. */
   findSessions(projectRoot: string, query: string | null, limit: number): Promise<Array<{ id: string; title: string; updatedAt: number }>>;
-  /** Sends to a session (its Up next while it works), with pictures when you sent some. */
-  send(sessionId: string, text: string, attachments?: ImageAttachment[]): Promise<void>;
+  /**
+   * Sends to a session (its Up next while it works), with pictures when you sent some. Says whether it was queued and
+   * the message's id (its Up next entry's while queued); left out (tests, the smoke's stand-ins): sent at once.
+   */
+  send(sessionId: string, text: string, attachments?: ImageAttachment[]): Promise<{ queued: boolean; id: string } | void>;
+  /** The asks sent from a session changed (`@Nova …`): all of them, oldest first. */
+  asksChanged?(sessionId: string, asks: CompanionAsk[]): void;
   /** A link to a session that the receiving session's agent reads as a brief (`writeStub`). */
   stub(label: string, sessionId: string): string;
   /**
@@ -164,6 +170,8 @@ export interface CompanionsDeps {
 }
 
 const fail = (text: string): OrchestratorToolResult => ({ text, error: true });
+/** An ask as the windows see it, without what ties it to the companion's turn. */
+const publicAsk = ({ companionSessionId: _session, queueId: _queue, ...ask }: StoredCompanionAsk): CompanionAsk => ask;
 /** What a Block rule says back. */
 const blockedText = (companion: { name: string }, what: string, project: string) => `The user’s rules don’t let ${companion.name} ${what} in ${project}. Do not try again; tell the user if it matters.`;
 /**
@@ -359,21 +367,78 @@ export class Companions {
   /**
    * You address a companion (`@Nova …` in a session's message box, or its own chat on a phone): your words go to its
    * session, with the session you wrote in linked for it to read. Without a session (it was deleted), one starts with
-   * them. Its session's id.
+   * them. Its session's id, and from a session the ask that brings its answer back there (`companionAsks`).
    */
-  async messageFromUser(id: string, text: string, from: { sessionId: string; title: string } | null, attachments: ImageAttachment[] = []): Promise<string> {
+  async messageFromUser(id: string, text: string, from: { sessionId: string; title: string } | null, attachments: ImageAttachment[] = []): Promise<{ sessionId: string; askId: string | null }> {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
     const body = from ? `${companionMessageFrom(text, from)}\n\n${this.deps.stub(from.title, from.sessionId)}` : text.trim();
-    if (companion.sessionId) {
-      await this.deps.send(companion.sessionId, body, attachments);
-      return companion.sessionId;
+    // From a session: an ask, working at once unless the companion's turn before it runs (then it waits in Up next).
+    const askId = from ? randomUUID() : null;
+    if (from && askId) {
+      this.deps.store.addAsk({ id: askId, companionId: companion.id, companionName: companion.name, companionSessionId: companion.sessionId, fromSessionId: from.sessionId, text: text.trim(), attachments: attachments.length, at: Date.now(), state: 'working', queueId: null });
+      this.asksChanged(from.sessionId);
     }
-    return this.startOwn(companion, body);
+    try {
+      if (companion.sessionId) {
+        const receipt = await this.deps.send(companion.sessionId, body, attachments);
+        if (askId && receipt?.queued && this.deps.store.getAsk(askId)?.state === 'working') this.setAsk(askId, { state: 'waiting', queueId: receipt.id });
+        return { sessionId: companion.sessionId, askId };
+      }
+      const sessionId = await this.startOwn(companion, body);
+      if (askId) this.setAsk(askId, { companionSessionId: sessionId });
+      return { sessionId, askId };
+    } catch (error) {
+      if (askId) this.setAsk(askId, { state: 'failed', error: (error as Error).message });
+      throw error;
+    }
+  }
+
+  // --- Asks: `@Nova …` in a session, answered back there ---------------------------------------------------------------
+
+  /** The asks sent from a session, oldest first, as the windows show them. */
+  asks(sessionId: string): CompanionAsk[] {
+    return this.deps.store.asksFrom(sessionId).map(publicAsk);
+  }
+
+  private asksChanged(fromSessionId: string): void {
+    this.deps.asksChanged?.(fromSessionId, this.asks(fromSessionId));
+  }
+
+  private setAsk(id: string, patch: Parameters<CompanionStore['updateAsk']>[1]): void {
+    const ask = this.deps.store.updateAsk(id, patch);
+    if (ask) this.asksChanged(ask.fromSessionId);
+  }
+
+  /**
+   * A companion's session's Up next changed (`queueIds`, what still waits there): an ask that left it went to the
+   * companion, whose turn on it runs now.
+   */
+  queueChanged(sessionId: string, queueIds: readonly string[]): void {
+    for (const ask of this.deps.store.openAsksOf(sessionId)) if (ask.state === 'waiting' && ask.queueId && !queueIds.includes(ask.queueId)) this.setAsk(ask.id, { state: 'working', queueId: null });
+  }
+
+  /**
+   * A turn of a companion's session ended: the asks it worked on get its reply (clean; an empty one says it finished
+   * without an answer), fail with why (error), or stop. Two that went in one turn both get its reply. The ones still
+   * waiting in Up next are picked up by the turns after it (`queueChanged`).
+   */
+  private async answerAsks(sessionId: string, ended: 'clean' | 'error' | 'stopped', card: CatchUp | null): Promise<void> {
+    const working = this.deps.store.openAsksOf(sessionId).filter((a) => a.state === 'working');
+    if (!working.length) return;
+    const reply = ended === 'clean' ? ((await this.deps.lastReply?.(sessionId).catch(() => null))?.trim() ?? '') : null;
+    for (const ask of working) {
+      if (ended === 'clean') this.setAsk(ask.id, { state: 'answered', answer: reply ?? '' });
+      else if (ended === 'stopped') this.setAsk(ask.id, { state: 'stopped' });
+      else this.setAsk(ask.id, { state: 'failed', error: card?.state === 'error' && card.did[0] ? card.did[0] : 'its turn ended with an error.' });
+    }
   }
 
   /** Deletes a companion. Its folder, notes and the sessions it started stay where they are. */
   remove(id: string): void {
+    const name = this.deps.store.get(id)?.name ?? 'The companion';
+    // What it was still asked fails: nobody will answer it now.
+    for (const ask of this.deps.store.openAsksOfCompanion(id)) this.setAsk(ask.id, { state: 'failed', error: `${name} was deleted.` });
     this.deps.store.remove(id);
     for (const [itemId, item] of this.items) if (item.companionId === id) this.items.delete(itemId);
     this.deps.changed();
@@ -1070,6 +1135,7 @@ export class Companions {
 
   /** A turn ended: waits on it end, and a companion that asked for `report_back` gets a Session update. */
   turnEnded(sessionId: string, ended: 'clean' | 'error' | 'stopped', card: CatchUp | null): void {
+    if (this.ofSession(sessionId)) void this.answerAsks(sessionId, ended, card).catch((error: Error) => this.deps.log('warn', `Companions: an answer did not come back: ${error.message}`));
     const end: WorkerEnd = ended === 'error' || card?.state === 'error' ? 'failed' : card?.state === 'waiting' ? 'waiting' : 'finished';
     const heard = this.waits.ended(sessionId, ended === 'stopped' ? 'stopped' : end, card);
     const starter = this.deps.store.starterOf(sessionId);
@@ -1084,6 +1150,9 @@ export class Companions {
 
   /** A session was deleted: a companion's own one leaves it (the next message starts a new one), a started one its list. */
   sessionRemoved(sessionId: string): void {
+    // The asks sent from it go with it; the ones its companion's chat still had fail.
+    if (this.deps.store.removeAsksFrom(sessionId)) this.deps.asksChanged?.(sessionId, []);
+    for (const ask of this.deps.store.openAsksOf(sessionId)) this.setAsk(ask.id, { state: 'failed', error: `${ask.companionName}'s chat was deleted.` });
     const own = this.ofSession(sessionId);
     if (own) this.deps.store.setSession(own.id, null);
     this.reporting.delete(sessionId);

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, type CompanionAsk, type CompanionAskState, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -38,6 +38,17 @@ export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'create
   color?: CompanionColor | null;
   voice?: CompanionVoice;
 };
+
+/** An ask as stored: what the windows see, and what ties it to the companion's turn. */
+export interface StoredCompanionAsk extends CompanionAsk {
+  /** The companion's session it went to (null while that session starts). */
+  companionSessionId: string | null;
+  /** Its entry in that session's Up next while it waits there. */
+  queueId: string | null;
+}
+
+const ASK_COLUMNS = 'id, companion_id AS companionId, companion_name AS companionName, companion_session_id AS companionSessionId, from_session_id AS fromSessionId, text, attachments, at, state, queue_id AS queueId, answer, error, done_at AS doneAt';
+const readAsk = (row: Record<string, unknown>): StoredCompanionAsk => ({ ...(row as unknown as StoredCompanionAsk), state: COMPANION_ASK_STATES.includes(row.state as CompanionAskState) ? (row.state as CompanionAskState) : 'failed' });
 
 /** A session a companion started. */
 export interface StoredCompanionSession {
@@ -89,6 +100,13 @@ export class CompanionStore {
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
       rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM companions WHERE id = ?'),
+      asksFrom: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE from_session_id = ? ORDER BY at, rowid`),
+      openAsksOf: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE companion_session_id = ? AND state IN ('waiting', 'working') ORDER BY at, rowid`),
+      openAsksOfCompanion: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE companion_id = ? AND state IN ('waiting', 'working') ORDER BY at, rowid`),
+      getAsk: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE id = ?`),
+      addAsk: db.prepare('INSERT INTO companion_asks (id, companion_id, companion_name, companion_session_id, from_session_id, text, attachments, at, state, queue_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      setAsk: db.prepare('UPDATE companion_asks SET state = ?, answer = ?, error = ?, done_at = ?, queue_id = ?, companion_session_id = ? WHERE id = ?'),
+      removeAsksFrom: db.prepare('DELETE FROM companion_asks WHERE from_session_id = ?'),
       clearProjects: db.prepare('DELETE FROM companion_projects WHERE companion_id = ?'),
       addProject: db.prepare('INSERT OR IGNORE INTO companion_projects (companion_id, project_root) VALUES (?, ?)'),
       addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, ?, ?, ?)'),
@@ -283,6 +301,48 @@ export class CompanionStore {
   addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind }): void {
     this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now());
     this.cache = null;
+  }
+
+  // --- Asks (`@Nova …` in a session) ----------------------------------------------------------------------------------
+
+  /** The asks sent from a session, oldest first. */
+  asksFrom(sessionId: string): StoredCompanionAsk[] {
+    return (this.statements.asksFrom.all(sessionId) as Array<Record<string, unknown>>).map(readAsk);
+  }
+
+  /** The asks that still wait for an answer in a companion's session, oldest first. */
+  openAsksOf(companionSessionId: string): StoredCompanionAsk[] {
+    return (this.statements.openAsksOf.all(companionSessionId) as Array<Record<string, unknown>>).map(readAsk);
+  }
+
+  /** A companion's asks that still wait, whichever session they went to. */
+  openAsksOfCompanion(companionId: string): StoredCompanionAsk[] {
+    return (this.statements.openAsksOfCompanion.all(companionId) as Array<Record<string, unknown>>).map(readAsk);
+  }
+
+  getAsk(id: string): StoredCompanionAsk | null {
+    const row = this.statements.getAsk.get(id) as Record<string, unknown> | undefined;
+    return row ? readAsk(row) : null;
+  }
+
+  addAsk(ask: Omit<StoredCompanionAsk, 'answer' | 'error' | 'doneAt'>): void {
+    this.statements.addAsk.run(ask.id, ask.companionId, ask.companionName, ask.companionSessionId, ask.fromSessionId, ask.text, ask.attachments, ask.at, ask.state, ask.queueId);
+  }
+
+  /** Moves an ask on: its state, its answer or why it failed (when it is done, `doneAt` is now). */
+  updateAsk(id: string, patch: Partial<Pick<StoredCompanionAsk, 'state' | 'answer' | 'error' | 'queueId' | 'companionSessionId'>>): StoredCompanionAsk | null {
+    const ask = this.getAsk(id);
+    if (!ask) return null;
+    const next = { ...ask, ...patch };
+    const done = next.state !== 'waiting' && next.state !== 'working';
+    next.doneAt = done ? (ask.doneAt ?? this.now()) : null;
+    this.statements.setAsk.run(next.state, next.answer, next.error, next.doneAt, next.queueId, next.companionSessionId, id);
+    return next;
+  }
+
+  /** A session is gone: the asks sent from it go with it. True when it had some. */
+  removeAsksFrom(sessionId: string): boolean {
+    return Number(this.statements.removeAsksFrom.run(sessionId).changes) > 0;
   }
 
   /** A session is gone (deleted). True when a companion had started it. */

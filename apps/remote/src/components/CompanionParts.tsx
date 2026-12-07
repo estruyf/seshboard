@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowUp, Bot, ChevronRight, Clock, Lightbulb, Play } from 'lucide-react';
+import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
-import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex } from '@seshboard/protocol/remote-client';
-import { ACTIVITY_WORD, companionActivity, companionBadge, companionLine, faceImage, phoneFace, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
+import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
+import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionActivity, companionBadge, companionLine, faceImage, phoneFace, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
 import { Sheet } from './Sheet.tsx';
 import { Button, ComputerTag, SectionHeader } from './ui.tsx';
@@ -364,5 +364,106 @@ export function SuggestionCards({ name, suggestions, onAnswer }: { name: string;
         </SwipeRow>
       ))}
     </section>
+  );
+}
+
+/** A companion as the boxes in a conversation need it: from the list, or just a name for one that was deleted. */
+export type BoxCompanion = Pick<RemoteCompanion, 'name' | 'appearance' | 'body' | 'color'> & { sessionId?: string | null };
+
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** Its face at `size` in a state, or its initial in its colour (violet for one deleted since). */
+function BoxFace({ companion, state, size }: { companion: BoxCompanion; state: AvatarState | 'default'; size: 16 | 24 }) {
+  const dark = useDark();
+  const image = state === 'default' ? null : boxFaceImage(companion, state, dark);
+  if (image) return <img src={image} alt="" width={size} height={size} className="shrink-0" style={{ width: size, height: size }} data-companion-avatar="face" data-avatar-state={state} data-avatar-size={size} />;
+  const color = isCompanionColor(companion.color) ? companion.color : 'violet';
+  return (
+    <span className="flex shrink-0 items-center justify-center rounded-full text-meta font-semibold" style={{ width: size, height: size, background: COMPANION_COLORS[color][dark ? 'dark' : 'light'], color: dark ? '#1d1b2a' : '#fff' }} aria-hidden data-companion-avatar="initial" data-avatar-state={state} data-avatar-size={size}>
+      {companion.name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+/** Your `@Nova …` question where you asked it: on the right, compact, under "To Nova". None of a prompt's actions. */
+export function CompanionAskRow({ ask, companion }: { ask: RemoteCompanionAsk; companion: BoxCompanion }) {
+  return (
+    <div className="flex justify-end">
+      <div className="ml-8 min-w-0 rounded-xl bg-text/6 px-3 py-2 sm:ml-16" data-companion-ask={ask.id} data-companion-ask-state={ask.state}>
+        <p className="mb-0.5 flex items-center gap-1.5 text-meta text-muted">
+          <BoxFace companion={companion} state="default" size={16} />
+          <span>To {ask.companionName}</span>
+        </p>
+        <p className="text-body break-words whitespace-pre-wrap">{ask.text}</p>
+        {ask.attachments > 0 && (
+          <p className="mt-1 flex items-center gap-1 text-meta text-muted">
+            <ImageIcon className="size-3" aria-hidden />
+            {ask.attachments === 1 ? '1 picture' : `${ask.attachments} pictures`}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A companion's message box: its 24px face in the state of what it says, its name, the time and Open Nova's chat, in its
+ * colour (an 8% tint on the card and a 35% border). `text` is what it said; without it, `line` says where it stands.
+ */
+export function CompanionBox({ companion, name, face, at, text, line, onOpen, data }: { companion: BoxCompanion; name: string; face: AvatarState; at: number | null; text: string | null; line: string | null; onOpen: (() => void) | null; data?: Record<`data-${string}`, string | boolean> }) {
+  const dark = useDark();
+  const color = COMPANION_COLORS[isCompanionColor(companion.color) ? companion.color : 'violet'][dark ? 'dark' : 'light'];
+  const [open, setOpen] = useState(false);
+  const long = !!text && text.split('\n').length > 12;
+  return (
+    <article
+      aria-label={`${name}'s answer`}
+      className="min-w-0 rounded-xl px-3 py-2.5"
+      style={{ ['--companion' as string]: color, background: 'color-mix(in srgb, var(--companion) 8%, var(--sb-card))', border: '1px solid color-mix(in srgb, var(--companion) 35%, transparent)' }}
+      data-companion-box
+      data-companion-box-face={face}
+      {...data}
+    >
+      <header className="mb-1 flex min-w-0 items-center gap-2">
+        <BoxFace companion={companion} state={face} size={24} />
+        <span className="min-w-0 truncate text-ui font-semibold">{name}</span>
+        {at !== null && <span className="text-meta text-faint tabular-nums">{clock(at)}</span>}
+        {onOpen && (
+          <button type="button" onClick={onOpen} className="ml-auto min-h-8 shrink-0 rounded-md px-1.5 text-ui text-link hover:bg-border/45" data-companion-box-open>
+            Open {name}'s chat
+          </button>
+        )}
+      </header>
+      {text ? (
+        <>
+          <div className={long && !open ? 'max-h-[12lh] overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%-1lh),transparent)]' : ''} data-quote-source data-companion-box-answer>
+            <Markdown text={text} />
+          </div>
+          {long && (
+            <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="mt-1 -ml-1.5 flex min-h-8 items-center gap-1 rounded-md px-1.5 text-ui text-muted hover:bg-border/45">
+              {open ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
+              {open ? 'Show less' : 'Show all'}
+            </button>
+          )}
+        </>
+      ) : (
+        line && <p className="text-ui text-muted" data-companion-box-line>{line}</p>
+      )}
+    </article>
+  );
+}
+
+/** Your question and, right under it, the companion's box: its answer, or where it stands. */
+export function CompanionAskView({ ask, companion, onOpen }: { ask: RemoteCompanionAsk; companion: BoxCompanion | null; onOpen: (() => void) | null }) {
+  const look: BoxCompanion = companion ?? { name: ask.companionName, appearance: 'initial', color: 'violet' };
+  const line = askLine(ask, ask.companionName);
+  return (
+    <div className="flex flex-col gap-2" data-companion-ask-item={ask.id}>
+      <CompanionAskRow ask={ask} companion={look} />
+      <CompanionBox companion={look} name={ask.companionName} face={ASK_FACE[ask.state]} at={ask.doneAt ?? ask.at} text={line === null ? ask.answer : null} line={line} onOpen={companion ? onOpen : null} data={{ 'data-companion-reply': ask.state }} />
+      <span role="status" aria-live="polite" className="sr-only">
+        {ask.state === 'answered' ? `${ask.companionName} answered` : ''}
+      </span>
+    </div>
   );
 }

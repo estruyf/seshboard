@@ -242,6 +242,25 @@ export const RemoteCompanion = z.object({
 });
 export type RemoteCompanion = z.infer<typeof RemoteCompanion>;
 
+/**
+ * A question you asked a companion from a session (`@Nova …`) and its answer, as a phone gets it: shown in that
+ * session, apart from its transcript. With `REMOTE_FEATURE_COMPANIONS`.
+ */
+export const RemoteCompanionAsk = z.object({
+  id: z.string().max(100),
+  companionId: z.string().max(100),
+  companionName: z.string().max(MAX_COMPANION_NAME),
+  fromSessionId: z.string(),
+  text: z.string().max(MAX_PROMPT_LENGTH),
+  attachments: z.number().int().min(0),
+  at: z.number(),
+  state: z.enum(['waiting', 'working', 'answered', 'failed', 'stopped']),
+  answer: z.string().max(200_000).nullable(),
+  error: z.string().max(2000).nullable(),
+  doneAt: z.number().nullable(),
+});
+export type RemoteCompanionAsk = z.infer<typeof RemoteCompanionAsk>;
+
 export const RemoteSessions = z.object({
   /** Needs you first, then working, then the most recent. */
   sessions: z.array(RemoteSession),
@@ -967,6 +986,8 @@ export const remoteContract = {
     /** Answers one of a companion's suggestions: Start sends it to the companion, Not now and Never put it away. */
     'companion.suggestion': { params: z.object({ id: z.string().min(1).max(100), suggestionId: z.string().min(1).max(100), action: z.enum(['start', 'not-now', 'never']) }), result: z.object({}) },
     /** A companion's notes, to read: its index, or one topic file by its path (`companionNotes.ts`). With `REMOTE_FEATURE_COMPANIONS`. */
+    /** What you asked companions from a session (`@Nova …`) and their answers, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
+    'companion.asks': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ asks: z.array(RemoteCompanionAsk).max(500) }) },
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
     /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
     'automation.get': { params: z.object({}), result: RemoteAutomation },
@@ -992,6 +1013,8 @@ export const remoteContract = {
     'upNext.changed': z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) }),
     /** An answer to Ask about this session coming in, and its end: for the session the phone watches, and for questions it asked. */
     'session.ask': AskEvent,
+    /** The asks from the session the phone watches changed (`companion.asks`). */
+    'companion.asks': z.object({ sessionId: z.string(), asks: z.array(RemoteCompanionAsk).max(500) }),
     /** A profile's plan usage changed (a new check on the computer). */
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /** The usage limit standing of the session the phone watches changed. */

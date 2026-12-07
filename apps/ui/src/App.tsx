@@ -28,6 +28,7 @@ import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.ts
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
 import { useCompanionsSync } from './state/companionsStore.ts';
+import { useCompanionAsksSync } from './state/companionAsksStore.ts';
 import { useCompanionPace } from './components/companions/useCompanionFace.ts';
 import { RailRoomDialog } from './components/companions/RailCompanions.tsx';
 import { WhatsNewHost } from './components/whatsNew/WhatsNewDialog.tsx';
@@ -274,6 +275,7 @@ export function App() {
   usePipelinesSync();
   useOrchestratorSync();
   useCompanionsSync();
+  useCompanionAsksSync();
   useCompanionPace();
   useCatchUpSync();
   useLooseEndsSync();

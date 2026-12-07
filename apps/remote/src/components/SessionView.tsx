@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteCompanionAsk, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
 import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
-import { CompanionActivityBar, CompanionActivitySheet, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
-import { companionActivity, companionOwning, companionStarting, listCompanions } from '../lib/companions.ts';
+import { CompanionActivityBar, CompanionActivitySheet, CompanionAskView, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
+import { companionActivity, companionOwning, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
 import { commitTitle, showsCatchUp } from '../lib/catchUp.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems } from '../lib/steps.ts';
@@ -157,6 +157,21 @@ export function SessionView({
   const [limit, setLimit] = useState<RemoteLimitStanding | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [catchUp, setCatchUp] = useState<CatchUp | null>(null);
+  // What you asked companions from here (`@Nova …`) and their answers, apart from the transcript.
+  const [companionAsks, setCompanionAsks] = useState<RemoteCompanionAsk[]>([]);
+  const takesAsks = features.includes(REMOTE_FEATURE_COMPANIONS);
+  useEffect(() => {
+    setCompanionAsks([]);
+    if (!client || !takesAsks) return;
+    let live = true;
+    // An older computer has no `companion.asks`: nothing to show.
+    void client.call('companion.asks', { sessionId }).then((r) => live && setCompanionAsks(r.asks), () => {});
+    const off = client.on('companion.asks', (event) => event.sessionId === sessionId && setCompanionAsks(event.asks));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [client, sessionId, takesAsks]);
   const [changes, setChanges] = useState<ChangesState | null>(null);
   const ask = useSessionAsk(sessionId);
   /** At 1280px and wider Changes is a panel on the right (remembered in this browser); below that, a sheet. */
@@ -496,6 +511,9 @@ export function SessionView({
             folded={Boolean(card) && !unfolded}
             onUnfold={() => setUnfolded(true)}
             onQuote={quote}
+            asks={companionAsks}
+            companions={companionList}
+            onOpenSession={onOpenSession ?? null}
             header={card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
           {error && (
@@ -649,6 +667,9 @@ function Transcript({
   folded,
   onUnfold,
   onQuote,
+  asks,
+  companions,
+  onOpenSession,
 }: {
   messages: RemoteMessage[];
   results: ReturnType<typeof resultsByCall>;
@@ -667,8 +688,16 @@ function Transcript({
   onUnfold: () => void;
   /** Quote: a reply, or what you selected, into the message box. */
   onQuote: (text: string) => void;
+  /** Your `@Nova …` questions from this session, put in where you asked them. */
+  asks: readonly RemoteCompanionAsk[];
+  companions: readonly ListedCompanion[];
+  onOpenSession: ((sessionId: string) => void) | null;
 }) {
   const items = useMemo(() => transcriptItems(messages), [messages]);
+  const rows = useMemo(() => withCompanionAsks(items, asks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), [items, asks, messages]);
+  const lastKey = items.at(-1)?.key;
+  const companionOf = (sessionId: string) => companions.find((c) => c.sessionId === sessionId) ?? null;
+  const openChat = (c: ListedCompanion | null) => (c?.sessionId && onOpenSession ? () => onOpenSession(c.sessionId!) : null);
   const since = useMemo(() => turnStart(messages), [messages]);
   // When each finished turn ended and how long it took, under its last reply.
   const ends = useMemo(() => turnEnds(messages, working), [messages, working]);
@@ -757,11 +786,16 @@ function Transcript({
                 </div>
               )}
               <div className="flex flex-col gap-4">
-                {items.map((item, index) => {
+                {rows.map((row) => {
+                  if (row.kind === 'ask') {
+                    const companion = companions.find((c) => c.id === row.ask.companionId) ?? null;
+                    return <CompanionAskView key={row.key} ask={row.ask} companion={companion} onOpen={openChat(companion)} />;
+                  }
+                  const item = row.item;
                   const end = item.kind === 'text' ? ends.get(item.key) : undefined;
                   return (
                     <Fragment key={item.key}>
-                      <ItemView item={item} results={results} live={working && index === items.length - 1} onRead={end ? () => setReading(item.key) : undefined} onQuote={onQuote} />
+                      <ItemView item={item} results={results} live={working && item.key === lastKey} onRead={end ? () => setReading(item.key) : undefined} onQuote={onQuote} companionOf={companionOf} onOpenSession={onOpenSession} />
                       {end && (
                         <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
                           {turnLine(end)}
