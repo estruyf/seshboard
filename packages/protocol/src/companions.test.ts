@@ -16,6 +16,7 @@ describe('companion rules', () => {
     expect(ruleChoicesFor('delete')).toEqual(['ask', 'block']);
     expect(ruleChoicesFor('clean_worktrees')).toEqual(['ask', 'block']);
     expect(ruleChoicesFor('save_pipeline')).toEqual(['ask', 'allow', 'block']);
+    expect(ruleChoicesFor('run_commands')).toEqual(['ask', 'allow', 'block']);
     expect(resolveRule([rule({ tool: 'delete', choice: 'allow' })], 'delete', '/w/app').choice).toBe('ask');
     expect(resolveRule([rule({ tool: 'clean_worktrees', choice: 'block' })], 'clean_worktrees', '/w/app').choice).toBe('block');
   });
@@ -67,8 +68,8 @@ describe('how much on its own: presets', () => {
 
   it('maps each preset to its Allows in all projects', () => {
     expect(presetTools('ask')).toEqual([]);
-    expect(presetTools('sessions')).toEqual(['start_session', 'message_session']);
-    expect(presetTools('automation')).toEqual(['start_session', 'start_orchestrator', 'message_session', 'save_pipeline', 'run_pipeline', 'save_trigger', 'save_schedule', 'save_action', 'set_paused', 'check_trigger_now', 'run_schedule_now', 'run_action']);
+    expect(presetTools('sessions')).toEqual(['start_session', 'message_session', 'run_commands']);
+    expect(presetTools('automation')).toEqual(['start_session', 'start_orchestrator', 'message_session', 'run_commands', 'save_pipeline', 'run_pipeline', 'save_trigger', 'save_schedule', 'save_action', 'set_paused', 'check_trigger_now', 'run_schedule_now', 'run_action']);
   });
 
   it('never allows a tool that always asks', () => {
@@ -87,12 +88,27 @@ describe('how much on its own: presets', () => {
     expect(autonomyPresetOf([allow('start_session')])).toBe('custom');
     expect(autonomyPresetOf([allow('start_session', '/w/app'), allow('message_session', '/w/app')])).toBe('custom');
     expect(autonomyPresetOf([allow('start_session'), allow('message_session'), rule({ tool: 'delete', choice: 'block' })])).toBe('custom');
-    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), allow('run_pipeline')])).toBe('custom');
+    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), allow('run_commands'), allow('run_pipeline')])).toBe('custom');
+    expect(autonomyPresetOf([allow('run_commands')])).toBe('custom');
+    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), rule({ tool: 'run_commands', choice: 'block' })])).toBe('custom');
+  });
+
+  it('keeps a companion saved with the old sessions preset asking for shell commands: Custom, not silently allowed', () => {
+    const before = [allow('start_session'), allow('message_session')];
+    expect(autonomyPresetOf(before)).toBe('custom');
+    expect(resolveRule(before, 'run_commands', null).choice).toBe('ask');
+    expect(presetChanges(before, 'sessions')).toEqual([{ projectRoot: null, tool: 'run_commands', choice: 'allow' }]);
+  });
+
+  it('leaves shell commands at Ask in Ask me every time, and allows them in the other two', () => {
+    expect(apply([allow('run_commands')], 'ask')).toEqual([]);
+    expect(resolveRule(apply([], 'sessions'), 'run_commands', null).choice).toBe('allow');
+    expect(resolveRule(apply([], 'automation'), 'run_commands', null).choice).toBe('allow');
   });
 
   it('treats an Ask for all projects, and an Allow on what always asks, as no rule', () => {
     expect(autonomyPresetOf([rule({ tool: 'run_pipeline', choice: 'ask' })])).toBe('ask');
-    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), allow('delete')])).toBe('sessions');
+    expect(autonomyPresetOf([allow('start_session'), allow('message_session'), allow('run_commands'), allow('delete')])).toBe('sessions');
   });
 
   it('turns any rules into the preset, and changes nothing that already matches', () => {
@@ -100,6 +116,9 @@ describe('how much on its own: presets', () => {
     for (const preset of AUTONOMY_PRESETS) expect(autonomyPresetOf(apply(mixed, preset))).toBe(preset);
     expect(apply(mixed, 'ask')).toEqual([]);
     expect(presetChanges(apply([], 'sessions'), 'sessions')).toEqual([]);
-    expect(presetChanges([allow('message_session')], 'sessions')).toEqual([{ projectRoot: null, tool: 'start_session', choice: 'allow' }]);
+    expect(presetChanges([allow('message_session')], 'sessions')).toEqual([
+      { projectRoot: null, tool: 'start_session', choice: 'allow' },
+      { projectRoot: null, tool: 'run_commands', choice: 'allow' },
+    ]);
   });
 });

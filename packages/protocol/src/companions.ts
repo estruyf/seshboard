@@ -399,8 +399,12 @@ export const COMPANION_AUTOMATION_WRITES = ['save_pipeline', 'run_pipeline', 'sa
 export const COMPANION_AUTOMATION_READS = ['list_pipelines', 'get_run', 'check_pipeline', 'list_triggers', 'list_schedules', 'list_actions', 'repo_info', 'check_trigger'] as const;
 export type CompanionAutomationTool = (typeof COMPANION_AUTOMATION_WRITES)[number] | (typeof COMPANION_AUTOMATION_READS)[number];
 
-/** The tools a rule can be about. */
-export const RULE_TOOLS = ['start_session', 'start_orchestrator', 'message_session', ...COMPANION_AUTOMATION_WRITES] as const;
+/**
+ * The tools a rule can be about. `run_commands` is the companion's own shell (Bash, PowerShell): Ask puts each command
+ * on a card, Allow leaves it to its chat's mode (a command that reaches outside its projects still asks), Block refuses
+ * every one.
+ */
+export const RULE_TOOLS = ['start_session', 'start_orchestrator', 'message_session', 'run_commands', ...COMPANION_AUTOMATION_WRITES] as const;
 export type RuleTool = (typeof RULE_TOOLS)[number];
 export const isRuleTool = (value: string): value is RuleTool => (RULE_TOOLS as readonly string[]).includes(value);
 
@@ -409,6 +413,7 @@ export const RULE_TOOL_LABELS: Record<RuleTool, string> = {
   start_session: 'Start sessions',
   start_orchestrator: 'Start orchestrators',
   message_session: 'Message its sessions',
+  run_commands: 'Run shell commands',
   save_pipeline: 'Save pipelines',
   run_pipeline: 'Run pipelines',
   save_trigger: 'Save triggers',
@@ -429,6 +434,9 @@ export const RULE_TOOL_LABELS: Record<RuleTool, string> = {
 export const ALWAYS_ASK: readonly RuleTool[] = ['delete', 'clean_worktrees'];
 /** The choices a rule for `tool` may have: no Allow for the ones that always ask. */
 export const ruleChoicesFor = (tool: RuleTool): readonly RuleChoice[] => (ALWAYS_ASK.includes(tool) ? ['ask', 'block'] : RULE_CHOICES);
+
+/** Tools whose rule is for all projects only: the companion's own shell runs in its own folder, not in a project. */
+export const ALL_PROJECTS_ONLY: readonly RuleTool[] = ['run_commands'];
 
 /** A rule as stored: for one project (its folder) or all of them (`null`). */
 export interface CompanionRule {
@@ -470,15 +478,15 @@ export const AUTONOMY_PRESETS: readonly AutonomyPreset[] = ['ask', 'sessions', '
 
 /** What each preset is called and what it does, in a line. */
 export const AUTONOMY_PRESET_TEXT: Record<AutonomyPreset, { label: string; line: string }> = {
-  ask: { label: 'Ask me every time', line: 'Each start, message and automation change waits for your Allow on a card.' },
-  sessions: { label: 'Start and steer sessions on its own', line: 'It starts sessions and messages them without a card. Automation still asks.' },
+  ask: { label: 'Ask me every time', line: 'Each start, message, shell command and automation change waits for your Allow on a card.' },
+  sessions: { label: 'Start and steer sessions on its own', line: 'It starts sessions and messages them without a card. Its shell commands follow its chat’s mode. Automation still asks.' },
   automation: { label: 'Also run automation', line: 'It also runs and saves pipelines, triggers, schedules and actions without a card.' },
 };
 
 /** The tools a preset allows, in `RULE_TOOLS` order. */
 export function presetTools(preset: AutonomyPreset): RuleTool[] {
   if (preset === 'ask') return [];
-  if (preset === 'sessions') return ['start_session', 'message_session'];
+  if (preset === 'sessions') return ['start_session', 'message_session', 'run_commands'];
   return RULE_TOOLS.filter((tool) => ruleChoicesFor(tool).includes('allow'));
 }
 

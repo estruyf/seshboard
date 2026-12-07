@@ -359,10 +359,10 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (await js(win, `[...document.querySelectorAll('[role=listbox] [role=option]')].some((o) => o.innerText.trim() === 'Allow')`)) return 'Delete automation offers Allow';
     await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await waitInPage(win, `!document.querySelector('[role=listbox]')`, 2_000);
-    // How much on its own: Start and steer sessions sets its two Allows; Also run automation never allows what always asks.
+    // How much on its own: Start and steer sessions sets its three Allows (shell commands too); Also run automation never allows what always asks.
     const ruleKeys = `[...${settingsCard}.querySelectorAll('[data-companion-rule]')].map((r) => r.dataset.companionRule).sort().join()`;
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="sessions"]').click()`);
-    if (!(await waitInPage(win, `${ruleKeys} === 'message_session:all,start_session:all' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'sessions' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return `Start and steer sessions left the rules ${String(await js(win, ruleKeys))}`;
+    if (!(await waitInPage(win, `${ruleKeys} === 'message_session:all,run_commands:all,start_session:all' && ${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'sessions' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return `Start and steer sessions left the rules ${String(await js(win, ruleKeys))}`;
     await deps.shotBoth('companion-settings-presets');
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-preset="automation"]').click()`);
     if (!(await waitInPage(win, `${settingsCard}.querySelector('[data-companion-autonomy]')?.dataset.companionAutonomy === 'automation' && !${settingsCard}.querySelector('[data-companion-autonomy][aria-busy]')`, 5_000))) return 'Also run automation did not take';

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
@@ -393,7 +393,9 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
     <div className="flex flex-col gap-2" data-companion-rules>
       <div>
         <h4 className="text-ui font-semibold text-text">Rules</h4>
-        <p className="text-meta text-muted">Each start, message and automation change asks you on a card, unless a rule here allows or blocks it.</p>
+        <p className="text-meta text-muted">
+          Each start, message, shell command and automation change asks you on a card, unless a rule here allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first). A command that reaches outside its projects still asks.
+        </p>
       </div>
       <AutonomySetting companion={companion} />
       {companion.rules.length > 0 && (
@@ -420,6 +422,8 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
           options={RULE_TOOLS.map((t) => ({ value: t, label: RULE_TOOL_LABELS[t], ...(ALWAYS_ASK.includes(t) ? { hint: 'Always asks' } : {}) }))}
           onChange={(v) => {
             setTool(v as RuleTool);
+            // Its own shell is no project's: that rule is for all projects.
+            if (ALL_PROJECTS_ONLY.includes(v as RuleTool)) setProject(ALL);
             // No Allow for what always asks: Block is the rule left to set.
             if (!ruleChoicesFor(v as RuleTool).includes(choice)) setChoice('block');
           }}
@@ -427,7 +431,7 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
           dataAttrs={{ 'data-companion-rule-tool': tool }}
         />
         <span className="text-meta text-muted">in</span>
-        <Select className={SELECT_FIELD} label="Project" value={project} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
+        <Select className={SELECT_FIELD} label="Project" value={project} disabled={ALL_PROJECTS_ONLY.includes(tool)} tooltip={ALL_PROJECTS_ONLY.includes(tool) ? 'A rule for all projects' : undefined} options={[{ value: ALL, label: 'All projects' }, ...projects.map((root) => ({ value: root, label: nameOf(root) }))]} onChange={setProject} dataAttrs={{ 'data-companion-rule-project': true }} />
         <Select className={SELECT_FIELD} label="Choice" value={choice} options={choicesFor(tool)} onChange={(v) => setChoice(v as RuleChoice)} dataAttrs={{ 'data-companion-rule-new-choice': choice }} />
         <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => set(project === ALL ? null : project, tool, choice)} data-companion-rule-add>
           Add rule
@@ -482,7 +486,7 @@ function NoRulesHint({ companion }: { companion: NamedCompanion }) {
       }
       data-companion-rules-hint
     >
-      {companion.name} asks you before every start and message. Let it act on its own?
+      {companion.name} asks you before every start, message and shell command. Let it act on its own?
     </Notice>
   );
 }

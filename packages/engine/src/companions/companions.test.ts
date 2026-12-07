@@ -796,4 +796,23 @@ describe('Companions: scope (only the projects you picked, as they are now)', ()
     // A session that is no companion's gets no check.
     expect(companions.scopeCheck(APP.root, 'Read', { file_path: '/work/other/README.md' })).toBeNull();
   });
+
+  it.skipIf(process.platform === 'win32')('lets Run shell commands, a rule for all projects, leave its commands to the chat’s mode, except one outside its projects', async () => {
+    const { companions } = setup({ reposOf: (root) => (root === APP.root ? ['estruyf/app'] : []) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const folder = companions.folderOf(id);
+    // No rule (also every companion from before the rule existed): each command asks.
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'git status' })).toMatchObject({ decision: 'ask' });
+    expect(() => companions.setRule(id, APP.root, 'run_commands', 'allow')).toThrow('for all projects');
+    companions.setRule(id, null, 'run_commands', 'allow');
+    expect(companions.scopeCheck(folder, 'Bash', { command: `cd ${APP.root} && git status` })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh pr list -R estruyf/app' })).toBeNull();
+    expect(companions.rulesOf(id)[0]!.lastAppliedAt).not.toBeNull();
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh pr list -R estruyf/other' })).toMatchObject({ decision: 'ask', reason: expect.stringContaining('outside the companion’s projects') });
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'cat /work/site/README.md' })).toMatchObject({ decision: 'ask' });
+    // Path tools stay refused outside its projects.
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/work/site/README.md' })).toMatchObject({ decision: 'deny' });
+    companions.setRule(id, null, 'run_commands', 'block');
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'git status' })).toMatchObject({ decision: 'deny' });
+  });
 });

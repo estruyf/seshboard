@@ -51,6 +51,8 @@ import {
   COMPANION_AUTOMATION_READS,
   COMPANION_AUTOMATION_WRITES,
   isRuleTool,
+  ALL_PROJECTS_ONLY,
+  RULE_TOOL_LABELS,
   ruleChoicesFor,
   resolveRule,
   type ImageAttachment,
@@ -169,6 +171,11 @@ export interface CompanionsDeps {
   messageLimits?(): { perHour: number; withoutYou: number };
   /** Tokens of these sessions, today and over the last 7 days (Usage's by-session rows). */
   tokens?(sessionIds: readonly string[], profileId: string | null): { today: number; week: number };
+  /**
+   * A project's GitHub repositories (`owner/name`, lowercased), read without waiting: a `gh` command that names another
+   * asks, even with Run shell commands allowed. None when left out.
+   */
+  reposOf?(root: string): readonly string[];
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -501,12 +508,23 @@ export class Companions {
 
   /**
    * The scope hook of a companion's own session (`cwd` in its folder): a path outside its projects as they are now is
-   * refused, and each shell command asks. Null for a session that is no companion's.
+   * refused, and its shell commands follow its Run shell commands rule (Ask by default). Null for a session that is no
+   * companion's.
    */
   scopeCheck(cwd: string, name: string, input: Record<string, unknown>): ScopeCheck {
     const companion = this.ofFolder(cwd);
     if (!companion) return null;
-    return companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...this.projectsOf(companion).map((p) => p.root)], process.platform, homedir());
+    const projects = this.projectsOf(companion);
+    const shellTool = name === 'Bash' || name === 'PowerShell';
+    const { choice, rule } = shellTool ? resolveRule(this.deps.store.rulesOf(companion.id), 'run_commands', null) : { choice: 'ask' as const, rule: null };
+    const repos = shellTool && choice === 'allow' ? [...new Set(projects.flatMap((p) => this.deps.reposOf?.(p.root) ?? []))] : [];
+    const said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root)], process.platform, homedir(), { rule: choice, repos });
+    // The rule decided when no card was shown because of it: marked, for Settings.
+    if (rule && shellTool && said?.decision !== 'ask') {
+      this.deps.store.ruleApplied(rule);
+      this.deps.changed();
+    }
+    return said;
   }
 
   // --- Its tools -----------------------------------------------------------------------------------------------------
@@ -654,6 +672,7 @@ export class Companions {
     if (!this.deps.store.get(id)) throw new Error('No such companion.');
     if (!isRuleTool(tool)) throw new Error(`No rule for ${tool}.`);
     if (choice && !ruleChoicesFor(tool).includes(choice)) throw new Error(`${tool} always asks on its card: a rule can only block it.`);
+    if (choice && projectRoot !== null && ALL_PROJECTS_ONLY.includes(tool)) throw new Error(`${RULE_TOOL_LABELS[tool]} is a rule for all projects.`);
     this.deps.store.setRule(id, projectRoot, tool, choice);
     this.deps.changed();
   }

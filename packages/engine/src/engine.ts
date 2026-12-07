@@ -145,7 +145,7 @@ import { hookedCacheKey, listMods } from './host/modsCatalog.ts';
 import { ActionStore, expandCommand, suggestActions } from './actions/actionStore.ts';
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
-import { originRemote } from './canvas/originRemote.ts';
+import { githubRemotes, originRemote } from './canvas/originRemote.ts';
 import { canvasIdleMs, isPaused, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
@@ -1855,6 +1855,8 @@ export function createEngine(options: EngineOptions): Engine {
     store: companionStore,
     folder: join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), COMPANIONS_FOLDER),
     projects: () => listProjects().map((p) => ({ root: p.root, name: p.name })),
+    // Read from each project's git config without starting git: the scope hook waits for it on every shell command.
+    reposOf: (root) => githubRemotes(resolver.resolve(root).gitDir),
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       const host = hostSession(id);
