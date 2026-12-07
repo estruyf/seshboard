@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 
@@ -64,6 +65,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
   let workerId = '';
   let orchestratorId = '';
   let allowedId = '';
+  // Its view (#424): a second orchestrator Allowed on the inline card, and a session outside its world that asks.
+  const viewIds: string[] = [];
   let vibeId = '';
   let vibeFolder = '';
   try {
@@ -204,6 +207,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `${peek}.querySelector('[data-companion-peek-open]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]') && !${peek}`, 5_000))) return 'Show the question did not open its session';
     await js(win, `window.__companionHops = 0`);
+    // The card is in the conversation now (#424), drawn once the chat has loaded.
+    if (!(await waitInPage(win, `!!${card}?.querySelector('[data-permission-allow]')`, 5_000))) return 'its question did not show as a card in its chat';
     await js(win, `${card}.querySelector('[data-permission-allow]').click()`);
     const answered = await until(() => lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(beforeTools).some((a) => a.sessionId === ownId && a.tool === 'start_session'), 8_000);
     if (!answered) return 'start_session did not answer after Allow';
@@ -331,6 +336,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${onRail}?.dataset.selected === 'true' && !!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'a click on its face did not open its chat and select the face';
     if (await js(win, `${sessionsItem}.dataset.selected === 'true' || document.querySelectorAll('[data-nav-rail] [data-nav-current]').length !== 1`)) return 'Sessions is selected on the rail too while the companion’s chat is open';
     await deps.shot('companion-rail-selected');
+    const inView = await companionViewChecks(win, deps, { name, ownId, project: project.path, beforeTools, ids: viewIds, onRail });
+    if (inView) return inView;
     // Back to Settings › Companions, through its row's Edit…, for the rest of the step.
     await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
     if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit… after its chat opened from the rail';
@@ -383,13 +390,63 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!onVibe.startsWith('ok')) return onVibe;
     return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's three steps (Who, Where, How much on its own) created Smokey with its role and persona, Back kept its name and step 3 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Delete automation offered no Allow; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
-    for (const id of [workerId, orchestratorId, allowedId].filter(Boolean)) deps.host(id, project.path, 'closed');
+    for (const id of [workerId, orchestratorId, allowedId, ...viewIds].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
     if (vibeId) deps.host(vibeId, vibeFolder, 'closed');
     // A dialog left open by a failure: its Cancel.
     await js(win, `[...document.querySelectorAll('[data-companion-dialog] button, [data-companion-delete-confirm] button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`).catch(() => {});
     project.remove();
     await deps.home();
+  }
+}
+
+/**
+ * A companion's view (#424, boards 8 to 10), entered by the click on its face on the rail just before: its panel and
+ * its chat's header, the rail's counts hidden. Its question Allowed on the inline card folds to one line. A session
+ * outside its world that asks shows on the title bar's chip, whose item leaves the view and opens it. Back in the view,
+ * Esc puts back what was there before.
+ */
+async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ctx: { name: string; ownId: string; project: string; beforeTools: number; ids: string[]; onRail: string }): Promise<string | null> {
+  const { name, ownId, project } = ctx;
+  const nav = `document.querySelector('[data-nav-rail]')`;
+  const panel = `document.querySelector('[data-companion-panel="${name}"]')`;
+  if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-companion-panel-chat][data-selected]') && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header="${name}"]')`, 5_000))) return 'a click on its face did not open its view (its panel and its chat header)';
+  if (!(await js(win, `!!${nav}.dataset.companionView && !!${panel}.querySelector('[data-companion-panel-group="needs-you"]') && !!${panel}.querySelector('[data-companion-view-leave]')`))) return 'its panel has no Needs you or no Leave';
+  if (!(await js(win, `!${nav}.querySelector('[data-needs-you-pill], [data-nav-upcoming-count]') && !document.querySelector('[data-current-session="${ownId}"] [data-tool-rail]')`))) return 'the rail kept its counts, or its chat kept the tools rail';
+  // Its question, inline in its chat: Allow folds it to one line.
+  const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(ctx.beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_orchestrator').length;
+  deps.tool(ownId, 'start_orchestrator', { project, goal: 'A second smoke run' });
+  const inline = `document.querySelector('[data-current-session="${ownId}"] [data-companion-question]')`;
+  if (!(await waitInPage(win, `!!${inline}?.querySelector('[data-permission-allow]') && ${inline}.getAttribute('role') === 'group' && !document.querySelector('[data-current-session="${ownId}"] [data-permissions]')`, 8_000))) return 'its question did not show as one inline card in its chat';
+  await js(win, `${inline}.querySelector('[data-permission-allow]').click()`);
+  if (!(await waitInPage(win, `!${inline} && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-question-answered="allowed"]')`, 8_000))) return 'Allow on the inline card did not fold it to one line';
+  const started = lines<{ sessionId: string; tool: string; result: { text: string } }>(deps.logs.tools).slice(ctx.beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_orchestrator')[startsBefore];
+  const second = started ? (/as session (\S+)\./.exec(started.result.text)?.[1] ?? '') : '';
+  if (second) ctx.ids.push(second);
+  await deps.shotBoth('companion-view');
+  // A session outside its world asks (seeded in the window): the chip says so, and its item leaves the view and opens it.
+  const otherId = randomUUID();
+  if (!(await js(win, `window.__smoke.summaries.seed(${JSON.stringify([{ id: otherId, title: 'Waiting elsewhere', cwd: project, unread: false, startedByCompanion: null }])})`))) return 'no listed session to copy a summary from';
+  await js(win, `window.__smoke.summaries.ask(${JSON.stringify(otherId)}, 'Which redirect?')`);
+  try {
+  const chip = `document.querySelector('[data-title-bar] [data-companion-elsewhere]')`;
+  if (!(await waitInPage(win, `!!${chip}`, 8_000))) return 'no chip for a session waiting outside the view';
+  await js(win, `${chip}.click()`);
+  const item = `document.querySelector('[data-companion-elsewhere-list] [data-companion-elsewhere-item="${otherId}"]')`;
+  if (!(await waitInPage(win, `${item}?.dataset.elsewhereState === 'question' && !!document.querySelector('[data-companion-elsewhere-list] [data-companion-view-hold="questions"][aria-checked="true"]')`, 3_000))) return 'the chip did not list the waiting session as a question, with Hold everything but questions';
+  await deps.shot('companion-elsewhere.png');
+  await js(win, `${item}.click()`);
+  if (!(await waitInPage(win, `!${nav}.dataset.companionView && !!document.querySelector('[data-current-session="${otherId}"]') && !${panel}`, 5_000))) return 'its item did not leave the view and open the session';
+  // Back in the view, Esc puts back what was there: that session, with the sessions in the panel.
+  await js(win, `${ctx.onRail}.click()`);
+  if (!(await waitInPage(win, `!!${nav}.dataset.companionView && !!${panel}`, 5_000))) return 'a second click on its face did not open its view';
+  await js(win, `document.activeElement?.blur()`);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  if (!(await waitInPage(win, `!${nav}.dataset.companionView && !${panel} && !!document.querySelector('[data-current-session="${otherId}"]') && !!document.querySelector('[data-session-list]')?.offsetParent`, 5_000))) return 'Esc did not leave its view and put back the session open before';
+  return null;
+  } finally {
+    await js(win, 'window.__smoke.summaries.clear()');
   }
 }
 

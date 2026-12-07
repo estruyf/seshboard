@@ -1,4 +1,5 @@
-import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type ImageRef, type McpAppCall, type PeerMessage, type TranscriptMessage } from '@seshboard/protocol/client';
+import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol/client';
+import type { AnsweredQuestion } from '../../state/companionQuestions.ts';
 import { answeredQuestions } from './questionAnswers.ts';
 
 export interface ToolResultView {
@@ -216,7 +217,12 @@ export type ActivityGroup = { kind: 'activity'; key: string; items: DisplayItem[
  * transcript and drawn where you asked (`withCompanionAsks`).
  */
 export type CompanionAskItem = { kind: 'companion-ask'; key: string; at: number; ask: CompanionAsk };
-export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem;
+/**
+ * A companion's question in its own chat (#424): its card while it waits, then the line it folds to once answered,
+ * where it asked (`withTimed`). Never in any other session's conversation.
+ */
+export type CompanionQuestionItem = { kind: 'companion-question'; key: string; at: number; pending: PermissionRequest | null; answered: AnsweredQuestion | null };
+export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem;
 
 /** When an item was written (an activity group: its first step), or null when it isn't known. */
 const renderAt = (item: RenderItem): number | null => (item.kind === 'activity' ? (item.items.find((i) => i.at !== null)?.at ?? null) : item.at);
@@ -227,16 +233,21 @@ const renderAt = (item: RenderItem): number | null => (item.kind === 'activity' 
  * The answer is in the ask's own item, so it sits right under its question whatever the session's agent wrote since.
  */
 export function withCompanionAsks(items: readonly RenderItem[], asks: readonly CompanionAsk[]): RenderItem[] {
-  if (!asks.length) return items as RenderItem[];
-  const sorted = [...asks].sort((a, b) => a.at - b.at);
+  return withTimed(items, asks.map(askItem));
+}
+
+/** The items with `extra` (each with its time) merged in by time, each before the first item written after it. */
+export function withTimed(items: readonly RenderItem[], extra: ReadonlyArray<RenderItem & { at: number }>): RenderItem[] {
+  if (!extra.length) return items as RenderItem[];
+  const sorted = [...extra].sort((a, b) => a.at - b.at);
   const out: RenderItem[] = [];
   let next = 0;
   for (const item of items) {
     const at = renderAt(item);
-    while (next < sorted.length && at !== null && sorted[next]!.at < at) out.push(askItem(sorted[next++]!));
+    while (next < sorted.length && at !== null && sorted[next]!.at < at) out.push(sorted[next++]!);
     out.push(item);
   }
-  while (next < sorted.length) out.push(askItem(sorted[next++]!));
+  while (next < sorted.length) out.push(sorted[next++]!);
   return out;
 }
 const askItem = (ask: CompanionAsk): CompanionAskItem => ({ kind: 'companion-ask', key: `companion-ask:${ask.id}`, at: ask.at, ask });

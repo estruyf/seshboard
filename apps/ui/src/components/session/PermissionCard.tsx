@@ -2,7 +2,7 @@ import { Check, CircleHelp, ClipboardList, MessageCircleQuestion, PencilLine, Sh
 import { requestAttention } from '@seshboard/protocol/client';
 import { CARD_LABEL, STATE_BORDER, STATE_TEXT } from '../attention/AttentionLook.tsx';
 import { useStateColour } from '../attention/useAttention.ts';
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { agentName, midSentence, type ApprovalCard, type PermissionDecision, type PermissionRequest } from '@seshboard/protocol/client';
 import { openApprovalEditor, useApprovalEditor } from '../../state/approvalEditorStore.ts';
 import { ApprovalBody } from './ApprovalCard.tsx';
@@ -24,6 +24,17 @@ type Respond = (decision: PermissionDecision) => Promise<boolean>;
 
 const DECLINED = 'The user declined this action.';
 
+/**
+ * How a card looks where it shows: above the message box (the default), or inline in a companion's chat (#424), where
+ * its own frame draws the head and the question (`CompanionQuestionCard`) and Deny reads Not now. `onAnswered` hears
+ * each answer the engine took, for the line the inline card folds to.
+ */
+export interface CardLook {
+  inline: boolean;
+  onAnswered?(decision: PermissionDecision): void;
+}
+export const CardLookContext = createContext<CardLook>({ inline: false });
+
 /** The feedback typed on a card, kept per request so it survives going to another session and back. */
 function useFeedbackDraft(requestId: string): [string, (text: string) => void] {
   const feedback = usePermissionDrafts((s) => s.feedback.get(requestId) ?? '');
@@ -33,6 +44,7 @@ function useFeedbackDraft(requestId: string): [string, (text: string) => void] {
 
 function useRespond(request: PermissionRequest): { respond: Respond; busy: boolean; error: string | null } {
   const connection = useEngineConnection();
+  const look = useContext(CardLookContext);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const respond: Respond = async (decision) => {
@@ -40,6 +52,7 @@ function useRespond(request: PermissionRequest): { respond: Respond; busy: boole
     setBusy(true);
     try {
       await connection.client.call('session.respond', { requestId: request.requestId, decision });
+      look.onAnswered?.(decision);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -153,6 +166,8 @@ function WhyButton({ request }: { request: PermissionRequest }) {
 }
 
 function Header({ icon, title, titleId, createdAt, sub, request }: { icon: ReactNode; title: string; titleId: string; createdAt: number; sub?: string | null; request: PermissionRequest }) {
+  // Inline, the companion's card draws its head and the question itself.
+  if (useContext(CardLookContext).inline) return null;
   return (
     <div className="flex items-center gap-2.5">
       <span className="flex size-6.5 shrink-0 items-center justify-center rounded-md bg-warn/15 text-warn" aria-hidden>
@@ -191,9 +206,11 @@ export function FeedbackField({ value, onChange, onSubmit, busy, agent = 'Claude
 }
 
 export function DenyButton({ label, busy, onClick }: { label: string; busy: boolean; onClick(): void }) {
+  // Inline in a companion's chat: Not now, the secondary button beside Allow.
+  const inline = useContext(CardLookContext).inline;
   return (
-    <Button variant="quiet" size="lg" disabled={busy} onClick={onClick} shortcut="permission.deny" data-permission-deny className="ml-auto">
-      {label}
+    <Button variant={inline ? 'secondary' : 'quiet'} size="lg" disabled={busy} onClick={onClick} shortcut="permission.deny" data-permission-deny className={inline ? '' : 'ml-auto'}>
+      {inline ? 'Not now' : label}
     </Button>
   );
 }
@@ -259,6 +276,8 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
   const allow = () => void respond({ behavior: 'allow' });
   const deny = () => void respond({ behavior: 'deny', message: feedback.trim() || DECLINED });
   useCardShortcuts(cardRef, 'tool', 0, busy, { allow, deny });
+  // Inline, the card's own context line says what the description and the reason say.
+  const inline = useContext(CardLookContext).inline;
   return (
     <div className="grid gap-2.5">
       <Header
@@ -280,8 +299,8 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
         </Notice>
       )}
       {/* Claude Code often describes a command with the command itself: it shows once, above. */}
-      {request.description && request.description.trim() !== command?.trim() && <p className="text-ui text-muted">{request.description}</p>}
-      {request.decisionReason && <p className="text-meta text-muted">{request.decisionReason}</p>}
+      {!inline && request.description && request.description.trim() !== command?.trim() && <p className="text-ui text-muted">{request.description}</p>}
+      {!(inline && !request.description) && request.decisionReason && <p className="text-meta text-muted">{request.decisionReason}</p>}
       <button
         type="button"
         onClick={() => setShowInput((v) => !v)}
@@ -550,7 +569,7 @@ function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { c
   return (
     <div className="grid gap-2.5" data-approval-card={card.kind}>
       <Header request={request} icon={<ShieldQuestion size={15} />} title={request.title ?? `${agent} wants to use Seshboard`} titleId={titleId} createdAt={request.createdAt} />
-      {request.description && <p className="text-ui text-muted">{request.description}</p>}
+      {!useContext(CardLookContext).inline && request.description && <p className="text-ui text-muted">{request.description}</p>}
       <ApprovalBody card={card} ticked={ticked} onTick={(key, on) => setTicked((t) => ({ ...t, [key]: on }))} />
       {editing && <Notice tone="info">Open in the editor. Save there, or close it to deny.</Notice>}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -639,15 +658,15 @@ export function PermissionCard({ request, cwd }: { request: PermissionRequest; c
           {CARD_LABEL[state]}
         </p>
       )}
-      {request.toolName === 'AskUserQuestion' ? (
-        <AskUserQuestion request={request} titleId={titleId} cardRef={cardRef} />
-      ) : request.toolName === 'ExitPlanMode' ? (
-        <PlanApproval request={request} titleId={titleId} cardRef={cardRef} />
-      ) : request.approval ? (
-        <ApprovalPermission request={request} card={request.approval} titleId={titleId} cardRef={cardRef} />
-      ) : (
-        <ToolPermission request={request} cwd={cwd} titleId={titleId} cardRef={cardRef} />
-      )}
+      <PermissionBody request={request} cwd={cwd} titleId={titleId} cardRef={cardRef} />
     </section>
   );
+}
+
+/** What a card asks and its answers, by kind: the logic every frame shares (above the message box, or inline). */
+export function PermissionBody({ request, cwd, titleId, cardRef }: { request: PermissionRequest; cwd: string | null; titleId: string; cardRef: RefObject<HTMLElement | null> }) {
+  if (request.toolName === 'AskUserQuestion') return <AskUserQuestion request={request} titleId={titleId} cardRef={cardRef} />;
+  if (request.toolName === 'ExitPlanMode') return <PlanApproval request={request} titleId={titleId} cardRef={cardRef} />;
+  if (request.approval) return <ApprovalPermission request={request} card={request.approval} titleId={titleId} cardRef={cardRef} />;
+  return <ToolPermission request={request} cwd={cwd} titleId={titleId} cardRef={cardRef} />;
 }

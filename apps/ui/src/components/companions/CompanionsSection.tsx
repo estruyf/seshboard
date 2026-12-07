@@ -3,6 +3,7 @@ import { useState, type MouseEvent } from 'react';
 import { companionProjectsLine, railPinCount, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { companionAvatarState, companionRowState } from '../../state/companions.ts';
+import { enterCompanionView } from '../../state/companionViewActions.ts';
 import { editCompanion, openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
@@ -141,6 +142,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
           label={companion.name}
           onClose={menu.close}
           entries={[
+            { label: `Open ${companion.name}`, detail: 'Its own view: its chat and its sessions', onSelect: () => void enterCompanionView(companion.id), data: { 'data-companion-open-view': true } },
             { label: `Message ${companion.name}`, onSelect: () => void openCompanion(companion.id, true), data: { 'data-companion-message': true } },
             { label: 'Edit…', onSelect: () => editCompanion(companion.id), data: { 'data-companion-edit': true } },
             {

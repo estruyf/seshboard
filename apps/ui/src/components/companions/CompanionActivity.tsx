@@ -6,7 +6,7 @@ import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { SegmentedControl, type Segment } from '../ui/SegmentedControl.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { ACTIVITY_AVATAR, ACTIVITY_WORD, companionActivity, filterActivityRows, type ActivityFilter } from '../../state/companions.ts';
+import { ACTIVITY_AVATAR, ACTIVITY_WORD, activityStrip, companionActivity, filterActivityRows, type ActivityFilter } from '../../state/companions.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { useAvatarState, useCompanionMoment } from './useCompanionFace.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -31,19 +31,23 @@ const FILTERS: readonly Segment<ActivityFilter>[] = [
  * waiting for you in its chat or those sessions, and the tokens of both today and this week. It folds to its one line.
  * Suggestions from its background look (phase 4) go in their own part, between the questions and the sessions.
  */
-export function CompanionActivity({ sessionId, suggestions }: { sessionId: string; suggestions?: ReactNode }) {
+export function CompanionActivity({ sessionId, suggestions, compact = false }: { sessionId: string; suggestions?: ReactNode; compact?: boolean }) {
   const companion = useCompanions((s) => s.companions.find((c) => c.sessionId === sessionId) ?? null);
   if (!companion) return null;
   return (
     // The message box's width and gutters (TranscriptView's composer area), so the card lines up with it.
     <div className="mx-auto max-h-[45%] w-full max-w-4xl shrink-0 overflow-y-auto px-6 pt-3 @max-[860px]:px-4 @max-[560px]:px-3" data-companion-activity-frame>
-      <ActivityCard companion={companion} suggestions={suggestions} />
+      <ActivityCard companion={companion} suggestions={suggestions} compact={compact} />
     </div>
   );
 }
 
-function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; suggestions?: ReactNode }) {
-  const [open, setOpen] = useState(true);
+/**
+ * `compact`: in the companion's view, where the panel has its face. Folded to one line of what it did last, with Show;
+ * no face of its own, open or folded.
+ */
+function ActivityCard({ companion, suggestions, compact }: { companion: NamedCompanion; suggestions?: ReactNode; compact: boolean }) {
+  const [open, setOpen] = useState(!compact);
   const [all, setAll] = useState(false);
   const rows = useRows((s) => s.rows);
   const permissions = useHosts((s) => s.permissions);
@@ -68,22 +72,26 @@ function ActivityCard({ companion, suggestions }: { companion: NamedCompanion; s
   return (
     <section className="@container rounded-xl border border-border bg-card px-4 py-3 @max-[560px]:px-3" aria-label={`${companion.name}'s activity`} data-companion-activity={companion.name}>
       <div className="flex min-w-0 gap-3">
-      {/* Its own page: its face at 96px, alive (it blinks and follows the cursor). Folded, it shrinks to 32. */}
-      <span className="shrink-0" data-companion-page-avatar>
-        <CompanionAvatar companion={companion} state={face} size={open ? 96 : 32} alive loop moment={moment} />
-      </span>
+      {/* Its own page: its face at 96px, alive (it blinks and follows the cursor). Folded, it shrinks to 32. In its view
+          the panel has the face. */}
+      {!compact && (
+        <span className="shrink-0" data-companion-page-avatar>
+          <CompanionAvatar companion={companion} state={face} size={open ? 96 : 32} alive loop moment={moment} />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
       <button type="button" className="flex w-full min-w-0 items-center gap-2 text-left" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-tooltip={open ? 'Hide the activity' : 'Show the activity'} data-companion-activity-toggle>
         <h2 className="shrink-0 text-ui font-semibold text-text">Activity</h2>
         <span className="min-w-0 flex-1 truncate text-meta text-muted tabular-nums" data-companion-activity-line>
-          {activity.line}
+          {compact && !open ? activityStrip(activity) : activity.line}
         </span>
-        {tokens && (
+        {compact && <span className="shrink-0 text-meta font-medium text-muted" data-companion-activity-show>{open ? 'Hide' : 'Show'}</span>}
+        {tokens && !compact && (
           <span className="shrink-0 text-meta text-faint tabular-nums @max-[560px]:hidden" data-tooltip="Tokens of its own chat and of the sessions it started" data-companion-activity-tokens>
             {formatTokens(tokens.today)} tokens today · {formatTokens(tokens.week)} this week
           </span>
         )}
-        <Chevron size={14} className="shrink-0 text-faint" aria-hidden />
+        {!compact && <Chevron size={14} className="shrink-0 text-faint" aria-hidden />}
       </button>
       {open && activity.questions.length > 0 && (
         <div className="mt-2.5" data-companion-activity-questions>

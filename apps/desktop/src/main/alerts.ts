@@ -2,7 +2,7 @@ import { isPaused, NO_SOUND, soundEventOn, type AttentionChannels, type Attentio
 import type { AttentionEvent } from './attention.ts';
 
 /** Settings › Attention (its notifications and sounds), and Do not disturb. Without `attention`, every state is let through. */
-export type AlertPrefs = Pick<Preferences, 'notifications' | 'sounds'> & Partial<Pick<Preferences, 'notificationsPausedUntil' | 'attention'>>;
+export type AlertPrefs = Pick<Preferences, 'notifications' | 'sounds'> & Partial<Pick<Preferences, 'notificationsPausedUntil' | 'attention' | 'companionViewHold'>>;
 
 /** What one attention event does: show a notification, and which moment's sound it plays (null: none). */
 export interface Alert {

@@ -13,13 +13,15 @@ import { triggerAlerts } from './triggerAlerts.ts';
 import { pipelineAlerts, stepSessions } from './pipelineAlerts.ts';
 import { SyncAlerts } from './syncAlerts.ts';
 import type { SoundPlayer } from './sounds.ts';
+import { companionHeldSummary, heldByCompanionView, type CompanionViewOn } from './companionHold.ts';
 import { badgeDescription, badgeDotBitmap } from './taskbarBadge.ts';
 
 /** "09:00": when a missed reminder was for. */
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** A recorded event: whether it was for the session on screen, and what it did with the settings at the time. */
-export type RecordedAlert = AttentionEvent & { suppressed: boolean } & Alert;
+/** `held`: a companion's view held it (it would have shown or played). */
+export type RecordedAlert = AttentionEvent & { suppressed: boolean; held?: boolean } & Alert;
 
 export interface NotifierOptions {
   engine: EngineProcess;
@@ -107,6 +109,9 @@ export class Notifier {
   private smokeWaits = new Map<string, SessionAttention>();
   /** What the Dock's badge says now. */
   private badgeNow = 0;
+  /** A companion's view on in the main window (#424), and how many notifications it held since it came on. */
+  private companionView: CompanionViewOn | null = null;
+  private viewHeld = 0;
 
   constructor(private readonly options: NotifierOptions) {
     this.attention = new Attention({ external: options.showAllSessions, ...(options.companionsFolder ? { companionsFolder: options.companionsFolder } : {}) });
@@ -163,6 +168,27 @@ export class Notifier {
     if (!this.options.alerts().notifications.enabled || !Notification.isSupported()) return;
     const icon = this.options.notificationIcon?.();
     const notification = new Notification({ title: 'Do not disturb is off', body, silent: true, ...(icon ? { icon } : {}) });
+    notification.on('click', () => this.options.window()?.show());
+    notification.on('close', () => this.shown.delete(notification));
+    this.shown.add(notification);
+    notification.show();
+  }
+
+  /**
+   * The window entered, switched or left a companion's view. Leaving (or switching to another companion) sums up what
+   * it held in one notification: "3 things came in while you were with Nova". Never one per item.
+   */
+  setCompanionView(view: CompanionViewOn | null): void {
+    const before = this.companionView;
+    this.companionView = view;
+    if (!before || view?.name === before.name) return;
+    const body = companionHeldSummary(before.name, this.viewHeld);
+    this.viewHeld = 0;
+    if (!body) return;
+    if (this.options.recordSummary) return this.options.recordSummary(body);
+    if (!this.options.alerts().notifications.enabled || !Notification.isSupported()) return;
+    const icon = this.options.notificationIcon?.();
+    const notification = new Notification({ title: `Back from ${before.name}`, body, silent: true, ...(icon ? { icon } : {}) });
     notification.on('click', () => this.options.window()?.show());
     notification.on('close', () => this.shown.delete(notification));
     this.shown.add(notification);
@@ -374,6 +400,9 @@ export class Notifier {
       // A session's event goes by its state's row in Settings › Attention; the test is a Needs you as Push shows it.
       const state = test ? null : attentionStateOf(event);
       const alert = alertFor(event.kind, suppressed, prefs, Date.now(), state);
+      // A companion's view holds what comes from outside its world (Settings › Notifications); leaving sums it up.
+      const held = !test && !suppressed && heldByCompanionView(event, this.companionView, prefs.companionViewHold ?? 'questions');
+      if (held && (alert.notify || alert.sound)) this.viewHeld++;
       // Do not disturb held what would have shown or played: the summary at its end counts it.
       if (dnd && !suppressed) {
         const without = alertFor(event.kind, false, { ...prefs, notificationsPausedUntil: null }, Date.now(), state);
@@ -383,10 +412,10 @@ export class Notifier {
         }
       }
       if (this.options.record) {
-        this.options.record({ ...event, suppressed, ...alert });
+        this.options.record({ ...event, suppressed, ...alert, ...(held ? { held: true } : {}) });
         continue;
       }
-      if (suppressed) continue;
+      if (suppressed || held) continue;
       if (alert.notify && Notification.isSupported()) {
         // A finished turn says what is next in the queue there, rather than a second notification.
         const outcome = this.queue.auto.outcomes.find((o) => o.sessionId === event.sessionId)?.outcome ?? null;

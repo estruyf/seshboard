@@ -65,6 +65,7 @@ export const IpcChannel = {
   engineStalled: "seshboard:engine-stalled",
   showLogs: "seshboard:show-logs",
   focusSession: "seshboard:focus-session",
+  companionView: "seshboard:companion-view",
   selectSession: "seshboard:select-session",
   quitRequested: "seshboard:quit-requested",
   quitAnswer: "seshboard:quit-answer",
@@ -351,6 +352,13 @@ export type ToolActivity = "summary" | "steps";
 /** Settings › Companions: "Animations" (#424). The system's Reduce motion always means Off. */
 export type CompanionAnimations = "lively" | "calm" | "off";
 export const COMPANION_ANIMATIONS: readonly CompanionAnimations[] = ["lively", "calm", "off"];
+/**
+ * What a companion's view holds of the notifications from outside its world (#424, board 10): everything but questions
+ * (the default), everything, or nothing. The companion's own questions, and those of the sessions it started, are
+ * never held.
+ */
+export type CompanionViewHold = "questions" | "all" | "none";
+export const COMPANION_VIEW_HOLDS: readonly CompanionViewHold[] = ["questions", "all", "none"];
 /** How a conversation shows Claude's work: finished turns with less to read, or everything as written. */
 export type ConversationView = "skim" | "full";
 /** Settings › Conversation, "Under each reply": what a finished turn's line shows after the reply's actions. */
@@ -576,6 +584,11 @@ export interface Preferences {
    * little moments; Calm: one hop on a change of state and a blink on its page; Off: still faces. Lively by default.
    */
   companionAnimations: CompanionAnimations;
+  /**
+   * Settings › Notifications and the companion view's "waiting elsewhere" list: "While you're in a companion's view".
+   * Held notifications come as one summary when you leave the view. Everything but questions by default.
+   */
+  companionViewHold: CompanionViewHold;
   /** Settings › Theme: "Project colours". Off, project tiles and letters show in grey. On by default. */
   projectColors: boolean;
   /**
@@ -875,6 +888,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   minimalMode: false,
   codeHighlighting: true,
   companionAnimations: "lively",
+  companionViewHold: "questions",
   projectColors: true,
   fileIconTheme: "",
   confirmQuit: true,
@@ -1102,6 +1116,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.minimalMode === "boolean") out.minimalMode = raw.minimalMode;
   if (typeof raw.codeHighlighting === "boolean") out.codeHighlighting = raw.codeHighlighting;
   if (oneOf(COMPANION_ANIMATIONS, raw.companionAnimations)) out.companionAnimations = raw.companionAnimations;
+  if (oneOf(COMPANION_VIEW_HOLDS, raw.companionViewHold)) out.companionViewHold = raw.companionViewHold;
   if (typeof raw.projectColors === "boolean") out.projectColors = raw.projectColors;
   if (typeof raw.fileIconTheme === "string" && raw.fileIconTheme.length <= 500) out.fileIconTheme = raw.fileIconTheme.trim();
   if (typeof raw.confirmQuit === "boolean") out.confirmQuit = raw.confirmQuit;
@@ -1486,6 +1501,11 @@ export interface SeshboardBridge {
   pickFolder(defaultPath?: string): Promise<string | null>;
   /** Tells main which session is on screen, so it doesn't notify about what you're already watching. */
   reportFocus(sessionId: string | null): void;
+  /**
+   * Tells main whose companion's view is on (#424): its name and the sessions of its world, or null when you leave it.
+   * Main holds notifications from outside that world (`companionViewHold`) and sums them up when you leave.
+   */
+  reportCompanionView(view: { name: string; sessions: string[] } | null): void;
   /** Brings the window to the front (context arrived from the VS Code companion, which asked for it). */
   focusWindow(): void;
   /** Main asks to show a session (e.g. a notification was clicked). */

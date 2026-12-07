@@ -83,32 +83,39 @@ export function useCompanionsSync(): void {
 }
 
 /**
+ * A companion's session id, started again when it has none (it was deleted); null when it can't start. A second call
+ * while it starts waits for nothing and gives null.
+ */
+export async function ensureCompanionSession(id: string): Promise<string | null> {
+  const state = useCompanions.getState();
+  const companion = state.companions.find((c) => c.id === id);
+  if (!companion || state.starting.has(id)) return null;
+  // Listed, or running and not indexed yet (started a moment ago).
+  const known = (sessionId: string) => useSessions.getState().sessions.has(sessionId) || useRows.getState().rows.some((r) => r.id === sessionId);
+  if (companion.sessionId && known(companion.sessionId)) return companion.sessionId;
+  const connection = engineConnection.getSnapshot();
+  if (connection.status !== 'connected') return null;
+  state.setStarting(id, true);
+  try {
+    const { sessionId } = await connection.client.call('companions.start', { id });
+    return sessionId;
+  } catch (error) {
+    toast(`${companion.name} could not start: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  } finally {
+    useCompanions.getState().setStarting(id, false);
+  }
+}
+
+/**
  * Opens a companion: its session, started again when it has none (it was deleted). `focus` puts the cursor in its
  * message box (Message Nova).
  */
 export async function openCompanion(id: string, focus = false): Promise<void> {
-  const state = useCompanions.getState();
-  const companion = state.companions.find((c) => c.id === id);
-  if (!companion || state.starting.has(id)) return;
-  const select = (sessionId: string) => {
-    useSessions.getState().select(sessionId);
-    if (focus) requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[data-composer]')?.focus());
-  };
-  // Listed, or running and not indexed yet (started a moment ago).
-  const known = (sessionId: string) => useSessions.getState().sessions.has(sessionId) || useRows.getState().rows.some((r) => r.id === sessionId);
-  if (companion.sessionId && known(companion.sessionId)) return select(companion.sessionId);
-  const connection = engineConnection.getSnapshot();
-  if (connection.status !== 'connected') return;
-  const client = connection.client;
-  state.setStarting(id, true);
-  try {
-    const { sessionId } = await client.call('companions.start', { id });
-    select(sessionId);
-  } catch (error) {
-    toast(`${companion.name} could not start: ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    useCompanions.getState().setStarting(id, false);
-  }
+  const sessionId = await ensureCompanionSession(id);
+  if (!sessionId) return;
+  useSessions.getState().select(sessionId);
+  if (focus) requestAnimationFrame(() => document.querySelector<HTMLElement>('textarea[data-composer]')?.focus());
 }
 
 /** Edit…: Settings › Companions, on this companion. */

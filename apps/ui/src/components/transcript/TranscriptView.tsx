@@ -30,6 +30,9 @@ import { companionAddressIn, companionOfFolder } from '../../state/companions.ts
 import { useCompanions } from '../../state/companionsStore.ts';
 import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
 import { CompanionActivity } from '../companions/CompanionActivity.tsx';
+import { CompanionBackButton, CompanionChatHeader, CompanionCrumb, StartedByMeta } from '../companions/CompanionViewHeader.tsx';
+import { viewHeaderMode } from '../../state/companionView.ts';
+import { useCompanionView } from '../../state/companionViewStore.ts';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { openInProviderCli, runAndSendOutput, runInTerminal, useTerminals } from '../../state/terminalsStore.ts';
@@ -121,7 +124,9 @@ import { commandForTask } from './commandRuns.ts';
 import { useCommandRuns } from './useCommandRuns.ts';
 import { backgroundSummary } from './backgroundTasks.ts';
 import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.tsx';
-import { buildDisplayItems, groupActivity, withCompanionAsks, type RenderItem } from './displayItems.ts';
+import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type RenderItem } from './displayItems.ts';
+import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
+import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, latestTests } from './skim.ts';
@@ -526,6 +531,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A companion's own chat (its folder): the header shows no icon for it, and its message box names the companion.
   const companionName = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders)?.name ?? null);
   const companionChat = companionName !== null;
+  // A companion's view (#424): its chat gets a slim header and no tools rail; its sessions a way back to it.
+  const viewId = useCompanionView((s) => s.id);
+  const viewCompanion = useCompanions((s) => (viewId ? (s.companions.find((c) => c.id === viewId) ?? null) : null));
+  const viewMode = viewHeaderMode(viewCompanion, sessionId);
 
   // The catch-up: a briefing on the last turn, as a banner over the conversation.
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
@@ -891,11 +900,25 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const skimming = conversationView === 'skim';
   // Skim folds a finished turn's messages between tool calls; the turn Claude is on shows everything.
   const folded = useMemo(() => (skimming ? foldedMessages(items, turns, openTurn) : NO_MESSAGES), [skimming, items, turns, openTurn]);
+  // A companion's own chat: its questions are cards in the conversation, where it asked, then one line once answered
+  // (#424); the card above the message box doesn't show for them.
+  const answers = useCompanionAnswers((s) => s.answers);
+  const inlineItems = useMemo(
+    () =>
+      companionChat
+        ? inlineQuestions(
+            permissions.filter((p) => showsInline(companionChat, p, sessionId)),
+            answers.filter((a) => a.sessionId === sessionId),
+          ).map((q) => ({ kind: 'companion-question' as const, ...q }))
+        : [],
+    [companionChat, permissions, answers, sessionId],
+  );
+  const composerPermissions = useMemo(() => permissions.filter((p) => !showsInline(companionChat, p, sessionId)), [permissions, companionChat, sessionId]);
   // What you asked companions from here (`@Nova …`), each with its answer, where you asked it.
   const companionAsks = useSessionCompanionAsks(sessionId);
   const renderItems = useMemo<RenderItem[]>(
-    () => withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks),
-    [items, toolActivity, memoryFolders, folded, companionAsks],
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), inlineItems),
+    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems],
   );
   /** The first answer after your first message: Auto's line goes above it (-1 before Claude answers). */
   const firstAnswer = useMemo(() => {
@@ -2040,6 +2063,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         data-pane={tiled ? sessionId : undefined}
         data-pane-active={tiled ? active : undefined}
       >
+        {viewMode === 'chat' && viewCompanion ? (
+          <CompanionChatHeader companion={viewCompanion} />
+        ) : (
+        <>
+        {viewMode === 'inside' && viewCompanion && <CompanionBackButton companion={viewCompanion} />}
         {/* A pop-out's traffic lights sit over its header's left end (macOS); elsewhere the window has its own title bar. */}
         {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
         {/* In a pane under 400px wide the header has no room for the icon: the title and the buttons come first. */}
@@ -2052,7 +2080,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         {/* With several panes this is the handle to drag the pane by (useTileDrag); it can't be part of the window's drag region, which takes the mouse. */}
         <div className={`min-w-24 flex-1 @max-[560px]:min-w-16 ${tiled ? 'no-drag cursor-grab select-none' : ''}`} data-pane-handle={tiled ? true : undefined}>
           <h1 className="flex min-w-0 items-center gap-1.5 text-body leading-snug font-semibold" data-tooltip={titleTooltip}>
-            <span className="truncate">{title}</span>
+            {viewMode === 'inside' && viewCompanion ? <CompanionCrumb companion={viewCompanion} title={title} /> : <span className="truncate">{title}</span>}
             <SessionAttentionChip sessionId={sessionId} />
           </h1>
           {/* Status · project · branch. In a narrow pane: the dot and the branch. */}
@@ -2128,6 +2156,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   <NotebookPen size={11} className="shrink-0" aria-hidden />
                   <span className="min-w-0 truncate @max-[560px]:hidden">{note}</span>
                 </button>
+              </>
+            )}
+            {viewMode === 'inside' && viewCompanion && (
+              <>
+                <Sep />
+                <StartedByMeta companion={viewCompanion} sessionId={sessionId} />
               </>
             )}
           </div>
@@ -2239,9 +2273,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             className="no-drag shrink-0"
           />
         )}
+        </>
+        )}
       </header>
       <TriggerOriginBar sessionId={sessionId} />
-      <SubSessionBar sessionId={sessionId} />
+      {/* In the companion's view its line says who started it. */}
+      {viewMode !== 'inside' && <SubSessionBar sessionId={sessionId} />}
       <RemoteStarterBar sessionId={sessionId} />
 
       {/* In a narrow pop-out a panel on the right fills the view (the rule in styles.css), as an expanded Changes does. */}
@@ -2277,7 +2314,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {!terminalMaximized && <ParentStepTree sessionId={sessionId} />}
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
-          {!terminalMaximized && <CompanionActivity sessionId={sessionId} />}
+          {!terminalMaximized && <CompanionActivity sessionId={sessionId} compact={viewMode === 'chat'} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
           <MessageActionsContext.Provider value={messageActions}>
           <PromptExpansionContext.Provider value={promptExpansion}>
@@ -2547,9 +2584,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 )}
                 {/* Long questions scroll inside here, so the window itself never scrolls. */}
                 {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
-                {permissions.length > 0 && (
+                {composerPermissions.length > 0 && (
                   <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
-                    {permissions.map((request) => (
+                    {composerPermissions.map((request) => (
                       <PermissionCard key={request.requestId} request={request} cwd={cwd} />
                     ))}
                   </div>
@@ -2791,7 +2828,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       </NarrowSheet.Provider>
       </div>
     </div>
-    <ToolRail items={railItems} canvases={railCanvasChoices} />
+    {viewMode !== 'chat' && <ToolRail items={railItems} canvases={railCanvasChoices} />}
     </div>
   );
 }
