@@ -1,4 +1,4 @@
-import { isSameOrInside, type NamedCompanion } from '@seshboard/protocol/client';
+import { isSameOrInside, separatorOf, trimTrailingSeparators, type NamedCompanion } from '@seshboard/protocol/client';
 import type { CompanionViewHold } from '@seshboard/protocol/bridge';
 import { requestLine, type RequestLike } from './companionPanel.ts';
 import type { RowStatus } from './sidebarRows.ts';
@@ -37,6 +37,13 @@ export interface ElsewhereRow {
   remote?: unknown;
 }
 
+/** The folder that holds `path`, or null at the top. */
+const parentOf = (path: string): string | null => {
+  const trimmed = trimTrailingSeparators(path);
+  const cut = trimmed.lastIndexOf(separatorOf(trimmed));
+  return cut > 0 ? trimmed.slice(0, cut) : null;
+};
+
 const ago = (at: number, now: number) => {
   const minutes = Math.max(0, Math.round((now - at) / 60_000));
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
@@ -45,7 +52,8 @@ const ago = (at: number, now: number) => {
 /**
  * What waits for you outside companion `viewId`'s world, newest first: sessions with a question or an approval, or a
  * finished turn to review, and other companions that ask something or finished (one item each, for their chat and the
- * sessions they started). Done sessions, other computers' and the view's own world are left out.
+ * sessions they started). Done sessions, other computers' and the view's own world are left out, and so are the chats
+ * of deleted companions, still in their folders next to the others'.
  */
 export function waitingElsewhere(
   viewId: string,
@@ -62,10 +70,13 @@ export function waitingElsewhere(
     for (const s of c.started) owner.set(s.sessionId, c.id);
   }
   const ownerOf = (row: ElsewhereRow) => owner.get(row.id) ?? companions.find((c) => isSameOrInside(row.projectRoot, c.folder))?.id ?? null;
+  // The folder that holds one folder per companion: what is in it and has no companion now was a deleted one's.
+  const companionRoots = [...new Set(companions.map((c) => parentOf(c.folder)).filter((root): root is string => root !== null))];
+  const inDeletedCompanion = (row: ElsewhereRow) => companionRoots.some((root) => isSameOrInside(row.projectRoot, root));
   const requestOf = (sessionId: string) => requests.filter((r) => r.sessionId === sessionId).sort((a, b) => a.createdAt - b.createdAt)[0] ?? null;
   const items: ElsewhereItem[] = [];
   for (const row of rows) {
-    if (row.remote || row.archivedAt !== null || ownerOf(row) !== null) continue;
+    if (row.remote || row.archivedAt !== null || ownerOf(row) !== null || inDeletedCompanion(row)) continue;
     const request = requestOf(row.id);
     const status = request ? 'needs-you' : statusOf(row.id);
     if (status === 'needs-you') {

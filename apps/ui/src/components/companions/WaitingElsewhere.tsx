@@ -9,6 +9,7 @@ import { useHosts } from '../../state/hostsStore.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
+import { inScope, isActive } from '../../state/sidebarRows.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Popover } from '../ui/Popover.tsx';
@@ -41,7 +42,9 @@ export function CompanionViewHoldChoice({ className = '' }: { className?: string
 /** What waits outside the view now (`waitingElsewhere`), refreshed with the sessions and once a minute. */
 function useWaitingElsewhere(viewId: string | null): ElsewhereItem[] {
   const companions = useCompanions((s) => s.companions);
-  const rows = useRows((s) => s.rows);
+  const allRows = useRows((s) => s.rows);
+  const scope = usePreferences((s) => s.prefs.sessionScope);
+  const archiveAfterDays = usePreferences((s) => s.prefs.archiveAfterDays);
   const permissions = useHosts((s) => s.permissions);
   const projects = useProjects((s) => s.projects);
   const statusOf = useStatusOf();
@@ -51,6 +54,8 @@ function useWaitingElsewhere(viewId: string | null): ElsewhereItem[] {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, [viewId]);
+  // Only what the sidebar lists outside Done: in the chosen scope, and not done by hand or inactive for the set days.
+  const rows = useMemo(() => allRows.filter((row) => inScope(row, scope) && isActive(row, now, archiveAfterDays)), [allRows, scope, now, archiveAfterDays]);
   return useMemo(
     () => (viewId ? waitingElsewhere(viewId, companions, rows, statusOf, [...permissions.values()], (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, now) : []),
     [viewId, companions, rows, statusOf, permissions, projects, now],

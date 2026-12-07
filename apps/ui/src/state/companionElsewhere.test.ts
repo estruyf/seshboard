@@ -9,8 +9,8 @@ const row = (id: string, patch: Partial<ElsewhereRow> = {}): ElsewhereRow => ({ 
 const name = (root: string) => root.split('/').pop()!;
 
 describe('waitingElsewhere', () => {
-  const status: Record<string, RowStatus> = { pr: 'unread', login: 'needs-you', docs: 'needs-you', 'nova-chat': 'unread', quiet: 'idle', running: 'running', 'juno-chat': 'unread', build: 'idle', old: 'unread' };
-  const rows = [row('pr', { updatedAt: now - 2 * 60_000 }), row('login'), row('docs'), row('nova-chat', { projectRoot: nova.folder }), row('quiet'), row('running'), row('juno-chat', { projectRoot: juno.folder, updatedAt: now - 30_000 }), row('build'), row('old', { archivedAt: 1 }), row('far', { remote: {} })];
+  const status: Record<string, RowStatus> = { pr: 'unread', login: 'needs-you', docs: 'needs-you', 'nova-chat': 'unread', quiet: 'idle', running: 'running', 'juno-chat': 'unread', build: 'idle', old: 'unread', 'gone-chat': 'unread' };
+  const rows = [row('pr', { updatedAt: now - 2 * 60_000 }), row('login'), row('docs'), row('nova-chat', { projectRoot: nova.folder }), row('quiet'), row('running'), row('juno-chat', { projectRoot: juno.folder, updatedAt: now - 30_000 }), row('build'), row('old', { archivedAt: 1 }), row('far', { remote: {} }), row('gone-chat', { projectRoot: '/home/.seshboard/companions/gone' })];
   const items = waitingElsewhere('nova', [nova, juno], rows, (id) => status[id] ?? (id === 'far' ? 'needs-you' : undefined), [{ requestId: 'r1', sessionId: 'login', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Which redirect?' }] }, createdAt: now - 12 * 60_000 }], name, now);
 
   it('counts reviews, questions and other companions that finished, newest first', () => {
@@ -23,9 +23,9 @@ describe('waitingElsewhere', () => {
     expect(items[0]!.line).toBe('finished Windows build check');
   });
 
-  it("never counts the companion's own world, done or other computers' sessions, or what needs nothing", () => {
+  it("never counts the companion's own world, done or other computers' sessions, a deleted companion's chat, or what needs nothing", () => {
     const ids = items.map((i) => i.sessionId);
-    for (const id of ['nova-chat', 'docs', 'old', 'far', 'quiet', 'running', 'build']) expect(ids).not.toContain(id);
+    for (const id of ['nova-chat', 'docs', 'old', 'far', 'quiet', 'running', 'build', 'gone-chat']) expect(ids).not.toContain(id);
   });
 
   it('shows another companion that asks something as a question, opening the session that asks', () => {

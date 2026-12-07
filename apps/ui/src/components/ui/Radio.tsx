@@ -22,6 +22,7 @@ export function Radio({
   children,
   className = '',
   dataAttrs,
+  center,
 }: {
   checked: boolean;
   onSelect(): void;
@@ -32,6 +33,8 @@ export function Radio({
   children: ReactNode;
   className?: string;
   dataAttrs?: Record<`data-${string}`, string | boolean | undefined>;
+  /** Centre the dot on content taller than a line (a preview beside the label), instead of on its first line. */
+  center?: boolean;
 }) {
   return (
     <button
@@ -42,10 +45,10 @@ export function Radio({
       tabIndex={checked || tabbable ? 0 : -1}
       disabled={disabled}
       onClick={onSelect}
-      className={`inline-flex items-start gap-2 text-left disabled:opacity-50 ${className}`}
+      className={`inline-flex ${center ? 'items-center' : 'items-start'} gap-2 text-left disabled:opacity-50 ${className}`}
       {...dataAttrs}
     >
-      <RadioMark checked={checked} className="mt-px" />
+      <RadioMark checked={checked} className={center ? '' : 'mt-px'} />
       {/* Takes the row's width, so a radio as wide as its group can put something on the right. */}
       <span className="min-w-0 flex-1">{children}</span>
     </button>
