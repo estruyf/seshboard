@@ -117,7 +117,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     });
   });
 
-  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, show = false) =>
+  const target = (win: BrowserWindow, sessionId: string, open: string | null, ensure: boolean, profileId: string | null = null, show = false, acts = false) =>
     new Promise<BrowserAgentTarget>((resolve) => {
       const requestId = nextId++;
       const timer = setTimeout(() => {
@@ -131,7 +131,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
           resolve(answer);
         },
       });
-      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(show ? { show } : {}) };
+      const request: BrowserAgentTargetRequest = { requestId, sessionId, open, ensure, ...(open ? { profileId } : {}), ...(show ? { show } : {}), ...(acts ? { acts } : {}) };
       win.webContents.send(IpcChannel.browserAgentTarget, request);
     });
 
@@ -232,7 +232,9 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     // Off since the session started: the engine refuses too, and asks per site; this is the last word.
     if (isScriptTool(tool) && !deps.scripts()) return fail(SCRIPTS_OFF_TEXT);
     // A screenshot brings the agent's tab in front and the panel open first, so the page is drawn.
-    const found = await target(win, request.sessionId, null, true, null, tool === 'screenshot');
+    // A tool that acts on the page may lead to another: the window marks what it lands on as the agent's.
+    const acts = tool === 'click' || tool === 'type' || tool === 'press' || tool === 'evaluate';
+    const found = await target(win, request.sessionId, null, true, null, tool === 'screenshot', acts);
     if (found.error) return fail(found.error);
     const page = pageOf(win, found.contentsId);
     if (!page) return fail('No page is open in this session’s browser. Open one with the open tool first: a web address or a file on this computer.');

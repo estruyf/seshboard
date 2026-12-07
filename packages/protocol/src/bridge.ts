@@ -317,6 +317,11 @@ export interface BrowserAgentTargetRequest {
    * (or a moment passed), so there is something drawn to capture.
    */
   show?: boolean;
+  /**
+   * The tool acts on the page (click, type, press, evaluate): a page it leads to goes in the history as the agent's,
+   * as `open`'s does.
+   */
+  acts?: boolean;
 }
 
 /** The page's contents id (null: no page yet), the address its tab shows and its browser profile; `error` when the window can't. */

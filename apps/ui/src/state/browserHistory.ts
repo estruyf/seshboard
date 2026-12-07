@@ -25,10 +25,13 @@ export interface VisitTab {
 
 /** How long after the agent's open the tab's navigations count as the agent's (a redirect lands a moment later). */
 const AGENT_MS = 10_000;
-/** Tabs the session's agent just opened a page in (the `browser` tools' open), until when. */
+/** Tabs the session's agent just opened a page in or acted on (the `browser` tools), until when. */
 const agentOpens = new Map<string, number>();
 
-/** The session's agent asked `tabId` to open a page: the visits it lands on in the next moments are marked as the agent's. */
+/**
+ * The session's agent opened a page in `tabId`, or acted on its page (a click, a key, a script): the visits it lands on
+ * in the next moments are marked as the agent's.
+ */
 export function markAgentOpen(tabId: string, now = Date.now()): void {
   agentOpens.set(tabId, now + AGENT_MS);
 }

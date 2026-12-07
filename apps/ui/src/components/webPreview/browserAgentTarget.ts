@@ -68,6 +68,8 @@ export async function browserAgentTarget(request: BrowserAgentTargetRequest): Pr
   const own = currentTabs.get(sessionId);
   const tab = tabExists(own) ? useWebPreview.getState().tabs.find((t) => t.id === own) : frontTab(useWebPreview.getState(), sessionId);
   if (!tab) return { contentsId: null, url: null };
+  // A click, a key or a script may lead the page elsewhere: what it lands on is the agent's (`markAgentOpen`).
+  if (request.acts) markAgentOpen(tab.id);
   let contentsId = previewPage(tab.id)?.contentsId() ?? null;
   // A page dropped to save memory (`livePages`) comes back when its tab is shown.
   if (contentsId === null && request.ensure) {
