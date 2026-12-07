@@ -7,7 +7,8 @@ import { enterCompanionView } from '../../state/companionViewActions.ts';
 import { editCompanion, openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { useStatusOf } from './useCompanionFace.ts';
+import { useCompanionIndicator, useStatusOf } from './useCompanionFace.ts';
+import { CompanionIndicatorView } from './CompanionIndicatorView.tsx';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
@@ -67,6 +68,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
   const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
   const face = companionAvatarState(companion, statusOf, starting);
+  const indicator = useCompanionIndicator(companion, statusOf);
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -88,7 +90,10 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
         data-companion-unread={state.unread || undefined}
       >
         {/* Its face, moving with its state as the Animations setting says; its name and state are in the text beside it. */}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop />
+        {/* Its ring (working, needs you) and the count of sessions it runs; the unread dot is beside its name here. */}
+        <CompanionIndicatorView indicator={indicator} unreadDot={false}>
+          <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop />
+        </CompanionIndicatorView>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-body font-semibold text-text">{companion.name}</span>

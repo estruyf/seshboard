@@ -1490,3 +1490,44 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 .theme-dark [data-companion-bar] {
   background: var(--companion-dark);
 }
+
+/*
+ * A companion's state around its face (`CompanionIndicatorView`): the working ring turns (Lively, slower with Calm), the
+ * needs-you ring sends out a soft pulse (Lively). With Off or Reduce motion the classes aren't there: the rings stay,
+ * still. Like the faces' loops, they pause while the window isn't focused and slow down without input.
+ */
+.companion-ring-spin {
+  animation: companion-ring-spin calc(1.2s * var(--companion-tempo)) linear infinite;
+}
+.companion-ring-slow {
+  animation-duration: calc(2.4s * var(--companion-tempo));
+}
+@keyframes companion-ring-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+/* At rest it is gone, so a paused or stopped pulse never sits over the ring. */
+.companion-ring-pulse {
+  opacity: 0;
+  animation: companion-ring-pulse calc(1.6s * var(--companion-tempo)) ease-out infinite;
+}
+@keyframes companion-ring-pulse {
+  0% {
+    opacity: 0.7;
+    scale: 1;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.3;
+  }
+}
+:root[data-companion-pace='paused'] :is(.companion-ring-spin, .companion-ring-pulse),
+html[data-blurred] :is(.companion-ring-spin, .companion-ring-pulse) {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.companion-ring-spin, .companion-ring-pulse) {
+    animation: none !important;
+  }
+}

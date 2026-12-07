@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type MouseEvent } from 'react';
-import { AVATAR_STATE_WORDS, RAIL_PIN_LIMIT, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
+import { RAIL_PIN_LIMIT, type AvatarState, type NamedCompanion } from '@seshboard/protocol/client';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
 import { enterCompanionView } from '../../state/companionViewActions.ts';
@@ -9,7 +9,9 @@ import { Menu } from '../Menu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { useCompanionMoment } from './useCompanionFace.ts';
+import { useCompanionIndicator, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
+import { CompanionIndicatorView } from './CompanionIndicatorView.tsx';
+import { indicatorLabel, indicatorTip } from './companionIndicator.ts';
 
 /** What a pinned companion's button needs from the rail: its place in the rail's roving focus and its drag. */
 export interface RailSlotProps {
@@ -34,7 +36,8 @@ export function RailCompanion({ companion, face, slot, quiet = false }: { compan
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const moment = useCompanionMoment(companion);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const words = `${companion.name}, ${AVATAR_STATE_WORDS[face]}`;
+  // Its state at a glance: a ring while it works, the attention ring while it needs you, the unread dot (#424).
+  const indicator = useCompanionIndicator(companion, useStatusOf());
   const onContextMenu = (event: MouseEvent<HTMLButtonElement>) => {
     // Its own menu, not the rail's Customize menu.
     event.preventDefault();
@@ -47,10 +50,10 @@ export function RailCompanion({ companion, face, slot, quiet = false }: { compan
         type="button"
         {...slot.drag}
         {...slot.roving}
-        aria-label={words}
+        aria-label={indicatorLabel(companion.name, indicator)}
         aria-current={selected ? 'page' : undefined}
         aria-busy={starting || undefined}
-        data-tooltip={`${companion.name} · ${AVATAR_STATE_WORDS[face]}`}
+        data-tooltip={indicatorTip(companion.name, indicator)}
         data-tooltip-placement="right"
         data-nav-companion={companion.name}
         data-nav-companion-slot={slot.slot}
@@ -72,7 +75,9 @@ export function RailCompanion({ companion, face, slot, quiet = false }: { compan
         {slot.mark && <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-ink ${slot.mark === 'before' ? '-top-[3px]' : '-bottom-[3px]'}`} data-nav-drop={slot.mark} />}
         {/* In its view the bar at the rail's edge is in its colour (`--companion-light`/`-dark`, as its answers' boxes). */}
         {selected && <span aria-hidden className={`absolute inset-y-2 -left-2 w-[3px] rounded-r ${inView ? '' : 'bg-text'}`} style={inView ? companionColorVars(companion.color) : undefined} data-companion-bar={inView || undefined} data-nav-current />}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={!quiet} moments={!quiet} moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
+        <CompanionIndicatorView indicator={indicator} ring="chrome">
+          <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop={!quiet} moments={!quiet} moment={moment} className="[&_.ring-sidebar]:ring-chrome" />
+        </CompanionIndicatorView>
       </button>
       {menu && (
         <Menu

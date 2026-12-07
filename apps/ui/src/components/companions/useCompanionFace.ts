@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AvatarState, NamedCompanion } from '@seshboard/protocol/client';
-import { companionPace, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
+import { companionPace, motionMode, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
+import { companionIndicator, indicatorSignals, type CompanionIndicator } from './companionIndicator.ts';
+import { useReducedMotion } from '../../lib/useMedia.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { companionAvatarState } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
@@ -48,6 +51,18 @@ export function useCompanionFaces(): ReadonlyMap<string, AvatarState> {
   const starting = useCompanions((s) => s.starting);
   const statusOf = useStatusOf();
   return useMemo(() => new Map(companions.map((c) => [c.id, companionAvatarState(c, statusOf, starting.has(c.id))])), [companions, starting, statusOf]);
+}
+
+/** The motion the faces and their rings have now: Settings › Companions › Animations, Off with Reduce motion. */
+export function useCompanionMotionMode() {
+  return motionMode(usePreferences((s) => s.prefs.companionAnimations), useReducedMotion());
+}
+
+/** A companion's state at a glance (`companionIndicator`): the ring, the count and the unread dot, and its words. */
+export function useCompanionIndicator(companion: NamedCompanion, statusOf: (sessionId: string) => RowStatus | undefined): CompanionIndicator {
+  const starting = useCompanions((s) => s.starting.has(companion.id));
+  const mode = useCompanionMotionMode();
+  return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting), mode), [companion, statusOf, starting, mode]);
 }
 
 /** How many of the sessions a companion started are finished (not working, waiting or failed): one more is a hop. */

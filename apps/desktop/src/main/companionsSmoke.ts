@@ -179,6 +179,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const card = `document.querySelector('[data-current-session="${ownId}"] [data-permission-request]')`;
     if (!(await waitInPage(win, `${card}?.innerText.includes('Fix the smoke redirect')`, 8_000))) return 'start_session raised no card in the companion’s session';
     if (!(await waitInPage(win, `${row}?.dataset.companionFace === 'question' && !!${row}.querySelector('[data-avatar-badge]')`, 3_000))) return `its face does not ask with the badge (${String(await js(win, `${row}?.dataset.companionFace`))})`;
+    // Around its face, the attention ring; with Reduce motion on (here) it stays, still.
+    if (!(await waitInPage(win, `!!${row}?.querySelector('[data-companion-ring="needs-you"]') && !${row}.querySelector('[data-companion-ring-pulse], .companion-ring-spin')`, 3_000))) return `its face has no still needs-you ring with Reduce motion (${String(await js(win, `${row}?.querySelector('[data-companion-indicator]')?.outerHTML.slice(0, 300) ?? 'none'`))})`;
     const hopsReduced = (await js(win, `window.__companionHops`)) as number;
     await deps.reducedMotion(false);
     if (hopsReduced > 0) return `with reduced motion its face still got an animation class (${String(await js(win, 'window.__companionHop'))})`;
@@ -222,6 +224,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const bar = `document.querySelector('[data-current-session="${workerId}"] [data-started-by-companion="${name}"]')`;
     if (!(await waitInPage(win, `!!${bar}`, 5_000))) return 'the started session does not say Started by the companion';
     if (!(await waitInPage(win, `${row}?.innerText.includes('1 working')`, 5_000))) return `the companion’s row did not count its working session (${String(await js(win, `${row}?.innerText`))})`;
+    if (!(await waitInPage(win, `!!${row}?.querySelector('[data-companion-ring="working"]')`, 5_000))) return `its face has no working ring (${String(await js(win, `${row}?.querySelector('[data-companion-indicator]')?.dataset.companionIndicator ?? 'none'`))})`;
     await deps.shot('companion-started-by.png');
     // `@` at the start of another session's box offers the companion; picking it puts its name there. Nothing is sent:
     // the session is a stand-in, and a slip would send the text to an agent (the address itself is unit tested).
@@ -320,6 +323,9 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-rail-switch]').click()`);
     const onRail = `document.querySelector('[data-nav-rail] [data-nav-companion="${name}"]')`;
     if (!(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar][data-avatar-size="32"]') && ${onRail}.getAttribute('aria-label').startsWith('${name}, ') && ${settingsCard}.querySelector('[data-companion-settings-rail-switch]')?.dataset.companionSettingsRailSwitch === 'on'`, 3_000))) return 'Show on the rail did not pin its face to the rail';
+    // On the rail its ring is the row's, and its label and tooltip say its state ("Smokey, working, 1 session running").
+    const railState = (await js(win, `[${onRail}.querySelector('[data-companion-indicator]')?.dataset.companionIndicator, ${row}?.querySelector('[data-companion-indicator]')?.dataset.companionIndicator, ${onRail}.getAttribute('aria-label'), ${onRail}.dataset.tooltip]`)) as [string, string, string, string];
+    if (!railState[0] || railState[0] !== railState[1] || railState[2].replace(/, /g, ' · ') !== railState[3]) return `its face on the rail does not say its state as its row does (${JSON.stringify(railState)})`;
     // Its face on the rail plays its state's loop, as in the sidebar (not with Reduce motion on, as on the runners).
     if (!reduced && !(await waitInPage(win, `!!${onRail}?.querySelector('[data-companion-avatar].companion-loop.companion-loop-small')`, 3_000))) return `its face on the rail does not move with its state (${String(await js(win, `${onRail}?.querySelector('[data-companion-avatar]')?.className`))})`;
     // It starts right under Sessions; ⌥↑ moves it above Sessions, as any item.
