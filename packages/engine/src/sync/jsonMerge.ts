@@ -14,15 +14,54 @@
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-/** The JSON settings files a clash merges, by item id: every profile's, by its Sync as name. TOML is not merged (yet). */
+/**
+ * The JSON settings files a clash merges, by item id: every profile's, by its Sync as name, and Claude Code's plugin
+ * marketplaces (a list each device only adds to, so a clash keeps both sides' entries). TOML is not merged (yet).
+ */
 export function isMergeableJson(id: string): boolean {
-  return /^claude\/[^/]+\/settings\.json$/.test(id) || /^copilot\/[^/]+\/(?:settings|mcp-config)\.json$/.test(id);
+  return /^claude\/[^/]+\/(?:settings\.json|plugins\/marketplaces)$/.test(id) || /^copilot\/[^/]+\/(?:settings|mcp-config)\.json$/.test(id);
 }
 
 const isObject = (value: unknown): value is { [key: string]: Json } => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPrimitive = (value: unknown) => value === null || ['string', 'number', 'boolean'].includes(typeof value);
 const primitiveArray = (value: unknown): value is Array<string | number | boolean | null> => Array.isArray(value) && value.every(isPrimitive);
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** A value as text with every object's keys sorted: two values that differ only in key order give the same text. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object)
+      .sort()
+      .filter((key) => object[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Equal once parsed, key order ignored (a value that moved in an array still counts). */
+const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
+
+/** Whether two JSON texts hold the same settings, whatever their key order, spacing or final newline. False when either isn't JSON. */
+export function sameJsonText(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return same(JSON.parse(a), JSON.parse(b));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether two versions of an item hold the same content: the same files, each the same text, or (a `.json` file) the
+ * same JSON once parsed. A settings.json that Claude Code or another device wrote in another order or spacing is then
+ * not a change: nothing syncs, nothing is written, no session is asked to restart.
+ */
+export function sameItemFiles(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  const names = Object.keys(a);
+  if (names.length !== Object.keys(b).length) return false;
+  return names.every((name) => name in b && (a[name] === b[name] || (name.endsWith('.json') && sameJsonText(a[name]!, b[name]!))));
+}
 /** A primitive's key in a set (so `1` and `"1"` stay apart). */
 const keyOf = (value: unknown) => JSON.stringify(value);
 

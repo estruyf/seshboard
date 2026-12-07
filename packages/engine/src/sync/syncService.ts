@@ -21,7 +21,7 @@ import type { GhCommand } from '../git/pullRequest.ts';
 import { syncedBy } from '../memory/personal.ts';
 import { FolderBackend, GitBackend, gitProblem, isEmptyFolder, moveClone, repoVisibility, type BackendState, type ClashResolver, type GitRunner, type SyncBackend } from './backends.ts';
 import { ITEM_FORMAT, STORE_FORMAT, contentHash, isNewer, itemBytes, newVersion, type ItemFiles, type SyncItem } from './itemFormat.ts';
-import { isMergeableJson, mergeJsonText } from './jsonMerge.ts';
+import { isMergeableJson, mergeJsonText, sameItemFiles } from './jsonMerge.ts';
 import { CanvasSource, canvasCodeDiffers, canvasNameOf, isCanvasItem } from './canvasItems.ts';
 import type { ItemSource, LocalRead, RestartScope } from './itemSources.ts';
 import { projectOfItem } from './itemIds.ts';
@@ -380,6 +380,7 @@ export class SyncService {
         mergeable: (id, mine, theirs) => isMergeableJson(id) || (isCanvasItem(id) && !canvasCodeDiffers(mine.files, theirs.files ?? {})),
         holds: (id, mine, theirs) => isCanvasItem(id) && canvasCodeDiffers(mine.files, theirs.files ?? {}),
         diverged: (theirs, base) => this.diverged(store, theirs, base, deviceId),
+        equivalent: (mine, theirs) => sameItemFiles(mine.files, theirs.files ?? {}),
       });
       const conflictsBefore = this.o.state.canvasConflicts();
       const conflicts: Record<string, CanvasConflict> = {};
@@ -692,7 +693,7 @@ export class SyncService {
     const local = new Map(reads.flatMap((r) => r.items).map((i) => [i.id, i]));
     const out = new Set(reads.flatMap((r) => [...r.skipped, ...r.held.map((h) => h.id)]));
     const inScope = (id: string) => !out.has(id) && sources.some((s) => (s.owns ? s.owns(id) : id.startsWith(s.prefix))) && (this.o.partOn?.(id) ?? true);
-    const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId(), isMergeableJson);
+    const groups = firstSyncGroups(local, remote, inScope, this.o.state.deviceId(), isMergeableJson, (mine, theirs) => sameItemFiles(mine.files, theirs.files ?? {}));
     return { encrypted, ...groups, held: reads.flatMap((r) => r.held.map(({ id, label, reason }) => ({ id, label, reason }))), devices: store ? store.readDevices().map((d) => d.name) : [] };
   }
 

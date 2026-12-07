@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isMergeableJson, mergeJson, mergeJsonText } from './jsonMerge.ts';
+import { isMergeableJson, mergeJson, mergeJsonText, sameItemFiles, sameJsonText } from './jsonMerge.ts';
 
 describe('mergeJson', () => {
   it('takes a key changed on one side only, and removes a key removed on one side only', () => {
@@ -52,5 +52,28 @@ describe('mergeJson', () => {
     expect(isMergeableJson('codex/codex/config.toml')).toBe(false);
     expect(isMergeableJson('claude/personal/CLAUDE.md')).toBe(false);
     expect(isMergeableJson('seshboard/preferences')).toBe(false);
+  });
+});
+
+describe('the same JSON in another format', () => {
+  it('ignores key order, spacing and the final newline, never array order', () => {
+    expect(sameJsonText('{"a":1,"b":{"c":[1,2]}}', '{\n\t"b": { "c": [1, 2] },\n\t"a": 1\n}\n')).toBe(true);
+    expect(sameJsonText('{"a":[1,2]}', '{"a":[2,1]}')).toBe(false);
+    expect(sameJsonText('{"a":1}', 'not json')).toBe(false);
+  });
+
+  it('compares an item file by file, JSON files once parsed', () => {
+    expect(sameItemFiles({ 'settings.json': '{"a":1,"b":2}' }, { 'settings.json': '{\n  "b": 2,\n  "a": 1\n}\n' })).toBe(true);
+    expect(sameItemFiles({ 'a.md': '# A' }, { 'a.md': '# A\n' })).toBe(false);
+    expect(sameItemFiles({ 'settings.json': '{}' }, { 'settings.json': '{}', 'other.json': '{}' })).toBe(false);
+  });
+
+  it('a merge of the same settings in another order keeps this side’s text as it is', () => {
+    const local = '{\n  "model": "opus",\n  "env": { "A": "1" }\n}\n';
+    expect(mergeJsonText('{"model":"sonnet"}', local, '{"env":{"A":"1"},"model":"opus"}', false)).toBe(local);
+  });
+
+  it('merges Claude Code’s plugin marketplaces too', () => {
+    expect(isMergeableJson('claude/personal/plugins/marketplaces')).toBe(true);
   });
 });

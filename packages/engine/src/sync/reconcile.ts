@@ -68,6 +68,11 @@ export interface ReconcileInput {
    * pushed at once, and Git kept the other): a clash, though this device changed nothing since.
    */
   diverged?(item: SyncItem, base: BaseEntry): boolean;
+  /**
+   * Whether this device's files hold the same content as the sync's version though the bytes differ (a JSON settings
+   * file in another key order or spacing): then it is no change on either side.
+   */
+  equivalent?(local: LocalItem, remote: SyncItem): boolean;
 }
 
 const hashOf = (item: LocalItem) => contentHash(item.files);
@@ -88,7 +93,7 @@ export function reconcile(input: ReconcileInput): SyncAction[] {
     const exportLocal = (lost?: SyncItem): SyncAction => ({ type: 'export', id, label: L?.label ?? R?.label ?? id, files: L?.files ?? null, updatedAt: Math.max(L ? L.modified : input.now, R ? R.updatedAt + 1 : 0), previous: R, ...(lost ? { lost } : {}) });
     const replace = input.firstSync === 'replace';
 
-    if (lHash === rHash) {
+    if (lHash === rHash || (L && R && !R.deleted && input.equivalent?.(L, R))) {
       // The same on both sides (or gone on both). A base that differs is moved up; nothing is written.
       if (R && (!B || B.version !== R.version)) actions.push({ type: 'settle', item: R });
       // A file missing from the sync location while this device has the item: written again.
@@ -184,7 +189,7 @@ export interface FirstSyncGroups {
   same: Array<{ id: string; label: string }>;
 }
 
-export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: ReadonlyMap<string, SyncItem>, inScope: (id: string) => boolean, deviceId: string, mergeable: (id: string) => boolean = () => false): FirstSyncGroups {
+export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: ReadonlyMap<string, SyncItem>, inScope: (id: string) => boolean, deviceId: string, mergeable: (id: string) => boolean = () => false, equivalent: (local: LocalItem, remote: SyncItem) => boolean = () => false): FirstSyncGroups {
   const groups: FirstSyncGroups = { different: [], incoming: [], onlyHere: [], same: [] };
   const ids = [...new Set([...local.keys(), ...remote.keys()])].filter(inScope).sort();
   for (const id of ids) {
@@ -192,7 +197,7 @@ export function firstSyncGroups(local: ReadonlyMap<string, LocalItem>, remote: R
     const R = remote.get(id);
     const live = R && !R.deleted ? R : null;
     if (L && live) {
-      if (hashOf(L) === live.hash) groups.same.push({ id, label: L.label });
+      if (hashOf(L) === live.hash || equivalent(L, live)) groups.same.push({ id, label: L.label });
       else groups.different.push({ id, label: L.label, newer: mergeable(id) ? 'merged' : L.modified > 0 && isNewer({ updatedAt: L.modified, deviceId, version: '' }, live) ? 'here' : 'synced' });
     } else if (L) groups.onlyHere.push({ id, label: L.label });
     else if (live) groups.incoming.push({ id, label: live.label });

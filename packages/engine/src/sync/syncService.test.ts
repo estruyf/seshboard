@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -940,6 +940,131 @@ describe('what to sync, line by line', () => {
     // And A's skill is still in the sync: B didn't send a delete for what it doesn't sync.
     expect(existsSync(join(a.claude, 'skills', 'review', 'SKILL.md'))).toBe(true);
     expect(allText(shared)).toContain('review');
+  });
+});
+
+describe('settings that went back and forth', () => {
+  /** The sync location without the device records' sync times: what a quiet round must leave as it is. */
+  const snapshot = (shared: string) => allText(shared).replace(/"lastSyncedAt": \d+/g, '');
+  const known = (dir: string, marketplaces: Record<string, unknown>) =>
+    write(join(dir, 'plugins', 'known_marketplaces.json'), JSON.stringify(Object.fromEntries(Object.entries(marketplaces).map(([name, source]) => [name, { source, installLocation: join(dir, 'plugins', 'marketplaces', name) }])), null, 2));
+
+  // A symlink needs Developer Mode or an administrator on Windows.
+  it.skipIf(process.platform === 'win32')('settles after one round when settings.json is a link and a marketplace is a folder on one device', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const mac = device('Mysterious');
+    const other = device('vesper');
+    // The Mac's settings.json is a link into a dotfiles repository, as many people keep it.
+    const dotfiles = join(tempDir('dotfiles'), 'claude', 'settings.json');
+    const mine = { env: { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '1' }, effortLevel: 'high', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] } };
+    write(dotfiles, `${JSON.stringify(mine, null, 2)}\n`, 1_000);
+    symlinkSync(dotfiles, join(mac.claude, 'settings.json'));
+    // A marketplace from a folder on the Mac, and one from GitHub.
+    known(mac.claude, { official: { source: 'github', repo: 'anthropics/claude-plugins-official' }, involv: { source: 'directory', path: join(mac.home, 'Developer', 'involv') } });
+    known(other.claude, { official: { source: 'github', repo: 'anthropics/claude-plugins-official' } });
+    write(join(other.claude, 'settings.json'), `${JSON.stringify({ model: 'opus' }, null, 2)}\n`, 500);
+
+    await mac.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await other.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await mac.service.syncNow();
+    await other.service.syncNow();
+
+    // The Mac's settings were read through the link and merged; the link is still a link, and its file holds both.
+    expect(lstatSync(join(mac.claude, 'settings.json')).isSymbolicLink()).toBe(true);
+    for (const path of [dotfiles, join(other.claude, 'settings.json')]) expect(JSON.parse(read(path))).toEqual({ ...mine, model: 'opus' });
+    // The Mac's folder never leaves it.
+    expect(allText(shared)).not.toContain(join(mac.home, 'Developer', 'involv'));
+    expect(JSON.parse(read(join(other.claude, 'settings.json'))).extraKnownMarketplaces).toBeUndefined();
+
+    // A→B→A settles: more rounds on both write nothing, bring nothing and ask no session to restart.
+    const before = snapshot(shared);
+    const banners = mac.applied.length + other.applied.length;
+    for (let round = 0; round < 3; round++) {
+      await mac.service.syncNow();
+      await other.service.syncNow();
+    }
+    expect(snapshot(shared)).toBe(before);
+    expect(mac.applied.length + other.applied.length).toBe(banners);
+    expect(mac.service.activity(50).filter((e) => e.kind === 'deleted')).toEqual([]);
+  });
+
+  it('a marketplace that came in settles though Claude Code hasn’t installed it yet', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    known(a.claude, { official: { source: 'github', repo: 'anthropics/claude-plugins-official' }, worklog: { source: 'github', repo: 'estruyf/worklog-web' } });
+    known(b.claude, { official: { source: 'github', repo: 'anthropics/claude-plugins-official' } });
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // B asks Claude Code for it in settings.json; its known_marketplaces.json doesn't have it yet.
+    expect(JSON.parse(read(join(b.claude, 'settings.json'))).extraKnownMarketplaces).toEqual({ worklog: { source: { source: 'github', repo: 'estruyf/worklog-web' } } });
+    await a.service.syncNow();
+    await b.service.syncNow();
+    const before = snapshot(shared);
+    const banners = a.applied.length + b.applied.length;
+    for (let round = 0; round < 3; round++) {
+      await a.service.syncNow();
+      await b.service.syncNow();
+    }
+    expect(snapshot(shared)).toBe(before);
+    expect(a.applied.length + b.applied.length).toBe(banners);
+  });
+
+  it('the same settings in another key order, spacing or final newline are no change: nothing written, no banner', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    const settings = { model: 'opus', permissions: { allow: ['Read', 'Bash(npm test:*)'], deny: [] }, env: { FOO: '1' } };
+    write(join(a.claude, 'settings.json'), `${JSON.stringify(settings, null, 2)}\n`, 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // B has the same settings, written as Claude Code writes them: its own key order, tabs, no final newline.
+    const bText = JSON.stringify({ env: { FOO: '1' }, permissions: { deny: [], allow: ['Read', 'Bash(npm test:*)'] }, model: 'opus' }, null, '\t');
+    write(join(b.claude, 'settings.json'), bText, 9_000);
+    const preview = await b.service.preview({ kind: 'folder', path: shared }, null);
+    expect(preview.same.map((i) => i.label)).toContain('settings.json');
+    const items = allText(join(shared, 'items'));
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    // Not written over, not sent, no restart asked.
+    expect(read(join(b.claude, 'settings.json'))).toBe(bText);
+    expect(allText(join(shared, 'items'))).toBe(items);
+    expect(b.applied).toEqual([]);
+
+    // Later, Claude Code on A rewrites the file in yet another order: still no change on either side.
+    write(join(a.claude, 'settings.json'), JSON.stringify({ permissions: { allow: ['Read', 'Bash(npm test:*)'], deny: [] }, env: { FOO: '1' }, model: 'opus' }), Date.now());
+    const settled = snapshot(shared);
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(snapshot(shared)).toBe(settled);
+    expect(read(join(b.claude, 'settings.json'))).toBe(bText);
+    expect(a.applied).toEqual([]);
+    expect(b.applied).toEqual([]);
+  });
+
+  it('a change applied here doesn’t echo back, and only the sessions it reaches are asked to restart', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const b = device('B');
+    write(join(a.claude, 'settings.json'), `${JSON.stringify({ model: 'opus' }, null, 2)}\n`, 1_000);
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    b.applied.length = 0;
+
+    write(join(a.claude, 'settings.json'), `${JSON.stringify({ model: 'sonnet' }, null, 2)}\n`, Date.now());
+    await a.service.syncNow();
+    await b.service.syncNow();
+    expect(JSON.parse(read(join(b.claude, 'settings.json')))).toEqual({ model: 'sonnet' });
+    expect(b.applied).toMatchObject([{ devices: ['A'], restart: [{ provider: 'claude', profileId: 'personal', labels: ['settings.json'] }] }]);
+
+    // Claude Code on B rewrites what came in, in its own format: that is not a change of B's to send back.
+    write(join(b.claude, 'settings.json'), JSON.stringify({ model: 'sonnet' }), Date.now() + 5);
+    const settled = snapshot(shared);
+    for (let round = 0; round < 2; round++) {
+      await b.service.syncNow();
+      await a.service.syncNow();
+    }
+    expect(snapshot(shared)).toBe(settled);
+    expect(a.applied).toEqual([]);
+    expect(b.applied).toHaveLength(1);
   });
 });
 

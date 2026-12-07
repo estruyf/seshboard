@@ -5,6 +5,7 @@ import { CODEX_MARKERS } from '../memory/sharedMemory.ts';
 import type { ItemFiles, SyncItem } from './itemFormat.ts';
 import type { LocalItem } from './reconcile.ts';
 import { fillJson, fillToml, serverOf, stripJson, stripToml } from './syncSecrets.ts';
+import { sameJsonText } from './jsonMerge.ts';
 import type { SecretVault } from './secretVault.ts';
 import { holdIfSecret, type HeldItem } from './heldItems.ts';
 
@@ -187,6 +188,15 @@ export class ToolFilesSource implements ItemSource {
     return this.o.trash([path], { syncFolder: this.o.home, syncKind: this.o.provider });
   }
 
+  /**
+   * Whether this entry is the settings.json whose `extraKnownMarketplaces` stays on this device: the Plugin marketplaces
+   * item syncs them (without this device's folders), and importing that item writes them here, so syncing them in
+   * settings.json too would send each import back as a change of this device's.
+   */
+  private keepsMarketplaces(entry: ToolEntry): boolean {
+    return !!this.o.marketplaces && entry.type === 'file' && entry.path === 'settings.json';
+  }
+
   private restart(): RestartScope {
     return { provider: this.o.provider, profileId: this.o.profileId, projectRoot: null };
   }
@@ -218,9 +228,17 @@ export class ToolFilesSource implements ItemSource {
     for (const entry of this.o.entries) {
       if (entry.type === 'file') {
         const path = join(this.o.home, entry.path);
-        const text = isPlainFile(path) ? readTextFile(path) : null;
-        if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
         const id = this.prefix + entry.path;
+        const kind = fileKind(path);
+        if (kind === 'none') continue;
+        // A link to something that isn't a file (broken, a folder): left out, never read as deleted, so no tombstone
+        // takes the file off the other devices.
+        if (kind === 'other') {
+          out.skipped.push(id);
+          continue;
+        }
+        const text = readTextFile(path);
+        if (text === null || Buffer.byteLength(text) > MAX_FILE_BYTES) continue;
         const name = basename(entry.path);
         if (entry.format === 'json' || entry.format === 'toml') {
           const stripped = entry.format === 'json' ? stripJson(text) : stripToml(text);
@@ -231,7 +249,10 @@ export class ToolFilesSource implements ItemSource {
           }
           this.o.vault.keep(id, stripped.secrets);
           if (stripped.secrets.length) (out.tokens ??= []).push({ id, label: entry.path, servers: [...new Set(stripped.secrets.map((s) => serverOf(s.pointer) ?? s.pointer.split(/[/.]/).filter(Boolean).pop() ?? s.pointer))] });
-          out.items.push({ id, label: entry.path, files: { [name]: stripped.text }, modified: mtime(path) });
+          const synced = this.keepsMarketplaces(entry) ? withoutKey(stripped.text, MARKETPLACES_KEY) : stripped.text;
+          // A settings.json with only this device's marketplaces in it (the one a marketplace import made): nothing to sync.
+          if (synced !== stripped.text && Object.keys(parseObject(synced) ?? {}).length === 0) continue;
+          out.items.push({ id, label: entry.path, files: { [name]: synced }, modified: mtime(path) });
         } else add(id, entry.path, { [name]: entry.format === 'claude-md' ? withoutBlock(text) : entry.format === 'codex-md' ? withoutBlock(text, CODEX_MARKERS) : text }, mtime(path), dirname(path));
       } else if (entry.type === 'tree') {
         for (const [rel, path] of walk(join(this.o.home, entry.dir), entry.depth, (n) => entry.ext.some((ext) => n.endsWith(ext)) && !entry.exclude?.includes(n))) {
@@ -282,16 +303,27 @@ export class ToolFilesSource implements ItemSource {
     if (entry.type === 'file') {
       const path = join(this.o.home, entry.path);
       const incoming = Object.values(item.files)[0] ?? '';
-      const current = isPlainFile(path) ? readTextFile(path) : null;
+      const kind = fileKind(path);
+      // A link to something that isn't a file: never written through or over.
+      if (kind === 'other') return { deferred: `${entry.path} is a link to something that isn’t a file` };
+      const current = kind === 'file' ? readTextFile(path) : null;
       if (entry.format === 'json' || entry.format === 'toml') {
         const filled = (entry.format === 'json' ? fillJson : fillToml)(incoming, current, this.o.vault.values(item.id));
+        // This device's own marketplaces stay as they are (the Plugin marketplaces item carries them between devices).
+        if (this.keepsMarketplaces(entry)) filled.text = withKeyOf(filled.text, current, MARKETPLACES_KEY);
+        const missing = filled.missing.length ? { missingSecrets: filled.missing.map((p) => serverOf(p) ?? p) } : {};
+        // The same settings already (Claude Code wrote them in its own order, or this device's own version came back):
+        // nothing is written, and no session is asked to restart.
+        if (current !== null && (entry.format === 'json' ? sameJsonText(current, filled.text) : current === filled.text)) return missing;
         writeSynced(path, filled.text, item.updatedAt);
-        return { ...restart, ...(filled.missing.length ? { missingSecrets: filled.missing.map((p) => serverOf(p) ?? p) } : {}) };
+        return { ...restart, ...missing };
       }
       const line = entry.format === 'claude-md' && current !== null ? blockLine(current) : null;
       // Codex's AGENTS.md keeps this device's own personal memory block (its own paths), as CLAUDE.md keeps its line.
       const codexBlock = entry.format === 'codex-md' && current !== null ? blockBody(current, CODEX_MARKERS) : null;
-      writeSynced(path, line ? withBlock(incoming, line) : codexBlock !== null ? withBlock(incoming, codexBlock, CODEX_MARKERS) : incoming, item.updatedAt);
+      const text = line ? withBlock(incoming, line) : codexBlock !== null ? withBlock(incoming, codexBlock, CODEX_MARKERS) : incoming;
+      if (current === text) return {};
+      writeSynced(path, text, item.updatedAt);
       return restart;
     }
     if (entry.type === 'tree') {
@@ -334,6 +366,7 @@ export class ToolFilesSource implements ItemSource {
       return {};
     }
     const have = new Set(Object.keys(JSON.parse(readMarketplaces(this.o.home)?.text ?? '{}') as Record<string, unknown>));
+    // Only what comes from somewhere every device can reach: a folder on another device is that device's own.
     const path = join(this.o.home, 'settings.json');
     const current = existsSync(path) ? readTextFile(path) : '{}';
     let settings: Record<string, unknown>;
@@ -345,7 +378,7 @@ export class ToolFilesSource implements ItemSource {
     const extra = { ...((settings.extraKnownMarketplaces as Record<string, unknown> | undefined) ?? {}) };
     let changed = false;
     for (const [name, source] of Object.entries(wanted)) {
-      if (have.has(name) || name in extra) continue;
+      if (have.has(name) || name in extra || isLocalSource(source)) continue;
       extra[name] = { source };
       changed = true;
     }
@@ -355,31 +388,87 @@ export class ToolFilesSource implements ItemSource {
   }
 }
 
-const isPlainFile = (path: string) => {
+/**
+ * What is at a synced file's path: a file (or a link to one: settings.json is often a link into a dotfiles
+ * repository, and is read and written through it), nothing, or something else (a broken link, a folder).
+ */
+export function fileKind(path: string): 'file' | 'none' | 'other' {
   try {
-    return lstatSync(path).isFile();
+    lstatSync(path);
   } catch {
-    return false;
+    return 'none';
   }
-};
+  try {
+    return statSync(path).isFile() ? 'file' : 'other';
+  } catch {
+    return 'other';
+  }
+}
 
-/** The marketplaces Claude Code knows in a profile, by name, with only where each comes from (never this device's paths). */
-function readMarketplaces(home: string): { text: string; modified: number } | null {
-  const path = join(home, 'plugins', 'known_marketplaces.json');
-  const text = readTextFile(path);
+const MARKETPLACES_KEY = 'extraKnownMarketplaces';
+
+const parseObject = (text: string | null): Record<string, unknown> | null => {
   if (text === null) return null;
   try {
-    const raw = JSON.parse(text) as Record<string, { source?: unknown }>;
-    const sources = Object.fromEntries(
-      Object.keys(raw)
-        .sort()
-        .flatMap((name) => (raw[name]?.source && typeof raw[name]!.source === 'object' ? [[name, raw[name]!.source]] : [])),
-    );
-    if (Object.keys(sources).length === 0) return null;
-    return { text: `${JSON.stringify(sources, null, 2)}\n`, modified: mtime(path) };
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+};
+
+/** JSON text without one top-level key; the text as it is when it hasn't the key. */
+export function withoutKey(text: string, key: string): string {
+  const value = parseObject(text);
+  if (!value || !(key in value)) return text;
+  const { [key]: _dropped, ...rest } = value;
+  return `${JSON.stringify(rest, null, 2)}\n`;
+}
+
+/** Synced JSON text with one top-level key as this device's file has it (or without it, when the file hasn't it). */
+export function withKeyOf(text: string, current: string | null, key: string): string {
+  const value = parseObject(text);
+  if (!value) return text;
+  const mine = parseObject(current);
+  if (mine && key in mine) return `${JSON.stringify({ ...withoutKeyObject(value, key), [key]: mine[key] }, null, 2)}\n`;
+  return key in value ? `${JSON.stringify(withoutKeyObject(value, key), null, 2)}\n` : text;
+}
+
+const withoutKeyObject = (value: Record<string, unknown>, key: string) => Object.fromEntries(Object.entries(value).filter(([k]) => k !== key));
+
+/** A marketplace that comes from a folder or a file on this device (`directory`, `file`): its path means nothing elsewhere. */
+export function isLocalSource(source: unknown): boolean {
+  if (!source || typeof source !== 'object') return true;
+  const s = source as { source?: unknown; path?: unknown };
+  return s.source === 'directory' || s.source === 'file' || typeof s.path === 'string';
+}
+
+const readJsonObject = (path: string): Record<string, unknown> | null => parseObject(readTextFile(path));
+
+/**
+ * The marketplaces of a profile, by name, with only where each comes from (never this device's paths): the ones Claude
+ * Code knows, and the ones settings.json asks for (`extraKnownMarketplaces`, where a synced one is written until Claude
+ * Code installs it). Reading both is what makes an import settle: the list read back is the list that came in.
+ */
+function readMarketplaces(home: string): { text: string; modified: number } | null {
+  const knownPath = join(home, 'plugins', 'known_marketplaces.json');
+  const settingsPath = join(home, 'settings.json');
+  const known = readJsonObject(knownPath) ?? {};
+  const extra = readJsonObject(settingsPath)?.extraKnownMarketplaces;
+  const sources: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(extra && typeof extra === 'object' && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {})) {
+    const source = (entry as { source?: unknown } | null)?.source;
+    if (!isLocalSource(source)) sources[name] = source;
+  }
+  // What Claude Code installed wins over what settings.json asked for.
+  for (const [name, entry] of Object.entries(known)) {
+    const source = (entry as { source?: unknown } | null)?.source;
+    if (!isLocalSource(source)) sources[name] = source;
+  }
+  const names = Object.keys(sources).sort();
+  if (names.length === 0) return null;
+  const sorted = Object.fromEntries(names.map((name) => [name, sources[name]]));
+  return { text: `${JSON.stringify(sorted, null, 2)}\n`, modified: Math.max(mtime(knownPath), Object.keys(sources).some((n) => !(n in known)) ? mtime(settingsPath) : 0) };
 }
 
 /** What syncs of Claude Code's config folder (docs/device-sync.md, Per tool). */

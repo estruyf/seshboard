@@ -107,4 +107,17 @@ describe('reconcile', () => {
     });
     expect(contentHash({ 'b.md': 'same' })).toHaveLength(64);
   });
+
+  it('reads files with the same content in another format as no change on either side', () => {
+    const synced = remote('{"a":1,"b":2}', 1);
+    const equivalent = () => true;
+    const args = (L: LocalItem, R: SyncItem, B: BaseEntry | null): ReconcileInput => ({ local: new Map([[ID, L]]), remote: new Map([[ID, R]]), base: new Map(B ? [[ID, B]] : []), inScope: () => true, firstSync: 'merge', deviceId: 'me', now: 1000, equivalent });
+    // Rewritten here in another order since the last sync: nothing is sent.
+    expect(reconcile(args(local('{"b":2,"a":1}', 9), synced, baseOf(synced)))).toEqual([]);
+    // A new version there that is the same as this device's file: only the base moves.
+    const again = remote('{ "b": 2, "a": 1 }', 5);
+    expect(reconcile(args(local('{"a":1,"b":2}', 1), again, baseOf(synced)))).toMatchObject([{ type: 'settle', item: { version: again.version } }]);
+    // Without the check, the same files in another order are a clash.
+    expect(reconcile({ ...args(local('{"b":2,"a":1}', 9), synced, baseOf(synced)), equivalent: undefined })).toMatchObject([{ type: 'export' }]);
+  });
 });
