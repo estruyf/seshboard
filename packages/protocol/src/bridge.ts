@@ -660,6 +660,11 @@ export interface Preferences {
    */
   simulatorControl: boolean;
   /**
+   * Settings › Simulator: "Show the device frame". On, an iPhone or iPad in the Simulator panel is drawn inside its
+   * bezel (docs/simulator.md). Only the panel reads it. On by default.
+   */
+  simulatorFrame: boolean;
+  /**
    * Settings › Browser › Agents: "Allow scripts in pages". On (with browser control), sessions started or resumed
    * after the change also get `evaluate` (a script in the page, with its globals and your login) and `network` (the
    * page's requests and their bodies). Pages on this computer run them at once; any other site asks on a card of its
@@ -925,6 +930,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   agentVisuals: true,
   browserControl: true,
   simulatorControl: true,
+  simulatorFrame: true,
   browserScripts: false,
   browserSearch: "off",
   browserSearchUrl: "",
@@ -1162,6 +1168,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.agentVisuals === "boolean") out.agentVisuals = raw.agentVisuals;
   if (typeof raw.browserControl === "boolean") out.browserControl = raw.browserControl;
   if (typeof raw.simulatorControl === "boolean") out.simulatorControl = raw.simulatorControl;
+  if (typeof raw.simulatorFrame === "boolean") out.simulatorFrame = raw.simulatorFrame;
   if (typeof raw.browserScripts === "boolean") out.browserScripts = raw.browserScripts;
   if (oneOf(BROWSER_SEARCH_ENGINES, raw.browserSearch)) out.browserSearch = raw.browserSearch;
   if (typeof raw.browserSearchUrl === "string" && raw.browserSearchUrl.length <= SEARCH_URL_MAX)

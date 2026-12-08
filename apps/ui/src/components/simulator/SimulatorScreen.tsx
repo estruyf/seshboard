@@ -2,10 +2,13 @@ import { LoaderCircle } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react';
 import type { Simulator, SimulatorButton } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
+import { useSimulatorFrame } from '../../state/simulatorFrameStore.ts';
 import { useSimulators } from '../../state/simulatorStore.ts';
 import { useWindowSeen } from '../../state/streamWatch.ts';
 import { toast } from '../../state/toastStore.ts';
 import { isAppShortcut } from './appShortcut.ts';
+import { DeviceFrame } from './DeviceFrame.tsx';
+import { turnedSize, uprightPoint } from './deviceFrame.ts';
 import { createInputQueue, type InputQueue } from './inputQueue.ts';
 import { buttonMessage, CHANNEL_KEY_MS, channelKeys, createFrameCoalescer, createThrottle, heldAfter, keyMessage, releaseMessage, settleDelay, touchMessage, touchPoint, type ChannelMessage, type FrameCoalescer, type TouchPhase } from './liveInput.ts';
 import { canStream, openLiveStream, type LiveStream } from './liveStream.ts';
@@ -98,6 +101,12 @@ export function SimulatorScreen({
   const helperRunning = useSimulators((s) => s.setup?.helper.status === 'running');
   const [stream, dispatch] = useReducer(streamStep, INITIAL_STREAM);
   const live = stream.mode === 'live';
+  // SimDeck's live video stays upright when the simulator turns (the app is drawn on its side in it), while its
+  // screenshots turn: so the panel turns the live view by the turns it made, and never a picture. A picture on its side
+  // shows without the upright bezel.
+  const panelTurns = useSimulatorFrame((s) => s.turns.get(id)) ?? 0;
+  const turns = live ? panelTurns : 0;
+  const sideways = !live && !!picture && picture.width > picture.height;
   const liveRef = useRef(false);
   liveRef.current = live;
   const attempt = openConnection(stream);
@@ -189,6 +198,7 @@ export function SimulatorScreen({
   // The live view is wanted while SimDeck runs and the window can be seen; hidden, the stream closes.
   const wantLive = !!client && helperRunning && seen && canStream();
   useEffect(() => dispatch({ type: 'want', want: wantLive }), [wantLive]);
+
   useEffect(() => onMode?.(stream.mode, stream.error), [onMode, stream.mode, stream.error]);
   useEffect(() => () => onMode?.('pictures', null), [onMode]);
 
@@ -233,11 +243,14 @@ export function SimulatorScreen({
     const rect = boxRef.current!.getBoundingClientRect();
     return { rect, x: event.clientX - rect.left, y: event.clientY - rect.top, at: performance.now() };
   };
-  /** Where a pointer touches the live video, 0 to 1; once the touch has begun, clamped to the screen's edges. */
+  /** Where a pointer touches the live video, 0 to 1 of the upright screen; once the touch has begun, clamped to its edges. */
   const livePoint = (event: PointerEvent, phase: TouchPhase) => {
     const { rect, x, y } = place(event);
-    return videoSize ? touchPoint({ width: rect.width, height: rect.height }, videoSize, { x, y }, phase) : null;
+    const point = videoSize ? touchPoint({ width: rect.width, height: rect.height }, turnedSize(videoSize, turns), { x, y }, phase) : null;
+    return point && uprightPoint(point, turns);
   };
+  /** Where a press shows its ripple: 0 to 1 of the box's own sides, which turn with the device. */
+  const rippleAt = (at: { x: number; y: number }, rect: DOMRect) => uprightPoint({ x: at.x / rect.width, y: at.y / rect.height }, turns);
   /** One pointer at a time: a second finger would make one touch that jumps between them. */
   const ours = (event: PointerEvent) => down.current?.pointerId === event.pointerId;
   const onPointerDown = (event: PointerEvent) => {
@@ -274,18 +287,18 @@ export function SimulatorScreen({
       const end = place(event);
       const point = livePoint(event, 'ended');
       if (point) parts.current?.input.touch(point, 'ended');
-      if (Math.hypot(end.x - start.x, end.y - start.y) <= TAP_SLOP) setRipple((r) => ({ x: start.x, y: start.y, n: (r?.n ?? 0) + 1 }));
+      if (Math.hypot(end.x - start.x, end.y - start.y) <= TAP_SLOP) setRipple((r) => ({ ...rippleAt(start, end.rect), n: (r?.n ?? 0) + 1 }));
       return;
     }
     if (!start || !picture) return;
     const end = place(event);
-    const gesture = gestureOf({ width: end.rect.width, height: end.rect.height }, picture, start, end);
+    const gesture = gestureOf({ width: end.rect.width, height: end.rect.height }, turnedSize(picture, turns), start, end);
     if (!gesture) return;
     if (gesture.kind === 'tap') {
-      setRipple((r) => ({ x: start.x, y: start.y, n: (r?.n ?? 0) + 1 }));
-      parts.current?.input.tap(gesture.at);
+      setRipple((r) => ({ ...rippleAt(start, end.rect), n: (r?.n ?? 0) + 1 }));
+      parts.current?.input.tap(uprightPoint(gesture.at, turns));
     } else {
-      parts.current?.input.swipe(gesture.from, gesture.to, gesture.durationMs);
+      parts.current?.input.swipe(uprightPoint(gesture.from, turns), uprightPoint(gesture.to, turns), gesture.durationMs);
     }
   };
 
@@ -315,6 +328,7 @@ export function SimulatorScreen({
 
   return (
     <div className="flex min-h-0 flex-1 p-3" data-simulator-body="screen">
+      <DeviceFrame simulator={simulator} turns={turns} bare={sideways}>
       <div
         ref={boxRef}
         role="application"
@@ -358,7 +372,7 @@ export function SimulatorScreen({
             aria-hidden
             onAnimationEnd={() => setRipple(null)}
             className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full bg-accent/50 [animation-duration:450ms] [animation-iteration-count:1] motion-reduce:hidden"
-            style={{ left: ripple.x, top: ripple.y }}
+            style={{ left: `${ripple.x * 100}%`, top: `${ripple.y * 100}%` }}
             data-simulator-tap
           />
         )}
@@ -368,6 +382,7 @@ export function SimulatorScreen({
           </p>
         )}
       </div>
+      </DeviceFrame>
     </div>
   );
 }

@@ -1,6 +1,6 @@
-import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Lock, Power, Smartphone, X } from 'lucide-react';
+import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Lock, Power, RotateCcw, RotateCw, Smartphone, X } from 'lucide-react';
 import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
-import { addSimulatorShotToMessage, bootSimulator, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
+import { addSimulatorShotToMessage, bootSimulator, rotateSimulator, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
 import { loadSimulators, useSimulatorList, useSimulators } from '../../state/simulatorStore.ts';
 import { Menu } from '../Menu.tsx';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
@@ -53,6 +53,8 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
   const controlRef = useRef<SimulatorControl | null>(null);
   const [takingBack, setTakingBack] = useState(false);
   const shuttingDown = simulator?.busy === 'shutting-down';
+  // Turning the simulator is SimDeck's: without it the engine refuses.
+  const canRotate = useSimulators((s) => s.setup?.helper.status) === 'running';
   const [stream, setStream] = useState<{ mode: StreamMode; error: string | null }>({ mode: 'pictures', error: null });
   const onMode = useCallback((mode: StreamMode, error: string | null) => setStream((was) => (was.mode === mode && was.error === error ? was : { mode, error })), []);
 
@@ -196,6 +198,13 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
           label="Simulator menu"
           anchor={menuButton}
           entries={[
+            // Only iOS turns: SimDeck 0.2.1 sends a turned Android emulator's taps to the wrong place.
+            ...(simulator.platform === 'ios'
+              ? [
+                  { label: 'Rotate left', icon: <RotateCcw size={13} aria-hidden />, ...(canRotate ? {} : { disabledReason: 'Needs SimDeck, which is not running' }), data: { 'data-simulator-rotate': 'left' }, onSelect: () => void rotateSimulator(simulator.id, 'left') },
+                  { label: 'Rotate right', icon: <RotateCw size={13} aria-hidden />, ...(canRotate ? {} : { disabledReason: 'Needs SimDeck, which is not running' }), data: { 'data-simulator-rotate': 'right' }, onSelect: () => void rotateSimulator(simulator.id, 'right') },
+                ]
+              : []),
             { label: 'Lock', icon: <Lock size={13} aria-hidden />, data: { 'data-simulator-lock': true }, onSelect: () => press('lock') },
             { label: 'Shut down', icon: <Power size={13} aria-hidden />, disabled: shuttingDown, data: { 'data-simulator-shutdown': true }, onSelect: () => void shutDownSimulator(simulator.id) },
           ]}

@@ -62,7 +62,7 @@ import { settingsIndex } from './settingsSearch/settingsIndex.ts';
 import { BrowserSearchSettings } from './webPreview/BrowserSearchSettings.tsx';
 import { navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
 import { CheckAgainButton, SimulatorStatus } from './simulator/SimulatorSettings.tsx';
-import { SIMULATOR_CONTROL_DETAIL, SIMULATOR_COVERS } from './simulator/simulatorView.ts';
+import { SIMULATOR_CONTROL_DETAIL, SIMULATOR_COVERS, SIMULATOR_FRAME_DETAIL } from './simulator/simulatorView.ts';
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
 import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
 import { SectionHeader } from './ui/SectionHeader.tsx';
@@ -774,6 +774,9 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
               attr="data-simulator-control-setting"
               onChange={(simulatorControl) => update({ simulatorControl })}
             />
+          </Section>
+          <Section title="Panel">
+            <Toggle label="Show the device frame" detail={SIMULATOR_FRAME_DETAIL} checked={prefs.simulatorFrame} attr="data-simulator-frame-setting" onChange={(simulatorFrame) => update({ simulatorFrame })} />
           </Section>
           <Section title="On this computer" description={SIMULATOR_COVERS} action={<CheckAgainButton />}>
             <SimulatorStatus />
