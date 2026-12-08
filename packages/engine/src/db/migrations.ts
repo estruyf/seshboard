@@ -1406,4 +1406,9 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX companion_relays_chat ON companion_relays (chat_session_id, at);
   `,
+  // v91: companions here take work from another computer's agents (#424, message_companion), per paired device in
+  // `agent_access` (`in` rows; off by default). Your choice: kept with the rest of the row.
+  `
+  ALTER TABLE agent_access ADD COLUMN companion_work INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

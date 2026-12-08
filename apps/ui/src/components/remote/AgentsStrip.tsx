@@ -7,7 +7,7 @@ import { AGENT_LEVEL_LABEL, AGENT_MODE_LABEL, agentLevelHint } from './agentsTex
 
 /**
  * What agents on a paired computer may do here (#419), in a strip under its row in Paired devices: the level, which
- * projects, and the highest mode a session they start runs with. Each change saves at once; Esc or Done closes it.
+ * projects, whether companions here take work from it (at Message, #424), and the highest mode a session they start runs with. Each change saves at once; Esc or Done closes it.
  */
 export function AgentsStrip({ name, policy, projects, enabled, onChange, onClose }: { name: string; policy: AgentPolicy; projects: ReadonlyArray<{ id: string; name: string }>; enabled: boolean; onChange(policy: AgentPolicy): void; onClose(): void }) {
   const picked = policy.projects === 'all' ? null : new Set(policy.projects);
@@ -54,6 +54,14 @@ export function AgentsStrip({ name, policy, projects, enabled, onChange, onClose
               </div>
             )}
           </div>
+          {policy.level === 'message' && (
+            <div className="grid gap-0.5">
+              <Checkbox checked={policy.companionWork === true} onChange={(companionWork) => onChange({ ...policy, companionWork })} dataAttrs={{ 'data-remote-agents-companion-work': true }}>
+                Companions here take work from {name}
+              </Checkbox>
+              <p className="pl-6 text-meta text-muted">Its companions can hand work to yours, who do it with their own projects and rules.</p>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-ui text-text">Sessions they start run at most with</span>
             <Select<AgentModeCap> label="Highest mode" value={policy.modeCap} onChange={(modeCap) => onChange({ ...policy, modeCap })} options={AGENT_MODE_CAPS.map((value) => ({ value, label: AGENT_MODE_LABEL[value] }))} dataAttrs={{ 'data-remote-agents-mode': true }} />

@@ -129,6 +129,8 @@ export interface OrchestratorDeps {
   computerByKey?(engineKey: string): PairedComputer | null;
   /** The name a session's calls carry to another computer when it isn't its title: a companion's (#424). */
   agentTitle?(sessionId: string): string | null;
+  /** The session is a companion's own (#424): its messages to another computer are written as a companion's handing over work. */
+  agentCompanion?(sessionId: string): boolean;
   /** Agents on that paired device may message sessions here in this project, by the policy for it and the switch (#419). */
   agentsMayFrom?(deviceId: string, projectRoot: string): boolean;
   /** The session on another computer whose agent started this one here (`remote_session_origins`), or null. */
@@ -855,7 +857,8 @@ export class Orchestrator {
 
   /** The asking session, as another computer's policy and "Started by" see it. */
   private agentOf(sessionId: string): RemoteAgentOrigin {
-    return { sessionId, title: (this.deps.agentTitle?.(sessionId) || this.deps.session(sessionId)?.title || 'A session').slice(0, 200) };
+    const title = (this.deps.agentTitle?.(sessionId) || this.deps.session(sessionId)?.title || 'A session').slice(0, 200);
+    return this.deps.agentCompanion?.(sessionId) ? { sessionId, title, companion: true } : { sessionId, title };
   }
 
   /** A paired computer agents here may read on: connected, new enough, and allowed here. */

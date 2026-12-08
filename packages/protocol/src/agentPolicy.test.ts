@@ -41,6 +41,22 @@ describe('agentRefusal for a call agents here would make', () => {
     expect(agentRefusal(DEFAULT_AGENT_POLICY, 'start', null, false, 'mystic', 'out')).toMatch(/off on this computer/);
   });
 
+  it('hands work to a companion only at Message with Companions take work, off by default (#424)', () => {
+    // The default and every level under Message: refused for the level first.
+    expect(DEFAULT_AGENT_POLICY.companionWork).toBe(false);
+    expect(agentRefusal(DEFAULT_AGENT_POLICY, 'companion', null, true, 'mystic')).toMatch(/may not hand work to companions on mystic/);
+    expect(agentRefusal(policy({ level: 'read', companionWork: true }), 'companion', null, true, 'mystic')).toMatch(/may not hand work to companions/);
+    // Message alone is not enough: the setting is its own choice, whether off or left out by an older Seshboard.
+    expect(agentRefusal(policy({ level: 'message', companionWork: false }), 'companion', null, true, 'mystic')).toMatch(/Companions on mystic don’t take work .* Settings › Remote › Paired devices there/);
+    expect(agentRefusal({ level: 'message', projects: 'all', modeCap: 'none' }, 'companion', null, true, 'mystic')).toMatch(/don’t take work/);
+    expect(agentRefusal(policy({ level: 'message', companionWork: true }), 'companion', null, true, 'mystic')).toBeNull();
+    // The setting adds nothing to an ordinary message, and the switch over all computers still comes first.
+    expect(agentRefusal(policy({ level: 'message', companionWork: false }), 'message', null, true, 'mystic')).toBeNull();
+    expect(agentRefusal(policy({ level: 'message', companionWork: true }), 'companion', null, false, 'mystic')).toMatch(/off on mystic/);
+    // A chat is in no project: the projects picked don't limit it.
+    expect(agentRefusal(policy({ level: 'message', companionWork: true, projects: ['p2'] }), 'companion', null, true, 'mystic')).toBeNull();
+  });
+
   it('takes the lower of two levels', () => {
     expect(lowerLevel('read', 'start')).toBe('start');
     expect(lowerLevel('off', 'read')).toBe('off');

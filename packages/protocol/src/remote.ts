@@ -44,7 +44,12 @@ export const DeviceName = z.string().trim().min(1).max(REMOTE_DEVICE_NAME_MAX);
  * The session on the calling computer whose agent makes a call (#419): the policy for agents applies, and the session
  * it starts says it was started by that one. The computer is the calling device itself, so it isn't sent.
  */
-export const RemoteAgentOrigin = z.object({ sessionId: SessionId, title: z.string().max(200) });
+export const RemoteAgentOrigin = z.object({
+  sessionId: SessionId,
+  title: z.string().max(200),
+  /** The asking session is a companion (#424, message_companion): its message is written as a companion's handing over work. */
+  companion: z.boolean().optional(),
+});
 export type RemoteAgentOrigin = z.infer<typeof RemoteAgentOrigin>;
 
 /** A session's agent link as a phone sees it (#419 phase 3): the other session, its computer, paused, which way. */
@@ -62,6 +67,8 @@ export const AgentPolicySchema = z.object({
   level: z.enum(AGENT_LEVELS),
   projects: z.union([z.literal('all'), z.array(ProjectId).max(500)]),
   modeCap: z.enum(AGENT_MODE_CAPS),
+  /** Companions here take work from that computer's agents (`AgentPolicy.companionWork`); left out by an older Seshboard: off. */
+  companionWork: z.boolean().optional(),
 });
 
 /** What agents on the calling computer may do on this one, with whether agents across computers are on here at all. */
@@ -833,10 +840,29 @@ export const remoteContract = {
     },
     /**
      * This computer's companions, by name, for an agent on the calling computer: each with its chat's id (which
-     * `session.message` and `session.reply` take, under the Message level) and the projects it reaches that the policy
-     * lets that device see. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
+     * `session.message` and `session.reply` take, under the Message level and, with `REMOTE_FEATURE_COMPANION_WORK`,
+     * the policy's `companionWork`), the projects it reaches that the policy lets that device see, its state and whether
+     * it takes work from there. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
      */
-    'agents.companions': { params: z.object({ agent: RemoteAgentOrigin }), result: z.object({ companions: z.array(z.object({ name: z.string().max(MAX_COMPANION_NAME), sessionId: z.string().nullable().optional(), projects: z.array(z.string().max(200)).max(200), all: z.boolean() })).max(50) }) },
+    'agents.companions': {
+      params: z.object({ agent: RemoteAgentOrigin }),
+      result: z.object({
+        companions: z
+          .array(
+            z.object({
+              name: z.string().max(MAX_COMPANION_NAME),
+              sessionId: z.string().nullable().optional(),
+              projects: z.array(z.string().max(200)).max(200),
+              all: z.boolean(),
+              /** What it is doing (`REMOTE_FEATURE_COMPANION_WORK`): its chat's state, or paused. */
+              state: z.enum(['idle', 'working', 'needs-you', 'paused']).optional(),
+              /** It takes work from the calling computer's agents: the Message level and `companionWork` here. */
+              takesWork: z.boolean().optional(),
+            }),
+          )
+          .max(50),
+      }),
+    },
     /**
      * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
      * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.

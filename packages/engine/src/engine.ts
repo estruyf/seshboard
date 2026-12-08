@@ -195,7 +195,7 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
-import { companionsOn, CompanionsSeen, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { companionsOn, CompanionsSeen, handOffRefusal, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
@@ -1748,6 +1748,7 @@ export function createEngine(options: EngineOptions): Engine {
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
+    agentCompanion: (id) => companions.ofSession(id) !== null,
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
   let orchestratorBase: McpStdioServer | null = null;
@@ -2072,6 +2073,11 @@ export function createEngine(options: EngineOptions): Engine {
       found = companionsSeen.find(computer.id, target.name);
     }
     if (!found) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
+    // A message into a companion's chat hands it work: only to a computer that checks its own Companions take work
+    // setting for it, and where this computer lets its agents message (its last features, while it is away).
+    const refused = handOffRefusal(computer, { enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computer.id) });
+    if (refused) return { error: refused };
+    if (found.companion.takesWork === false) return { error: `${found.companion.name} on ${found.computer} takes no work from this computer. The user allows it in Settings › Remote on ${found.computer} (Companions take work, for this computer).` };
     if (!found.companion.sessionId) return { error: `${found.companion.name} on ${found.computer} has no chat yet. The user opens it there first.` };
     return { key: remoteSessionKey(found.computerId, found.companion.sessionId), title: `${found.companion.name} on ${found.computer}` };
   };
@@ -2105,8 +2111,8 @@ export function createEngine(options: EngineOptions): Engine {
       const { allowed } = await hosts.askApproval(sessionId, {
         tool: `${SESSION_TOOL_PREFIX}message_session`,
         input: { companion: target.title, text },
-        title: `wants to message ${target.title}`,
-        description: `A companion on another computer. Allow lets this session message it from now on, until Seshboard restarts.`,
+        title: `wants to hand work to ${target.title}`,
+        description: `A companion on another computer: it does this with its own projects, rules and sessions there, and its reply comes back here. Allow lets this session message it from now on, until Seshboard restarts.`,
         card: simpleCard('message', 'Allow', [['To', target.title]], [{ label: 'Message', text: text.slice(0, 40_000) }]),
       });
       if (!allowed) return { text: `The user did not send it to ${target.title}. Do not ask again for it; go on.` };

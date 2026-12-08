@@ -167,6 +167,14 @@ export const REMOTE_FEATURE_COMPANION_PANEL = 'companion.panel';
 export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
 
 /**
+ * In `hello`'s `features`: companions here take work from another computer's companions (#424, message_companion).
+ * `session.message` into a companion's chat needs the policy's `companionWork` as well as the Message level, writes a
+ * companion's message as one (`writeAgentMessage` with `companion`), and `agents.companions` says each one's state and
+ * whether it takes work. A computer without it would let any agent at Message in, so a companion here doesn't hand it work.
+ */
+export const REMOTE_FEATURE_COMPANION_WORK = 'agents.companion-work';
+
+/**
  * In `hello`'s `features`: `session.brief` lets an agent on the calling computer read a session it started itself here
  * at the Start level (this computer's record of who started it, `remote_session_origins`). A computer without it needs
  * Read for that too, so the calling computer says so when one refuses.

@@ -76,6 +76,7 @@ import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, typ
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
 import { companionScopeCheck, type ScopeCheck } from './scopeGuard.ts';
+import { companionThereTarget } from './companionsElsewhere.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
 export interface CompanionsDeps {
@@ -602,6 +603,8 @@ export class Companions {
           return await this.readSession(companion, sessionId, args);
         case 'message_session':
           return await this.message(companion, sessionId, args);
+        case 'message_companion':
+          return await this.messageCompanion(sessionId, args);
         case 'wait_for_session':
           return await this.waitFor(companion, sessionId, args);
         case 'read_notes': {
@@ -1055,6 +1058,24 @@ export class Companions {
     this.limits.record(sessionId, target.id);
     if (!ended) return { text: `Sent to "${target.title}". While it works, it reads the message when its turn ends.` };
     return { text: await this.afterWait(target, await ended, args) };
+  }
+
+  /**
+   * message_companion: work handed to a companion on another computer, in its own chat (#424). It goes the way
+   * message_session to `companion:<name>@<computer>` goes: that computer must take work for its companions, this one's
+   * Outgoing level must be Message, the user allows the first message on a card, and the limits per pair apply.
+   */
+  private async messageCompanion(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const computer = typeof args.computer === 'string' ? args.computer.trim() : '';
+    const name = typeof args.companion === 'string' ? args.companion.trim().replace(/^@/, '') : '';
+    const body = typeof args.text === 'string' ? args.text.trim() : '';
+    if (!computer || !name) return fail('message_companion needs computer and companion, by their names from list_computers.');
+    if (/[\s@]/.test(name)) return fail(`"${name}" is not a companion's name: names have no spaces or @. list_computers names them.`);
+    if (!body) return fail('message_companion needs a text.');
+    if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
+    if (!this.deps.links) return fail('No other computers are reachable from here.');
+    const { wait, timeout_minutes } = args;
+    return this.deps.links.message(sessionId, { session: companionThereTarget(name, computer), text: body, ...(wait === true ? { wait } : {}), ...(timeout_minutes !== undefined ? { timeout_minutes } : {}) });
   }
 
   /**

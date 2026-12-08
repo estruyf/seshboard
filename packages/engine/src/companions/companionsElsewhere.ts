@@ -1,11 +1,13 @@
-import { agentRefusal, REMOTE_FEATURE_AGENT_COMPANIONS, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
+import { agentRefusal, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_WORK, type RemoteAgentOrigin, type RemoteAgentPolicy } from '@seshboard/protocol';
 
 /*
  * Companions on paired computers (#424, section 9): a companion lives on one computer, and agents on the others see it
  * there by name. This computer's Outgoing level and that computer's Incoming level both apply (`agents.companions` needs
  * Read there, a message the Message level), so an agent gets no more than for any session. A computer without
  * `REMOTE_FEATURE_AGENT_COMPANIONS` (an older Seshboard) simply shows none. A message to one goes the way any message
- * to a session there goes (#419's `session.message`, or the outbox while that computer is away).
+ * to a session there goes (#419's `session.message`, or the outbox while that computer is away), and hands it work:
+ * that computer must say `REMOTE_FEATURE_COMPANION_WORK`, so its own Companions take work setting applies there
+ * (`handOffRefusal`).
  */
 
 export interface PairedComputerLite {
@@ -15,16 +17,37 @@ export interface PairedComputerLite {
   features?: readonly string[];
 }
 
-/** A companion on another computer: its name, its chat there (null without one) and the projects it reaches. */
+/** What a companion there is doing; null from a computer too old to say. */
+export type CompanionThereState = 'idle' | 'working' | 'needs-you' | 'paused';
+
+/** A companion on another computer: its name, its chat there (null without one), the projects it reaches and its state. */
 export interface CompanionThere {
   name: string;
   sessionId: string | null;
   projects: string[];
   all: boolean;
+  state: CompanionThereState | null;
+  /** It takes work from agents here, by that computer's setting; null from a computer too old to say (it can't). */
+  takesWork: boolean | null;
 }
 
-/** What one computer said about its companions, or why it said nothing. */
-export type CompanionsThere = { computerId: string; computer: string; companions: CompanionThere[] } | { computerId: string; computer: string; refused: string };
+/**
+ * What one computer said about its companions, or why it said nothing. `work`: it says `REMOTE_FEATURE_COMPANION_WORK`,
+ * so its companions can take work from here at all.
+ */
+export type CompanionsThere = { computerId: string; computer: string; work: boolean; companions: CompanionThere[] } | { computerId: string; computer: string; refused: string };
+
+const STATES: readonly CompanionThereState[] = ['idle', 'working', 'needs-you', 'paused'];
+
+/**
+ * Why a companion here may not hand work to one on `computer`, or null when it may try (that computer checks its own
+ * side when the message arrives): too old to take work for its companions, or this computer's Outgoing level is below
+ * Message. Kept while it is away, so a message for the outbox is refused the same way.
+ */
+export function handOffRefusal(computer: Pick<PairedComputerLite, 'name' | 'features'>, outgoing: RemoteAgentPolicy): string | null {
+  if (!computer.features?.includes(REMOTE_FEATURE_COMPANION_WORK)) return `${computer.name} runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first.`;
+  return agentRefusal(outgoing, 'message', null, outgoing.enabled, computer.name, 'out');
+}
 
 /** Asks each connected, new enough computer for its companions, as `origin` (an agent here). */
 export async function companionsOn(
@@ -40,8 +63,16 @@ export async function companionsOn(
       if (refused) return { computerId: computer.id, computer: computer.name, refused };
       try {
         const answer = (await deps.call(computer.id, 'agents.companions', { agent: origin })) as { companions?: Array<Partial<CompanionThere> & { name: string }> } | null;
-        const companions = (answer?.companions ?? []).map((c) => ({ name: c.name, sessionId: c.sessionId ?? null, projects: c.projects ?? [], all: c.all === true }));
-        return { computerId: computer.id, computer: computer.name, companions };
+        const work = computer.features?.includes(REMOTE_FEATURE_COMPANION_WORK) === true;
+        const companions = (answer?.companions ?? []).map((c) => ({
+          name: c.name,
+          sessionId: c.sessionId ?? null,
+          projects: c.projects ?? [],
+          all: c.all === true,
+          state: c.state && STATES.includes(c.state) ? c.state : null,
+          takesWork: work ? c.takesWork === true : null,
+        }));
+        return { computerId: computer.id, computer: computer.name, work, companions };
       } catch (error) {
         return { computerId: computer.id, computer: computer.name, refused: (error as Error).message };
       }
@@ -58,15 +89,28 @@ export function parseCompanionThere(value: unknown): { name: string; computer: s
   return match ? { name: match[1]!, computer: match[2]!.trim() } : null;
 }
 
+const STATE_TEXT: Record<CompanionThereState, string> = { idle: 'idle', working: 'working', 'needs-you': 'waiting for the user', paused: 'paused by the user' };
+
+/** Whether it takes work from here, as the listing says it. */
+function workText(c: CompanionThere, computer: string): string {
+  if (c.takesWork === null) return `${computer} runs an older Seshboard: it takes no work from here until the user updates it`;
+  return c.takesWork ? 'takes work from here' : `takes no work from here (the user allows it in Settings › Remote on ${computer})`;
+}
+
 /**
  * The lines list_computers and find_sessions add: each computer's companions by name, with the projects they reach
- * there and the id message_session takes. None without any.
+ * there, their state, whether they take work from here and the id message_session takes. None without any.
  */
 export function writeCompanionsThere(rows: readonly CompanionsThere[]): string[] {
   const found = rows.filter((r): r is Extract<CompanionsThere, { companions: unknown }> => 'companions' in r && r.companions.length > 0);
   if (!found.length) return [];
-  const lines = found.flatMap((r) => r.companions.map((c) => `- ${companionThereTarget(c.name, r.computer)} "${c.name}" on ${r.computer}: a companion that reaches ${c.all ? 'all its projects' : c.projects.join(', ') || 'no projects you may see'}`));
-  return ['Companions on other computers (message_session and wait_for_session take these ids; the user allows the first message on a card):', ...lines];
+  const lines = found.flatMap((r) =>
+    r.companions.map((c) => {
+      const state = c.state ? `, ${STATE_TEXT[c.state]}` : '';
+      return `- ${companionThereTarget(c.name, r.computer)} "${c.name}" on ${r.computer}: a companion that reaches ${c.all ? 'all its projects' : c.projects.join(', ') || 'no projects you may see'}${state}; ${workText(c, r.computer)}`;
+    }),
+  );
+  return ['Companions on other computers (message_companion hands one work, with computer and companion; message_session and wait_for_session take these ids too; the user allows the first message on a card):', ...lines];
 }
 
 /**

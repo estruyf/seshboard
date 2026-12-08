@@ -15,13 +15,14 @@ import type { PermissionMode } from './host.ts';
 export const AGENT_LEVELS = ['off', 'start', 'read', 'message'] as const;
 export type AgentLevel = (typeof AGENT_LEVELS)[number];
 /**
- * What an agent's call needs: a level, or `readOwn`, reading (and waiting for) a session the asking session started
- * itself, which Start allows. The computer the session runs on decides that from its own record of who started it.
+ * What an agent's call needs: a level, `readOwn`, reading (and waiting for) a session the asking session started
+ * itself, which Start allows, or `companion`, handing work to a companion's chat: the Message level and the policy's
+ * `companionWork`. The computer the session runs on decides each from its own records.
  */
-export type AgentNeed = Exclude<AgentLevel, 'off'> | 'readOwn';
+export type AgentNeed = Exclude<AgentLevel, 'off'> | 'readOwn' | 'companion';
 
-/** The level a need takes: reading a session you started needs only Start. */
-const levelOf = (need: AgentNeed): AgentLevel => (need === 'readOwn' ? 'start' : need);
+/** The level a need takes: reading a session you started needs only Start, handing work to a companion Message. */
+const levelOf = (need: AgentNeed): AgentLevel => (need === 'readOwn' ? 'start' : need === 'companion' ? 'message' : need);
 
 /** The modes a policy can cap a started session at; `none`: the mode it would get there anyway (never bypass). */
 export const AGENT_MODE_CAPS = ['none', 'default', 'acceptEdits', 'auto'] as const;
@@ -33,10 +34,16 @@ export interface AgentPolicy {
   projects: 'all' | string[];
   /** The highest mode a session an agent starts runs with. Never bypass. */
   modeCap: AgentModeCap;
+  /**
+   * Companions here take work from that computer's agents: a message into a companion's chat, which it then does with
+   * its own projects, rules and sessions. Needs the Message level too. Off (or left out, as an older Seshboard sends it)
+   * until the user turns it on for that computer, on the computer that does the work.
+   */
+  companionWork?: boolean;
 }
 
 /** A computer nobody set a policy for: what agents could do before #419 (start), in the mode the session would get there. */
-export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none' };
+export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none', companionWork: false };
 
 const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 
@@ -48,9 +55,11 @@ const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string, side: 'in' | 'out' = 'in'): string | null {
   if (!enabled) return side === 'in' ? `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.` : 'Agents across computers are off on this computer. The user turns them on in Settings › Remote.';
   if (rank(policy.level) < rank(levelOf(need))) {
-    const what = need === 'start' ? 'start sessions' : need === 'readOwn' ? 'read the sessions they started' : need === 'read' ? 'find or read sessions' : 'message sessions';
+    const what = need === 'start' ? 'start sessions' : need === 'readOwn' ? 'read the sessions they started' : need === 'read' ? 'find or read sessions' : need === 'companion' ? 'hand work to companions' : 'message sessions';
     return side === 'in' ? `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.` : `Agents here may not ${what} on ${computer}. The user allows it in Settings › Remote › Other computers.`;
   }
+  // The level allows messages, but handing work to a companion is its own choice, made where the work is done.
+  if (need === 'companion' && policy.companionWork !== true) return side === 'in' ? `Companions on ${computer} don’t take work from this computer’s agents. The user allows it in Settings › Remote › Paired devices there (Companions take work).` : `Companions on ${computer} don’t take work from agents here.`;
   if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`;
   return null;
 }

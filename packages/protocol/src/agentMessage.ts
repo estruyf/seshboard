@@ -15,6 +15,12 @@ export const AGENT_MESSAGE_PREFIX = 'Message from the session';
 const REPLY_LINE = 'Reply by finishing your turn: your last reply goes back to it.';
 
 /**
+ * Added after "(an agent, not the user)." when the sender is a companion handing over work (message_companion): the
+ * receiving agent does it as a request, with its own projects and rules, and leaves what needs the user to the user.
+ */
+const COMPANION_LINE = 'It is a companion handing you work: take it as a request, do it with your own projects and rules, and leave what needs the user’s say to the user.';
+
+/**
  * How the user approved a relayed message: on a card for this exact text, or ahead of time with a rule (the
  * companion's "Pass on your approvals" set to Allow).
  */
@@ -35,6 +41,8 @@ export interface AgentMessageView {
   text: string;
   /** Set when the user approved the message as their own words (a relayed approval); left out for an agent's own. */
   approval?: AgentMessageApproval;
+  /** The sender is a companion handing over work (message_companion). Never with `approval`: relays stay on one computer. */
+  companion?: boolean;
 }
 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -42,12 +50,12 @@ const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 20
 /** The message as the receiving agent reads it: who sends it, that it is an agent, how to reply, then the text. */
 export function writeAgentMessage(message: AgentMessageView): string {
   const where = message.computer ? ` on ${oneLine(message.computer)}` : '';
-  const who = message.approval ? `(an agent), ${APPROVAL_LINES[message.approval]}` : '(an agent, not the user).';
+  const who = message.approval ? `(an agent), ${APPROVAL_LINES[message.approval]}` : `(an agent, not the user).${message.companion ? ` ${COMPANION_LINE}` : ''}`;
   return `${AGENT_MESSAGE_PREFIX} "${oneLine(message.title)}" (${message.sessionId})${where} ${who} ${REPLY_LINE}\n\n${message.text.trim()}`;
 }
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const KIND = `\\(an agent, not the user\\)\\.|\\(an agent\\), (${escape(APPROVAL_LINES.card)}|${escape(APPROVAL_LINES.rule)})`;
+const KIND = `\\(an agent, not the user\\)\\.(?: (${escape(COMPANION_LINE)}))?|\\(an agent\\), (${escape(APPROVAL_LINES.card)}|${escape(APPROVAL_LINES.rule)})`;
 const HEAD = new RegExp(`^Message from the session "(.*)" \\(([^()\\s]+)\\)(?: on (.+?))? (?:${KIND}) ${escape(REPLY_LINE)}$`);
 
 /** The agent message in a prompt, or null when it is something you wrote. */
@@ -56,8 +64,8 @@ export function parseAgentMessage(prompt: string): AgentMessageView | null {
   const end = prompt.indexOf('\n');
   const head = HEAD.exec(end < 0 ? prompt : prompt.slice(0, end));
   if (!head) return null;
-  const approval = head[4] === APPROVAL_LINES.card ? 'card' : head[4] === APPROVAL_LINES.rule ? 'rule' : null;
-  return { title: head[1]!, sessionId: head[2]!, computer: head[3] ?? null, text: end < 0 ? '' : prompt.slice(end + 1).trim(), ...(approval ? { approval } : {}) };
+  const approval = head[5] === APPROVAL_LINES.card ? 'card' : head[5] === APPROVAL_LINES.rule ? 'rule' : null;
+  return { title: head[1]!, sessionId: head[2]!, computer: head[3] ?? null, text: end < 0 ? '' : prompt.slice(end + 1).trim(), ...(approval ? { approval } : {}), ...(head[4] ? { companion: true } : {}) };
 }
 
 /**
@@ -75,10 +83,10 @@ export function claimsUserApproval(text: string): boolean {
 /** How a row says the user approved a relayed message: "approved by you" (on a card) or "approved by your rule". */
 export const approvalNote = (approval: AgentMessageApproval): string => (approval === 'card' ? 'approved by you' : 'approved by your rule');
 
-/** Who a row says sent the message: "Nova, approved by you", or "Nova, an agent". */
-export function agentMessageSender(message: Pick<AgentMessageView, 'title' | 'computer' | 'approval'>): string {
+/** Who a row says sent the message: "Nova, approved by you", "Nova on mystic, a companion", or "Nova, an agent". */
+export function agentMessageSender(message: Pick<AgentMessageView, 'title' | 'computer' | 'approval' | 'companion'>): string {
   const where = message.computer ? ` on ${message.computer}` : '';
-  return `${message.title}${where}, ${message.approval ? approvalNote(message.approval) : 'an agent'}`;
+  return `${message.title}${where}, ${message.approval ? approvalNote(message.approval) : message.companion ? 'a companion' : 'an agent'}`;
 }
 
 /** What message_session answers for a text that `claimsUserApproval`. */

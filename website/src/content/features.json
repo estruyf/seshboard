@@ -6212,6 +6212,11 @@
       "page": "other-computers"
     },
     {
+      "id": "feature:companion-hand-off-across-computers",
+      "name": "Hand work to a companion on another computer: message_companion sends a task to its chat, marked as a companion's request, and its reply comes back; list_computers shows each companion's state and whether it takes work; Companions here take work from …, per computer in Settings › Remote, off by default",
+      "page": "other-computers"
+    },
+    {
       "id": "feature:remote-companion-notifications",
       "name": "Remote: a switch per companion in the phone's Settings; off, that companion's notifications don't come to that phone",
       "page": "remote-access"

@@ -1215,19 +1215,20 @@ export class RemoteHub {
    * A session an agent on `device` may message (#419): listed, in a project the policy allows at Message, and started
    * here by that very session (`remote_session_origins`) or linked with it (`agent_links`, phase 3).
    */
-  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): { title: string; projectId: string } {
+  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): { title: string; projectId: string; companion: boolean } {
     // Found as read_session finds it: one in Done still takes its starter's or its link's messages.
     const listed = this.readable(sessionId);
     if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
-    // A companion's chat (#424) is in no project: agents there may message it where the Message level allows.
+    // A companion's chat (#424) is in no project: a message there hands it work, which it does with its own projects,
+    // rules and sessions. That needs the Message level and this computer's Companions take work for that device.
     const companion = this.options.companions?.list().some((c) => c.sessionId === sessionId) ?? false;
-    this.checkAgent(device, agent, 'message', companion ? null : listed.projectId);
+    this.checkAgent(device, agent, companion ? 'companion' : 'message', companion ? null : listed.projectId);
     const started = this.startedBy(device, agent, sessionId);
     if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
       this.log('info', `Remote: refused a message from "${agent.title}" on ${device.name} to "${listed.title}": not started by it, not linked`);
       throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
     }
-    return listed;
+    return { ...listed, companion };
   }
 
   /**
@@ -1653,9 +1654,13 @@ export class RemoteHub {
         const policy = this.checkAgent(device, agent, 'read', null);
         const names = new Map(this.yourProjects().map((p) => [p.root, p.name]));
         const visible = (root: string) => policy?.projects === 'all' || !policy || policy.projects.includes(projectIdOf(root));
+        // Whether its companions take work from there: the same check `session.message` makes into a companion's chat.
+        const takesWork = policy !== null && agentRefusal(policy, 'companion', null, policy.enabled, '') === null;
+        const states = new Map((this.list().companions ?? []).map((c) => [c.id, c.state]));
         const companions = (this.options.companions?.list() ?? []).slice(0, 50).map((c) => {
           const roots = c.projects ?? [...names.keys()];
-          return { name: c.name, sessionId: c.sessionId, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null };
+          const state = c.paused ? ('paused' as const) : (states.get(c.id) ?? 'idle');
+          return { name: c.name, sessionId: c.sessionId, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null, state, takesWork };
         });
         this.log('info', `Remote: "${agent.title}" on ${device.name} listed the companions`);
         return { companions };
@@ -1676,9 +1681,10 @@ export class RemoteHub {
           throw new RpcError('FORBIDDEN', deadlock);
         }
         if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
-        // An agent elsewhere can't pass its words off as an approval you gave here.
+        // An agent elsewhere can't pass its words off as an approval you gave here. A companion's message into a companion's
+        // chat is marked as work handed over (message_companion), still an agent's, never the user's.
         if (claimsUserApproval(text)) throw new RpcError('FORBIDDEN', CLAIMS_APPROVAL);
-        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
+        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text, ...(agent.companion && listed.companion ? { companion: true } : {}) }));
         this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
         return {};
       },

@@ -28,7 +28,7 @@ export function AgentMessageNote({ message, at = null }: { message: AgentMessage
             </button>
           )}
           {message.computer ? ` on ${message.computer}` : ''}
-          {`, ${message.approval ? approvalNote(message.approval) : 'an agent'}`}
+          {`, ${message.approval ? approvalNote(message.approval) : message.companion ? 'a companion' : 'an agent'}`}
         </p>
         <p className="mt-1 text-ui whitespace-pre-wrap text-text [overflow-wrap:anywhere] select-text">{message.text}</p>
       </div>
