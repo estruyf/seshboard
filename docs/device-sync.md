@@ -151,12 +151,23 @@ Every file is written whole (to a hidden file, then renamed). A file that is mis
 `GitBackend` in `backends.ts`, with the engine's `git()` (never a shell) and the user's own sign-in.
 
 - The clone is `sync` in Seshboard's folder in the home folder (`~/.seshboard/sync`; see [Seshboard's folder](#seshboards-folder-seshboard)). A clone of another repository there (sync was moved) is renamed aside, never deleted. An empty repository's first device names the branch `main`.
-- The clone's own Git settings, over the user's: `user.name Seshboard (<device name>)` (this device's name from the registry, set again before each commit, so a rename applies to the next one), `user.email sync@seshboard.invalid`, `commit.gpgsign false`, `core.hooksPath` an empty folder in `.git`, `core.autocrlf false`. Git runs with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: a missing sign-in fails and says so.
+- The clone's own Git settings, over the user's: `user.name Seshboard (<device name>)` (this device's name from the registry, set again before each commit, so a rename applies to the next one), `user.email sync@seshboard.invalid`, `core.hooksPath` an empty folder in `.git`, `core.autocrlf false`. Git runs with `GIT_TERMINAL_PROMPT=0` and `GCM_INTERACTIVE=never`: a missing sign-in fails and says so.
+- Signing is the user's own (see [Signed commits](#signed-commits)): the clone sets no `commit.gpgsign`, and removes the `commit.gpgsign false` an older Seshboard wrote there.
 - Pull: `fetch --prune origin`, then `rebase origin/<branch>` (this device's commits on top). A clash on a file is settled without a conflict: an item file by `isNewer`, the loser written into `history/` in the same step; `keyfile.json` by its `updatedAt`; this device's own record by this device; anything else by the repository's side. Then `rebase --continue` (or `--skip` when nothing is left), until done; `rebase --abort` if it can't.
-- Publish: `add --all`, `commit --no-verify`, pull as above, push; a push refused because another device pushed first fetches, rebases and tries again (three times).
+- Publish: `add --all`, `commit --no-verify`, pull as above, push; a push refused because another device pushed first fetches, rebases and tries again (three times). A push the repository's own rules refuse (GitHub's `GH013` rulesets, a protected branch, a `pre-receive hook declined`) is not tried again: it is an error, worded by `gitProblem`.
 - Offline (`Could not resolve host`, connection refused, timed out): commits wait, the status is `offline` with how many wait, and the next sync pushes them. A sign-in failure is an issue to fix (`signIn`), and sync is `paused`.
 - Public: `repoVisibility` asks GitHub with gh when it is there (`gh api repos/<owner>/<repo> --jq .private`), else runs `git ls-remote` over https with no credential helper, no askpass and without the user's own Git config (an `insteadOf` there could turn it back into SSH). A repository that answers is public, and is refused unless the sync is encrypted. A repository on this computer (a path, `file://`) is `local`.
 - Setup checks a repository with a shallow clone into `<data>/sync/probe-<random>` (removed after).
+
+#### Signed commits
+
+A repository can require signed commits (GitHub's ruleset "Commits must have verified signatures"). The sync's commits follow the user's own Git signing setup, from their system and global config and what it includes: `commit.gpgsign`, `gpg.format` (openpgp, ssh, x509), `user.signingkey`, `gpg.program`, `gpg.ssh.program` (such as 1Password's `op-ssh-sign`). Seshboard never passes `--no-gpg-sign` or turns signing off.
+
+- When the user signs (`commit.gpgsign true`), each run that writes commits (commit, the pull's rebase, re-signing) gets `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` from the user's own `user.name` and `user.email` (`git config --show-scope`, skipping the clone's local values). A host calls a commit verified only when the committer's email is a verified email of the signer, so `sync@seshboard.invalid` can't be the committer. The author stays `Seshboard (<device name>) <sync@seshboard.invalid>`, and gpg finds the key by `user.signingkey`, or else by the committer.
+- When the user doesn't sign, nothing changes: the commits are unsigned, by Seshboard as author and committer.
+- A push refused for unsigned commits makes the `signing` issue ("Commit signing for the sync repository"), and sync is `paused`, with what to do: turn on commit signing in Git, and add the key to the Git host as a signing key, with the config's email verified there. A commit Git couldn't sign (gpg failed, a cancelled 1Password prompt) is the same issue, and its files stay staged for the next try. Sync tries again on its timer (every five minutes), once per try.
+- Re-signing: before a push, when the user signs and commits waiting here have no signature (`git log --pretty=raw <upstream>..HEAD`, a `gpgsig` header, which needs no key to see), they are made again with `rebase --force-rebase --gpg-sign <upstream>` (`--root` before the repository has a commit). Each keeps its files, message and author, now signed. They are only the sync's own commits that never reached the repository, so nothing another device has is rewritten. The commits as they were stay at `refs/seshboard/unsigned` (until the next re-signing) and in the reflog. A failed re-signing is aborted and leaves them as they were.
+- Conditional includes (`includeIf "gitdir:…"`) don't match the clone's folder, so signing set up only there doesn't apply to sync.
 
 ### Encryption and the keyfile
 
@@ -218,7 +229,7 @@ These go past what the design said; each is small, and open to change.
 - File names when encrypted are a keyed hash of the id, not random per item (see above), and the id is bound through the name.
 - Seshboard's settings sync per entry, not per backup section, so a schedule for a project not on a device never pauses it on the others.
 - Entries without their own timestamp (projects, actions, choices) count as changed at time 0 in a first-sync clash: the synced version wins over them.
-- The commit author in the sync repository is `Seshboard (<device name>) <sync@seshboard.invalid>`.
+- The commit author in the sync repository is `Seshboard (<device name>) <sync@seshboard.invalid>`. When the user signs their commits, the committer is the user (see [Signed commits](#signed-commits)).
 
 ## Settings › Sync (slice 4)
 

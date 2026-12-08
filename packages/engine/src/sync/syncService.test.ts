@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 /** Tests that push and pull through real Git repositories: 1-2s here, past the 5s default on a busy CI runner. */
 const GIT = { timeout: 30_000 };
@@ -38,6 +38,24 @@ import { moveClone } from './backends.ts';
 import { SyncStateStore } from './syncState.ts';
 
 const CHEAP = { N: 2 ** 10, r: 8, p: 1 };
+
+// The sync's commits follow the person's own Git signing setup: these tests run without the developer's, so nothing
+// here asks gpg or 1Password to sign (gitSigning.test.ts tests signing with a key of its own).
+const gitConfigBefore = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+let gitConfigDir = '';
+beforeAll(() => {
+  const dir = (gitConfigDir = mkdtempSync(join(tmpdir(), 'sb-sync-gitconfig-')));
+  writeFileSync(join(dir, 'gitconfig'), '');
+  process.env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+});
+afterAll(() => {
+  rmSync(gitConfigDir, { recursive: true, force: true });
+  for (const [key, value] of Object.entries(gitConfigBefore)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
 const services: SyncService[] = [];

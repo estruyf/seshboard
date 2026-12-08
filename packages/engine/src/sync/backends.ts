@@ -20,6 +20,8 @@ export interface BackendState {
   error: string | null;
   /** The kind of problem, for the issues list: the sign-in expired or was refused. */
   signIn?: boolean;
+  /** The kind of problem, for the issues list: the repository wants signed commits, or Git couldn't sign one. */
+  signing?: boolean;
 }
 
 /**
@@ -98,19 +100,42 @@ const QUIET_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR
 const isOffline = (text: string) => /Could not resolve host|unable to access|Connection (timed out|refused|reset)|Network is unreachable|Operation timed out|Could not read from remote repository\.\s*$|no route to host|Temporary failure in name resolution|timed out/i.test(text) && !isSignIn(text);
 const isSignIn = (text: string) => /Authentication failed|terminal prompts disabled|could not read Username|Permission denied \(publickey|HTTP 40[13]|Invalid username or password|access denied|denied to/i.test(text);
 
+/** Git couldn't sign a commit: gpg, or the SSH signing program (1Password's op-ssh-sign, ssh-keygen), failed or was cancelled. */
+const isSigningFailure = (text: string) => /gpg failed to sign|failed to write commit object|signing failed|Couldn't (load|find|get) (public )?(key|agent)|secret key not available|No secret key/i.test(text);
+
+/** The repository's own rules refused the push (GitHub's GH013 rulesets, a protected branch, a pre-receive hook). */
+export const isRuleRejection = (text: string) => /GH013|GH006|repository rule violations|push declined due to|protected branch hook declined|pre-receive hook declined/i.test(text);
+
+/** One of those rules wants signed (verified) commits. */
+const isSignatureRule = (text: string) => /verified signatures?|signed commits?|commits? must (be|have) .*sign/i.test(text);
+
+/** What the person does when the repository wants signed commits. */
+export const SIGNING_HELP =
+  'The sync repository only takes signed commits. Turn on commit signing in Git (commit.gpgsign true, with your key in user.signingkey, for gpg or SSH), and add that key to your Git host as a signing key, with the email of your Git config verified there. Sync then signs its commits, the waiting ones too, on the next sync.';
+
 /** The words for a git failure, for the person. */
-export function gitProblem(error: unknown): { offline: boolean; signIn: boolean; message: string } {
+export function gitProblem(error: unknown): { offline: boolean; signIn: boolean; signing: boolean; message: string } {
   const text = error instanceof Error ? error.message : String(error);
-  if (isSignIn(text)) return { offline: false, signIn: true, message: 'Git asked to sign in to the sync repository. Check your Git sign-in (SSH key, credential helper or gh auth login), then sync again.' };
-  if (/Repository not found|does not appear to be a git repository|not found/i.test(text)) return { offline: false, signIn: false, message: 'The sync repository isn’t there, or this account can’t see it.' };
-  if (isOffline(text)) return { offline: true, signIn: false, message: 'Couldn’t reach the sync repository. Changes wait here until it is back.' };
-  return { offline: false, signIn: false, message: firstUsefulLine(text) || 'Git failed.' };
+  if (isRuleRejection(text)) {
+    if (isSignatureRule(text)) return { offline: false, signIn: false, signing: true, message: SIGNING_HELP };
+    const rule = text.split('\n').map((line) => line.replace(/^remote:\s*/, '').trim()).find((line) => line.startsWith('- '))?.slice(2);
+    return { offline: false, signIn: false, signing: false, message: `The sync repository’s rules refused the push${rule ? `: ${rule}` : ''}. Let this account push to its branch, or use another repository.` };
+  }
+  if (isSigningFailure(text)) return { offline: false, signIn: false, signing: true, message: 'Git couldn’t sign the sync’s commit. Check that your signing key works (gpg, or your SSH signing program such as 1Password, unlocked), then sync again.' };
+  if (isSignIn(text)) return { offline: false, signIn: true, signing: false, message: 'Git asked to sign in to the sync repository. Check your Git sign-in (SSH key, credential helper or gh auth login), then sync again.' };
+  if (/Repository not found|does not appear to be a git repository|not found/i.test(text)) return { offline: false, signIn: false, signing: false, message: 'The sync repository isn’t there, or this account can’t see it.' };
+  if (isOffline(text)) return { offline: true, signIn: false, signing: false, message: 'Couldn’t reach the sync repository. Changes wait here until it is back.' };
+  return { offline: false, signIn: false, signing: false, message: firstUsefulLine(text) || 'Git failed.' };
 }
 
 /**
  * A Git repository, through Seshboard's own clone in the app's data folder (never inside `~/.claude`). Only Seshboard
  * commits there. On a change: commit, fetch, put this device's commits on top of the repository's (a clash on a file
  * is settled by the item's timestamp, never shown as a Git conflict), push. A push that fails offline waits.
+ *
+ * Commits follow the person's own signing setup (commit.gpgsign, gpg.format, user.signingkey, gpg.ssh.program, from
+ * their Git config): when they sign their commits, the sync's are signed too, with them as the committer (a host only
+ * calls a commit verified when the committer's email is the signer's). The author stays `Seshboard (<device>)`.
  */
 export class GitBackend implements SyncBackend {
   readonly kind = 'git';
@@ -130,8 +155,31 @@ export class GitBackend implements SyncBackend {
     return name ? `Seshboard (${name})` : 'Seshboard';
   }
 
+  /** Set by `signing()` when the person signs their commits: the committer, as them. Every run carries it, so commits, rebases and re-signing all get it. */
+  private committer: Record<string, string> = {};
+
   private run(args: string[], options: { allowExitCodes?: number[]; timeout?: number } = {}) {
-    return this.git(this.root, args, { env: QUIET_ENV, timeout: 30_000, ...options });
+    return this.git(this.root, args, { env: { ...QUIET_ENV, ...this.committer }, timeout: 30_000, ...options });
+  }
+
+  /** A value from the person's own Git config (system, global and what they include), never the clone's own. */
+  private async userConfig(key: string): Promise<string> {
+    const lines = (await this.run(['config', '--show-scope', '--get-all', key], { allowExitCodes: [1] }).catch(() => '')).split('\n');
+    const values = lines.map((line) => line.split('\t')).filter(([scope, value]) => value !== undefined && scope !== 'local' && scope !== 'worktree' && scope !== 'command');
+    return values.at(-1)?.slice(1).join('\t').trim() ?? '';
+  }
+
+  /**
+   * Whether the person signs their commits (their commit.gpgsign: the clone sets none of its own), and if so the
+   * committer for this round's commits: their name and email.
+   */
+  private async signing(): Promise<boolean> {
+    this.committer = {};
+    const on = (await this.run(['config', '--bool', 'commit.gpgsign'], { allowExitCodes: [1] }).catch(() => '')).trim() === 'true';
+    if (!on) return false;
+    const [name, email] = await Promise.all([this.userConfig('user.name'), this.userConfig('user.email')]);
+    if (email) this.committer = { GIT_COMMITTER_NAME: name || this.author(), GIT_COMMITTER_EMAIL: email };
+    return true;
   }
 
   async prepare(): Promise<void> {
@@ -149,14 +197,17 @@ export class GitBackend implements SyncBackend {
     await this.configure();
   }
 
-  /** The clone's own settings, over the user's: who commits, no hooks or signing, files as written. */
+  /**
+   * The clone's own settings, over the user's: who commits, no hooks, files as written. Signing is the person's own:
+   * an older Seshboard turned it off here, which a repository that wants signed commits refuses, so that goes.
+   */
   private async configure(): Promise<void> {
     const hooks = join(this.root, '.git', 'seshboard-no-hooks');
     mkdirSync(hooks, { recursive: true });
+    await this.run(['config', '--unset-all', 'commit.gpgsign'], { allowExitCodes: [5] }).catch(() => '');
     const settings: Array<[string, string]> = [
       ['user.name', this.author()],
       ['user.email', 'sync@seshboard.invalid'],
-      ['commit.gpgsign', 'false'],
       ['core.hooksPath', hooks],
       // The items are JSON with `\n`: Git for Windows' line ending conversion would only make noise.
       ['core.autocrlf', 'false'],
@@ -194,6 +245,32 @@ export class GitBackend implements SyncBackend {
     return Number((await this.run(['rev-list', '--count', range]).catch(() => '0')).trim()) || 0;
   }
 
+  /** How many of the commits waiting here (not in `upstream` yet) have no signature. Reads the raw headers: no key is needed to see one. */
+  private async unsigned(upstream: string | null): Promise<number> {
+    const hasCommit = (await this.run(['rev-parse', '--verify', '--quiet', 'HEAD'], { allowExitCodes: [1, 128] }).catch(() => '')).trim();
+    if (!hasCommit) return 0;
+    const raw = await this.run(['log', '--pretty=raw', upstream ? `${upstream}..HEAD` : 'HEAD']);
+    return unsignedCommits(raw);
+  }
+
+  /**
+   * Signs the commits waiting here that aren't, once the person signs commits: an older Seshboard made them unsigned,
+   * or they were made before signing was set up, and a repository that wants signed commits refuses them all. They are
+   * only ever the sync's own commits, not pushed yet: each is made again with the same files, message and author
+   * (`rebase --force-rebase`), now signed. The commits as they were stay under `refs/seshboard/unsigned` until the
+   * next re-signing, and in the reflog.
+   */
+  private async resign(upstream: string | null): Promise<void> {
+    if ((await this.unsigned(upstream)) === 0) return;
+    await this.run(['update-ref', '-m', 'seshboard: before signing', 'refs/seshboard/unsigned', 'HEAD']);
+    try {
+      await this.run(['rebase', '--quiet', '--force-rebase', '--gpg-sign', ...(upstream ? [upstream] : ['--root'])], { timeout: 120_000 });
+    } catch (error) {
+      if (await this.rebasing()) await this.run(['rebase', '--abort'], { allowExitCodes: [1, 128] }).catch(() => '');
+      throw error;
+    }
+  }
+
   /** Puts this device's commits on top of `upstream`, settling every clash with `resolve`. */
   private async rebase(upstream: string, resolve: ClashResolver): Promise<void> {
     await this.run(['rebase', '--quiet', upstream], { allowExitCodes: [1, 128] });
@@ -228,6 +305,7 @@ export class GitBackend implements SyncBackend {
   }
 
   async pull(resolve: ClashResolver): Promise<BackendState> {
+    const signs = await this.signing();
     try {
       await this.run(['fetch', '--quiet', '--prune', 'origin'], { timeout: 60_000 });
     } catch (error) {
@@ -240,11 +318,14 @@ export class GitBackend implements SyncBackend {
         if (upstream) await this.rebase(upstream, resolve);
         const waiting = await this.waiting(upstream);
         if (waiting === 0) return OK;
+        if (signs) await this.resign(upstream);
         try {
           await this.run(upstream ? ['push', '--quiet', 'origin', 'HEAD'] : ['push', '--quiet', '--set-upstream', 'origin', 'HEAD'], { timeout: 60_000 });
           return OK;
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error);
+          // The repository's rules refused it (signed commits, a protected branch): trying again changes nothing.
+          if (isRuleRejection(text)) throw error;
           // Another device pushed in between: fetch, rebase and try again.
           if (/\[(remote )?rejected\]|non-fast-forward|fetch first|updates were rejected/i.test(text)) {
             await this.run(['fetch', '--quiet', 'origin'], { timeout: 60_000 });
@@ -256,22 +337,39 @@ export class GitBackend implements SyncBackend {
       return { offline: false, waiting: await this.waiting(await this.upstream()), error: 'Other devices kept pushing at the same moment. Sync tries again shortly.' };
     } catch (error) {
       const problem = gitProblem(error);
-      return { offline: problem.offline, waiting: await this.waiting(await this.upstream().catch(() => null)).catch(() => 0), error: problem.offline ? null : problem.message, signIn: problem.signIn };
+      return { offline: problem.offline, waiting: await this.waiting(await this.upstream().catch(() => null)).catch(() => 0), error: problem.offline ? null : problem.message, signIn: problem.signIn, signing: problem.signing };
     }
   }
 
   async publish(message: string, resolve: ClashResolver): Promise<BackendState> {
     // The name as it is now (a renamed device): for this commit, and the ones a rebase writes again.
     await this.run(['config', 'user.name', this.author()]);
+    await this.signing();
     await this.run(['add', '--all']);
     const staged = (await this.run(['diff', '--cached', '--name-only'])).trim();
-    if (staged) await this.run(['commit', '--quiet', '--no-verify', '-m', message]);
+    if (staged) {
+      try {
+        await this.run(['commit', '--quiet', '--no-verify', '-m', message], { timeout: 120_000 });
+      } catch (error) {
+        // Signing failed (a key that isn't there, a cancelled prompt): the files stay staged for the next try.
+        const problem = gitProblem(error);
+        return { offline: false, waiting: await this.waiting(await this.upstream().catch(() => null)).catch(() => 0), error: problem.message, signIn: problem.signIn, signing: problem.signing };
+      }
+    }
     return this.pull(resolve);
   }
 
   watch(): () => void {
     return () => {};
   }
+}
+
+/** How many commits in `git log --pretty=raw` output have no signature header (`gpgsig`, or `gpgsig-sha256`). */
+export function unsignedCommits(raw: string): number {
+  return raw
+    .split(/^commit /m)
+    .filter((block) => block.trim())
+    .filter((block) => !/^gpgsig(-sha256)? /m.test(block.split(/\n\n/)[0] ?? '')).length;
 }
 
 /** Whether a repository can be read without signing in: `public`, `private`, or `local` (a folder on this computer). */

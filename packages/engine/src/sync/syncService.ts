@@ -590,6 +590,7 @@ export class SyncService {
         issues.push({ key: `canvas:${itemId}`, kind: 'canvasConflict', label: `${canvasNameOf(itemId) ?? itemId} changed on ${c.device} and here`, detail: 'This device runs its own version until you choose which to keep.', itemId, projectId: null });
       }
       if (this.lastBackend?.signIn) issues.push({ key: 'signIn', kind: 'signIn', label: 'Git sign-in for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
+      if (this.lastBackend?.signing) issues.push({ key: 'signing', kind: 'signing', label: 'Commit signing for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
       if (this.stateNow === 'needsUpdate' || this.problems.some((p) => p.problem === 'newer')) issues.push({ key: 'tooOld', kind: 'appTooOld', label: 'Update Seshboard to read newer synced items', detail: null, itemId: null, projectId: null });
     }
     return {
