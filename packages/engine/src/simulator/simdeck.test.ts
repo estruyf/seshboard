@@ -128,10 +128,9 @@ describe('SimdeckClient', () => {
 
   it('hands SimDeck the stream offer with its settings, and gives back the answer and the video size', async () => {
     const { client, home } = await startFake();
-    expect(await client.offer('IOS-1', 'v=0 offer', streamConfig(400, 'darwin'))).toEqual({ sdp: expect.stringContaining('fake answer'), width: 1206, height: 2622 });
+    expect(await client.offer('IOS-1', 'v=0 offer', streamConfig(300, 500), 'panel-1')).toEqual({ sdp: expect.stringContaining('fake answer'), width: 1206, height: 2622 });
     const [offer] = readFileSync(join(home, 'offers.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-    expect(offer).toMatchObject({ id: 'IOS-1', type: 'offer', sdp: 'v=0 offer', streamConfig: { fps: 60, profile: 'balanced', videoCodec: 'hardware' } });
-    expect(offer.clientId).toMatch(/^seshboard-[0-9a-f]{12}$/);
+    expect(offer).toEqual({ id: 'IOS-1', clientId: 'seshboard-panel-1', type: 'offer', sdp: 'v=0 offer', streamConfig: { fps: 60, profile: 'balanced', videoCodec: 'auto' } });
   });
 
   it('reads the bezel for iOS, and none for Android', async () => {
@@ -163,15 +162,14 @@ describe('SimdeckClient', () => {
 });
 
 describe('streamConfig', () => {
-  it('sends the balanced size to a narrow panel and the full one to a wide one', () => {
-    expect(streamConfig(599, 'darwin').profile).toBe('balanced');
-    expect(streamConfig(600, 'darwin').profile).toBe('full');
+  it('picks the size from the box’s long edge', () => {
+    expect(streamConfig(300, 639).profile).toBe('balanced');
+    expect(streamConfig(400, 640).profile).toBe('full');
+    expect(streamConfig(700, 200).profile).toBe('full');
   });
 
-  it('encodes in hardware on a Mac and lets SimDeck pick elsewhere, at 60 fps', () => {
-    expect(streamConfig(800, 'darwin')).toEqual({ fps: 60, profile: 'full', videoCodec: 'hardware' });
-    expect(streamConfig(800, 'linux').videoCodec).toBe('auto');
-    expect(streamConfig(800, 'win32').videoCodec).toBe('auto');
+  it('lets SimDeck pick the encoder, so a Mac without one in hardware still gets a stream, at 60 fps', () => {
+    expect(streamConfig(800, 900)).toEqual({ fps: 60, profile: 'full', videoCodec: 'auto' });
   });
 });
 

@@ -52,6 +52,7 @@ const server = createServer((req, res) => {
     return send(200, { entries: all.slice(-Number(url.searchParams.get('limit') ?? 250)), query: url.search });
   }
   // iOS has a bezel; Android answers with a profile but no picture, as SimDeck does.
+  if (rest === 'chrome-profile' && decodeURIComponent(id) === 'IOS-BROKEN') return send(500, { error: 'No chrome profile for this device.' });
   if (rest === 'chrome-profile') return send(200, { totalWidth: 500, totalHeight: 1000, screenX: 40, screenY: 50, screenWidth: 420, screenHeight: 900, cornerRadius: 55 });
   if (rest === 'chrome.png') return decodeURIComponent(id).startsWith('android:') ? send(404, { error: 'Android emulators do not expose device chrome assets.' }) : send(200, PNG, 'image/png');
   // A canned answer, and the offer as it came in `<SIMDECK_HOME>/offers.jsonl`.
@@ -59,7 +60,12 @@ const server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => (body += chunk));
     req.on('end', () => {
-      appendFileSync(join(home, 'offers.jsonl'), JSON.stringify({ id: decodeURIComponent(id), ...JSON.parse(body) }) + '\n');
+      const offer = JSON.parse(body);
+      // Like SimDeck: only its own profile ids and codecs.
+      const config = offer.streamConfig ?? {};
+      if (config.profile && !['full', 'balanced', 'smooth', 'economy', 'low', 'tiny'].includes(config.profile)) return send(400, { error: `Unknown profile ${config.profile}` });
+      if (config.videoCodec && !['auto', 'hardware', 'software'].includes(config.videoCodec)) return send(400, { error: `Unknown codec ${config.videoCodec}` });
+      appendFileSync(join(home, 'offers.jsonl'), JSON.stringify({ id: decodeURIComponent(id), ...offer }) + '\n');
       send(200, { type: 'answer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=fake answer\r\n', video: { width: 1206, height: 2622 } });
     });
     return;

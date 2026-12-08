@@ -68,10 +68,10 @@ Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the `simulator` MC
 
 With SimDeck running, the panel can show SimDeck's WebRTC stream instead of still pictures, and send input over its data channel instead of REST (a tap through REST took 2 to 5 seconds to show).
 
-- **The engine proxies the offer.** The renderer makes the `RTCPeerConnection` (receive-only video, data channel `simdeck-control`) and sends its offer with `simulator.stream.offer { id, sdp, width }`. The engine posts it to SimDeck's `/api/simulators/{id}/webrtc/offer` with its token and answers with SimDeck's answer and the video's size. The token never reaches the renderer and SimDeck needs no CORS. Media flows over loopback, straight from SimDeck to the renderer.
-- **The stream fits the panel** (`streamConfig` in `simdeck.ts`, pure): 60 fps, SimDeck's `balanced` profile (960 px on the long edge) below 600 CSS pixels, `full` above, the hardware encoder on a Mac and SimDeck's pick elsewhere.
+- **The engine proxies the offer.** The renderer makes the `RTCPeerConnection` (receive-only video, data channel `simdeck-control`) and sends its offer with `simulator.stream.offer { id, sdp, width, height, clientId }`. `clientId` stays the same for one screen across offers, so SimDeck ends that screen's earlier stream when it offers again. The engine posts it to SimDeck's `/api/simulators/{id}/webrtc/offer` with its token and answers with SimDeck's answer and the video's size. The token never reaches the renderer and SimDeck needs no CORS. Media goes straight from SimDeck to the renderer and stays on this computer (SimDeck answers with its LAN addresses, not 127.0.0.1).
+- **The stream fits the screen box** (`streamConfig` in `simdeck.ts`, pure): 60 fps, SimDeck's `balanced` profile (1280 px on the long edge on iOS, 960 on Android) below 640 CSS pixels on the box's long edge, `full` above. The encoder is SimDeck's `auto`: `hardware` has no software fallback, so a Mac without a hardware encoder would get no stream.
 - **Nothing leaves the computer.** SimDeck asks Google's STUN server when `SIMDECK_WEBRTC_ICE_SERVERS` is empty. `SimdeckProcess` sets it to a closed port on loopback (`LOCAL_ICE_SERVER`). The offer has host candidates, so SimDeck waits at most 250 ms for more before it answers. The renderer's peer connection has no ICE servers.
-- **Input over the data channel skips the engine,** so it doesn't renew the person's hold by itself: the panel calls `simulator.panelInput` once per burst. `simulator.rotate` turns the simulator (SimDeck's `rotateLeft` and `rotateRight`). `simulator.chrome` gives the bezel (`chrome-profile` and `chrome.png`) for iOS, and null for Android, which has none.
+- **Input over the data channel skips the engine,** so it doesn't renew the person's hold by itself: the panel calls `simulator.panelInput` once per burst. `simulator.rotate` turns the simulator (SimDeck's `rotateLeft` and `rotateRight`). `simulator.chrome` gives the bezel (`chrome-profile` and `chrome.png`) for iOS, and null for Android, which has none, or when SimDeck can't read the profile.
 - **Without SimDeck** `simulator.stream.offer` and `simulator.rotate` fail and `simulator.chrome` gives null: the panel keeps to still pictures and REST input.
 
 ## Known behaviour
@@ -79,6 +79,7 @@ With SimDeck running, the panel can show SimDeck's WebRTC stream instead of stil
 - The first tree read on iOS right after an app starts can time out inside SimDeck (8 s). `tree` reads once more when the first answer is empty.
 - The first screenshot after a boot waits for SimDeck to attach to the simulator, up to about 20 seconds.
 - Without SimDeck, Android taps through adb use `wm size`, the portrait size: in landscape they land in the wrong place.
+- On iOS SimDeck keeps one quality setting for all its streams: the last offer sets it, so two screens of different sizes share the size of the one that offered last.
 - SimDeck's token is passed on its command line, where other programs on this computer can read it. SimDeck has no other way to take it yet.
 
 ## The panel

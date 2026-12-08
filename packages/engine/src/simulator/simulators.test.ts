@@ -248,15 +248,17 @@ describe('SimulatorService with SimDeck', () => {
 
   it('hands the live view’s offer to SimDeck with the stream that fits the panel', async () => {
     const { service, dataDir } = make();
-    expect(await service.streamOffer('IOS-1', 'v=0 offer', 900)).toMatchObject({ width: 1206, height: 2622 });
+    expect(await service.streamOffer('IOS-1', 'v=0 offer', { width: 500, height: 900 }, 'screen-1')).toMatchObject({ width: 1206, height: 2622 });
     const offers = readFileSync(join(dataDir, 'simulator', 'simdeck-home', 'offers.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-    expect(offers).toEqual([expect.objectContaining({ id: 'IOS-1', sdp: 'v=0 offer', streamConfig: { fps: 60, profile: 'full', videoCodec: 'hardware' } })]);
+    expect(offers).toEqual([expect.objectContaining({ id: 'IOS-1', sdp: 'v=0 offer', clientId: 'seshboard-screen-1', streamConfig: { fps: 60, profile: 'full', videoCodec: 'auto' } })]);
   });
 
   it('reads the bezel and rotates, saying the screen changed', async () => {
     const { service, changes, dataDir } = make();
     expect(await service.chrome('IOS-1')).toMatchObject({ width: 500, screen: { radius: 55 } });
     expect(await service.chrome('android:Pixel_8')).toBeNull();
+    // A profile SimDeck can't read is no frame, not an error.
+    expect(await service.chrome('IOS-BROKEN')).toBeNull();
     await service.rotate('IOS-1', 'right');
     expect(simdeckActions(dataDir)).toEqual([{ id: 'IOS-1', action: 'rotateRight' }]);
     expect(changes.at(-1)!.screen).toBe('IOS-1');
@@ -389,7 +391,7 @@ describe('SimulatorService without SimDeck', () => {
 
   it('has no live view, bezel or rotation without SimDeck, so the panel keeps to pictures', async () => {
     const { service } = make({ platform: 'linux', arch: 'arm64', simdeck: false });
-    await expect(service.streamOffer('android:Pixel_8', 'v=0', 400)).rejects.toThrow(/needs SimDeck/);
+    await expect(service.streamOffer('android:Pixel_8', 'v=0', { width: 400, height: 700 }, 'screen-1')).rejects.toThrow(/needs SimDeck/);
     await expect(service.rotate('android:Pixel_8', 'left')).rejects.toThrow(/needs SimDeck/);
     expect(await service.chrome('android:Pixel_8')).toBeNull();
   });
