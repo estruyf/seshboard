@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buttonMessage, createFrameCoalescer, createThrottle, HOLD_RENEW_MS, keyMessage, SNAPSHOT_MESSAGE, touchMessage, touchPoint } from './liveInput.ts';
+import { buttonMessage, CHANNEL_SETTLE_MS, channelKeys, createFrameCoalescer, createThrottle, heldAfter, HOLD_RENEW_MS, keyMessage, releaseMessage, settleDelay, SNAPSHOT_MESSAGE, touchMessage, touchPoint } from './liveInput.ts';
 
 describe('touchPoint', () => {
   // A 100x200 screen in a 200x200 box: bars of 50 px left and right.
@@ -105,5 +105,43 @@ describe('createFrameCoalescer', () => {
     coalescer.drop();
     frame();
     expect(sent).toEqual([1]);
+  });
+});
+
+describe('ordering with SimDeck', () => {
+  it('keeps keys and Home off the channel on Android, where each is a slow adb call', () => {
+    expect(channelKeys('ios')).toBe(true);
+    expect(channelKeys('android')).toBe(false);
+  });
+
+  it('lets a REST request wait until the last channel message has run', () => {
+    expect(settleDelay(1000, 1000)).toBe(CHANNEL_SETTLE_MS);
+    expect(settleDelay(1000, 1060)).toBe(CHANNEL_SETTLE_MS - 60);
+    expect(settleDelay(1000, 1000 + CHANNEL_SETTLE_MS + 5)).toBe(0);
+    expect(settleDelay(-Infinity, 5)).toBe(0);
+  });
+});
+
+describe('a touch held down', () => {
+  const a = { x: 0.1, y: 0.2 };
+  const b = { x: 0.3, y: 0.4 };
+
+  it('is held from began through moves, and let go on ended or cancelled', () => {
+    let held = heldAfter(null, a, 'began', true);
+    expect(held).toEqual(a);
+    held = heldAfter(held, b, 'moved', true);
+    expect(held).toEqual(b);
+    expect(heldAfter(held, b, 'ended', true)).toBeNull();
+    expect(heldAfter(held, b, 'cancelled', true)).toBeNull();
+  });
+
+  it('stays as it was when the message did not go', () => {
+    expect(heldAfter(a, b, 'ended', false)).toEqual(a);
+    expect(heldAfter(null, a, 'began', false)).toBeNull();
+  });
+
+  it('is let go with cancelled where it last was', () => {
+    expect(releaseMessage(b)).toEqual({ type: 'touch', x: 0.3, y: 0.4, phase: 'cancelled' });
+    expect(releaseMessage(null)).toBeNull();
   });
 });

@@ -24,6 +24,10 @@ export interface LiveStreamOptions {
   onSize(size: { width: number; height: number }): void;
   /** The stream failed or stalled; it is closed already. Called at most once. */
   onFail(error: string): void;
+  /** The control channel opened: `send` is the place to let go of a touch an earlier channel left down. */
+  onOpen?(send: (message: ChannelMessage) => boolean): void;
+  /** The stream is about to close, its channel maybe still open: the place to let go of a touch that is down. */
+  beforeClose?(send: (message: ChannelMessage) => boolean): void;
 }
 
 export interface LiveStream {
@@ -62,12 +66,28 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
   // SimDeck's page opens its telemetry channel too; nothing is sent on it, it keeps the stream the same as theirs.
   const telemetry = pc.createDataChannel('simdeck-telemetry', { ordered: false, maxRetransmits: 0 });
 
+  const send = (message: ChannelMessage): boolean => {
+    if (closed || control.readyState !== 'open') return false;
+    try {
+      control.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const close = () => {
     if (closed) return;
+    try {
+      options.beforeClose?.(send);
+    } catch {
+      // Closing goes on whatever the hook did.
+    }
     closed = true;
     clearInterval(watch);
     if (frameCallback !== null) video.cancelVideoFrameCallback?.(frameCallback);
     video.removeEventListener('resize', onResize);
+    video.removeEventListener('loadeddata', onPicture);
+    video.removeEventListener('playing', onPicture);
     const stream = video.srcObject;
     if (stream instanceof MediaStream) for (const track of stream.getTracks()) track.stop();
     video.srcObject = null;
@@ -84,7 +104,8 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
   const onResize = () => {
     if (video.videoWidth > 0 && video.videoHeight > 0) options.onSize({ width: video.videoWidth, height: video.videoHeight });
   };
-  const onFrame = () => {
+  /** A new frame came: the first one makes the stream live. */
+  const sawFrame = () => {
     if (closed) return;
     const first = lastFrameAt === null;
     lastFrameAt = performance.now();
@@ -92,7 +113,23 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
       onResize();
       options.onLive();
     }
-    frameCallback = video.requestVideoFrameCallback(onFrame);
+  };
+  const onFrame = () => {
+    sawFrame();
+    if (!closed) frameCallback = video.requestVideoFrameCallback(onFrame);
+  };
+  // Chromium may skip painting a video no one sees, and then `requestVideoFrameCallback` never fires: the video's own
+  // events and its decoded frame count (read by the watchdog) tell of frames too.
+  const onPicture = () => {
+    if (video.videoWidth > 0) sawFrame();
+  };
+  let decoded = 0;
+  const decodedNow = () => {
+    try {
+      return video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
+    } catch {
+      return 0;
+    }
   };
 
   const transceiver = pc.addTransceiver('video', { direction: 'recvonly' });
@@ -109,7 +146,12 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed') fail('The live video lost its connection.');
   };
   control.onclose = () => fail('The live video closed.');
+  control.onopen = () => {
+    if (!closed) options.onOpen?.(send);
+  };
   video.addEventListener('resize', onResize);
+  video.addEventListener('loadeddata', onPicture);
+  video.addEventListener('playing', onPicture);
   frameCallback = video.requestVideoFrameCallback(onFrame);
 
   void (async () => {
@@ -133,6 +175,11 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
       answeredAt = performance.now();
       watch = setInterval(() => {
         if (closed || answeredAt === null) return;
+        const count = decodedNow();
+        if (count > decoded) {
+          decoded = count;
+          sawFrame();
+        }
         const now = performance.now();
         const check = frameCheck(now, answeredAt, lastFrameAt, nudgedAt);
         if (check === 'stalled') fail(lastFrameAt === null ? 'The live video showed no picture.' : 'The live video stopped.');
@@ -146,16 +193,5 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
     }
   })();
 
-  return {
-    send(message) {
-      if (closed || control.readyState !== 'open') return false;
-      try {
-        control.send(JSON.stringify(message));
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    close,
-  };
+  return { send, close };
 }
