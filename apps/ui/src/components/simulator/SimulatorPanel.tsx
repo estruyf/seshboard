@@ -198,8 +198,13 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
           label="Simulator menu"
           anchor={menuButton}
           entries={[
-            { label: 'Rotate left', icon: <RotateCcw size={13} aria-hidden />, ...(canRotate ? {} : { disabledReason: 'Needs SimDeck, which is not running' }), data: { 'data-simulator-rotate': 'left' }, onSelect: () => void rotateSimulator(simulator.id, 'left') },
-            { label: 'Rotate right', icon: <RotateCw size={13} aria-hidden />, ...(canRotate ? {} : { disabledReason: 'Needs SimDeck, which is not running' }), data: { 'data-simulator-rotate': 'right' }, onSelect: () => void rotateSimulator(simulator.id, 'right') },
+            // Only iOS turns: SimDeck 0.2.1 sends a turned Android emulator's taps to the wrong place.
+            ...(simulator.platform === 'ios'
+              ? [
+                  { label: 'Rotate left', icon: <RotateCcw size={13} aria-hidden />, ...(canRotate ? {} : { disabledReason: 'Needs SimDeck, which is not running' }), data: { 'data-simulator-rotate': 'left' }, onSelect: () => void rotateSimulator(simulator.id, 'left') },
+                  { label: 'Rotate right', icon: <RotateCw size={13} aria-hidden />, ...(canRotate ? {} : { disabledReason: 'Needs SimDeck, which is not running' }), data: { 'data-simulator-rotate': 'right' }, onSelect: () => void rotateSimulator(simulator.id, 'right') },
+                ]
+              : []),
             { label: 'Lock', icon: <Lock size={13} aria-hidden />, data: { 'data-simulator-lock': true }, onSelect: () => press('lock') },
             { label: 'Shut down', icon: <Power size={13} aria-hidden />, disabled: shuttingDown, data: { 'data-simulator-shutdown': true }, onSelect: () => void shutDownSimulator(simulator.id) },
           ]}
