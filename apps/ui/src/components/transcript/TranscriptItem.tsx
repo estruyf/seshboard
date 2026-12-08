@@ -6,13 +6,13 @@ import type { HookableComponent } from '@seshboard/protocol/client';
 import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
-import { memo, useId, useMemo, useState, type ReactNode } from 'react';
+import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
 import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { CompanionAskView } from '../companions/CompanionReplies.tsx';
-import { RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
+import { CompanionChatContext, CompanionUpdateCard, RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -303,13 +303,15 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   const update = useMemo(() => (item.subagent ? null : parseSessionUpdate(item.text)), [item.text, item.subagent]);
   // So is what another session's agent sent it (message_session).
   const message = useMemo(() => (item.subagent ? null : parseAgentMessage(item.text)), [item.text, item.subagent]);
-  if (update) return <SessionUpdateNote update={update} />;
+  // In a companion's chat your messages are bubbles and its session updates compact cards (#424, board 11).
+  const chat = useContext(CompanionChatContext);
+  if (update) return chat ? <CompanionUpdateCard update={update} /> : <SessionUpdateNote update={update} />;
   if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat.
     <div className="flex justify-end">
       <div
-        className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5"
+        className={`group/message relative max-w-[80%] min-w-0 px-3.5 py-2.5 ${chat ? 'rounded-2xl rounded-br-md bg-text/6' : 'rounded-xl border border-border bg-card'}`}
         data-remember-from={item.subagent ? undefined : 'user'}
         data-message-key={item.key}
         data-prompt-bubble={item.subagent ? undefined : true}

@@ -31,9 +31,6 @@ interface CompanionsState {
   /** The companion a fourth pin asks room on the rail for (the dialog that picks which one goes). */
   makingRoom: string | null;
   setMakingRoom(id: string | null): void;
-  /** Companions whose Activity lists all the sessions they started, done ones too (by default only the active ones). Not saved across restarts. */
-  showingAll: ReadonlySet<string>;
-  setShowingAll(id: string, on: boolean): void;
 }
 
 export const useCompanions = create<CompanionsState>()((set) => ({
@@ -45,14 +42,6 @@ export const useCompanions = create<CompanionsState>()((set) => ({
   moments: new Map(),
   makingRoom: null,
   setMakingRoom: (makingRoom) => set({ makingRoom }),
-  showingAll: new Set(),
-  setShowingAll: (id, on) =>
-    set((s) => {
-      const showingAll = new Set(s.showingAll);
-      if (on) showingAll.add(id);
-      else showingAll.delete(id);
-      return { showingAll };
-    }),
   moment: (id, kind) => set((s) => ({ moments: new Map(s.moments).set(id, { kind, at: Date.now() }) })),
   setFocus: (focus) => set({ focus }),
   set: (companions) => {

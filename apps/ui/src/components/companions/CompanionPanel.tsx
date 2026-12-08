@@ -1,26 +1,31 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { LogOut, MoreHorizontal, NotebookPen, Settings } from 'lucide-react';
-import type { NamedCompanion } from '@seshboard/protocol/client';
+import { ArrowUpRight, LogOut, MoreHorizontal, NotebookPen, Settings } from 'lucide-react';
+import { DONE_TODAY_FIRST, jobStateWord, panelHeaderLine, type NamedCompanion, type PanelSession } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, shortAge } from '../../lib/format.ts';
-import { companionPanel, needsCount, panelRows, panelStateLine, reachLine } from '../../state/companionPanel.ts';
+import { companionPanel, doneTodayRows, jobRowAction, needsCount, panelGroups, panelRows, panelSelection, reachLine } from '../../state/companionPanel.ts';
+import { chatLine } from '../../state/companionView.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
-import { leaveCompanionView, openInCompanionView, showCompanionChat } from '../../state/companionViewActions.ts';
+import { leaveCompanionView, openInCompanionView, pickCompanionJob, showCompanionChat } from '../../state/companionViewActions.ts';
 import { editCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useProfiles } from '../../state/profilesStore.ts';
+import { useProjects } from '../../state/projectsStore.ts';
 import { useRemoteRowSplit } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
-import { SessionRow } from '../sidebar/Sidebar.tsx';
+import { ProjectIcon } from '../ProjectIcon.tsx';
 import { useSessionMenu } from '../sidebar/useSessionMenu.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { CompanionHead } from './CompanionHead.tsx';
+import { CHIP_DOT } from './companionReplyState.ts';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
 
 const NO_COMPUTERS: never[] = [];
@@ -47,18 +52,27 @@ function useCompanionActions(companion: NamedCompanion) {
   };
 }
 
-/** The companion's ⋯ menu (the panel's header and its chat's): Pause, Notes, Settings, and its place on the rail. */
+/**
+ * The companion's ⋯ menu (the panel's header): About this chat (its agent, profile and reach), its Activity, Pause,
+ * Notes, Settings, and its place on the rail.
+ */
 export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTMLElement): void; node: ReactNode } {
   const actions = useCompanionActions(companion);
   const menu = useMenu();
+  const profile = useProfiles((s) => (companion.profileId ? s.profiles.find((p) => p.id === companion.profileId) : s.profiles.find((p) => p.isDefault))?.name ?? null);
+  const several = useProfiles((s) => s.profiles.length > 1);
+  const activityOpen = useCompanionView((s) => s.activity);
   const node = menu.at && (
     <Menu
       x={menu.at.x}
       y={menu.at.y}
-      width={200}
+      width={240}
       label={companion.name}
       onClose={menu.close}
       entries={[
+        { title: 'About this chat', detail: chatLine(companion.agent, several ? profile : null, reachLine(companion.projects, companion.reach)) },
+        'separator',
+        { label: 'Activity', detail: 'What it started, its questions and its tokens', checked: activityOpen, onSelect: () => useCompanionView.setState((s) => ({ activity: !s.activity })), data: { 'data-companion-view-activity': true } },
         { label: companion.paused ? 'Resume' : 'Pause', detail: companion.paused ? undefined : 'It starts no sessions until you resume it', onSelect: actions.pause, data: { 'data-companion-view-pause': companion.paused ? 'resume' : 'pause' } },
         { label: 'Notes', onSelect: actions.notes, data: { 'data-companion-view-notes': true } },
         { label: 'Settings', onSelect: actions.settings, data: { 'data-companion-view-settings': true } },
@@ -76,9 +90,9 @@ export function useCompanionMenu(companion: NamedCompanion): { openBelow(el: HTM
 }
 
 /**
- * The panel of a companion's view (#424, board 8): its face and state, its chat, and its world in sections (Needs you,
- * Running, Done today), with Notes, Settings and Leave at the foot. The sidebar's rows and group headers, so it reads as
- * one of the lists; the companion's colour shows only in its face.
+ * The panel of a companion's view (#424, boards 11 and 12): its header, which is the way to everything with it (its
+ * chat), and its jobs, the sessions it started, in groups (Needs you, Running, Done today). A job picked here turns the
+ * chat into that job's thread. Notes, Settings and Leave at the foot. The companion's colour shows only in its face.
  */
 export function CompanionPanel() {
   const id = useCompanionView((s) => s.id);
@@ -97,7 +111,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const computers = useComputers((s) => s.status?.computers ?? NO_COMPUTERS);
   const permissions = useHosts((s) => s.permissions);
   const selectedId = useSessions((s) => s.selectedId);
-  const chatAt = useSessions((s) => (companion.sessionId ? (s.sessions.get(companion.sessionId)?.updatedAt ?? null) : null));
+  const job = useCompanionView((s) => s.job);
   const actions = useCompanionActions(companion);
   const menu = useCompanionMenu(companion);
   const [doneOpen, setDoneOpen] = useState(false);
@@ -107,31 +121,27 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const order = useMemo(() => [...sections.needs, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
   const menus = useSessionMenu(order);
   const waitingTool = useMemo(() => new Map([...permissions.values()].map((p) => [p.sessionId, p.toolName])), [permissions]);
-  const needs = needsCount(sections);
+  const selection = panelSelection(companion.sessionId, job, selectedId);
+  const groups = panelGroups(sections);
+  const done = doneTodayRows(sections.doneToday, doneOpen, DONE_TODAY_FIRST);
 
-  const sessionRows = (list: typeof sections.needs, section: string) =>
+  const jobRows = (list: readonly PanelSession[], section: string) =>
     list.flatMap((s) => {
       const row = rowOf.get(s.sessionId);
       if (!row) return [];
-      // A session not indexed yet has no title of its own: the one the companion gave it.
-      const data = row.summary ? row : { ...row, title: s.title };
+      const waitingFor = s.status === 'needs-you' ? (waitingTool.get(s.sessionId) === 'AskUserQuestion' ? 'Question' : 'Approval') : null;
       return [
-        <li key={s.sessionId} data-companion-panel-session={s.sessionId} data-companion-panel-section={section}>
-          <SessionRow
-            data={data}
-            selected={selectedId === s.sessionId}
-            archived={false}
-            picked={false}
-            picking={false}
-            now={now}
-            tabbable
-            waitingFor={s.status === 'needs-you' ? (waitingTool.get(s.sessionId) === 'AskUserQuestion' ? 'Question' : 'Approval') : null}
-            onClick={(_event: MouseEvent, row: SessionRowData) => openInCompanionView(row.id)}
-            onTogglePick={() => {}}
-            onMenu={menus.openSessionMenu}
-            onMiddleClick={menus.middleClick}
-          />
-        </li>,
+        <JobRow
+          key={s.sessionId}
+          job={s}
+          // A session not indexed yet has no title of its own: the one the companion gave it.
+          title={row.summary ? row.title : s.title}
+          section={section}
+          selected={selection.job === s.sessionId}
+          unread={s.status === 'unread'}
+          line={`${jobStateWord(s.status, waitingFor)} · ${shortAge(s.at, now)}`}
+          onMenu={(event) => menus.openSessionMenu({ x: event.clientX, y: event.clientY }, row)}
+        />,
       ];
     });
 
@@ -145,91 +155,71 @@ function Panel({ companion }: { companion: NamedCompanion }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-companion-panel={companion.name}>
-      {/* Its face, name and state, with its menu. */}
-      <div className="flex shrink-0 items-start gap-3 px-4 pt-4 pb-3" data-companion-panel-header>
-        <CompanionAvatar companion={companion} state={face} size={64} loop moments moment={moment} />
-        <div className="min-w-0 flex-1 pt-1">
-          <h2 className="truncate text-title font-semibold text-text">{companion.name}</h2>
-          <p className="truncate text-meta text-muted" data-companion-panel-state>
-            {panelStateLine(face, sections.running.length, companion.paused)}
-          </p>
-          <p className="truncate text-meta text-muted" data-companion-panel-reach>
-            {reachLine(companion.projects, companion.reach)}
-          </p>
-        </div>
-        <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} data-companion-panel-menu />
-      </div>
-      <nav aria-label={`${companion.name}'s world`} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        {/* Its chat: selected while the main area shows it. */}
+      {/* Its face, name and one line: the way to everything with it. The ⋯ stays its own button in the block. */}
+      <div className="relative mx-2 mt-3 shrink-0" data-companion-panel-header>
         <button
           type="button"
           onClick={showCompanionChat}
-          aria-current={selectedId === companion.sessionId ? 'page' : undefined}
-          className={`flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${selectedId === companion.sessionId ? 'bg-selected' : 'hover:bg-border/45'}`}
-          data-companion-panel-chat
-          data-selected={selectedId === companion.sessionId || undefined}
+          aria-current={selection.everything ? 'page' : undefined}
+          aria-label={`Everything with ${companion.name}`}
+          className={`flex w-full min-w-0 items-center gap-3 rounded-xl py-2 pr-10 pl-2 text-left ${selection.everything ? 'bg-selected' : 'hover:bg-border/45'}`}
+          data-companion-panel-everything
+          data-selected={selection.everything || undefined}
         >
-          <CompanionAvatar companion={companion} state={face} size={24} labelled={false} />
-          <span className="min-w-0 flex-1 truncate text-body font-medium text-text">Chat with {companion.name}</span>
-          {chatAt !== null && <span className="shrink-0 text-meta text-faint tabular-nums">{shortAge(chatAt, now)}</span>}
+          <CompanionHead companion={companion} state={face} px={56} from={64} loop moments moment={moment} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-title font-semibold text-text">{companion.name}</span>
+            <span className="block truncate text-meta text-muted" data-companion-panel-state>
+              {panelHeaderLine(face, sections.running.length, companion.paused, companion.projects, companion.reach)}
+            </span>
+          </span>
         </button>
-
-        {/* Needs you shows even when empty: it says so. */}
-        {header('Needs you', needs, 'needs-you', 'needs-you')}
-        {needs === 0 ? (
-          <p className="px-2.5 py-1 text-meta text-muted" data-companion-panel-nothing>
-            Nothing needs you
-          </p>
-        ) : (
-          <ul className="flex flex-col" data-companion-panel-needs>
-            {sections.own.map((q) => (
-              <li key={q.requestId}>
-                <button type="button" onClick={showCompanionChat} className="relative flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-border/45" data-companion-panel-own={q.requestId}>
-                  <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-warn" />
-                  <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-body text-text">{q.text}</span>
-                    <span className="block truncate text-meta text-muted">
-                      {companion.name} asks · {shortAge(q.at, now)}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-            {sessionRows(sections.needs, 'needs-you')}
-          </ul>
-        )}
-
-        {sections.running.length > 0 && (
+        <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} className="absolute top-1/2 right-1.5 -translate-y-1/2" data-companion-panel-menu />
+      </div>
+      <nav aria-label={`${companion.name}'s jobs`} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        {/* Needs you shows only while something waits. */}
+        {groups.includes('needs-you') && (
           <>
-            {header('Running', sections.running.length, 'working', 'running')}
-            <ul className="flex flex-col" data-companion-panel-running>
-              {sessionRows(sections.running, 'running')}
+            {header('Needs you', needsCount(sections), 'needs-you', 'needs-you')}
+            <ul className="flex flex-col" data-companion-panel-needs>
+              {sections.own.map((q) => (
+                <li key={q.requestId}>
+                  <button type="button" onClick={showCompanionChat} className="relative flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-border/45" data-companion-panel-own={q.requestId}>
+                    <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-warn" />
+                    <CompanionAvatar companion={companion} state="question" size={24} labelled={false} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-body text-text">{q.text}</span>
+                      <span className="block truncate text-meta text-muted">
+                        {companion.name} asks · {shortAge(q.at, now)}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {jobRows(sections.needs, 'needs-you')}
             </ul>
           </>
         )}
 
-        {sections.doneToday.length > 0 && (
+        {groups.includes('running') && (
           <>
-            <div className="flex items-end px-2.5 pt-3 pb-1">
-              <SectionHeader
-                count={sections.doneToday.length}
-                className="h-[22px] flex-1"
-                toggle={{ expanded: doneOpen, leading: true, onToggle: () => setDoneOpen((o) => !o), tooltip: doneOpen ? 'Hide' : 'Show', data: { 'data-companion-panel-done-toggle': true } }}
-                action={
-                  <button type="button" onClick={() => setDoneOpen((o) => !o)} className="ml-auto text-meta font-medium tracking-normal text-muted normal-case hover:text-text" aria-expanded={doneOpen}>
-                    {doneOpen ? 'Hide' : 'Show'}
-                  </button>
-                }
-                data-companion-panel-group="done-today"
-              >
-                Done today
-              </SectionHeader>
-            </div>
-            {doneOpen && (
-              <ul className="flex flex-col" data-companion-panel-done>
-                {sessionRows(sections.doneToday, 'done-today')}
-              </ul>
+            {header('Running', sections.running.length, 'working', 'running')}
+            <ul className="flex flex-col" data-companion-panel-running>
+              {jobRows(sections.running, 'running')}
+            </ul>
+          </>
+        )}
+
+        {groups.includes('done-today') && (
+          <>
+            {header('Done today', sections.doneToday.length, 'neutral', 'done-today')}
+            <ul className="flex flex-col" data-companion-panel-done>
+              {jobRows(done.shown, 'done-today')}
+            </ul>
+            {(done.more > 0 || doneOpen) && sections.doneToday.length > DONE_TODAY_FIRST && (
+              <button type="button" onClick={() => setDoneOpen((o) => !o)} aria-expanded={doneOpen} className="rounded-lg px-2.5 py-1 text-left text-ui text-muted hover:bg-border/45 hover:text-text" data-companion-panel-done-more>
+                {doneOpen ? 'Show less' : `Show ${done.more} more`}
+              </button>
             )}
           </>
         )}
@@ -248,5 +238,46 @@ function Panel({ companion }: { companion: NamedCompanion }) {
       {menu.node}
       {menus.overlays}
     </div>
+  );
+}
+
+/**
+ * A job in the panel (board 11): its project's icon, its title, and a line with its state dot, word and age. A click
+ * picks its thread; a double-click, or ↗ on the selected row, opens the session itself.
+ */
+function JobRow({ job, title, section, selected, unread, line, onMenu }: { job: PanelSession; title: string; section: string; selected: boolean; unread: boolean; line: string; onMenu(event: MouseEvent): void }) {
+  const project = useProjects((s) => s.projects.get(job.projectRoot));
+  const act = (input: Parameters<typeof jobRowAction>[0]) => (jobRowAction(input) === 'pick' ? pickCompanionJob(job.sessionId) : openInCompanionView(job.sessionId));
+  return (
+    <li data-companion-panel-session={job.sessionId} data-companion-panel-section={section}>
+      <div className={`relative flex min-w-0 items-center rounded-lg ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}>
+        {job.status === 'needs-you' && <span aria-hidden className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-warn" />}
+        <button
+          type="button"
+          onClick={() => act('click')}
+          onDoubleClick={() => act('double-click')}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            onMenu(event);
+          }}
+          aria-current={selected ? 'true' : undefined}
+          className="flex min-w-0 flex-1 items-start gap-2.5 px-2.5 py-1.5 text-left"
+          data-companion-job-row={job.sessionId}
+          data-selected={selected || undefined}
+        >
+          <span className="mt-0.5 flex shrink-0">
+            <ProjectIcon project={project} root={job.projectRoot} size={22} remote={job.computerId ?? false} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate text-body text-text ${unread ? 'font-semibold' : 'font-medium'}`}>{title}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted" data-companion-job-line>
+              <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${CHIP_DOT[job.status ?? 'none']}`} />
+              <span className="truncate tabular-nums">{line}</span>
+            </span>
+          </span>
+        </button>
+        {selected && <Button variant="quiet" size="sm" iconOnly icon={<ArrowUpRight size={14} aria-hidden />} aria-label="Open the session" data-tooltip="Open the session" onClick={() => act('open-button')} className="mr-1.5 shrink-0" data-companion-job-open={job.sessionId} />}
+      </div>
+    </li>
   );
 }

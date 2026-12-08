@@ -37,3 +37,31 @@ export function panelRows(
   }
   return out;
 }
+
+/**
+ * What the panel shows as selected (board 11): its header while the main area shows everything with the companion (its
+ * chat, no job picked), or the job whose thread shows, or whose session is open.
+ */
+export function panelSelection(chatId: string | null, job: string | null, selectedId: string | null): { everything: boolean; job: string | null } {
+  if (job !== null) return { everything: false, job };
+  if (selectedId !== null && selectedId === chatId) return { everything: true, job: null };
+  return { everything: false, job: selectedId };
+}
+
+/** The panel's groups that show: Needs you only while something waits, Running and Done today while they hold any. */
+export function panelGroups(sections: { own: readonly unknown[]; needs: readonly unknown[]; running: readonly unknown[]; doneToday: readonly unknown[] }): Array<'needs-you' | 'running' | 'done-today'> {
+  return [
+    ...(sections.own.length + sections.needs.length > 0 ? (['needs-you'] as const) : []),
+    ...(sections.running.length > 0 ? (['running'] as const) : []),
+    ...(sections.doneToday.length > 0 ? (['done-today'] as const) : []),
+  ];
+}
+
+/** Done today's rows: the first three, then "Show n more" (`more`) until you open it. */
+export function doneTodayRows<T>(list: readonly T[], open: boolean, first = 3): { shown: readonly T[]; more: number } {
+  if (open || list.length <= first) return { shown: list, more: 0 };
+  return { shown: list.slice(0, first), more: list.length - first };
+}
+
+/** What a job row does: a click picks its thread; a double-click and ↗ open the session itself. */
+export const jobRowAction = (input: 'click' | 'double-click' | 'open-button'): 'pick' | 'open' => (input === 'click' ? 'pick' : 'open');

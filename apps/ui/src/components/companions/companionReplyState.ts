@@ -3,8 +3,8 @@ import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/
 import type { RowStatus } from '../../state/sidebarRows.ts';
 
 /*
- * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's chip shows,
- * the chips' order, and where a quote jumps to. Pure, so tests import it.
+ * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's filter shows,
+ * and where a quote jumps to. Pure, so tests import it.
  */
 
 /** Where a reply goes: to the companion (with its quote), or straight to the session a session update is about. */
@@ -51,8 +51,17 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
 export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
-  if (draft.route === 'session' && draft.update && draft.to.job) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
+  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
+}
+
+/**
+ * What you send from a job's thread (board 12): about that job, quoting nothing, so the companion reads which job and
+ * the chat tags it. A slash command goes as it is.
+ */
+export function threadMessage(text: string, job: ReplyJob): string {
+  if (text.trimStart().startsWith('/')) return text;
+  return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text });
 }
 
 /** A message that starts a turn (yours, or one Seshboard or a session sent). */
@@ -104,36 +113,6 @@ export function stepHighlight(keys: readonly string[], current: string | null, d
   if (direction === 'up') return at === -1 ? keys.at(-1)! : keys[Math.max(0, at - 1)]!;
   if (at === -1) return null;
   return at + 1 < keys.length ? keys[at + 1]! : null;
-}
-
-/** A job's chip above the chat. */
-export interface JobChip {
-  sessionId: string;
-  title: string;
-  projectRoot: string;
-  status: RowStatus | undefined;
-}
-
-type ChipGroup = 'needs-you' | 'running' | 'done';
-const groupOf = (status: RowStatus | undefined): ChipGroup => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : 'done');
-const ORDER: Record<ChipGroup, number> = { 'needs-you': 0, running: 1, done: 2 };
-
-/**
- * The chips: what needs you, then what runs, then what finished today, newest first in each. A job older than today
- * shows only while the chat has items about it. `at` is when something last happened in it.
- */
-export function jobChips(
-  started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number }>,
-  statusOf: (sessionId: string) => RowStatus | undefined,
-  atOf: (sessionId: string) => number | null,
-  inView: ReadonlySet<string>,
-  startOfToday: number,
-): JobChip[] {
-  return started
-    .map((s) => ({ chip: { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, status: statusOf(s.sessionId) }, at: atOf(s.sessionId) ?? s.startedAt }))
-    .filter(({ chip, at }) => groupOf(chip.status) !== 'done' || at >= startOfToday || inView.has(chip.sessionId))
-    .sort((a, b) => ORDER[groupOf(a.chip.status)] - ORDER[groupOf(b.chip.status)] || b.at - a.at)
-    .map(({ chip }) => chip);
 }
 
 /** A job chip's state dot, in the state colours (AGENTS.md › Status colours). */

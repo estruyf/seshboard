@@ -142,6 +142,8 @@ export interface ComposerProps {
   status?: ReactNode;
   /** Last on the tray: the context ring (with plan usage in its tooltip while the terminal is open below). */
   meter?: ReactNode;
+  /** One quiet line in place of the tray (a companion's view, board 11): the model and profile, and the context. */
+  quiet?: ReactNode;
   /** Minimal mode's line above the box: usage and context past 80% (`minimalAlert`), or null. */
   alert?: string | null;
   /** A shortcut shown on the submit button, like `⌘↵`. */
@@ -1790,7 +1792,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
           </div>
         </div>
       </div>
-      {(props.controls || props.info || props.meter || props.tools) && (
+      {props.quiet ? (
+        <div className="flex min-w-0 items-center gap-3 px-2.5 pt-1.5 text-meta text-muted" data-composer-quiet>
+          {props.quiet}
+        </div>
+      ) : (props.controls || props.info || props.meter || props.tools) && (
         <ComposerTray controls={props.controls} tools={props.tools} info={props.info} usage={props.usage} meter={props.meter} minimal={minimal ? { open: chipsOpen, onSummary: setChipSummary, onClose: closeChips } : undefined} />
       )}
     </div>

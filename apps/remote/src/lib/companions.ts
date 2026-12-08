@@ -1,5 +1,6 @@
-import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, sessionPanelStatus } from '@seshboard/protocol/remote-client';
-import type { AvatarState, PanelSession, PanelStatus, RemoteCompanion, RemoteCompanionAsk, RemoteSessions, StartedLike } from '@seshboard/protocol/remote-client';
+import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, parseAgentMessage, parseCompanionReply, parseSessionUpdate, sessionPanelStatus } from '@seshboard/protocol/remote-client';
+import type { AvatarState, ChatSide, JobItem, PanelSession, PanelStatus, RemoteCompanion, RemoteCompanionAsk, RemoteMessage, RemoteSessions, StartedLike } from '@seshboard/protocol/remote-client';
+import type { TranscriptItem } from './steps.ts';
 
 /*
  * Companions (#424) on the phone: the strip on Home, the group at the top of the drawer, "Started by Nova" and the
@@ -99,12 +100,10 @@ const stateOf = (status: PanelStatus | undefined): ActivityState =>
  * started, those on other paired computers too, with their last state there; from an older computer only those the
  * list holds.
  */
-export function companionPanelView(
-  companion: Pick<ListedCompanion, 'computer' | 'sessionKey' | 'startedKeys' | 'startedSessions'>,
-  sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; unread?: boolean; updatedAt: number }>,
-  prompts: ReadonlyArray<{ sessionId: string }>,
-  now: number,
-): CompanionPanelView {
+type ListedSession = { id: string; title: string; projectName: string; status: string; unread?: boolean; updatedAt: number };
+
+/** What a companion started, and how each is doing, from its computer's list (`companionPanelView`, `phoneJobItems`). */
+function startedWorld(companion: Pick<ListedCompanion, 'computer' | 'startedKeys' | 'startedSessions'>, sessions: readonly ListedSession[]) {
   const byKey = new Map(sessions.map((s) => [s.id, s]));
   const elsewhere = new Map<string, NonNullable<NonNullable<ListedCompanion['startedSessions']>[number]['computer']>>();
   const started: StartedLike[] = [];
@@ -128,6 +127,16 @@ export function companionPanelView(
     return s ? sessionPanelStatus(s, false) : undefined;
   };
   const updatedAtOf = (key: string) => (elsewhere.has(key) ? (elsewhere.get(key)!.updatedAt ?? null) : (byKey.get(key)?.updatedAt ?? null));
+  return { byKey, elsewhere, started, statusOf, updatedAtOf };
+}
+
+export function companionPanelView(
+  companion: Pick<ListedCompanion, 'computer' | 'sessionKey' | 'startedKeys' | 'startedSessions'>,
+  sessions: readonly ListedSession[],
+  prompts: ReadonlyArray<{ sessionId: string }>,
+  now: number,
+): CompanionPanelView {
+  const { byKey, elsewhere, started, statusOf, updatedAtOf } = startedWorld(companion, sessions);
   const requests = prompts.map((p, i) => ({ requestId: String(i), sessionId: p.sessionId, toolName: '', input: null, createdAt: 0 }));
   const sections = companionPanel({ sessionId: companion.sessionKey, started }, statusOf, updatedAtOf, requests, now);
   const row = (s: PanelSession): PanelRow => {
@@ -222,4 +231,46 @@ export function withCompanionAsks<I extends { key: string }>(items: readonly I[]
 export function boxFaceImage(c: Pick<RemoteCompanion, 'appearance' | 'body' | 'color'>, state: AvatarState, dark: boolean): string | null {
   if (c.appearance !== 'face' || !isCompanionBody(c.body) || !isCompanionColor(c.color)) return null;
   return `data:image/svg+xml;utf8,${encodeURIComponent(faceSvg(c.body, state, 24, facePaint(c.color, dark)))}`;
+}
+
+// --- Its chat as a chat, and its jobs (#424, boards 11 and 12) ---------------------------------------------------------
+
+/** The message box's words in a companion's chat: "Message Nova", or "Message Nova about this job" in a thread. */
+export const phoneChatPlaceholder = (name: string, thread: boolean): string => `Message ${name}${thread ? ' about this job' : ''}`;
+
+const messageText = (message: RemoteMessage) => message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+
+/**
+ * Where a row of a companion's chat sits: yours on the right (your messages and replies, a question you asked, a reply
+ * sent straight to a session), a session update or a session's message as a card under its column, a notice across the
+ * middle, and the rest (its text, its tool calls) in its column.
+ */
+export function phoneChatSide(row: { kind: 'item'; item: TranscriptItem } | { kind: 'ask' } | { kind: 'relay' }): ChatSide {
+  if (row.kind !== 'item') return 'you';
+  const item = row.item;
+  if (item.kind === 'notice') return 'center';
+  if (item.kind !== 'message') return 'companion';
+  const text = messageText(item.message);
+  const sent = parseCompanionReply(text)?.text ?? text;
+  return parseSessionUpdate(sent) || parseAgentMessage(sent) ? 'update' : 'you';
+}
+
+/** The tool names in a run of calls, for its folded line (`toolSummary`). */
+export const phoneToolNames = (item: TranscriptItem): string[] => (item.kind === 'run' ? item.steps.flatMap((s) => (s.type === 'tool_use' ? [s.name] : [])) : []);
+
+/**
+ * Every job a companion started, for the job row and Jobs ▾ on the phone (board 13), with the computer's rules: what
+ * waits on a prompt is Needs you whatever its list says. Ids as the chat's job tags have them (no computer's key).
+ */
+export function phoneJobItems(companion: Pick<ListedCompanion, 'computer' | 'startedKeys' | 'startedSessions'>, sessions: readonly ListedSession[], prompts: ReadonlyArray<{ sessionId: string }>): JobItem[] {
+  const { byKey, started, statusOf, updatedAtOf } = startedWorld(companion, sessions);
+  const asking = new Set(prompts.map((p) => p.sessionId));
+  const prefix = `${companion.computer}:`;
+  return started.map((s) => ({
+    id: s.sessionId.startsWith(prefix) ? s.sessionId.slice(prefix.length) : s.sessionId,
+    title: byKey.get(s.sessionId)?.title ?? s.title,
+    project: s.projectRoot,
+    status: asking.has(s.sessionId) ? 'needs-you' : statusOf(s.sessionId),
+    at: updatedAtOf(s.sessionId) ?? s.startedAt,
+  }));
 }

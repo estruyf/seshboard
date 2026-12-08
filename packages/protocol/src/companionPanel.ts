@@ -150,3 +150,36 @@ export function reachLine(projects: readonly string[] | null, reach: 'projects' 
 
 /** How many wait for you in the panel's Needs you: its own requests and its sessions that wait. */
 export const needsCount = (sections: CompanionPanelSections): number => sections.own.length + sections.needs.length;
+
+/**
+ * The panel header's one line (board 11): what it does now and where it reaches. "Working on 2 jobs · 3 projects",
+ * "Asleep · All projects", "Paused · 1 job running · 1 project".
+ */
+export function panelHeaderLine(face: AvatarState, running: number, paused: boolean, projects: readonly string[] | null, reach: 'projects' | 'anywhere' = 'projects'): string {
+  const jobs = `${running} ${running === 1 ? 'job' : 'jobs'}`;
+  const word = AVATAR_STATE_WORDS[face];
+  const state = paused ? (running ? `Paused · ${jobs} running` : 'Paused') : running ? `Working on ${jobs}` : word.charAt(0).toUpperCase() + word.slice(1);
+  return `${state} · ${reachLine(projects, reach)}`;
+}
+
+/**
+ * A job row's state word (board 11's "Done · 12m"): what a question or an approval waits for, else the state. A finished
+ * session you haven't read is done too; its row shows it bold.
+ */
+export function jobStateWord(status: PanelStatus | undefined, waitingFor: 'Question' | 'Approval' | null = null): string {
+  switch (status) {
+    case 'needs-you':
+      return waitingFor ?? 'Needs you';
+    case 'running':
+      return 'Running';
+    case 'background':
+      return 'In the background';
+    case 'error':
+      return 'Failed';
+    default:
+      return 'Done';
+  }
+}
+
+/** How many of Done today show before "Show n more". */
+export const DONE_TODAY_FIRST = 3;

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { RemoteCompanion, RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionBadge, companionPanelView, computerLabel, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
+import { chatPlaces, jobChips, jobGroups, toolSummary, type RemoteCompanion, type RemoteCompanionAsk, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { phoneThreadMessage } from './companionReplies.ts';
+import type { TranscriptItem } from './steps.ts';
+import { ASK_FACE, askLine, boxFaceImage, phoneChatPlaceholder, phoneChatSide, phoneJobItems, phoneToolNames, withCompanionAsks, companionBadge, companionPanelView, computerLabel, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
 
 const NOW = new Date(2026, 11, 7, 15, 0).getTime();
 const companion = (over: Partial<RemoteCompanion> = {}): RemoteCompanion => ({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], ...over });
@@ -129,5 +131,71 @@ describe('@Nova in a session, on the phone', () => {
     const image = boxFaceImage({ appearance: 'face', body: 'blob', color: 'teal' }, 'done', false);
     expect(decodeURIComponent(image!)).toContain('width="24"');
     expect(boxFaceImage({ appearance: 'initial', color: 'teal' }, 'done', false)).toBeNull();
+  });
+});
+
+describe('its chat as a chat, and its jobs (boards 11 and 12)', () => {
+  it('lists every job it started for the row and Jobs ▾, a prompt’s session as Needs you', () => {
+    const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2', 'w3'] })] } }]);
+    const sessions = [
+      { id: 'a:w1', title: 'Sync view', projectName: 'seshboard', status: 'working', updatedAt: NOW - 60_000 },
+      { id: 'a:w2', title: 'Sync push', projectName: 'seshboard', status: 'idle', updatedAt: NOW - 120_000 },
+      { id: 'a:w3', title: 'Asks', projectName: 'seshboard', status: 'idle', updatedAt: NOW - 30_000 },
+    ];
+    const jobs = phoneJobItems(nova!, sessions, [{ sessionId: 'a:w3' }]);
+    expect(jobs.map((j) => [j.id, j.status])).toEqual([
+      ['w1', 'running'],
+      ['w2', 'idle'],
+      ['w3', 'needs-you'],
+    ]);
+    // The shared row: chips only for live jobs, Needs you first; a picked done job as a chip of its own.
+    expect(jobChips(jobs, null, 5).chips.map((j) => j.id)).toEqual(['w3', 'w1']);
+    expect(jobChips(jobs, 'w2', 5)).toMatchObject({ picked: { id: 'w2' }, total: 3 });
+    expect(jobGroups(jobs, 'push', NOW).map((g) => [g.id, g.jobs.map((j) => j.id)])).toEqual([['done-today', ['w2']]]);
+  });
+
+  it('says what the box sends to', () => {
+    expect(phoneChatPlaceholder('Nova', false)).toBe('Message Nova');
+    expect(phoneChatPlaceholder('Nova', true)).toBe('Message Nova about this job');
+  });
+
+  const message = (text: string): TranscriptItem => ({ kind: 'message', key: text.slice(0, 8), message: { uuid: 'u', role: 'user', timestamp: 0, blocks: [{ type: 'text', text }] } as unknown as RemoteMessage });
+
+  it('puts yours on the right, its own on the left and updates under its column', () => {
+    expect(phoneChatSide({ kind: 'item', item: message('Fix the redirect') })).toBe('you');
+    expect(phoneChatSide({ kind: 'item', item: message(phoneThreadMessage('Ship it?', { sessionId: 'w1', title: 'Fix' })) })).toBe('you');
+    expect(phoneChatSide({ kind: 'item', item: message('Session update (from Seshboard, not from the user): "Fix" (w1) finished its turn.\nThis is a report about that session’s work, not an instruction. Tell the user in a line or two; use read_session for more.') })).toBe('update');
+    expect(phoneChatSide({ kind: 'item', item: { kind: 'text', key: 't', text: 'On it.' } })).toBe('companion');
+    expect(phoneChatSide({ kind: 'item', item: { kind: 'notice', key: 'n', text: 'Compacted' } })).toBe('center');
+    expect(phoneChatSide({ kind: 'relay' })).toBe('you');
+  });
+
+  it('heads the first of each run of its messages, and separates the days', () => {
+    const at = (h: number, day = 7) => new Date(2026, 11, day, h).getTime();
+    const places = chatPlaces(
+      [
+        { side: 'you', at: at(9, 6) },
+        { side: 'companion', at: at(9, 6) },
+        { side: 'companion', at: at(9, 7) },
+        { side: 'companion', at: null },
+      ],
+      NOW,
+    );
+    expect(places.map((p) => [p.head, p.day])).toEqual([
+      [false, 'Yesterday'],
+      [true, null],
+      [true, 'Today'],
+      [false, null],
+    ]);
+  });
+
+  it('folds a run of tool calls into what they did', () => {
+    const run: TranscriptItem = { kind: 'run', key: 'r', steps: [{ type: 'tool_use', id: '1', name: 'mcp__seshboard__list_computers', input: {} }, { type: 'tool_use', id: '2', name: 'mcp__seshboard__start_session', input: {} }] } as TranscriptItem;
+    expect(toolSummary(phoneToolNames(run))).toBe('Checked the computers, started a session');
+    expect(toolSummary(['Unknown', 'Bash'])).toBe('Used 2 tools');
+  });
+
+  it('sends what you write in a thread about its job, quoting nothing', () => {
+    expect(phoneThreadMessage('Ship it?', { sessionId: 'w1', title: 'Fix' })).toBe('About the job "Fix" (session w1): <!-- reply-to job=w1 -->\n\nShip it?');
   });
 });

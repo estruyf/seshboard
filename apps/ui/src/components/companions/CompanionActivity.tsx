@@ -4,9 +4,9 @@ import { lookScheduleLine, type CompanionSuggestion, type NamedCompanion, type S
 import { shortAge } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
-import { SegmentedControl, type Segment } from '../ui/SegmentedControl.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { ACTIVITY_AVATAR, ACTIVITY_WORD, activityStrip, companionActivity, filterActivityRows, type ActivityFilter } from '../../state/companions.ts';
+import { ACTIVITY_AVATAR, ACTIVITY_WORD, activityStateLine, companionActivity } from '../../state/companions.ts';
+import { startOfDay } from '../../state/companionPanel.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { useAvatarState, useCompanionMoment } from './useCompanionFace.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -21,23 +21,19 @@ import { OrchestratorIcon } from '../orchestrator/OrchestratorOverview.tsx';
 /** The most rows before Show all. */
 const FIRST_ROWS = 6;
 
-const FILTERS: readonly Segment<ActivityFilter>[] = [
-  { value: 'active', label: 'Active', tooltip: 'Only the sessions working or waiting for you', data: { 'data-companion-activity-filter': 'active' } },
-  { value: 'all', label: 'All', tooltip: 'The done ones too', data: { 'data-companion-activity-filter': 'all' } },
-];
 
 /**
  * A companion's Activity (#424, section 7), above its conversation: what it started and how each is doing, the questions
  * waiting for you in its chat or those sessions, and the tokens of both today and this week. It folds to its one line.
  * Suggestions from its background look (phase 4) go in their own part, between the questions and the sessions.
  */
-export function CompanionActivity({ sessionId, suggestions, compact = false }: { sessionId: string; suggestions?: ReactNode; compact?: boolean }) {
+export function CompanionActivity({ sessionId, suggestions, compact = false, onClose }: { sessionId: string; suggestions?: ReactNode; compact?: boolean; /** In the companion's view (its ⋯ menu's Activity): open at once, and folding it closes it. */ onClose?: () => void }) {
   const companion = useCompanions((s) => s.companions.find((c) => c.sessionId === sessionId) ?? null);
   if (!companion) return null;
   return (
     // The message box's width and gutters (TranscriptView's composer area), so the card lines up with it.
     <div className="mx-auto max-h-[45%] w-full max-w-4xl shrink-0 overflow-y-auto px-6 pt-3 @max-[860px]:px-4 @max-[560px]:px-3" data-companion-activity-frame>
-      <ActivityCard companion={companion} suggestions={suggestions} compact={compact} />
+      <ActivityCard companion={companion} suggestions={suggestions} compact={compact} onClose={onClose} />
     </div>
   );
 }
@@ -46,8 +42,8 @@ export function CompanionActivity({ sessionId, suggestions, compact = false }: {
  * `compact`: in the companion's view, where the panel has its face. Folded to one line of what it did last, with Show;
  * no face of its own, open or folded.
  */
-function ActivityCard({ companion, suggestions, compact }: { companion: NamedCompanion; suggestions?: ReactNode; compact: boolean }) {
-  const [open, setOpen] = useState(!compact);
+function ActivityCard({ companion, suggestions, compact, onClose }: { companion: NamedCompanion; suggestions?: ReactNode; compact: boolean; onClose?: () => void }) {
+  const [open, setOpen] = useState(!compact || !!onClose);
   const [all, setAll] = useState(false);
   const rows = useRows((s) => s.rows);
   const permissions = useHosts((s) => s.permissions);
@@ -60,10 +56,15 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
   const titleOf = useMemo(() => new Map(rows.map((r) => [r.id, r.title])), [rows]);
   const activity = useMemo(() => companionActivity(companion, statusOf, [...permissions.values()].map((p) => ({ sessionId: p.sessionId, createdAt: p.createdAt }))), [companion, statusOf, permissions]);
   const tokens = useActivityTokens(companion);
-  // Only the sessions that need attention unless you ask for all, per companion.
-  const filter: ActivityFilter = useCompanions((s) => s.showingAll.has(companion.id)) ? 'all' : 'active';
-  const listed = filterActivityRows(activity.rows, filter);
-  const shown = all ? listed.shown : listed.shown.slice(0, FIRST_ROWS);
+  // Its state once (board 13): what runs, waits and failed, and what finished today. The job row under the card filters.
+  const line = useMemo(() => {
+    const day = startOfDay(Date.now());
+    const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
+    const count = (state: string) => activity.rows.filter((r) => r.state === state).length;
+    const doneToday = activity.rows.filter((r) => r.state === 'done' && (at.get(r.sessionId) ?? r.startedAt) >= day).length;
+    return activityStateLine({ running: count('working'), waiting: activity.questions.length, failed: count('failed'), doneToday, total: activity.rows.length });
+  }, [activity, rows]);
+  const shown = all ? activity.rows : activity.rows.slice(0, FIRST_ROWS);
   const nameOf = (root: string) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
   const open_ = (id: string) => useSessions.getState().select(id);
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -80,10 +81,10 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
         </span>
       )}
       <div className="min-w-0 flex-1">
-      <button type="button" className="flex w-full min-w-0 items-center gap-2 text-left" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-tooltip={open ? 'Hide the activity' : 'Show the activity'} data-companion-activity-toggle>
+      <button type="button" className="flex w-full min-w-0 items-center gap-2 text-left" aria-expanded={open} onClick={() => (onClose && open ? onClose() : setOpen((o) => !o))} data-tooltip={open ? 'Hide the activity' : 'Show the activity'} data-companion-activity-toggle>
         <h2 className="shrink-0 text-ui font-semibold text-text">Activity</h2>
         <span className="min-w-0 flex-1 truncate text-meta text-muted tabular-nums" data-companion-activity-line>
-          {compact && !open ? activityStrip(activity) : activity.line}
+          {line}
         </span>
         {compact && <span className="shrink-0 text-meta font-medium text-muted" data-companion-activity-show>{open ? 'Hide' : 'Show'}</span>}
         {tokens && !compact && (
@@ -110,32 +111,11 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
           </ul>
         </div>
       )}
-      {open && (suggestions ?? <Suggestions companion={companion} />)}
+      {/* Its looks (and what they suggest) show folded too: "Looks: Off · Look now". */}
+      {suggestions ?? <Suggestions companion={companion} />}
       {open && (
         <div className="mt-2.5" data-companion-activity-sessions>
-          <div className="flex min-w-0 items-center gap-2">
-            <h3 className="min-w-0 flex-1 truncate text-meta font-semibold text-muted" data-companion-activity-count>
-              Started <span className="font-normal tabular-nums">{activity.rows.length}{listed.hidden > 0 && ` · ${listed.hidden} done hidden`}</span>
-            </h3>
-            {activity.rows.length > 0 && (
-              <SegmentedControl<ActivityFilter>
-                mode="radio"
-                size="sm"
-                label="Show sessions"
-                segments={FILTERS}
-                value={filter}
-                onChange={(f) => useCompanions.getState().setShowingAll(companion.id, f === 'all')}
-                className="shrink-0"
-                data-companion-activity-filters
-              />
-            )}
-          </div>
           {activity.rows.length === 0 && <p className="mt-0.5 text-meta text-muted">Ask {companion.name} for something. The sessions it starts show here.</p>}
-          {activity.rows.length > 0 && listed.shown.length === 0 && (
-            <p className="mt-0.5 px-1.5 text-meta text-muted" data-companion-activity-empty>
-              Nothing running.
-            </p>
-          )}
           <ul role="list" className="mt-0.5 flex flex-col">
             {shown.map((row) => (
               <li key={row.sessionId}>
@@ -151,9 +131,9 @@ function ActivityCard({ companion, suggestions, compact }: { companion: NamedCom
               </li>
             ))}
           </ul>
-          {listed.shown.length > FIRST_ROWS && (
+          {activity.rows.length > FIRST_ROWS && (
             <button type="button" onClick={() => setAll((a) => !a)} className="mt-1 px-1.5 text-meta text-link hover:underline" data-companion-activity-all>
-              {all ? 'Show fewer' : `Show all ${listed.shown.length}`}
+              {all ? 'Show fewer' : `Show all ${activity.rows.length}`}
             </button>
           )}
         </div>

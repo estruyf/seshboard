@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { companionPanel, needsCount, panelStateLine, reachLine, requestLine, sessionPanelStatus, startedComputerOf, startOfDay, type PanelStatus } from './companionPanel.ts';
+import { companionPanel, jobStateWord, needsCount, panelHeaderLine, panelStateLine, reachLine, requestLine, sessionPanelStatus, startedComputerOf, startOfDay, type PanelStatus } from './companionPanel.ts';
 
 const now = new Date(2026, 11, 7, 15, 0).getTime();
 const today = new Date(2026, 11, 7, 9, 0).getTime();
@@ -99,5 +99,26 @@ describe('sessions on another computer', () => {
     expect(sessionPanelStatus({ status: 'background' }, false)).toBe('background');
     expect(sessionPanelStatus({ status: 'idle' }, false)).toBe('idle');
     expect(sessionPanelStatus({ status: 'other' }, false)).toBeNull();
+  });
+});
+
+describe('the header line and the job rows', () => {
+  it('says how many jobs it works on, and its reach', () => {
+    expect(panelHeaderLine('working', 1, false, ['/p/a'])).toBe('Working on 1 job · 1 project');
+    expect(panelHeaderLine('working', 2, false, null)).toBe('Working on 2 jobs · All projects');
+    expect(panelHeaderLine('idle', 0, false, ['/p/a', '/p/b'])).toBe('Asleep · 2 projects');
+    expect(panelHeaderLine('question', 0, false, [], 'anywhere')).toBe('Has a question · No projects, Anywhere');
+    expect(panelHeaderLine('idle', 1, true, ['/p/a'])).toBe('Paused · 1 job running · 1 project');
+  });
+
+  it('names a job’s state in one word, and what a waiting one waits for', () => {
+    expect(jobStateWord('needs-you', 'Question')).toBe('Question');
+    expect(jobStateWord('needs-you')).toBe('Needs you');
+    expect(jobStateWord('running')).toBe('Running');
+    expect(jobStateWord('background')).toBe('In the background');
+    expect(jobStateWord('error')).toBe('Failed');
+    expect(jobStateWord('unread')).toBe('Done');
+    expect(jobStateWord('idle')).toBe('Done');
+    expect(jobStateWord(undefined)).toBe('Done');
   });
 });

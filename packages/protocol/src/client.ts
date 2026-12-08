@@ -80,6 +80,8 @@ export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
 export * from './companionReply.ts';
 export * from './companionPanel.ts';
+export * from './companionChat.ts';
+export * from './companionJobList.ts';
 export * from './remoteOrchestrator.ts';
 export * from './appUpdate.ts';
 export type * from './mods.ts';

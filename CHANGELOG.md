@@ -96,6 +96,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- A companion's view is simpler: its name opens the chat, its jobs are the list, and picking a job shows only the messages about it.
+- A companion's job filter stays on one line: chips for live jobs, and Jobs ▾ to find any other job.
 - **Agents read the sessions they start on another computer.** At the Start level, an agent that started a session on a paired computer can now read it and wait for it to finish. Finding or reading any other session there still needs Read. A computer on an older version still needs Read for this, and says so.
 - **Pasted text stays where you paste it.** A long paste now shows in the message as a Pasted text tag, like a linked session's, instead of a card under the box. Claude gets the text in that spot. Click the tag to read or edit it, and Backspace or its × removes it.
 - The permission card's Always allow button is one short line, such as "Always allow npm test commands here". A long command is named by its programs. Every rule it saves, and where, is in its tooltip and under Show details.

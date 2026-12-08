@@ -17,8 +17,8 @@ export const companionViewId = (): string | null => useCompanionView.getState().
 export const companionViewHistory: {
   /** What is on screen now, to put back on leaving. */
   screen(): ViewBefore | null;
-  /** Puts the view on (a companion's id) or off for a place, `was` being what was on screen before it. */
-  apply(id: string | null, was: ViewBefore | null): void;
+  /** Puts the view on (a companion's id) or off for a place, `was` being what was on screen before it, with its thread. */
+  apply(id: string | null, was: ViewBefore | null, job?: string | null): void;
   /** Runs a change without the view reacting to it. */
   quietly<T>(change: () => T): T;
 } = { screen: () => null, apply: () => {}, quietly: (change) => change() };

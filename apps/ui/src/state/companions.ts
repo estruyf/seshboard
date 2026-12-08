@@ -125,32 +125,20 @@ export function companionActivity(
 }
 
 /**
- * The Activity folded to one line in a companion's view (#424, board 8): what it did last, newest first ("Started Docs:
- * new pages · asked you something · finished Date library check"), at most `max` parts; its line when it did nothing yet.
+ * The Activity card's one state line (#424, board 13), next to "Activity": what runs, what waits for you, what failed,
+ * and what finished today ("1 running · 16 done today", "Nothing running · 17 done today"). "No sessions yet" before
+ * it started any.
  */
-export function activityStrip(activity: { rows: readonly ActivityRow[]; questions: ReadonlyArray<{ own: boolean }>; line: string }, max = 3): string {
-  const parts: string[] = [];
-  if (activity.questions.some((q) => q.own)) parts.push('asked you something');
-  for (const row of activity.rows) {
-    if (parts.length >= max) break;
-    parts.push(row.state === 'working' ? `Started ${row.title}` : row.state === 'waiting' ? `${row.title} waits for you` : row.state === 'failed' ? `${row.title} failed` : `finished ${row.title}`);
-  }
-  if (!parts.length) return activity.line;
-  const text = parts.join(' · ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-/** Which of its sessions the Activity lists: the ones that need attention (Active), or all of them. */
-export type ActivityFilter = 'active' | 'all';
-
-/**
- * The rows the Activity's Started list shows under a filter. Active keeps the sessions working or waiting for you; done
- * and failed ones are hidden (failed still shows in the card's line), and `hidden` counts them for the heading.
- */
-export function filterActivityRows(rows: readonly ActivityRow[], filter: ActivityFilter): { shown: ActivityRow[]; hidden: number } {
-  if (filter === 'all') return { shown: [...rows], hidden: 0 };
-  const shown = rows.filter((r) => r.state === 'working' || r.state === 'waiting');
-  return { shown, hidden: rows.length - shown.length };
+export function activityStateLine(counts: { running: number; waiting: number; failed: number; doneToday: number; total: number }): string {
+  if (!counts.total && !counts.waiting) return 'No sessions yet';
+  return [
+    counts.running ? `${counts.running} running` : 'Nothing running',
+    counts.waiting ? `${counts.waiting} waiting for you` : null,
+    counts.failed ? `${counts.failed} failed` : null,
+    counts.doneToday ? `${counts.doneToday} done today` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /**

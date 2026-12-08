@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { OVERLAY_SELECTOR } from '../components/session/permissionKeys.ts';
 import { listForView, useSidebarList } from './browserViewStore.ts';
-import { companionWorld, entered, escapeLeaves, left, listStaysInView, mainStaysInView, type ViewBefore } from './companionView.ts';
+import { companionWorld, entered, escapeLeaves, escapeStep, left, listStaysInView, mainStaysInView, threadStays, withJob, type ViewBefore } from './companionView.ts';
 import { companionViewHistory, useCompanionView } from './companionViewStore.ts';
 import { ensureCompanionSession, useCompanions } from './companionsStore.ts';
 import { useComputers } from './computersStore.ts';
@@ -51,11 +51,27 @@ export async function enterCompanionView(id: string): Promise<void> {
   });
 }
 
-/** Back to a companion's chat from one of its sessions (the back arrow, its crumb, Chat with Nova). */
+/**
+ * Back to everything with the companion: its whole chat, from one of its sessions or a job's thread (the panel's
+ * header, the back arrow, its crumb).
+ */
 export function showCompanionChat(): void {
-  const id = useCompanionView.getState().id;
-  const sessionId = useCompanions.getState().companions.find((c) => c.id === id)?.sessionId;
-  if (sessionId) asCompanionView(() => useSessions.getState().showAlone(sessionId));
+  pickCompanionJob(null);
+}
+
+/**
+ * Picks a job in the panel: the chat shows only its messages (null: everything). The chat comes back first when one of
+ * its sessions was open.
+ */
+export function pickCompanionJob(job: string | null): void {
+  const state = useCompanionView.getState();
+  const sessionId = useCompanions.getState().companions.find((c) => c.id === state.id)?.sessionId;
+  if (!sessionId) return;
+  asCompanionView(() => {
+    useCompanionView.setState(withJob(state, job));
+    const s = useSessions.getState();
+    if (s.view !== 'session' || s.paneIds.length !== 1 || s.paneIds[0] !== sessionId) s.showAlone(sessionId);
+  });
 }
 
 /**
@@ -100,12 +116,14 @@ export function leaveCompanionView({ restore = true }: { restore?: boolean } = {
  * Back and forward (`navHistoryStore`): puts a place's view on or off as it was, without putting anything back (the
  * place itself says what is on screen).
  */
-export function companionViewForHistory(id: string | null, was: ViewBefore | null = screenNow()): void {
+export function companionViewForHistory(id: string | null, was: ViewBefore | null = screenNow(), job: string | null = null): void {
   const state = useCompanionView.getState();
-  if (state.id === id) return;
   if (id === null) return leaveCompanionView({ restore: false });
-  useCompanionView.setState(entered(state, id, was ?? screenNow()));
-  useSidebarList.getState().setList('companion');
+  if (state.id !== id) {
+    useCompanionView.setState(entered(state, id, was ?? screenNow()));
+    useSidebarList.getState().setList('companion');
+  }
+  useCompanionView.setState(withJob(useCompanionView.getState(), job));
 }
 
 /**
@@ -119,10 +137,19 @@ export function followCompanionView(): () => void {
     const companion = useCompanions.getState().companions.find((c) => c.id === id);
     if (!companion) return leaveCompanionView({ restore: true });
     if (!mainStaysInView(companion, useSessions.getState())) return leaveCompanionView({ restore: false });
-    if (!listStaysInView(useSidebarList.getState().list)) leaveCompanionView({ restore: false });
+    if (!listStaysInView(useSidebarList.getState().list)) return leaveCompanionView({ restore: false });
+    const { job } = useCompanionView.getState();
+    // The job's session went (the companion no longer lists it): back to everything.
+    if (job && !threadStays(companion.started, job, false, false)) useCompanionView.setState(withJob(useCompanionView.getState(), null));
   };
   const stopSessions = useSessions.subscribe((s, prev) => {
     if (s.view !== prev.view || s.paneIds !== prev.paneIds) check();
+    // The job's session was deleted while its thread shows: back to everything.
+    const { job } = useCompanionView.getState();
+    if (job && s.sessions !== prev.sessions) {
+      const companion = useCompanions.getState().companions.find((c) => c.id === useCompanionView.getState().id);
+      if (companion && !threadStays(companion.started, job, prev.sessions.has(job), s.sessions.has(job))) useCompanionView.setState(withJob(useCompanionView.getState(), null));
+    }
   });
   const stopList = useSidebarList.subscribe((s, prev) => {
     if (s.list !== prev.list) check();
@@ -190,7 +217,9 @@ export function useCompanionViewSync(): void {
       });
       if (!leaves) return;
       event.preventDefault();
-      leaveCompanionView();
+      // From a job's thread, Esc goes back to everything first.
+      if (escapeStep(useCompanionView.getState()) === 'everything') showCompanionChat();
+      else leaveCompanionView();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
