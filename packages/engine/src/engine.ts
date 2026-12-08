@@ -5282,6 +5282,7 @@ export function createEngine(options: EngineOptions): Engine {
     'simulator.tap': async ({ id, at }) => (simulators.panelInput(id), await simulators.tap(id, at), {}),
     'simulator.swipe': async ({ id, from, to, durationMs }) => (simulators.panelInput(id), await simulators.swipe(id, from, to, durationMs), {}),
     'simulator.type': async ({ id, text }) => (simulators.panelInput(id), await simulators.type(id, text), {}),
+    'simulator.key': async ({ id, key }) => (simulators.panelInput(id), await simulators.key(id, key), {}),
     'simulator.press': async ({ id, button }) => (simulators.panelInput(id), await simulators.press(id, button), {}),
     // The person takes it back: a hold of theirs, so the session's next call doesn't take it again.
     'simulator.release': ({ id }) => (simulators.takeBack(id), {}),

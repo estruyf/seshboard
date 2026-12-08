@@ -228,9 +228,11 @@ describe('SimulatorService with SimDeck', () => {
     await service.list();
     await service.tap('IOS-1', { x: 0.5, y: 0.4 });
     await service.press('IOS-1', 'home');
+    await service.key('IOS-1', 'backspace');
     expect(simdeckActions(dataDir)).toEqual([
       { id: 'IOS-1', action: 'tap', x: 0.5, y: 0.4, normalized: true },
       { id: 'IOS-1', action: 'home' },
+      { id: 'IOS-1', action: 'key', keyCode: 42 },
     ]);
     expect(helpers.map((h) => h.status)).toEqual(['starting', 'running']);
     expect(changes.at(-1)!.screen).toBe('IOS-1');
@@ -352,9 +354,11 @@ describe('SimulatorService without SimDeck', () => {
     await service.tap('android:Pixel_8', { x: 0.5, y: 0.25 });
     await service.press('android:Pixel_8', 'back');
     await service.type('android:Pixel_8', 'hi there');
+    await service.key('android:Pixel_8', 'backspace');
     expect(calls).toContain(`${ADB} -s emulator-5554 shell input tap 540 600`);
     expect(calls).toContain(`${ADB} -s emulator-5554 shell input keyevent 4`);
     expect(calls).toContain(`${ADB} -s emulator-5554 shell input text hi%sthere`);
+    expect(calls).toContain(`${ADB} -s emulator-5554 shell input keyevent 67`);
     expect(await service.screenshot('android:Pixel_8')).toMatchObject({ width: 1080, height: 2400 });
     expect(await service.tree('android:Pixel_8')).toEqual({ elements: [], screen: null });
     expect(helpers).toEqual([]);
