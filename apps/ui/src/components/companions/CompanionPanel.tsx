@@ -2,15 +2,17 @@ import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'r
 import { LogOut, MoreHorizontal, NotebookPen, Settings } from 'lucide-react';
 import type { NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { shortAge } from '../../lib/format.ts';
-import { companionPanel, needsCount, panelStateLine, reachLine } from '../../state/companionPanel.ts';
+import { basename, shortAge } from '../../lib/format.ts';
+import { companionPanel, needsCount, panelRows, panelStateLine, reachLine } from '../../state/companionPanel.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
 import { leaveCompanionView, openInCompanionView, showCompanionChat } from '../../state/companionViewActions.ts';
 import { editCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { useComputers } from '../../state/computersStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import type { SessionRowData } from '../../state/sessionsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useRemoteRowSplit } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu } from '../Menu.tsx';
 import { useOpenIn } from '../OpenInButton.tsx';
@@ -20,6 +22,8 @@ import { Button } from '../ui/Button.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { useAvatarState, useCompanionMoment, useStatusOf } from './useCompanionFace.ts';
+
+const NO_COMPUTERS: never[] = [];
 
 /** Re-renders the ages once a minute. */
 function useMinute(): number {
@@ -88,14 +92,17 @@ function Panel({ companion }: { companion: NamedCompanion }) {
   const face = useAvatarState(companion);
   const moment = useCompanionMoment(companion);
   const statusOf = useStatusOf();
-  const rows = useRows((s) => s.rows);
+  const localRows = useRows((s) => s.byId);
+  const remoteSplit = useRemoteRowSplit();
+  const computers = useComputers((s) => s.status?.computers ?? NO_COMPUTERS);
   const permissions = useHosts((s) => s.permissions);
   const selectedId = useSessions((s) => s.selectedId);
   const chatAt = useSessions((s) => (companion.sessionId ? (s.sessions.get(companion.sessionId)?.updatedAt ?? null) : null));
   const actions = useCompanionActions(companion);
   const menu = useCompanionMenu(companion);
   const [doneOpen, setDoneOpen] = useState(false);
-  const rowOf = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+  // Its sessions on paired computers too, from their last lists (offline ones keep theirs), whatever their Mine / All filter.
+  const rowOf = useMemo(() => panelRows(companion.started, localRows, [...remoteSplit.shown, ...remoteSplit.hidden], computers, basename), [companion.started, localRows, remoteSplit, computers]);
   const sections = useMemo(() => companionPanel(companion, statusOf, (sid) => rowOf.get(sid)?.updatedAt ?? null, permissions.values(), now), [companion, statusOf, rowOf, permissions, now]);
   const order = useMemo(() => [...sections.needs, ...sections.running, ...sections.doneToday].map((s) => s.sessionId), [sections]);
   const menus = useSessionMenu(order);

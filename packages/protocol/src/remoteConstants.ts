@@ -154,6 +154,13 @@ export const REMOTE_FEATURE_COMPANIONS = 'companions';
 export const REMOTE_FEATURE_COMPANION_RELAY = 'companion-relay';
 
 /**
+ * In `hello`'s `features`: each companion in `sessions.list` and `sessions.changed` carries `startedSessions`, the
+ * sessions it started with their titles, those on other paired computers with that computer's name and their last
+ * state there, so the phone shows its panel (Needs you, Running, Done today). Without it the phone has only `started`.
+ */
+export const REMOTE_FEATURE_COMPANION_PANEL = 'companion.panel';
+
+/**
  * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
  * by name (#424, section 9), behind the Read level of this computer's policy for that device.
  */

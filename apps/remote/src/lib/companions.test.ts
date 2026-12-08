@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteCompanion, RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionActivity, companionBadge, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
+import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionBadge, companionPanelView, computerLabel, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
 
+const NOW = new Date(2026, 11, 7, 15, 0).getTime();
 const companion = (over: Partial<RemoteCompanion> = {}): RemoteCompanion => ({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], ...over });
 
 describe('companions on the phone', () => {
@@ -37,16 +38,57 @@ describe('companions on the phone', () => {
     expect(companionOfPrompt([nova!], 'b:w1')).toBeNull();
   });
 
-  it('makes its Activity from the computer’s list', () => {
+  it('shows its panel from an older computer: what the list holds, sorted as on the computer', () => {
     const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2', 'gone'] })] } }]);
     const list = [
-      { id: 'a:w1', title: 'Fix', projectName: 'app', status: 'working', updatedAt: 1 },
-      { id: 'a:w2', title: 'Docs', projectName: 'site', status: 'needs-you', updatedAt: 2 },
+      { id: 'a:w1', title: 'Fix', projectName: 'app', status: 'working', updatedAt: NOW - 10 },
+      { id: 'a:w2', title: 'Docs', projectName: 'site', status: 'idle', updatedAt: NOW - 20 },
     ];
-    const activity = companionActivity(nova!, list, [{ sessionId: 'a:w2' }, { sessionId: 'a:own' }, { sessionId: 'a:w2' }]);
-    expect(activity.rows.map((r) => [r.key, r.state])).toEqual([['a:w2', 'waiting'], ['a:w1', 'working']]);
-    expect(activity.questions).toEqual(['a:w2', 'a:own']);
-    expect(activity.line).toBe('1 working · 2 waiting for you');
+    const panel = companionPanelView(nova!, list, [{ sessionId: 'a:w2' }, { sessionId: 'a:own' }, { sessionId: 'a:w2' }], NOW);
+    expect(panel.ownAsks).toBe(true);
+    expect(panel.needs.map((r) => [r.key, r.state, r.openKey])).toEqual([['a:w2', 'waiting', 'a:w2']]);
+    expect(panel.running.map((r) => [r.key, r.state, r.computer])).toEqual([['a:w1', 'working', null]]);
+    expect(panel.line).toBe('1 working · 2 waiting for you');
+  });
+
+  it('lists the sessions it started on other computers, labelled with the computer and their last state there', () => {
+    const [nova] = listCompanions([
+      {
+        id: 'a',
+        sessions: {
+          companions: [
+            companion({
+              started: ['w1', 'remote:m1:x1', 'remote:m1:x2', 'remote:m2:x3'],
+              startedSessions: [
+                { id: 'w1', title: 'Local fix', startedAt: NOW - 100 },
+                { id: 'remote:m1:x1', title: 'Windows smoke', startedAt: NOW - 90, computer: { name: 'mystic', offline: false, status: 'working', unread: false, asking: false, projectName: 'app', updatedAt: NOW - 5 } },
+                { id: 'remote:m1:x2', title: 'Build there', startedAt: NOW - 80, computer: { name: 'mystic', offline: false, status: 'idle', unread: false, asking: true, projectName: 'app', updatedAt: NOW - 50 } },
+                { id: 'remote:m2:x3', title: 'Old box', startedAt: NOW - 70, computer: { name: 'studio', offline: true, status: 'working', unread: false, asking: false, projectName: 'site', updatedAt: NOW - 60 } },
+              ],
+            }),
+          ],
+        },
+      },
+    ]);
+    const panel = companionPanelView(nova!, [{ id: 'a:w1', title: 'Local fix', projectName: 'app', status: 'idle', updatedAt: NOW - 30 }], [], NOW);
+    expect(panel.needs.map((r) => [r.key, r.computer?.name])).toEqual([['a:remote:m1:x2', 'mystic']]);
+    // Offline: the state it last had, not dropped.
+    expect(panel.running.map((r) => [r.title, r.computer])).toEqual([
+      ['Windows smoke', { name: 'mystic', offline: false }],
+      ['Old box', { name: 'studio', offline: true }],
+    ]);
+    expect(panel.running.every((r) => r.openKey === null)).toBe(true);
+    expect(panel.doneToday.map((r) => [r.key, r.openKey])).toEqual([['a:w1', 'a:w1']]);
+    expect(panel.line).toBe('2 working · 1 waiting for you');
+    expect(computerLabel({ name: 'mystic', offline: false })).toBe('on mystic');
+    expect(computerLabel({ name: 'studio', offline: true })).toBe('on studio, offline');
+  });
+
+  it('keeps a session on a computer it knows nothing of yet, by when it was started', () => {
+    const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['remote:m9:z'], startedSessions: [{ id: 'remote:m9:z', title: 'Far', startedAt: NOW - 10, computer: { name: 'another computer', offline: true, status: null, unread: false, asking: false, projectName: 'app', updatedAt: null } }] })] } }]);
+    const panel = companionPanelView(nova!, [], [], NOW);
+    expect(panel.doneToday.map((r) => [r.title, r.computer?.name])).toEqual([['Far', 'another computer']]);
+    expect(panel.line).toBe('Nothing running');
   });
 });
 

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUp, Bot, ChevronDown, ChevronRight, ChevronUp, Clock, ImageIcon, Lightbulb, Play } from 'lucide-react';
 import { SwipeRow } from './SwipeRow.tsx';
 import { COMPANION_COLORS, companionNameError, isCompanionColor, MAX_COMPANION_NAME, readIndex, type AvatarState, type RemoteCompanion, type RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionActivity, companionBadge, companionLine, faceImage, phoneFace, stripOrder, type ActivityState, type ListedCompanion } from '../lib/companions.ts';
+import { ACTIVITY_WORD, ASK_FACE, askLine, boxFaceImage, companionBadge, companionLine, computerLabel, faceImage, phoneFace, stripOrder, type ActivityState, type CompanionPanelView, type ListedCompanion, type PanelRow } from '../lib/companions.ts';
 import { Markdown } from './Markdown.tsx';
 import { Sheet } from './Sheet.tsx';
 import { Button, ComputerTag, SectionHeader } from './ui.tsx';
@@ -275,51 +275,82 @@ export function CompanionActivityBar({ line, waiting, onOpen }: { line: string; 
   );
 }
 
-const ACTIVITY_TONE: Record<ActivityState, string> = { working: 'text-accent-ink', waiting: 'text-warn', done: 'text-muted', failed: 'text-error' };
+const ACTIVITY_TONE: Record<ActivityState, string> = { waiting: 'text-warn', review: 'text-unread', failed: 'text-error', working: 'text-accent-ink', done: 'text-muted' };
+
+/** One session in a companion's panel: its title, its project, where it runs when that is another computer, its state. */
+function PanelSessionRow({ row, onOpen }: { row: PanelRow; onOpen: (key: string) => void }) {
+  const body = (
+    <>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-body font-semibold">{row.title}</span>
+        <span className="truncate text-meta text-muted">
+          {row.projectName ? `${row.projectName} · ` : ''}
+          {row.computer && (
+            <span data-remote-companion-computer={row.computer.name}>
+              {computerLabel(row.computer)} ·{' '}
+            </span>
+          )}
+          <span className={ACTIVITY_TONE[row.state]}>{ACTIVITY_WORD[row.state]}</span>
+        </span>
+      </span>
+      {row.openKey && <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />}
+    </>
+  );
+  const data = { 'data-remote-companion-row': row.key, 'data-activity-state': row.state };
+  // One on another computer isn't in this computer's list: it shows here, but opens there.
+  return row.openKey ? (
+    <button type="button" onClick={() => onOpen(row.openKey!)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" {...data}>
+      {body}
+    </button>
+  ) : (
+    <div className="flex min-h-11 w-full items-center gap-2 px-1" {...data}>
+      {body}
+    </div>
+  );
+}
+
+/** A section of the panel, left out when it has nothing. */
+function PanelSection({ id, label, rows, tone, onOpen, children }: { id: string; label: string; rows: readonly PanelRow[]; tone?: string; onOpen: (key: string) => void; children?: ReactNode }) {
+  if (!rows.length && !children) return null;
+  return (
+    <section aria-labelledby={id} data-remote-companion-section={id}>
+      <SectionHeader id={id} label={label} count={rows.length + (children ? 1 : 0)} tone={tone} className="px-0" />
+      <ul className="flex flex-col">
+        {children}
+        {rows.map((row) => (
+          <li key={row.key}>
+            <PanelSessionRow row={row} onOpen={onOpen} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /**
- * A companion's Activity (#424, section 7): the questions waiting for you, what it started and how each is doing (a tap
- * opens one), and its tokens today and this week. Suggestions (its background look) come in a later version.
+ * A companion's Activity (#424, sections 7 and 8): its panel, as on the computer. What needs you (a question in its
+ * chat, and the sessions it started that wait), what runs, and what finished today, those on other computers too, then
+ * its tokens today and this week. A tap opens a session this computer lists.
  */
-export function CompanionActivitySheet({ name, activity, titleOf, tokens, onOpen, onClose, suggestions }: { name: string; activity: ReturnType<typeof companionActivity>; titleOf: (key: string) => string; tokens: { today: number; week: number } | null; onOpen: (key: string) => void; onClose: () => void; /** Its suggestion cards (phase 4). */ suggestions?: ReactNode }) {
+export function CompanionActivitySheet({ name, activity, ownKey, tokens, onOpen, onClose, suggestions }: { name: string; activity: CompanionPanelView; /** Its own chat's key, for its question's row. */ ownKey: string | null; tokens: { today: number; week: number } | null; onOpen: (key: string) => void; onClose: () => void; /** Its suggestion cards (phase 4). */ suggestions?: ReactNode }) {
+  const empty = !activity.ownAsks && !activity.needs.length && !activity.running.length && !activity.doneToday.length;
   return (
     <Sheet title={`${name}'s activity`} subtitle={tokens ? `${tokenWord(tokens.today)} tokens today · ${tokenWord(tokens.week)} this week` : activity.line} onClose={onClose} tall hook="companion-activity">
       <div className="flex flex-col gap-3 pt-1">
         {suggestions}
-        {activity.questions.length > 0 && (
-          <section aria-labelledby="companion-questions">
-            <SectionHeader id="companion-questions" label="Waiting for you" count={activity.questions.length} tone="text-warn" className="px-0" />
-            <ul className="flex flex-col">
-              {activity.questions.map((key) => (
-                <li key={key}>
-                  <button type="button" onClick={() => onOpen(key)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-question={key}>
-                    <span aria-hidden className="size-2 shrink-0 rounded-full bg-warn" />
-                    <span className="min-w-0 truncate text-body">{titleOf(key)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <section aria-labelledby="companion-started">
-          <SectionHeader id="companion-started" label="Started" count={activity.rows.length} className="px-0" />
-          {activity.rows.length === 0 && <p className="text-body text-muted">Ask {name} for something. The sessions it starts show here.</p>}
-          <ul className="flex flex-col">
-            {activity.rows.map((row) => (
-              <li key={row.key}>
-                <button type="button" onClick={() => onOpen(row.key)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-row={row.key} data-activity-state={row.state}>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-body font-semibold">{row.title}</span>
-                    <span className="truncate text-meta text-muted">
-                      {row.projectName} · <span className={ACTIVITY_TONE[row.state]}>{ACTIVITY_WORD[row.state]}</span>
-                    </span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <PanelSection id="companion-needs" label="Needs you" rows={activity.needs} tone="text-warn" onOpen={onOpen}>
+          {activity.ownAsks && ownKey && (
+            <li>
+              <button type="button" onClick={() => onOpen(ownKey)} className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-left active:bg-selected" data-remote-companion-question={ownKey}>
+                <span aria-hidden className="size-2 shrink-0 rounded-full bg-warn" />
+                <span className="min-w-0 truncate text-body">{name} asks you</span>
+              </button>
+            </li>
+          )}
+        </PanelSection>
+        <PanelSection id="companion-running" label="Running" rows={activity.running} tone="text-accent-ink" onOpen={onOpen} />
+        <PanelSection id="companion-done" label="Done today" rows={activity.doneToday} onOpen={onOpen} />
+        {empty && <p className="text-body text-muted">{activity.line === 'No sessions yet' ? `Ask ${name} for something. The sessions it starts show here.` : 'Nothing needs you, and nothing runs.'}</p>}
       </div>
     </Sheet>
   );

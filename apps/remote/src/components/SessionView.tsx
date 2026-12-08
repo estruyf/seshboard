@@ -7,7 +7,7 @@ import { runsOf } from '../lib/runs.ts';
 import { RunBar, RunPipelineSheet, RunSheet } from './RunParts.tsx';
 import { AgentLinksBar, BackToOrchestrator, OrchestratorBar, OrchestratorSheet, overviewOf } from './OrchestratorParts.tsx';
 import { CompanionActivityBar, CompanionActivitySheet, CompanionAskView, CompanionNotesSheet, RenameCompanionSheet, StartedByCompanion, SuggestionCards } from './CompanionParts.tsx';
-import { companionActivity, companionOwning, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
+import { companionOwning, companionPanelView, companionStarting, listCompanions, withCompanionAsks, type ListedCompanion } from '../lib/companions.ts';
 import { commitTitle, showsCatchUp } from '../lib/catchUp.ts';
 import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems } from '../lib/steps.ts';
@@ -131,7 +131,7 @@ export function SessionView({
   const activity = useMemo(() => {
     if (!ownCompanion) return null;
     const keyed = sessions.sessions.map((s) => ({ ...s, id: `${computerId}:${s.id}` }));
-    return companionActivity(ownCompanion, keyed, sessions.prompts.map((p) => ({ sessionId: `${computerId}:${p.sessionId}` })));
+    return companionPanelView(ownCompanion, keyed, sessions.prompts.map((p) => ({ sessionId: `${computerId}:${p.sessionId}` })), Date.now());
   }, [ownCompanion, sessions, computerId]);
   const [activityTokens, setActivityTokens] = useState<{ today: number; week: number } | null>(null);
   useEffect(() => {
@@ -560,7 +560,7 @@ export function SessionView({
           {overview && <OrchestratorBar groups={overview} onOpen={() => setOverviewSheet(true)} />}
           {startedBy && startedByTitle && onOpenSession && <BackToOrchestrator title={startedByTitle} onOpen={() => onOpenSession(startedBy.sessionId)} />}
           {session?.agentLinks?.length && onOpenSession ? <AgentLinksBar links={session.agentLinks} canOpen={(id) => listed.has(id)} onOpen={onOpenSession} /> : null}
-          {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.questions.length > 0} onOpen={() => setCompanionSheet('activity')} />}
+          {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
           {starter && <StartedByCompanion name={starter.name} onOpen={starter.sessionId && onOpenSession ? () => onOpenSession(starter.sessionId!) : null} />}
           {chat && <PhoneJobChips chips={chat.chips} selected={jobFilter} onPick={setJobFilter} />}
@@ -685,7 +685,7 @@ export function SessionView({
             name={ownCompanion.name}
             activity={activity}
             tokens={activityTokens}
-            titleOf={(key) => (unkey(key) === sessionId ? `${ownCompanion.name} asks you` : (sessions.sessions.find((s) => s.id === unkey(key))?.title ?? 'A session'))}
+            ownKey={ownCompanion.sessionKey}
             onOpen={(key) => {
               setCompanionSheet(null);
               if (unkey(key) !== sessionId) onOpenSession?.(unkey(key));

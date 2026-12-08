@@ -4,6 +4,8 @@ import { listForView, useSidebarList } from './browserViewStore.ts';
 import { companionWorld, entered, escapeLeaves, left, listStaysInView, mainStaysInView, type ViewBefore } from './companionView.ts';
 import { companionViewHistory, useCompanionView } from './companionViewStore.ts';
 import { ensureCompanionSession, useCompanions } from './companionsStore.ts';
+import { useComputers } from './computersStore.ts';
+import { isRemoteRowId } from './remoteSelection.ts';
 import { useSessions } from './sessionsStore.ts';
 import { useSidebar } from './sidebarStore.ts';
 import { leafIds, removeLeaves } from './tiling.ts';
@@ -56,8 +58,12 @@ export function showCompanionChat(): void {
   if (sessionId) asCompanionView(() => useSessions.getState().showAlone(sessionId));
 }
 
-/** A session of the companion's world, opened inside the view: the panel stays. */
+/**
+ * A session of the companion's world, opened inside the view: the panel stays. One it started on a paired computer
+ * opens as its remote row does (`openSession`), leaving that computer's page if it showed.
+ */
 export function openInCompanionView(sessionId: string): void {
+  if (isRemoteRowId(sessionId)) useComputers.setState({ pageId: null, starting: null });
   asCompanionView(() => useSessions.getState().showAlone(sessionId));
 }
 

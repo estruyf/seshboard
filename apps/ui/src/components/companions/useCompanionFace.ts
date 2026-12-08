@@ -9,20 +9,24 @@ import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useRemoteRowSplit } from '../../state/useRemoteRows.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 
 /**
  * Each session's status, by id, for the faces: its sidebar row's, or for one the list leaves out (a companion's own
- * chat) the same from its host, its open cards and whether it is read.
+ * chat) the same from its host, its open cards and whether it is read. A session on a paired computer (a companion's
+ * start there) goes by its remote row, whatever that computer's Mine / All filter, so the rings and counts include it.
  */
 export function useStatusOf(): (sessionId: string) => RowStatus | undefined {
   const rows = useRows((s) => s.rows);
   const hosts = useHosts((s) => s.hosts);
   const permissions = useHosts((s) => s.permissions);
   const sessions = useSessions((s) => s.sessions);
+  const remote = useRemoteRowSplit();
   return useMemo(() => {
     const map = new Map<string, RowStatus>();
     for (const row of rows) map.set(row.id, rowStatus(row));
+    for (const row of [...remote.shown, ...remote.hidden]) map.set(row.id, rowStatus(row));
     const asking = new Set([...permissions.values()].map((p) => p.sessionId));
     return (id: string) => {
       // An open card asks whatever the row says yet (a companion's own start asks on its chat's card).
@@ -35,7 +39,7 @@ export function useStatusOf(): (sessionId: string) => RowStatus | undefined {
       if (sessions.get(id)?.unread) return 'unread';
       return host ? 'idle' : undefined;
     };
-  }, [rows, hosts, permissions, sessions]);
+  }, [rows, hosts, permissions, sessions, remote]);
 }
 
 /** A companion's face now (`companionAvatarState`). */

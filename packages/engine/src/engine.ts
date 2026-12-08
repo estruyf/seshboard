@@ -4148,6 +4148,10 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrators: () => orchestrator.infos(),
       companions: {
         list: () => companions.infos(),
+        remoteStarted: (key) => {
+          const ref = parseRemoteKey(key);
+          return ref ? (computers?.lastSessionOf(ref.computerId, ref.sessionId) ?? null) : null;
+        },
         start: async (id) => {
           const companion = companionStore.get(id);
           if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
@@ -4378,6 +4382,12 @@ export function createEngine(options: EngineOptions): Engine {
     void remote.start();
   }
 
+  /** Whether a companion started a session on that paired computer (any one, with null): the phone's panel shows those. */
+  const companionStartedOn = (computerId: string | null): boolean => {
+    const prefix = computerId === null ? 'remote:' : `remote:${computerId}:`;
+    return companionStore.list().some((c) => companionStore.sessionsOf(c.id).some((s) => s.sessionId.startsWith(prefix)));
+  };
+
   if (options.remote?.deviceKey) {
     computers = new ComputerHub({
       db: cache.db,
@@ -4386,6 +4396,8 @@ export function createEngine(options: EngineOptions): Engine {
       engineKey: () => remote?.engineKey() ?? null,
       onStatus: (status) => {
         broadcast('computers.changed', status);
+        // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
+        if (companionStartedOn(null)) remote?.sessionsChanged();
         // A computer that connected gets the agents' messages that waited for it (#419).
         for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
         // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
@@ -4395,6 +4407,8 @@ export function createEngine(options: EngineOptions): Engine {
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
         // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
+        // A companion's session there changed: its panel on the phone follows it (#424).
+        if (event.name === 'sessions.changed' && companionStartedOn(event.computerId)) remote?.sessionsChanged();
         if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
       },
       log,

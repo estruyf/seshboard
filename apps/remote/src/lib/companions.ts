@@ -1,5 +1,5 @@
-import { faceSvg, facePaint, isCompanionBody, isCompanionColor } from '@seshboard/protocol/remote-client';
-import type { AvatarState, RemoteCompanion, RemoteCompanionAsk, RemoteSessions } from '@seshboard/protocol/remote-client';
+import { companionPanel, faceSvg, facePaint, isCompanionBody, isCompanionColor, sessionPanelStatus } from '@seshboard/protocol/remote-client';
+import type { AvatarState, PanelSession, PanelStatus, RemoteCompanion, RemoteCompanionAsk, RemoteSessions, StartedLike } from '@seshboard/protocol/remote-client';
 
 /*
  * Companions (#424) on the phone: the strip on Home, the group at the top of the drawer, "Started by Nova" and the
@@ -63,35 +63,98 @@ export const companionStarting = <C extends Pick<ListedCompanion, 'startedKeys'>
 /** The companion a Needs you card names: the one whose session asks, or the one that started it. */
 export const companionOfPrompt = <C extends Pick<ListedCompanion, 'sessionKey' | 'startedKeys'>>(companions: readonly C[], sessionKey: string): C | null => companionOwning(companions, sessionKey) ?? companionStarting(companions, sessionKey);
 
-/** How a session a companion started is doing, in its Activity. */
-export type ActivityState = 'working' | 'waiting' | 'done' | 'failed';
-export const ACTIVITY_WORD: Record<ActivityState, string> = { working: 'Working', waiting: 'Waiting for you', done: 'Done', failed: 'Failed' };
+/** How a session a companion started is doing, in its panel: the app's sections and words. */
+export type ActivityState = 'waiting' | 'review' | 'failed' | 'working' | 'done';
+export const ACTIVITY_WORD: Record<ActivityState, string> = { waiting: 'Needs you', review: 'To review', failed: 'Failed', working: 'Working', done: 'Done' };
+
+/** A session in a companion's panel on the phone. */
+export interface PanelRow {
+  key: string;
+  title: string;
+  projectName: string;
+  state: ActivityState;
+  /** The paired computer it runs on, as the companion's computer names it, for one started there ("on mystic"). */
+  computer: { name: string; offline: boolean } | null;
+  /** Its key in this computer's list, to open it; null for one on another computer, which this list doesn't hold. */
+  openKey: string | null;
+}
+
+/** A companion's panel on the phone (#424, board 8): Needs you, Running and Done today, as on the computer. */
+export interface CompanionPanelView {
+  /** Its own chat, when a question or an approval waits there. */
+  ownAsks: boolean;
+  needs: PanelRow[];
+  running: PanelRow[];
+  doneToday: PanelRow[];
+  /** The bar's line: "1 working · 2 waiting for you". */
+  line: string;
+}
+
+const stateOf = (status: PanelStatus | undefined): ActivityState =>
+  status === 'needs-you' ? 'waiting' : status === 'unread' ? 'review' : status === 'error' ? 'failed' : status === 'running' || status === 'background' ? 'working' : 'done';
 
 /**
- * A companion's Activity on the phone (#424, section 7), from its computer's list: what it started (those the list has),
- * how each is doing, newest first, and the questions waiting in its chat or those sessions. `line` is the bar's.
+ * A companion's panel on the phone, sorted by the app's own rules (`companionPanel`), from its computer's list. Keys are
+ * the list's (`<computer>:<id>`). With `startedSessions` (`REMOTE_FEATURE_COMPANION_PANEL`) it lists every session it
+ * started, those on other paired computers too, with their last state there; from an older computer only those the
+ * list holds.
  */
-export function companionActivity(
-  companion: Pick<ListedCompanion, 'sessionKey' | 'startedKeys'>,
-  sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>,
+export function companionPanelView(
+  companion: Pick<ListedCompanion, 'computer' | 'sessionKey' | 'startedKeys' | 'startedSessions'>,
+  sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; unread?: boolean; updatedAt: number }>,
   prompts: ReadonlyArray<{ sessionId: string }>,
-): { rows: Array<{ key: string; title: string; projectName: string; state: ActivityState }>; questions: string[]; line: string } {
+  now: number,
+): CompanionPanelView {
   const byKey = new Map(sessions.map((s) => [s.id, s]));
-  const rows = [...companion.startedKeys]
-    .reverse()
-    .flatMap((key) => {
+  const elsewhere = new Map<string, NonNullable<NonNullable<ListedCompanion['startedSessions']>[number]['computer']>>();
+  const started: StartedLike[] = [];
+  if (companion.startedSessions) {
+    for (const s of companion.startedSessions) {
+      const key = keyOf(companion.computer, s.id);
+      if (s.computer) elsewhere.set(key, s.computer);
+      started.push({ sessionId: key, title: s.title, projectRoot: s.computer?.projectName ?? byKey.get(key)?.projectName ?? '', startedAt: s.startedAt });
+    }
+  } else {
+    // An older computer: only ids, so only what its list holds, dated by its last change.
+    for (const key of companion.startedKeys) {
       const s = byKey.get(key);
-      if (!s) return [];
-      const state: ActivityState = s.status === 'working' || s.status === 'background' ? 'working' : s.status === 'needs-you' ? 'waiting' : s.status === 'error' ? 'failed' : 'done';
-      return [{ key, title: s.title, projectName: s.projectName, state }];
-    });
-  const mine = new Set([...(companion.sessionKey ? [companion.sessionKey] : []), ...companion.startedKeys]);
-  const questions = [...new Set(prompts.filter((p) => mine.has(p.sessionId)).map((p) => p.sessionId))];
-  const working = rows.filter((r) => r.state === 'working').length;
-  const failed = rows.filter((r) => r.state === 'failed').length;
-  const parts = [working ? `${working} working` : null, questions.length ? `${questions.length} waiting for you` : null, failed ? `${failed} failed` : null].filter(Boolean);
-  return { rows, questions, line: parts.length ? parts.join(' · ') : rows.length ? 'Nothing running' : 'No sessions yet' };
+      if (s) started.push({ sessionId: key, title: s.title, projectRoot: s.projectName, startedAt: s.updatedAt });
+    }
+  }
+  const statusOf = (key: string): PanelStatus | undefined => {
+    const there = elsewhere.get(key);
+    if (there) return there.status === null ? (there.asking ? 'needs-you' : undefined) : sessionPanelStatus({ status: there.status, unread: there.unread }, there.asking);
+    const s = byKey.get(key);
+    return s ? sessionPanelStatus(s, false) : undefined;
+  };
+  const updatedAtOf = (key: string) => (elsewhere.has(key) ? (elsewhere.get(key)!.updatedAt ?? null) : (byKey.get(key)?.updatedAt ?? null));
+  const requests = prompts.map((p, i) => ({ requestId: String(i), sessionId: p.sessionId, toolName: '', input: null, createdAt: 0 }));
+  const sections = companionPanel({ sessionId: companion.sessionKey, started }, statusOf, updatedAtOf, requests, now);
+  const row = (s: PanelSession): PanelRow => {
+    const there = elsewhere.get(s.sessionId);
+    const listed = byKey.get(s.sessionId);
+    return {
+      key: s.sessionId,
+      title: listed?.title ?? s.title,
+      projectName: s.projectRoot,
+      state: stateOf(s.status),
+      computer: there ? { name: there.name, offline: there.offline } : null,
+      openKey: !there && listed ? s.sessionId : null,
+    };
+  };
+  const needs = sections.needs.map(row);
+  const running = sections.running.map(row);
+  const doneToday = sections.doneToday.map(row);
+  const ownAsks = sections.own.length > 0;
+  const waiting = needs.filter((r) => r.state === 'waiting').length + (ownAsks ? 1 : 0);
+  const review = needs.filter((r) => r.state === 'review').length;
+  const failed = needs.filter((r) => r.state === 'failed').length;
+  const parts = [running.length ? `${running.length} working` : null, waiting ? `${waiting} waiting for you` : null, review ? `${review} to review` : null, failed ? `${failed} failed` : null].filter(Boolean);
+  return { ownAsks, needs, running, doneToday, line: parts.length ? parts.join(' · ') : started.length ? 'Nothing running' : 'No sessions yet' };
 }
+
+/** "on mystic", or "on mystic, offline": where a session it started on another computer runs. */
+export const computerLabel = (computer: { name: string; offline: boolean }): string => `on ${computer.name}${computer.offline ? ', offline' : ''}`;
 
 /** The face a companion shows on the phone: its state there (`needs-you`, `working`, `idle`) as the desktop's priority has it. */
 export function phoneFace(c: Pick<RemoteCompanion, 'state'>): 'question' | 'working' | 'idle' {

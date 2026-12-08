@@ -72,6 +72,11 @@ export interface ListOptions {
   started?: readonly StartedChild[];
   /** Every companion (#424): the strip on the phone's Home, and "Started by" on the sessions they started. */
   companions?: readonly NamedCompanion[];
+  /**
+   * What this computer last heard of a session a companion started on a paired computer, by its key there
+   * (`remote:<computer>:<id>`, `ComputerHub.lastSessionOf`): for its panel on the phone. Null when nothing is known.
+   */
+  remoteStarted?: (key: string) => RemoteStarted | null;
   /** Providers whose sessions are read-only here (Codex), with the command that continues one (`{sessionId}` in it). */
   readOnlyProviders?: ReadonlyMap<string, string>;
   /** The agent links (#419 phase 3), each with the name of the computer its peer runs on: "Linked with …" on the phone. */
@@ -177,7 +182,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   const listedIds = new Set(sessions.map((s) => s.id));
   const orchestrators = {
     ...(options.orchestrators ? { orchestrators: remoteOrchestrators(options.orchestrators, listedIds) } : {}),
-    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames) } : {}),
+    ...(options.companions ? { companions: remoteCompanions(options.companions, sessions, options.projectNames, options.remoteStarted, prompts) } : {}),
   };
   if (!options.runs) return { sessions, prompts, ...orchestrators };
   const now = options.now ?? Date.now();
@@ -186,16 +191,44 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
 }
 
 /**
+ * What this computer knows of a session a companion started on a paired computer: that computer's name and whether it
+ * is away now, and the session as its last list had it (null when no list here had it) with whether a prompt was open.
+ */
+export interface RemoteStarted {
+  computerName: string;
+  offline: boolean;
+  session: Pick<RemoteSession, 'status' | 'unread' | 'projectName' | 'updatedAt'> | null;
+  asking: boolean;
+}
+
+/**
  * The companions as a phone gets them: their projects by name, their own session's state lifted by what the sessions
  * they started need of you, and those sessions' ids. No folders.
  */
-export function remoteCompanions(companions: readonly NamedCompanion[], sessions: readonly Pick<RemoteSession, 'id' | 'status'>[], projectNames: ReadonlyMap<string, string>): RemoteCompanion[] {
-  const status = new Map(sessions.map((s) => [s.id, s.status]));
+export function remoteCompanions(
+  companions: readonly NamedCompanion[],
+  sessions: readonly Pick<RemoteSession, 'id' | 'status'>[],
+  projectNames: ReadonlyMap<string, string>,
+  remoteStarted?: (key: string) => RemoteStarted | null,
+  prompts: readonly Pick<RemotePrompt, 'sessionId'>[] = [],
+): RemoteCompanion[] {
+  const local = new Map(sessions.map((s) => [s.id, s.status]));
+  const asking = new Set(prompts.map((p) => p.sessionId));
   return companions.map((c) => {
     const started = c.started.map((s) => s.sessionId);
-    const working = started.filter((id) => status.get(id) === 'working').length;
-    const needsYou = started.filter((id) => status.get(id) === 'needs-you').length;
-    const own = c.sessionId ? status.get(c.sessionId) : undefined;
+    // One it started on a paired computer counts by what this computer last heard of it there, as in the app's panel.
+    const there = new Map(started.filter((id) => id.startsWith('remote:')).flatMap((id) => {
+      const known = remoteStarted?.(id);
+      return known ? [[id, known] as const] : [];
+    }));
+    const statusOf = (id: string) => {
+      const known = there.get(id);
+      if (known) return known.asking ? 'needs-you' : known.session?.status;
+      return asking.has(id) ? 'needs-you' : local.get(id);
+    };
+    const working = started.filter((id) => statusOf(id) === 'working').length;
+    const needsYou = started.filter((id) => statusOf(id) === 'needs-you').length;
+    const own = c.sessionId ? local.get(c.sessionId) : undefined;
     const state = own === 'needs-you' || needsYou ? 'needs-you' : own === 'working' ? 'working' : 'idle';
     return {
       id: c.id,
@@ -207,6 +240,22 @@ export function remoteCompanions(companions: readonly NamedCompanion[], sessions
       working,
       needsYou,
       started: started.slice(-200),
+      startedSessions: c.started.slice(-200).map((s) => {
+        const known = there.get(s.sessionId);
+        // A computer no longer paired, or one whose list never came: its name unknown, nothing known of the session.
+        const computer = s.sessionId.startsWith('remote:')
+          ? {
+              name: known?.computerName ?? 'another computer',
+              offline: known?.offline ?? true,
+              status: known?.session?.status ?? null,
+              unread: known?.session?.unread ?? false,
+              asking: known?.asking ?? false,
+              projectName: known?.session?.projectName ?? projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot),
+              updatedAt: known?.session?.updatedAt ?? null,
+            }
+          : undefined;
+        return { id: s.sessionId, title: s.title.slice(0, 500), startedAt: s.startedAt, ...(computer ? { computer } : {}) };
+      }),
       suggestions: c.suggestions.slice(-50).map((s) => ({ id: s.id, text: s.text, project: s.projectRoot ? (projectNames.get(s.projectRoot) ?? lastSegment(s.projectRoot)) : null })),
       appearance: c.appearance,
       body: c.body,

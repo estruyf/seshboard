@@ -1,4 +1,4 @@
-import { isMine, REMOTE_FEATURE_STARTED_BY, runOfParent, triggerOriginOf, type ClaudeProfile, type Computer, type ProfileColor, type RemoteArchivedSession, type RemoteRun, type RemoteRunState, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
+import { isMine, REMOTE_FEATURE_STARTED_BY, sessionPanelStatus, runOfParent, triggerOriginOf, type ClaudeProfile, type Computer, type ProfileColor, type RemoteArchivedSession, type RemoteRun, type RemoteRunState, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
 import { agoText } from '../lib/format.ts';
 import { remoteRowId } from './remoteSelection.ts';
 import type { SessionRowData } from './sessionsStore.ts';
@@ -90,13 +90,7 @@ export const isRemoteProjectKey = (key: string | null | undefined): boolean => !
  * `waitingCount`): an open prompt is needs you whatever the status says.
  */
 export function remoteRowStatus(session: Pick<RemoteSession, 'status' | 'unread'>, asking: boolean): RowStatus {
-  if (asking || session.status === 'needs-you') return 'needs-you';
-  if (session.status === 'working') return 'running';
-  if (session.status === 'error') return 'error';
-  if (session.status === 'unread' || session.unread) return 'unread';
-  if (session.status === 'background') return 'background';
-  if (session.status === 'idle') return 'idle';
-  return null;
+  return sessionPanelStatus(session, asking);
 }
 
 /** One remote session as a sidebar row; `runs`, that computer's, give the run whose tree it heads. */
@@ -139,6 +133,49 @@ export function remoteRow(computer: RowComputer, session: RemoteSession, prompts
       startedBy: mine ? null : startedByOf(session, computer),
       treeRunId: runOfParent(runs, session.id)?.run.id ?? null,
       trigger: triggerOriginOf(session.trigger)?.name ?? null,
+    },
+  };
+}
+
+/**
+ * A session on another computer that no list here holds (its computer went offline before this window read it): a row
+ * from what this computer knows of it, with no state, under its computer as it was last seen. `computer` is null for one
+ * no longer paired. The session a companion started there keeps its place in the companion's panel this way.
+ */
+export function remoteStubRow(ref: { computerId: string; sessionId: string }, computer: RowComputer | null, known: { title: string; projectName: string; at: number }): SessionRowData {
+  return {
+    id: remoteRowId(ref),
+    title: known.title,
+    projectRoot: remoteProjectKey(ref.computerId, ''),
+    updatedAt: known.at,
+    branch: null,
+    isWorktree: false,
+    live: null,
+    summary: null,
+    pinned: false,
+    archivedAt: null,
+    restoredAt: null,
+    unread: false,
+    inApp: true,
+    error: false,
+    profileId: '',
+    remote: {
+      computerId: ref.computerId,
+      computerName: computer?.name ?? 'another computer',
+      sessionId: ref.sessionId,
+      projectId: '',
+      projectName: known.projectName,
+      status: null,
+      waitingTool: null,
+      workingSince: null,
+      profile: null,
+      offline: computer?.state !== 'connected',
+      lastSeen: computer?.lastSeen ?? null,
+      parentRowId: null,
+      mine: true,
+      startedBy: null,
+      treeRunId: null,
+      trigger: null,
     },
   };
 }

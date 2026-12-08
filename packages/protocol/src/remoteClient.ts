@@ -37,6 +37,7 @@ export { parseCompanionReply, replyExcerpt, writeCompanionReply, type CompanionR
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';
+export { companionPanel, needsCount, sessionPanelStatus, startedComputerOf, startOfDay, type CompanionPanelSections, type PanelSession, type PanelStatus, type StartedLike } from './companionPanel.ts';
 export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';
 export { parseGithubBlocks, withoutContext, type GithubBlock } from './githubContext.ts';
 export type { Pipeline, PipelineClaudeStep, PipelinePushStep, PipelineRunStatus, PipelineStep, PipelineStepStatus, PipelineWait, PushPreview, StepVerdict } from './pipelineSchema.ts';

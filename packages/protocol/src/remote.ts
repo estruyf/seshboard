@@ -233,6 +233,33 @@ export const RemoteCompanion = z.object({
   needsYou: z.number().int().min(0),
   /** The sessions it started, newest last. */
   started: z.array(z.string()).max(200),
+  /**
+   * The sessions it started, newest last, for its panel on the phone. One on this computer by its id (its state is in
+   * the list). One on another paired computer by its key there (`remote:<computer>:<id>`), with that computer's name
+   * and what this computer last heard of it: its state, when it changed, and whether the computer is offline now (its
+   * state is then the last one it had). With `REMOTE_FEATURE_COMPANION_PANEL`.
+   */
+  startedSessions: z
+    .array(
+      z.object({
+        id: z.string().max(400),
+        title: z.string().max(500),
+        startedAt: z.number(),
+        computer: z
+          .object({
+            name: z.string().max(200),
+            offline: z.boolean(),
+            status: CompanionStatus.nullable(),
+            unread: z.boolean(),
+            asking: z.boolean(),
+            projectName: z.string().max(200).nullable(),
+            updatedAt: z.number().nullable(),
+          })
+          .optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
   /** How it looks (`companionFaces.ts`): a computer from before faces sends none, and the phone draws the initial. */

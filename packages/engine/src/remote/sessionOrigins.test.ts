@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openCacheDatabase } from '../db/database.ts';
+import { CompanionStore, companionStarterOf } from '../companions/companionStore.ts';
 import { agentStarterId, deviceStarter, SESSION_ORIGINS_MAX, SessionOrigins } from './sessionOrigins.ts';
 
 const cleanups: Array<() => void> = [];
@@ -36,6 +37,18 @@ describe('SessionOrigins', () => {
     expect(agentStarterId(db)('s1')).toBe('a1');
     expect(agentStarterId(db)('s2')).toBeNull();
     expect(origins.agentOf('s1')).toEqual({ deviceId: 'pc', deviceName: 'DESKTOP-1', agentSessionId: 'a1', agentTitle: 'Windows login fix' });
+  });
+
+  it('never makes a session a companion on another computer started one of this computer’s companions’ (#424)', () => {
+    const db = tempDb();
+    const store = new CompanionStore(db);
+    store.add('c1', { name: 'Nova', profileId: null, model: null, effort: null, instructions: '', projects: null });
+    store.addSession('c1', { sessionId: 'mine', projectRoot: '/work/app', title: 'Own start' });
+    // Nova on DESKTOP-1 started s1 here: its origin names that companion's chat there, not one here.
+    new SessionOrigins(db).add('s1', { id: 'pc', name: 'DESKTOP-1' }, { sessionId: 'nova-chat-there', title: 'Nova' });
+    expect(deviceStarter(db, () => null)('s1')).toBe('“Nova” on DESKTOP-1');
+    expect(companionStarterOf(db)('s1')).toBeNull();
+    expect(store.sessionsOf('c1').map((s) => s.sessionId)).toEqual(['mine']);
   });
 
   it('keeps only the most recent', () => {

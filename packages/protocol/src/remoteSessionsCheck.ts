@@ -92,8 +92,17 @@ export function isRemoteOrchestrator(value: unknown): value is RemoteOrchestrato
   return fields(value, { sessionId: isString, createdAt: isNumber, workers: arrayOf(worker) });
 }
 
+/** A session a companion started, as `startedSessions` lists it (`REMOTE_FEATURE_COMPANION_PANEL`). */
+const isStartedSession = (value: unknown): boolean =>
+  fields(value, {
+    id: isString,
+    title: isString,
+    startedAt: isNumber,
+    computer: optional((c) => fields(c, { name: isString, offline: isBoolean, status: nullable(isString), unread: isBoolean, asking: isBoolean, projectName: nullable(isString), updatedAt: nullable(isNumber) })),
+  });
+
 export function isRemoteCompanion(value: unknown): value is RemoteCompanion {
-  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))) });
+  return fields(value, { id: isString, name: isString, sessionId: nullable(isString), projects: isString, paused: isBoolean, state: isString, working: isNumber, needsYou: isNumber, started: arrayOf(isString), suggestions: optional(arrayOf((s) => fields(s, { id: isString, text: isString, project: nullable(isString) }))), startedSessions: optional(arrayOf(isStartedSession)) });
 }
 
 /** A checked list, and how many of its entries were left out. */
