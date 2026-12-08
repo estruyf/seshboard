@@ -1,6 +1,6 @@
-import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Lock, Power, Smartphone, X } from 'lucide-react';
+import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Lock, Power, RotateCcw, RotateCw, Smartphone, X } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { addSimulatorShotToMessage, bootSimulator, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
+import { addSimulatorShotToMessage, bootSimulator, rotateSimulator, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
 import { loadSimulators, useSimulatorList, useSimulators } from '../../state/simulatorStore.ts';
 import { Menu } from '../Menu.tsx';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
@@ -44,6 +44,8 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
   const controlRef = useRef<SimulatorControl | null>(null);
   const [takingBack, setTakingBack] = useState(false);
   const shuttingDown = simulator?.busy === 'shutting-down';
+  // Turning the simulator is SimDeck's: without it the engine refuses.
+  const canRotate = useSimulators((s) => s.setup?.helper.status) === 'running';
 
   // The buttons join the screen's queue, so a press keeps its place among taps and typing.
   const press = (button: 'home' | 'back' | 'lock') => controlRef.current?.press(button);
@@ -170,6 +172,8 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
           label="Simulator menu"
           anchor={menuButton}
           entries={[
+            { label: 'Rotate left', icon: <RotateCcw size={13} aria-hidden />, disabled: !canRotate, disabledReason: 'Needs SimDeck, which is not running', data: { 'data-simulator-rotate': 'left' }, onSelect: () => void rotateSimulator(simulator.id, 'left') },
+            { label: 'Rotate right', icon: <RotateCw size={13} aria-hidden />, disabled: !canRotate, disabledReason: 'Needs SimDeck, which is not running', data: { 'data-simulator-rotate': 'right' }, onSelect: () => void rotateSimulator(simulator.id, 'right') },
             { label: 'Lock', icon: <Lock size={13} aria-hidden />, data: { 'data-simulator-lock': true }, onSelect: () => press('lock') },
             { label: 'Shut down', icon: <Power size={13} aria-hidden />, disabled: shuttingDown, data: { 'data-simulator-shutdown': true }, onSelect: () => void shutDownSimulator(simulator.id) },
           ]}

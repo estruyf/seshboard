@@ -6,6 +6,7 @@ import { useSimulators } from '../../state/simulatorStore.ts';
 import { useWindowSeen } from '../../state/streamWatch.ts';
 import { toast } from '../../state/toastStore.ts';
 import { isAppShortcut } from './appShortcut.ts';
+import { DeviceFrame } from './DeviceFrame.tsx';
 import { createInputQueue, type InputQueue } from './inputQueue.ts';
 import { createRefresher, type Refresher } from './refreshPacing.ts';
 import { gestureOf } from './screenPoint.ts';
@@ -148,6 +149,7 @@ export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator:
 
   return (
     <div className="flex min-h-0 flex-1 p-3" data-simulator-body="screen">
+      <DeviceFrame simulator={simulator} picture={picture}>
       <div
         ref={boxRef}
         role="application"
@@ -186,6 +188,7 @@ export function SimulatorScreen({ simulator, shotRef, controlRef }: { simulator:
           </p>
         )}
       </div>
+      </DeviceFrame>
     </div>
   );
 }
