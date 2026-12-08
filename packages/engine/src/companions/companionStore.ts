@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_ASK_STATES, type CompanionAsk, type CompanionAskState, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { COMPANION_ASK_STATES, type CompanionAsk, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -116,6 +116,8 @@ export class CompanionStore {
       addAsk: db.prepare('INSERT INTO companion_asks (id, companion_id, companion_name, companion_session_id, from_session_id, text, attachments, at, state, queue_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
       setAsk: db.prepare('UPDATE companion_asks SET state = ?, answer = ?, error = ?, done_at = ?, queue_id = ?, companion_session_id = ? WHERE id = ?'),
       removeAsksFrom: db.prepare('DELETE FROM companion_asks WHERE from_session_id = ?'),
+      relaysIn: db.prepare('SELECT id, companion_id AS companionId, chat_session_id AS chatSessionId, session_id AS sessionId, title, text, quote_key AS quoteKey, excerpt, at FROM companion_relays WHERE chat_session_id = ? ORDER BY at, rowid'),
+      addRelay: db.prepare('INSERT INTO companion_relays (id, companion_id, chat_session_id, session_id, title, text, quote_key, excerpt, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
       clearProjects: db.prepare('DELETE FROM companion_projects WHERE companion_id = ?'),
       addProject: db.prepare('INSERT OR IGNORE INTO companion_projects (companion_id, project_root) VALUES (?, ?)'),
       addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at) VALUES (?, ?, ?, ?, ?, ?)'),
@@ -347,6 +349,17 @@ export class CompanionStore {
     next.doneAt = done ? (ask.doneAt ?? this.now()) : null;
     this.statements.setAsk.run(next.state, next.answer, next.error, next.doneAt, next.queueId, next.companionSessionId, id);
     return next;
+  }
+
+  // --- Relays: To the session, from a companion's chat ----------------------------------------------------------------
+
+  /** The replies sent from a companion's chat straight to its sessions, oldest first. */
+  relaysIn(chatSessionId: string): CompanionRelay[] {
+    return this.statements.relaysIn.all(chatSessionId) as unknown as CompanionRelay[];
+  }
+
+  addRelay(relay: CompanionRelay): void {
+    this.statements.addRelay.run(relay.id, relay.companionId, relay.chatSessionId, relay.sessionId, relay.title, relay.text, relay.quoteKey, relay.excerpt, relay.at);
   }
 
   /** A session is gone: the asks sent from it go with it. True when it had some. */

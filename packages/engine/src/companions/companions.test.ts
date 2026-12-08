@@ -702,6 +702,24 @@ describe('Companions: @Nova in a session, answered back there', () => {
   });
 });
 
+describe('Companions: To the session, from the chat', () => {
+  it('keeps the row of a reply sent straight to a session it started, across a restart, and refuses any other', async () => {
+    const changes: Array<{ chat: string; count: number }> = [];
+    const { companions, store, sent } = setup({ relaysChanged: (chat, relays) => void changes.push({ chat, count: relays.length }) });
+    const { id } = await companions.create(DRAFT);
+    store.addSession(id, { sessionId: 'job-a', projectRoot: APP.root, title: 'Fix login redirect' });
+    const relay = companions.recordRelay(id, 'job-a', '  Cover the expired token too.  ', { key: 'upd-1', excerpt: '**Finished.** PR #212 opened' });
+    expect(relay).toMatchObject({ chatSessionId: 'own-1', sessionId: 'job-a', title: 'Fix login redirect', text: 'Cover the expired token too.', quoteKey: 'upd-1', excerpt: 'Finished. PR #212 opened' });
+    expect(changes).toEqual([{ chat: 'own-1', count: 1 }]);
+    // Recording it sends the companion nothing: no turn of its own.
+    expect(sent.filter((m) => m.sessionId === 'own-1')).toEqual([]);
+    const again = new CompanionStore((store as unknown as { db: import('node:sqlite').DatabaseSync }).db);
+    expect(again.relaysIn('own-1').map((r) => r.text)).toEqual(['Cover the expired token too.']);
+    expect(() => companions.relayTarget(id, 'someone-else')).toThrow('Nova did not start that session.');
+    expect(() => companions.relayTarget(id, 'own-1')).toThrow();
+  });
+});
+
 describe('Companions: scope (only the projects you picked, as they are now)', () => {
   it('writes only the picked projects into its prompt, and says to stay in them', async () => {
     const { companions, own } = setup();

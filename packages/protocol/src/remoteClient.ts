@@ -33,6 +33,7 @@ export { remoteOrchestratorOf, remoteOrchestratorOfWorker, remoteOverview, type 
 export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts';
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
 export { parseAgentMessage, type AgentMessageView } from './agentMessage.ts';
+export { parseCompanionReply, replyExcerpt, writeCompanionReply, type CompanionReply, type ReplyJob, type ReplyTarget } from './companionReply.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';

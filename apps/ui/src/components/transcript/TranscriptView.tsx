@@ -4,8 +4,8 @@ import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
+import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -127,6 +127,13 @@ import { PromptExpansionContext, type PromptExpansion } from './ClampedPrompt.ts
 import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type RenderItem } from './displayItems.ts';
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
+import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
+import { startOfDay } from '../../state/companionPanel.ts';
+import { useRows } from '../../state/rowsStore.ts';
+import { jobStarts, jobTags } from '../companions/companionJobs.ts';
+import { answerQuotes, filterByJob, jobChips, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight } from '../companions/companionReplyState.ts';
+import { CompanionChatContext, CompanionItemFrame, FilterLine, JobChips, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
+import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, latestTests } from './skim.ts';
@@ -916,9 +923,39 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const composerPermissions = useMemo(() => permissions.filter((p) => !showsInline(companionChat, p, sessionId)), [permissions, companionChat, sessionId]);
   // What you asked companions from here (`@Nova …`), each with its answer, where you asked it.
   const companionAsks = useSessionCompanionAsks(sessionId);
+  // A companion's own chat (#424, board 10): replies that went straight to one of its sessions, each item's job, and
+  // the job its chips show.
+  const chatCompanion = useCompanions((s) => (companionChat ? (s.companions.find((c) => c.sessionId === sessionId) ?? null) : null));
+  const relays = useCompanionRelays(sessionId, chatCompanion !== null);
+  const relayItems = useMemo(() => relays.map(relayItem), [relays]);
+  const allRenderItems = useMemo<RenderItem[]>(
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), relayItems.length ? [...inlineItems, ...relayItems] : inlineItems),
+    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems, relayItems],
+  );
+  const started = chatCompanion?.started;
+  const jobs = useMemo(() => {
+    if (!started) return null;
+    const tags = jobTags(items, started);
+    const byKey = new Map<string, string>();
+    items.forEach((item, i) => tags[i] && byKey.set(item.key, tags[i]!));
+    const titles = new Map(started.map((s) => [s.sessionId, s.title]));
+    return { byKey, starts: jobStarts(items, tags), titles, answers: answerQuotes(items) };
+  }, [items, started]);
+  const jobOfRender = useCallback(
+    (item: RenderItem): string | null => {
+      if (!jobs) return null;
+      if (item.kind === 'companion-relay') return item.relay.sessionId;
+      if (item.kind !== 'activity') return jobs.byKey.get(item.key) ?? null;
+      // A run of steps is about a job when the steps that have one agree.
+      const found = new Set(item.items.flatMap((i) => (jobs.byKey.has(i.key) ? [jobs.byKey.get(i.key)!] : [])));
+      return found.size === 1 ? [...found][0]! : null;
+    },
+    [jobs],
+  );
+  const jobFilter = useCompanionReplies((s) => (chatCompanion ? (s.filters.get(chatCompanion.id) ?? null) : null));
   const renderItems = useMemo<RenderItem[]>(
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), inlineItems),
-    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems],
+    () => (jobFilter && jobs ? filterByJob(allRenderItems, jobOfRender, jobFilter, jobs.starts.get(jobFilter) ?? null) : allRenderItems),
+    [allRenderItems, jobFilter, jobs, jobOfRender],
   );
   /** The first answer after your first message: Auto's line goes above it (-1 before Claude answers). */
   const firstAnswer = useMemo(() => {
@@ -1282,6 +1319,112 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     return () => clearTimeout(timer);
   }, [highlightKey]);
 
+  // Replies in a companion's chat (#424, board 10). A quote jumps to what it quotes and flashes it (1.2s): showing All
+  // first when the job filter hides it, and once the chat has loaded.
+  const [flashKey, setFlashKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!flashKey) return;
+    const timer = setTimeout(() => setFlashKey(null), 1_200);
+    return () => clearTimeout(timer);
+  }, [flashKey]);
+  const jumpRequest = useCompanionReplies((s) => (s.jump?.sessionId === sessionId ? s.jump : null));
+  useEffect(() => {
+    if (!jumpRequest) return;
+    const target = jumpTarget(renderItems, allRenderItems, jumpRequest.key);
+    if ('filtered' in target) {
+      if (chatCompanion) useCompanionReplies.getState().setFilter(chatCompanion.id, null);
+      return;
+    }
+    if ('missing' in target) {
+      if (status === 'loading') return;
+      useCompanionReplies.getState().jumped();
+      toast('That message is no longer in this chat');
+      return;
+    }
+    useCompanionReplies.getState().jumped();
+    follow(false);
+    virtualizer.scrollToIndex(target.index, { align: 'center' });
+    requestAnimationFrame(() => virtualizer.scrollToIndex(target.index, { align: 'center' }));
+    // The same message again flashes again: the class goes, then comes back.
+    setFlashKey(null);
+    const key = renderItems[target.index]!.key;
+    requestAnimationFrame(() => setFlashKey(key));
+  }, [jumpRequest, renderItems, allRenderItems, status, chatCompanion]);
+  // What each message you can reply to needs: its job, whether it is a session update, and its text for Copy.
+  const replyable = useMemo(() => {
+    const map = new Map<string, { update: string | null; text: string; toolbar: boolean }>();
+    if (!jobs) return map;
+    for (const item of renderItems) {
+      if (!replyTargetOf(item, null)) continue;
+      const update = item.kind === 'user' ? parseSessionUpdate(item.text) : null;
+      const message = item.kind === 'user' && !update ? parseAgentMessage(item.text) : null;
+      // Your own messages have Reply on their card's toolbar; the rest get the frame's.
+      const text = item.kind === 'text' ? item.text : update ? [update.title, ...update.lines].join('\n') : (message?.text ?? '');
+      map.set(item.key, { update: update?.sessionId ?? null, text, toolbar: item.kind !== 'user' || !!update || !!message });
+    }
+    return map;
+  }, [renderItems, jobs]);
+  const replyHighlight = useCompanionReplies((s) => s.highlights.get(sessionId) ?? null);
+  // The highlight the keys move stays in view.
+  useEffect(() => {
+    if (!replyHighlight) return;
+    const index = renderItems.findIndex((item) => item.key === replyHighlight);
+    if (index === -1) return;
+    follow(false);
+    virtualizer.scrollToIndex(index, { align: 'auto' });
+  }, [replyHighlight]);
+  const startReply = useStableCallback((key: string, route: 'companion' | 'session' = 'companion') => {
+    if (!jobs) return;
+    const item = items.find((i) => i.key === key) ?? allRenderItems.find((i) => i.key === key);
+    const job = jobs.byKey.get(key) ?? null;
+    const target = item ? replyTargetOf(item, job ? { sessionId: job, title: jobs.titles.get(job) ?? 'A session' } : null) : null;
+    if (!target) return;
+    useCompanionReplies.getState().start(sessionId, { ...target, route: target.update && target.to.job ? route : 'companion' });
+    useDrafts.getState().requestFocus(sessionId);
+  });
+  const chatValue = useMemo<CompanionChatValue | null>(
+    () =>
+      chatCompanion && jobs
+        ? {
+            companion: chatCompanion,
+            sessionId,
+            jobOf: (key) => jobs.byKey.get(key) ?? null,
+            titleOf: (job) => jobs.titles.get(job) ?? 'A session',
+            answerOf: (key) => jobs.answers.get(key) ?? null,
+            reply: startReply,
+            jump: (key) => useCompanionReplies.getState().jumpTo(sessionId, key),
+            highlighted: replyHighlight,
+          }
+        : null,
+    [chatCompanion, jobs, sessionId, startReply, replyHighlight],
+  );
+  // The chips over the chat: its jobs by state, those older than today only while the chat has items about them.
+  const statusOf = useStatusOf();
+  const rows = useRows((s) => s.rows);
+  const chips = useMemo(() => {
+    if (!chatCompanion || !jobs) return [];
+    const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
+    return jobChips(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, new Set(jobs.byKey.values()), startOfDay(Date.now()));
+  }, [chatCompanion, jobs, statusOf, rows]);
+  const pickJob = useStableCallback((job: string | null) => chatCompanion && useCompanionReplies.getState().setFilter(chatCompanion.id, job));
+  const replyDraft = useCompanionReplies((s) => (chatCompanion ? (s.drafts.get(sessionId) ?? null) : null));
+  // The message box in a companion's chat: ⌥↑ and ⌥↓ move a highlight through the messages while it is empty, R
+  // replies to the highlighted one.
+  const replyKeys = useStableCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (!chatValue || event.currentTarget.value !== '') return false;
+    if (isShortcut(event.nativeEvent, 'companion.reply-pick')) {
+      const keys = renderItems.flatMap((item) => (replyable.has(item.key) ? [item.key] : []));
+      useCompanionReplies.getState().setHighlight(sessionId, stepHighlight(keys, replyHighlight, event.key === 'ArrowUp' ? 'up' : 'down'));
+      return true;
+    }
+    if (replyHighlight && isShortcut(event.nativeEvent, 'companion.reply')) {
+      startReply(replyHighlight);
+      return true;
+    }
+    return false;
+  });
+  const boxTop = useMemo(() => (chatCompanion && replyDraft ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : undefined), [chatCompanion, replyDraft, sessionId]);
+
   // Find in the conversation (⌘F). Matches come from the messages' text, so rows that aren't
   // mounted count too; the highlights are drawn on the rows that are.
   const [findQuery, setFindQuery] = useState<string | null>(null);
@@ -1550,6 +1693,22 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
    */
   const send = async (text: string, attachments: ImageAttachment[], fork = false, ungated = false, mode?: SendMode): Promise<void | false> => {
     if (!client) throw new Error('Not connected to the engine');
+    // A reply in a companion's chat (#424, board 10): to the companion with its quote, or straight to the session a
+    // session update is about, as your message there (the companion gets no turn for it).
+    const replyTo = !fork && chatCompanion ? useCompanionReplies.getState().drafts.get(sessionId) : undefined;
+    if (replyTo && chatCompanion) {
+      const out = replySend(replyTo, text);
+      if (out.kind === 'session') {
+        if (attachments.length) {
+          setActionError(`Pictures can't go straight to a session from here. Send them to ${chatCompanion.name}, or in the session.`);
+          return false;
+        }
+        await client.call('companions.relay', { id: chatCompanion.id, sessionId: out.sessionId, text: out.text, quote: out.quote });
+        useCompanionReplies.getState().cancel(sessionId);
+        return;
+      }
+      text = out.prompt;
+    }
     // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
     const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId);
     if (addressed) {
@@ -1588,6 +1747,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (!ungated && (await passFocusGate({ target: fork ? null : sessionId })) !== 'start') return false;
     const sentAt = Date.now();
     const result = await client.call('session.send', { sessionId, text, attachments, fork, ...(mode ? { mode } : {}) });
+    if (replyTo) useCompanionReplies.getState().cancel(sessionId);
     if (useCatchUp.getState().replying === sessionId) useCatchUp.getState().setReplying(null);
     // A queued message waits in Up next, so the conversation has nothing new to scroll to. The answer
     // can be well under way by now: if you scrolled up to read it, stay there.
@@ -1958,6 +2118,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const openAskInBox = useStableCallback(() => void openAsk(client, sessionId));
   const boxAsk = useMemo(() => (canAsk ? { onAsk: askInBox, onOpen: openAskInBox, open: ask.open, ready: ask.ready } : undefined), [canAsk, askInBox, openAskInBox, ask.open, ask.ready]);
   const escapeBox = useStableCallback(() => {
+    // In a companion's chat Esc takes the highlight off, then cancels the reply.
+    if (chatCompanion && useCompanionReplies.getState().highlights.has(sessionId)) {
+      useCompanionReplies.getState().setHighlight(sessionId, null);
+      return true;
+    }
+    if (chatCompanion && useCompanionReplies.getState().drafts.has(sessionId)) {
+      useCompanionReplies.getState().cancel(sessionId);
+      return true;
+    }
     // Esc after Reply leaves the message box and goes back to the catch-up.
     if (useCatchUp.getState().replying !== sessionId) return false;
     useCatchUp.getState().setReplying(null);
@@ -2315,7 +2484,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
           {!terminalMaximized && <CompanionActivity sessionId={sessionId} compact={viewMode === 'chat'} />}
+          {!terminalMaximized && chatValue && <JobChips chips={chips} selected={jobFilter} onPick={pickJob} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
+          <CompanionChatContext.Provider value={chatValue}>
           <MessageActionsContext.Provider value={messageActions}>
           <PromptExpansionContext.Provider value={promptExpansion}>
           <MessageMenuContext.Provider value={remember.openMenu}>
@@ -2376,6 +2547,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   )}
                 </div>
               ) : (
+                <>
+                {jobFilter && chatValue && <FilterLine title={chatValue.titleOf(jobFilter)} onShowAll={() => pickJob(null)} />}
                 <div ref={setListEl} className="relative mx-auto max-w-3xl px-6" style={{ height: virtualizer.getTotalSize() }}>
                   {virtualizer.getVirtualItems().map((row) => (
                     <div
@@ -2384,22 +2557,37 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                       data-transcript-item
                       data-item-kind={renderItems[row.index]!.kind}
                       ref={virtualizer.measureElement}
-                      className={`absolute inset-x-6 pt-3 ${row.key === highlightKey ? 'search-highlight' : ''} ${row.key === landingKey ? 'prompt-landing' : ''}`}
+                      className={`absolute inset-x-6 pt-3 ${row.key === highlightKey ? 'search-highlight' : ''} ${row.key === flashKey ? 'reply-flash' : ''} ${row.key === landingKey ? 'prompt-landing' : ''}`}
                       style={{ top: row.start }}
                     >
                       {autoPick && row.index === firstAnswer && <AutoPickLine sessionId={sessionId} pick={autoPick} />}
-                      <TranscriptItem
-                        item={renderItems[row.index]!}
-                        cwd={cwd}
-                        sessionId={sessionId}
-                        active={renderItems[row.index]!.key === activeGroupKey}
-                        activeLabel={renderItems[row.index]!.key === activeGroupKey ? activeLabel : null}
-                        live={renderItems[row.index]!.key === activeGroupKey ? liveTurnInfo : null}
-                        reveal={renderItems[row.index]!.key === findKey}
-                      />
+                      {chatValue ? (
+                        <CompanionItemFrame item={renderItems[row.index]!} replyable={replyable.has(row.key as string)} toolbar={replyable.get(row.key as string)?.toolbar ?? false} update={replyable.get(row.key as string)?.update ?? null} text={replyable.get(row.key as string)?.text ?? ''}>
+                          <TranscriptItem
+                            item={renderItems[row.index]!}
+                            cwd={cwd}
+                            sessionId={sessionId}
+                            active={renderItems[row.index]!.key === activeGroupKey}
+                            activeLabel={renderItems[row.index]!.key === activeGroupKey ? activeLabel : null}
+                            live={renderItems[row.index]!.key === activeGroupKey ? liveTurnInfo : null}
+                            reveal={renderItems[row.index]!.key === findKey}
+                          />
+                        </CompanionItemFrame>
+                      ) : (
+                        <TranscriptItem
+                          item={renderItems[row.index]!}
+                          cwd={cwd}
+                          sessionId={sessionId}
+                          active={renderItems[row.index]!.key === activeGroupKey}
+                          activeLabel={renderItems[row.index]!.key === activeGroupKey ? activeLabel : null}
+                          live={renderItems[row.index]!.key === activeGroupKey ? liveTurnInfo : null}
+                          reveal={renderItems[row.index]!.key === findKey}
+                        />
+                      )}
                     </div>
                   ))}
                 </div>
+                </>
               )}
               {autoPick && firstAnswer < 0 && renderItems.length > 0 && (
                 <div className="mx-auto max-w-3xl px-6 pt-3">
@@ -2445,6 +2633,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           </MessageMenuContext.Provider>
           </PromptExpansionContext.Provider>
           </MessageActionsContext.Provider>
+          </CompanionChatContext.Provider>
           {remember.overlay}
           <Announcer sessionId={sessionId} working={working} failed={host?.state === 'error'} permissions={permissions} cwd={cwd} turn={lastTurnRef} />
 
@@ -2662,8 +2851,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   cwd={cwd}
                   commands={commands}
                   running={running}
+                  top={boxTop}
+                  onKeyFirst={chatValue ? replyKeys : undefined}
                   placeholder={
-                    replying && !running && !otherProvider
+                    replyDraft && chatCompanion && replyStrip(replyDraft, chatCompanion.name).placeholder
+                      ? replyStrip(replyDraft, chatCompanion.name).placeholder!
+                      : replying && !running && !otherProvider
                       ? replyPlaceholder(title)
                       : runPlaceholder && !running && !otherProvider
                         ? runPlaceholder

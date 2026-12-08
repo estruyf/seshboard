@@ -543,6 +543,11 @@ export interface Engine {
    * read from. The steps are stand-in sessions there, and what each got is in `smoke-pipeline-starts.jsonl`.
    */
   smokePipelineTurn(turn: { sessionId: string; outcome: 'clean' | 'error' | 'stopped'; reply: string }): Promise<void>;
+  /**
+   * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
+   * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
+   */
+  smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }> }): void;
   /** The computer woke (`powerMonitor` `resume`, from main): scheduled runs due while it slept are dealt with now. */
   wake(): void;
   /**
@@ -1932,6 +1937,10 @@ export function createEngine(options: EngineOptions): Engine {
       return { queued: sent.queued, id: sent.messageUuid };
     },
     asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
+    relaysChanged: (sessionId, relays) => {
+      broadcast('companions.relays', { sessionId, relays });
+      remote?.companionRelaysChanged(sessionId, relays);
+    },
     stub: (label, id) => writeStub(label, id),
     askMessage: async (fromSessionId, name, text) =>
       (
@@ -4133,6 +4142,8 @@ export function createEngine(options: EngineOptions): Engine {
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
         asks: (sessionId) => companions.asks(sessionId),
+        relays: (sessionId) => companions.relays(sessionId),
+        relay: async (id, sessionId, text, quote) => void (await relayToSession({ id, sessionId, text, quote })),
         activity: (id) => {
           const a = companions.activity(id);
           return { today: a.own.today + a.started.today, week: a.own.week + a.started.week };
@@ -4763,6 +4774,39 @@ export function createEngine(options: EngineOptions): Engine {
     return env;
   };
 
+  /** Your message to a session (the message box, and To the session from a companion's chat). */
+  const sendAsYou = async (params: Parameters<Handlers<Contract>['session.send']>[0]) => {
+    // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
+    if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you' })}\n`);
+      return { sessionId: params.sessionId, messageUuid: randomUUID(), queued: false };
+    }
+    // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
+    if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
+    // Send now stops the turn first: its end is yours, not news.
+    if (params.mode === 'now') catchUp.interrupt(params.sessionId);
+    // Your prompt: the messages its agent sends other sessions count from zero again.
+    orchestrator.prompted(params.sessionId);
+    companions.prompted(params.sessionId);
+    const sent = await hosts.send(params);
+    if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
+    return sent;
+  };
+  /**
+   * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
+   * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
+   */
+  const relayToSession = async ({ id, sessionId, text, quote }: { id: string; sessionId: string; text: string; quote: { key: string; excerpt: string } }) => {
+    try {
+      companions.relayTarget(id, sessionId);
+    } catch (error) {
+      throw new RpcError('INVALID', (error as Error).message);
+    }
+    // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
+    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay' })}\n`);
+    else await sendAsYou({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+    return companions.recordRelay(id, sessionId, text, quote);
+  };
   const handlers: Handlers<Contract> = {
     ...sync.handlers,
     'system.info': async (): Promise<SystemInfo> => {
@@ -5133,18 +5177,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
     'session.create': (params) => createSession(params),
-    'session.send': async (params) => {
-      // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
-      if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
-      // Send now stops the turn first: its end is yours, not news.
-      if (params.mode === 'now') catchUp.interrupt(params.sessionId);
-      // Your prompt: the messages its agent sends other sessions count from zero again.
-      orchestrator.prompted(params.sessionId);
-      companions.prompted(params.sessionId);
-      const sent = await hosts.send(params);
-      if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
-      return sent;
-    },
+    'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
       hosts.moveQueued(sessionId, id, toIndex);
@@ -5720,6 +5753,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companions.asks': ({ sessionId }) => ({ asks: companions.asks(sessionId) }),
+    'companions.relays': ({ sessionId }) => ({ relays: companions.relays(sessionId) }),
+    'companions.relay': async (params) => ({ relay: await relayToSession(params) }),
     'companions.setRailPins': ({ ids }) => {
       try {
         companions.setRailPins(ids);
@@ -6834,12 +6869,18 @@ export function createEngine(options: EngineOptions): Engine {
       const remembered = appState.get('newSession.defaults') as { cwd?: unknown } | null;
       if (remembered?.cwd === path) appState.set('newSession.defaults', { cwd: null });
     },
+    smokeLive: ({ sessionId, messages }) => {
+      if (!options.stubQueueStarts) return;
+      transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
+    },
     smokePipelineTurn: async ({ sessionId, outcome, reply }) => {
       if (!options.stubQueueStarts) return;
       smokeReplies.set(sessionId, reply);
       const cwd = smokeHosts.get(sessionId)?.cwd ?? options.dataDir;
       standInHost({ sessionId, cwd, state: 'idle' });
       await runner?.turnEnded(sessionId, outcome, null);
+      // A session that reports back (one an orchestrator or a companion started) sends its update, as a real turn does.
+      orchestrator.turnEnded(sessionId, outcome, null);
       // A companion's own stand-in answers what it was asked from a session (`@Nova …`).
       companions.turnEnded(sessionId, outcome, null);
     },

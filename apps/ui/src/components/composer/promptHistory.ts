@@ -1,4 +1,4 @@
-import { parseRunBriefs } from '@seshboard/protocol/client';
+import { parseCompanionReply, parseRunBriefs } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 import { matches } from '../../lib/shortcuts.ts';
 
@@ -129,7 +129,8 @@ export function sessionHistory(items: readonly DisplayItem[]): string[] {
     const item = items[i]!;
     // A pipeline run's brief went with a message to its parent: ↑ brings back what you typed (sending links the run again).
     // Another session's message isn't something you typed.
-    const text = item.kind === 'user' && !item.subagent && !item.peer ? parseRunBriefs(item.text).text : item.kind === 'command' ? (item.args ? `${item.name} ${item.args}` : item.name) : '';
+    // A reply in a companion's chat brings back your words, not its quote.
+    const text = item.kind === 'user' && !item.subagent && !item.peer ? parseRunBriefs(parseCompanionReply(item.text)?.text ?? item.text).text : item.kind === 'command' ? (item.args ? `${item.name} ${item.args}` : item.name) : '';
     if (text.trim()) entries.push(text);
   }
   return withoutRepeats(entries);

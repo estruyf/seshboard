@@ -594,5 +594,25 @@ export interface CompanionAsk {
   doneAt: number | null;
 }
 
+/**
+ * A reply you sent from a companion's chat straight to one of its sessions (To the session, #424 board 10): the text
+ * went to that session as your prompt, and the companion's chat keeps this row of it. It starts no companion turn.
+ */
+export interface CompanionRelay {
+  id: string;
+  companionId: string;
+  /** The companion's chat it shows in. */
+  chatSessionId: string;
+  /** The session it went to (a job). */
+  sessionId: string;
+  /** That session's title when you sent it. */
+  title: string;
+  text: string;
+  /** The chat item it quotes (a session update) and its excerpt. */
+  quoteKey: string;
+  excerpt: string;
+  at: number;
+}
+
 /** Whether an ask still waits for its answer. */
 export const isOpenAsk = (ask: Pick<CompanionAsk, 'state'>): boolean => ask.state === 'waiting' || ask.state === 'working';

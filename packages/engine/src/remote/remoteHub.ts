@@ -89,6 +89,7 @@ import {
   NOTE_FILE_MAX,
   type NamedCompanion,
   type CompanionAsk,
+  type CompanionRelay,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -194,6 +195,9 @@ export interface RemoteFromDevice {
   answer: { toolName: string; allowed: boolean } | null;
 }
 
+/** A relay as a phone gets it: the row, without what ties it to the companion. */
+const remoteRelay = ({ id, sessionId, title, text, quoteKey, excerpt, at }: CompanionRelay) => ({ id, sessionId, title, text, quoteKey, excerpt, at });
+
 export interface RemoteHubOptions {
   db: DatabaseSync;
   appState: AppStateStore;
@@ -251,6 +255,10 @@ export interface RemoteHubOptions {
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
     /** What you asked companions from a session (`@Nova …`) and their answers. */
     asks?(sessionId: string): readonly CompanionAsk[];
+    /** A companion chat's replies sent straight to its sessions (To the session). */
+    relays?(chatSessionId: string): readonly CompanionRelay[];
+    /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
+    relay?(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): Promise<void>;
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
@@ -795,6 +803,11 @@ export class RemoteHub {
   /** The asks from a session (`@Nova …`) changed: phones watching it get them. */
   companionAsksChanged(sessionId: string, asks: readonly CompanionAsk[]): void {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.asks', { sessionId, asks: [...asks] });
+  }
+
+  /** A companion chat's relays changed: the phones watching it hear. */
+  companionRelaysChanged(sessionId: string, relays: readonly CompanionRelay[]): void {
+    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.relays', { sessionId, relays: relays.map(remoteRelay) });
   }
 
   /** A prompt opened: paired phones that want it get a push. */
@@ -1769,6 +1782,23 @@ export class RemoteHub {
       'companion.asks': ({ sessionId }) => {
         this.checkSession(sessionId);
         return { asks: [...(this.options.companions?.asks?.(sessionId) ?? [])] };
+      },
+      'companion.relays': ({ sessionId }) => {
+        this.checkSession(sessionId);
+        return { relays: (this.options.companions?.relays?.(sessionId) ?? []).map(remoteRelay) };
+      },
+      'companion.relay': async ({ id, sessionId, text, quote }) => {
+        const relay = this.companions().relay;
+        if (!relay) throw new RpcError('NOT_FOUND', 'This computer can’t send a reply straight to a session');
+        this.checkSession(sessionId);
+        try {
+          await relay(id, sessionId, text, quote);
+        } catch (error) {
+          if (error instanceof RpcError) throw error;
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} replied straight to a companion's session`);
+        return {};
       },
       'companion.notes': ({ id, path }) => {
         try {

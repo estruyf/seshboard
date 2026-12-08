@@ -58,6 +58,8 @@ import {
   type ImageAttachment,
   type NamedCompanion,
   type CompanionAsk,
+  type CompanionRelay,
+  replyExcerpt,
   type LaterDraft,
   type OrchestratorToolResult,
   type SessionStartAsk,
@@ -108,6 +110,8 @@ export interface CompanionsDeps {
   send(sessionId: string, text: string, attachments?: ImageAttachment[]): Promise<{ queued: boolean; id: string } | void>;
   /** The asks sent from a session changed (`@Nova …`): all of them, oldest first. */
   asksChanged?(sessionId: string, asks: CompanionAsk[]): void;
+  /** The replies sent from a companion's chat straight to its sessions changed (To the session). */
+  relaysChanged?(chatSessionId: string, relays: CompanionRelay[]): void;
   /** A link to a session that the receiving session's agent reads as a brief (`writeStub`). */
   stub(label: string, sessionId: string): string;
   /**
@@ -406,6 +410,35 @@ export class Companions {
       if (askId) this.setAsk(askId, { state: 'failed', error: (error as Error).message });
       throw error;
     }
+  }
+
+  // --- To the session: a reply from the chat that goes to one of its sessions ------------------------------------------
+
+  /** The replies sent from a companion's chat straight to its sessions, oldest first. */
+  relays(chatSessionId: string): CompanionRelay[] {
+    return this.deps.store.relaysIn(chatSessionId);
+  }
+
+  /** The session a reply from the chat may go to: one the companion started, else why not. */
+  relayTarget(id: string, sessionId: string): { companion: StoredCompanion; title: string } {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    if (!companion.sessionId) throw new Error(`${companion.name} has no chat yet.`);
+    const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === sessionId && s.kind !== 'own');
+    if (!started) throw new Error(`${companion.name} did not start that session.`);
+    return { companion, title: started.title };
+  }
+
+  /**
+   * Keeps the row of a reply that went from the chat straight to one of its sessions, as your prompt there (the caller
+   * sent it). The companion gets no prompt: it hears how that turn went from its usual session update.
+   */
+  recordRelay(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): CompanionRelay {
+    const { companion, title } = this.relayTarget(id, sessionId);
+    const relay: CompanionRelay = { id: randomUUID(), companionId: companion.id, chatSessionId: companion.sessionId!, sessionId, title, text: text.trim(), quoteKey: quote.key, excerpt: replyExcerpt(quote.excerpt), at: Date.now() };
+    this.deps.store.addRelay(relay);
+    this.deps.relaysChanged?.(relay.chatSessionId, this.relays(relay.chatSessionId));
+    return relay;
   }
 
   // --- Asks: `@Nova …` in a session, answered back there ---------------------------------------------------------------

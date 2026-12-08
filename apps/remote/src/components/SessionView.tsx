@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteCompanionAsk, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -13,7 +13,10 @@ import { clearDraft, loadDraft, saveDraft, type DraftKey } from '../lib/drafts.t
 import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
-import { ItemView } from './MessageView.tsx';
+import { ItemView, type ReplyChat } from './MessageView.tsx';
+import { PhoneJobChips, PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
+import { phoneAnswerQuotes, phoneJobChips, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
 import { StreamingMarkdown } from './Markdown.tsx';
@@ -51,6 +54,8 @@ import { Button, ComputerTag, RoundButton, STATUS_LABEL, StatusDot } from './ui.
 import { TriggerOrigin } from './TriggerOrigin.tsx';
 
 const PAGE = 50;
+/** The job each companion's chat shows, by its list key: kept while the app runs, not across a restart. */
+const JOB_FILTERS = new Map<string, string>();
 
 /** What goes in the message box: Ask Claude to fix… replaces what is there, Quote in message adds to it. */
 type Fill = { text: string; id: number; quote?: boolean };
@@ -172,6 +177,29 @@ export function SessionView({
       off();
     };
   }, [client, sessionId, takesAsks]);
+  // Replies in a companion's chat (#424, board 10): the one being written, the job its chips show (kept while the app
+  // runs), and the replies sent straight to a session.
+  const [replyDraft, setReplyDraft] = useState<PhoneReplyDraft | null>(null);
+  useEffect(() => setReplyDraft(null), [sessionId]);
+  const [jobFilter, setJobFilterState] = useState<string | null>(() => (ownCompanion ? (JOB_FILTERS.get(ownCompanion.key) ?? null) : null));
+  const setJobFilter = (job: string | null) => {
+    if (ownCompanion) job ? JOB_FILTERS.set(ownCompanion.key, job) : JOB_FILTERS.delete(ownCompanion.key);
+    setJobFilterState(job);
+  };
+  const [relays, setRelays] = useState<RemoteCompanionRelay[]>([]);
+  const chatOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_RELAY);
+  useEffect(() => {
+    setRelays([]);
+    if (!client || !chatOn) return;
+    let live = true;
+    // An older computer has no `companion.relays`: nothing to show.
+    void client.call('companion.relays', { sessionId }).then((r) => live && setRelays(r.relays), () => {});
+    const off = client.on('companion.relays', (event) => event.sessionId === sessionId && setRelays(event.relays));
+    return () => {
+      live = false;
+      off();
+    };
+  }, [client, sessionId, chatOn]);
   const [changes, setChanges] = useState<ChangesState | null>(null);
   const ask = useSessionAsk(sessionId);
   /** At 1280px and wider Changes is a panel on the right (remembered in this browser); below that, a sheet. */
@@ -276,7 +304,43 @@ export function SessionView({
   /** Its turn ended but a task it started still runs: still at work, so no catch-up yet. */
   const background = inBackground(session);
   const tasks = session?.background ?? [];
-  const results = resultsByCall(messages);
+  const results = useMemo(() => resultsByCall(messages), [messages]);
+  // Each item's job, the chips, and what a reply needs (a companion's own chat only).
+  const chat = useMemo(() => {
+    if (!ownCompanion || !takesAsks) return null;
+    const items = transcriptItems(messages);
+    const tags = phoneJobTags(items, ownCompanion.started, results);
+    const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
+    const day = new Date();
+    day.setHours(0, 0, 0, 0);
+    const chips = phoneJobChips(ownCompanion.started, sessions.sessions, new Set(tags.values()), day.getTime());
+    return { items, tags, starts: phoneJobStarts(items, tags), answers: phoneAnswerQuotes(items), titles, chips };
+  }, [ownCompanion, takesAsks, messages, sessions, results]);
+  const [replyFocus, setReplyFocus] = useState(0);
+  /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
+  const startReply = (key: string, route: PhoneReplyDraft['route'] = 'companion') => {
+    if (!chat) return;
+    const item = chat.items.find((i) => i.key === key);
+    const job = chat.tags.get(key) ?? null;
+    const target = item ? phoneReplyTarget(item, job ? { sessionId: job, title: chat.titles.get(job) ?? 'A session' } : null) : null;
+    if (!target) return;
+    setReplyDraft({ ...target, route: target.update && target.to.job ? route : 'companion' });
+    setReplyFocus((n) => n + 1);
+  };
+  const replyChat: ReplyChat | null =
+    chat && ownCompanion
+      ? {
+          companion: ownCompanion,
+          tags: chat.tags,
+          starts: chat.starts,
+          answers: chat.answers,
+          titles: chat.titles,
+          relays,
+          filter: jobFilter,
+          onFilter: setJobFilter,
+          onReply: (key) => startReply(key),
+        }
+      : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);
   // A run's parent goes to Archived with its sub-sessions, as on the computer.
   const treeRun = takesPipelines ? runs.parent : null;
@@ -499,8 +563,10 @@ export function SessionView({
           {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.questions.length > 0} onOpen={() => setCompanionSheet('activity')} />}
           {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
           {starter && <StartedByCompanion name={starter.name} onOpen={starter.sessionId && onOpenSession ? () => onOpenSession(starter.sessionId!) : null} />}
+          {chat && <PhoneJobChips chips={chat.chips} selected={jobFilter} onPick={setJobFilter} />}
           <Transcript
             messages={messages}
+            chat={replyChat}
             results={results}
             streaming={streaming}
             working={working}
@@ -576,8 +642,15 @@ export function SessionView({
               working={working}
               answering={Boolean(open)}
               reply={session?.provider ? null : (session?.suggestion ?? null)}
-              idle={idlePlaceholder}
+              idle={replyDraft?.to.job ? `Reply about ${replyDraft.to.job.title}` : idlePlaceholder}
               who={ownCompanion?.name ?? 'Claude'}
+              focus={replyFocus}
+              top={
+                replyDraft && ownCompanion ? (
+                  <PhoneReplyStrip draft={replyDraft} companion={ownCompanion} onRoute={features.includes(REMOTE_FEATURE_COMPANION_RELAY) ? (route) => setReplyDraft({ ...replyDraft, route }) : null} onCancel={() => setReplyDraft(null)} />
+                ) : null
+              }
+              onCancelTop={replyDraft ? () => setReplyDraft(null) : undefined}
               onStop={stop}
               onSend={async (text, images, files, mode) => {
                 // With a prompt open, what you type is the answer: no, and do this instead (as on the computer).
@@ -586,6 +659,16 @@ export function SessionView({
                   const result = await answer(client!, open, { behavior: 'deny', message: text }, session?.title);
                   if (result === 'gone') onRefresh();
                   if (result === 'failed') throw new Error("The answer didn't reach your computer.");
+                  return;
+                }
+                // A reply in a companion's chat: to the companion with its quote, or straight to the session.
+                if (replyDraft && ownCompanion) {
+                  const out = phoneReplySend(replyDraft, text);
+                  if (out.kind === 'session') {
+                    if (images.length || files.length) throw new Error("Attachments can't go straight to a session from here.");
+                    await client!.call('companion.relay', { id: ownCompanion.id, sessionId: out.sessionId, text: out.text, quote: out.quote });
+                  } else await send(out.prompt, images, files, mode);
+                  setReplyDraft(null);
                   return;
                 }
                 await send(text, images, files, mode);
@@ -670,7 +753,10 @@ function Transcript({
   asks,
   companions,
   onOpenSession,
+  chat = null,
 }: {
+  /** A companion's own chat: its jobs, quotes, filter and replies (#424, board 10). */
+  chat?: ReplyChat | null;
   messages: RemoteMessage[];
   results: ReturnType<typeof resultsByCall>;
   streaming: Streaming;
@@ -694,7 +780,56 @@ function Transcript({
   onOpenSession: ((sessionId: string) => void) | null;
 }) {
   const items = useMemo(() => transcriptItems(messages), [messages]);
-  const rows = useMemo(() => withCompanionAsks(items, asks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), [items, asks, messages]);
+  const asked = useMemo(() => withCompanionAsks(items, asks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), [items, asks, messages]);
+  // A companion's chat: its replies sent straight to a session put in by time, then the job filter.
+  const rows = useMemo<Array<(typeof asked)[number] | { kind: 'relay'; key: string; relay: RemoteCompanionRelay }>>(() => {
+    if (!chat) return asked;
+    const times = new Map(messages.map((m) => [m.uuid, m.timestamp]));
+    const relays = [...chat.relays].sort((a, b) => a.at - b.at);
+    const merged: Array<(typeof asked)[number] | { kind: 'relay'; key: string; relay: RemoteCompanionRelay }> = [];
+    let next = 0;
+    for (const row of asked) {
+      const at = row.kind === 'item' ? (times.get(row.key.split(':')[0]!) ?? null) : row.ask.at;
+      while (next < relays.length && at !== null && relays[next]!.at < at) merged.push({ kind: 'relay', key: `relay:${relays[next]!.id}`, relay: relays[next++]! });
+      merged.push(row);
+    }
+    while (next < relays.length) merged.push({ kind: 'relay', key: `relay:${relays[next]!.id}`, relay: relays[next++]! });
+    const job = chat.filter;
+    if (!job) return merged;
+    const start = chat.starts.get(job);
+    return merged.filter((row) => (row.kind === 'relay' ? row.relay.sessionId === job : row.kind === 'item' ? chat.tags.get(row.key) === job || row.key === start : false));
+  }, [asked, chat, messages]);
+  // A quote jumps to what it quotes and flashes it: All first when the filter hides it, earlier pages when it isn't loaded.
+  const [flash, setFlash] = useState<string | null>(null);
+  const jumping = useRef<string | null>(null);
+  const tryJump = () => {
+    const key = jumping.current;
+    if (!key) return;
+    if (folded) return onUnfold();
+    const el = scroller.current?.querySelector(`[data-remote-item="${CSS.escape(key)}"]`);
+    if (el) {
+      jumping.current = null;
+      atEnd.current = false;
+      el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      setFlash(null);
+      requestAnimationFrame(() => setFlash(key));
+      return;
+    }
+    if (chat?.filter && items.some((i) => i.key === key)) return chat.onFilter(null);
+    if (hasMore) return onOlder();
+    jumping.current = null;
+    toast('That message is no longer in this chat');
+  };
+  useEffect(tryJump, [rows, hasMore, folded]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = setTimeout(() => setFlash(null), 1_200);
+    return () => clearTimeout(timer);
+  }, [flash]);
+  const jump = (key: string) => {
+    jumping.current = key;
+    tryJump();
+  };
   const lastKey = items.at(-1)?.key;
   const companionOf = (sessionId: string) => companions.find((c) => c.sessionId === sessionId) ?? null;
   const openChat = (c: ListedCompanion | null) => (c?.sessionId && onOpenSession ? () => onOpenSession(c.sessionId!) : null);
@@ -786,16 +921,52 @@ function Transcript({
                 </div>
               )}
               <div className="flex flex-col gap-4">
+                {chat?.filter && (
+                  <p className="text-meta text-muted" data-reply-filter-line>
+                    Showing {chat.titles.get(chat.filter) ?? 'one session'} ·{' '}
+                    <button type="button" onClick={() => chat.onFilter(null)} className="text-link underline-offset-2 hover:underline" data-reply-show-all>
+                      Show all
+                    </button>
+                  </p>
+                )}
                 {rows.map((row) => {
+                  if (row.kind === 'relay') return <PhoneRelayRow key={row.key} relay={row.relay} companion={chat?.companion ?? null} onJump={jump} onOpen={onOpenSession} />;
                   if (row.kind === 'ask') {
                     const companion = companions.find((c) => c.id === row.ask.companionId) ?? null;
                     return <CompanionAskView key={row.key} ask={row.ask} companion={companion} onOpen={openChat(companion)} />;
                   }
                   const item = row.item;
                   const end = item.kind === 'text' ? ends.get(item.key) : undefined;
+                  const replyable = chat && !(working && item.key === lastKey) ? phoneReplyTarget(item, null) !== null : false;
+                  const answer = chat?.answers.get(item.key);
+                  const job = chat?.tags.get(item.key);
+                  const view = (
+                    <ItemView
+                      item={item}
+                      results={results}
+                      live={working && item.key === lastKey}
+                      onRead={end ? () => setReading(item.key) : undefined}
+                      onQuote={onQuote}
+                      companionOf={companionOf}
+                      onOpenSession={onOpenSession}
+                      reply={chat ? { companion: chat.companion, onReply: replyable ? () => chat.onReply(item.key) : null, onJump: jump } : null}
+                    />
+                  );
                   return (
                     <Fragment key={item.key}>
-                      <ItemView item={item} results={results} live={working && item.key === lastKey} onRead={end ? () => setReading(item.key) : undefined} onQuote={onQuote} companionOf={companionOf} onOpenSession={onOpenSession} />
+                      <div className={`rounded-xl ${flash === item.key ? 'reply-flash' : ''}`} data-remote-item={item.key} data-reply-job-of={job}>
+                        {/* The companion's answer to your reply: its name and the job, then a quote of what you wrote. */}
+                        {chat && answer && (
+                          <div className="mb-1.5" data-reply-answer={answer.replyKey}>
+                            <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
+                              <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
+                              {job && <span className="min-w-0 truncate rounded bg-text/6 px-1.5 text-muted">{chat.titles.get(job) ?? 'A session'}</span>}
+                            </p>
+                            <PhoneQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={jump} />
+                          </div>
+                        )}
+                        {replyable ? <SwipeToReply onReply={() => chat!.onReply(item.key)}>{view}</SwipeToReply> : view}
+                      </div>
                       {end && (
                         <p className="-mt-3 text-meta whitespace-nowrap text-faint tabular-nums" data-turn-meta>
                           {turnLine(end)}
@@ -968,6 +1139,9 @@ function Composer({
   reply,
   idle,
   who = 'Claude',
+  focus = 0,
+  top = null,
+  onCancelTop,
   onStop,
   onSend,
   onError,
@@ -993,6 +1167,12 @@ function Composer({
   idle?: string | undefined;
   /** Who the box speaks to when nothing else says: Claude, or a companion in its own chat. */
   who?: string;
+  /** Changing it focuses the box (a reply started). */
+  focus?: number;
+  /** A strip over the box (the message you reply to, in a companion's chat). */
+  top?: ReactNode;
+  /** Escape in the box takes the strip away. */
+  onCancelTop?: () => void;
   onStop: () => void;
   onSend: (text: string, images: RemoteImage[], files: RemoteFile[], mode: SendMode) => Promise<void>;
   onError: (message: string) => void;
@@ -1015,6 +1195,9 @@ function Composer({
     el.setSelectionRange(el.value.length, el.value.length);
   }, [fine]);
   useEffect(() => saveDraft(draft, text), [sessionId, text]);
+  useEffect(() => {
+    if (focus) box.current?.focus();
+  }, [focus]);
   useEffect(() => {
     if (!fill) return;
     const next = fill.quote ? withQuote(box.current?.value ?? '', fill.text) : fill.text;
@@ -1091,6 +1274,11 @@ function Composer({
       onFocus={() => onFocusChange(true)}
       onBlur={() => onFocusChange(false)}
       onKeyDown={(event) => {
+        if (event.key === 'Escape' && onCancelTop) {
+          event.preventDefault();
+          onCancelTop();
+          return;
+        }
         // A new line on a list item starts the next one: Shift+Enter with a keyboard, Return on a phone's.
         if (continueListKey(event, fine, setText)) return;
         // Tab takes the suggested reply into the empty box, to change it before it goes.
@@ -1131,6 +1319,7 @@ function Composer({
         data-remote-composer
       >
         {replyChip('flex min-w-0 pb-2')}
+        {top}
         <AttachmentTray state={attachments} className="pb-2" />
         <div className={`flex flex-col rounded-[24px] border bg-card px-2.5 pt-1 pb-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
           {field('max-h-48 min-h-11 w-full resize-none bg-transparent px-1.5 py-2.5 text-body text-text outline-none [field-sizing:content] placeholder:text-faint')}
@@ -1189,6 +1378,7 @@ function Composer({
       onDrop={attachments.dropProps.onDrop}
     >
       {replyChip('mx-auto flex w-full max-w-3xl min-w-0 pb-2')}
+      {top && <div className="mx-auto w-full max-w-3xl">{top}</div>}
       <AttachmentTray state={attachments} className="mx-auto w-full max-w-3xl pb-2" />
       <div className={`mx-auto flex w-full max-w-3xl items-end gap-2 rounded-xl border bg-card p-1.5 pl-1.5 transition-[border-color,box-shadow] focus-within:border-accent-ink focus-within:ring-4 focus-within:ring-accent/20 ${dragging ? 'border-accent-ink ring-4 ring-accent/20' : 'border-edge'}`}>
         <AttachButton state={attachments} disabled={disabled || answering} title={answering ? 'Answer the prompt first' : undefined} />

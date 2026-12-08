@@ -1529,6 +1529,26 @@ export const SHORTCUTS = [
     when: inSession,
     where: "composer",
   },
+  {
+    id: "companion.reply-pick",
+    keys: ["alt+arrowup", "alt+arrowdown"],
+    action: "Highlight a message to reply to",
+    section: "composer",
+    context: "In a companion's chat, with the message box empty",
+    note: "Esc takes the highlight off",
+    when: inSession,
+    where: "composer",
+  },
+  {
+    id: "companion.reply",
+    keys: ["r"],
+    action: "Reply to the highlighted message",
+    section: "composer",
+    context: "In a companion's chat, with a message highlighted and the message box empty",
+    note: "The reply quotes it. Esc or × cancels the reply",
+    when: inSession,
+    where: "composer",
+  },
 
   // Permissions and questions
   {

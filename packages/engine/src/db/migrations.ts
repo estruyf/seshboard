@@ -1390,4 +1390,20 @@ export const migrations: readonly string[] = [
     favicon TEXT NOT NULL
   );
   `,
+  // v90: replies sent from a companion's chat straight to one of its sessions (To the session, #424 board 10): the row
+  // the chat shows for each. The prompt is in that session's transcript; this row is in nothing else: keep it when rebuilding.
+  `
+  CREATE TABLE companion_relays (
+    id              TEXT PRIMARY KEY,
+    companion_id    TEXT NOT NULL,
+    chat_session_id TEXT NOT NULL,
+    session_id      TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    text            TEXT NOT NULL,
+    quote_key       TEXT NOT NULL,
+    excerpt         TEXT NOT NULL,
+    at              INTEGER NOT NULL
+  );
+  CREATE INDEX companion_relays_chat ON companion_relays (chat_session_id, at);
+  `,
 ];

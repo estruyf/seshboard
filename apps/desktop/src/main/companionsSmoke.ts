@@ -19,6 +19,8 @@ export interface CompanionsSmoke {
   logs: { starts: string; tools: string };
   /** A throwaway git repository, added as a project in the engine only; `remove` takes both away. */
   project(): { path: string; remove(): void };
+  /** Messages in a stand-in's conversation, as its agent would have written them (the engine's `smokeLive`). */
+  live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }>): void;
   /** Ends a stand-in's turn with a reply, as its agent would (the engine's `smokePipelineTurn`). */
   endTurn(sessionId: string, reply: string): Promise<void>;
   /** A stand-in session's state (the engine's `smokeQueueHost`). */
@@ -389,6 +391,11 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
 
+    // Replies (#424, board 10): two session updates arrive, a reply quotes the first, a quote jumps back, To the session
+    // goes to the second session only, and the chips filter the chat to one job.
+    const replies = await runCompanionReplies(win, deps, { name, row, ownId, ownFolder, first: workerId, second: allowedId });
+    if (!replies.startsWith('ok')) return replies;
+
     // The companion owns the attention of what it started: the finished session waits for no review, its reply shows on
     // its row, and the session's question is named there.
     const quiet = await runCompanionAttention(win, deps, { name, row, workerId, ownId, ownFolder, projectPath: project.path });
@@ -403,7 +410,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's three steps (Who, Where, How much on its own) created Smokey with its role and persona, Back kept its name and step 3 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Delete automation offered no Allow; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's three steps (Who, Where, How much on its own) created Smokey with its role and persona, Back kept its name and step 3 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Delete automation offered no Allow; ${replies.slice(4)}; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId, ...viewIds].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');
@@ -502,6 +509,114 @@ async function runCompanionAttention(win: BrowserWindow, deps: CompanionsSmoke, 
     return `ok: the session ${name} started finished without waiting for a review, ${name}’s row said New reply, and named the session when it asked for something, which a click opened`;
   } finally {
     await js(win, 'window.__smoke.summaries.clear()');
+  }
+}
+
+/**
+ * Replies in a companion's chat (#424, board 10). Its two started sessions end their turns, so two session updates go to
+ * its stand-in. The stand-in writes no transcript, so the step puts in its conversation what its agent would have (its
+ * start_session calls, the updates as they were sent, its answers). Reply on the first update shows the strip; the prompt
+ * sent parses as a reply with that job. Once in the chat, the reply shows its quote (never its head), the companion's
+ * answer quotes it, and a click on the quote flashes the update. To the session on the second update sends the text to
+ * that session only and shows a row of it. The second job's chip shows only its items; All brings back the rest.
+ */
+async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, ids: { name: string; row: string; ownId: string; ownFolder: string; first: string; second: string }): Promise<string> {
+  const { name, row, ownId, first, second } = ids;
+  if (!first || !second) return 'replies need two sessions the companion started';
+  type Sent = { kind: string; sessionId: string; text?: string; from?: string };
+  const sends = () => lines<Sent>(deps.logs.starts).filter((l) => l.kind === 'send');
+  const before = sends().length;
+  await deps.home();
+  await deps.endTurn(first, 'Fixed the redirect.');
+  await deps.endTurn(second, 'Done by the rule.');
+  const updateFor = (id: string) => sends().slice(before).find((l) => l.sessionId === ownId && l.text?.startsWith('Session update') && l.text.includes(`(${id})`))?.text;
+  if (!(await until(() => !!updateFor(first) && !!updateFor(second), 8_000))) return `two session updates did not reach the companion (${JSON.stringify(sends().slice(before).map((l) => l.sessionId))})`;
+
+  // What its agent would have written in its conversation: the stand-in writes none, so the step puts it there.
+  let at = Date.now() - 60_000;
+  const record = (type: 'user' | 'assistant', content: unknown) => ({ type, uuid: randomUUID(), content, timestamp: new Date((at += 1_000)).toISOString() });
+  const startCall = (id: string, title: string) => {
+    const call = `toolu_${randomUUID().replaceAll('-', '').slice(0, 20)}`;
+    return [record('assistant', [{ type: 'tool_use', id: call, name: 'mcp__seshboard__start_session', input: { title } }]), record('user', [{ type: 'tool_result', tool_use_id: call, content: `The user allowed it. Started "${title}" in the project as session ${id}, in its own worktree.` }])];
+  };
+  const opening = record('user', 'Fix the smoke redirect, and start whatever the rule allows.');
+  const records = [opening, ...startCall(first, 'Fix the smoke redirect'), ...startCall(second, 'Allowed by a rule'), record('assistant', [{ type: 'text', text: 'Started both.' }])];
+  const first1 = record('user', updateFor(first));
+  records.push(first1, record('assistant', [{ type: 'text', text: 'The redirect fix is done.' }]));
+  const second1 = record('user', updateFor(second));
+  records.push(second1, record('assistant', [{ type: 'text', text: 'The second one finished too.' }]));
+  deps.live(ownId, records);
+  const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
+  try {
+    const openChat = async () => {
+      await deps.home();
+      await js(win, `${row}.click()`);
+      return waitInPage(win, `!!${chat}?.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]')`, 8_000);
+    };
+    if (!(await openChat()) && !(await openChat())) return `the companion’s chat did not show the two session updates (${String(await js(win, `${chat}?.querySelector('[data-transcript]')?.innerText.slice(0, 300) ?? 'no chat'`))})`;
+    // The chips: All and one per job.
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-job-chips][role=tablist] [data-job-chip="all"][aria-selected=true]') && !!${chat}.querySelector('[data-job-chip="${first}"]') && !!${chat}.querySelector('[data-job-chip="${second}"]')`, 3_000))) return 'the chat has no job chips for its two sessions';
+
+    // Reply on the first update: the strip names the companion and the job, and the box says what it is for.
+    await js(win, `${chat}.querySelector('[data-reply-target="${first1.uuid}"] [data-reply-button]').click()`);
+    const box = `[data-current-session="${ownId}"] textarea[data-composer]`;
+    if (!(await waitInPage(win, `${chat}.querySelector('[data-reply-strip="${first1.uuid}"]')?.innerText.includes('Replying to ${name}') && document.querySelector('${box}')?.placeholder === 'Reply about Fix the smoke redirect' && document.activeElement === document.querySelector('${box}')`, 3_000))) return `Reply did not show the strip, the placeholder or focus the box (${String(await js(win, `document.querySelector('${box}')?.placeholder`))})`;
+    await deps.shotBoth('companion-reply-strip');
+    // Esc cancels it; Reply again for the rest.
+    await js(win, `document.querySelector('${box}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!${chat}.querySelector('[data-reply-strip]')`, 2_000))) return 'Esc did not cancel the reply';
+    await js(win, `${chat}.querySelector('[data-reply-target="${first1.uuid}"] [data-reply-button]').click()`);
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-reply-strip="${first1.uuid}"]')`, 2_000))) return 'Reply did not come back after Esc';
+    const toOwn = () => sends().filter((l) => l.sessionId === ownId).length;
+    const ownBefore = toOwn();
+    await setFieldValue(win, box, 'Can it also cover the expired-token case?');
+    await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-composer-submit]').click()`);
+    if (!(await until(() => toOwn() > ownBefore, 5_000))) return 'the reply did not reach the companion';
+    const prompt = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
+    // Main reads the prompt's comment itself: `parseCompanionReply` is in the protocol's client, which main doesn't load.
+    const [head = '', quote = ''] = prompt.split('\n');
+    if (!head.startsWith('Replying to your update on "Fix the smoke redirect"') || !head.endsWith(`<!-- reply-to key=${first1.uuid} job=${first} -->`) || !quote.startsWith('> ') || !prompt.endsWith('\n\nCan it also cover the expired-token case?')) return `the sent prompt is not a reply to the first update with its job (${JSON.stringify(prompt.slice(0, 200))})`;
+    if (!(await waitInPage(win, `!${chat}.querySelector('[data-reply-strip]')`, 2_000))) return 'the strip stayed after sending';
+
+    // In the chat (as Claude Code writes your prompt), with the companion's answer after it.
+    at = Math.max(at, Date.now());
+    const reply = record('user', prompt);
+    deps.live(ownId, [reply, record('assistant', [{ type: 'text', text: 'Yes, I asked it to add that case.' }])]);
+    const bubble = `${chat}.querySelector('[data-companion-reply-to="${first1.uuid}"]')`;
+    if (!(await waitInPage(win, `!!${bubble}?.querySelector('[data-reply-quote="${first1.uuid}"]') && !!${chat}.querySelector('[data-reply-answer="${reply.uuid}"]')`, 8_000))) return 'your reply shows no quote, or the companion’s answer does not quote it';
+    if (await js(win, `${bubble}.innerText.includes('Replying to') || ${bubble}.innerText.includes('reply-to')`)) return 'your reply shows its raw head';
+    if (!(await js(win, `${bubble}.querySelector('[data-reply-quote]').innerText.includes('Fix the smoke redirect') && ${chat}.querySelector('[data-reply-answer="${reply.uuid}"]').innerText.includes('Fix the smoke redirect')`))) return 'the quote or the answer has no job chip';
+    await deps.shotBoth('companion-reply');
+    await js(win, `${bubble}.querySelector('[data-reply-quote]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('.reply-flash [data-session-update="${first}"]')`, 3_000))) return 'a click on the quote did not flash the update';
+
+    // To the session on the second update: the text goes to that session only, and the chat keeps a row of it.
+    await js(win, `${chat}.querySelector('[data-reply-target="${second1.uuid}"] [data-reply-in-session]').click()`);
+    if (!(await waitInPage(win, `${chat}.querySelector('[data-reply-strip="${second1.uuid}"]')?.dataset.replyRoute === 'session' && ${chat}.querySelector('[data-reply-route-option="session"]')?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Reply in session did not open the strip with To the session';
+    const ownBeforeRelay = toOwn();
+    const relaysBefore = sends().filter((l) => l.sessionId === second && l.from === 'relay').length;
+    await setFieldValue(win, box, 'Add a changelog line too.');
+    await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-composer-submit]').click()`);
+    if (!(await until(() => sends().filter((l) => l.sessionId === second && l.from === 'relay').length > relaysBefore, 5_000))) return 'To the session did not send to the second session';
+    const relayed = sends().filter((l) => l.sessionId === second && l.from === 'relay').at(-1)!;
+    if (relayed.text !== 'Add a changelog line too.') return `the session got ${JSON.stringify(relayed.text)}, not your words`;
+    if (!(await waitInPage(win, `${chat}.querySelector('[data-companion-relay="${second}"]')?.innerText.includes('Add a changelog line too.')`, 5_000))) return 'the chat shows no row of the reply sent to the session';
+    if (toOwn() !== ownBeforeRelay) return 'To the session also sent the companion a prompt';
+
+    // The second job's chip: only its items (its update, its answer, the row), plus the message that started it.
+    await js(win, `${chat}.querySelector('[data-job-chip="${second}"]').click()`);
+    const filtered = `!!${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-companion-relay="${second}"]') && !!${chat}.querySelector('[data-reply-filter-line]')?.innerText.includes('Allowed by a rule')`;
+    if (!(await waitInPage(win, filtered, 3_000))) return `the second job's chip did not filter the chat (${String(await js(win, `${chat}.querySelector('[data-transcript]')?.innerText.slice(0, 300)`))})`;
+    if (!(await js(win, `!!${chat}.querySelector('[data-message-key="${opening.uuid}"]')`))) return 'the filter hid the message that started the job';
+    await deps.shotBoth('companion-reply-chips');
+    // A quote of a message the filter hides shows All first, then flashes it.
+    await js(win, `${chat}.querySelector('[data-job-chip="${first}"]').click()`);
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-companion-reply-to="${first1.uuid}"]') && !${chat}.querySelector('[data-session-update="${second}"]')`, 3_000))) return 'the first job’s chip did not show its reply';
+    await js(win, `${chat}.querySelector('[data-job-chip="all"]').click()`);
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-reply-filter-line]')`, 3_000))) return 'All did not bring everything back';
+    return `ok: two session updates arrived; Reply showed the strip with Replying to ${name}, the job and "Reply about Fix the smoke redirect", Esc cancelled it; the sent prompt read back as a reply with the first job; your reply showed its quote (not its head), ${name}'s answer quoted it with the job, and the quote flashed the update; To the session sent the text to the second session only and left a row; the chips filtered to one job with its starting message, and All brought everything back`;
+  } finally {
+    await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
   }
 }
 
