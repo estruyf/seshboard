@@ -22,6 +22,9 @@ const subscribe = (listener: () => void) => {
 };
 const seenNow = () => canSee(bridge?.windowShown?.() ?? true, typeof document === 'undefined' ? 'visible' : document.visibilityState);
 
+/** Whether this window can be seen now, and re-renders when that changes (for views that ask for things only while on screen). */
+export const useWindowSeen = (): boolean => useSyncExternalStore(subscribe, seenNow, () => true);
+
 /** The sessions each engine connection of this window watches the stream of. */
 const watching = new WeakMap<object, ReturnType<typeof createWatchCounts>>();
 const countsFor = (client: object) => {

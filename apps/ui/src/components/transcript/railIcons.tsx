@@ -1,4 +1,4 @@
-import { Bot, FileDiff, Folder, Globe, MessageCircleQuestion, NotebookPen, ScrollText, SquareTerminal } from 'lucide-react';
+import { Bot, FileDiff, Folder, Globe, MessageCircleQuestion, NotebookPen, ScrollText, Smartphone, SquareTerminal } from 'lucide-react';
 
 /** The rail's icons for Seshboard's own tools, shared by a session here and one on another computer. */
 export const RAIL_ICONS = {
@@ -6,6 +6,7 @@ export const RAIL_ICONS = {
   changes: <FileDiff size={17} aria-hidden />,
   terminal: <SquareTerminal size={17} aria-hidden />,
   web: <Globe size={17} aria-hidden />,
+  simulator: <Smartphone size={17} aria-hidden />,
   ask: <MessageCircleQuestion size={17} aria-hidden />,
   agents: <Bot size={17} aria-hidden />,
   commands: <ScrollText size={17} aria-hidden />,

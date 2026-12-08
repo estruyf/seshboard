@@ -136,6 +136,8 @@ export interface PaletteContext {
   favorites?: number;
   /** How many bookmarks there are (Open bookmark…). */
   bookmarks?: number;
+  /** How many simulators are booted, once the list was asked for (Shut down simulator); 0 before. */
+  simulatorsBooted?: number;
   /** Settings › Conversation › Catch-up: "Show catch-ups folded"; null while catch-up summaries are off. */
   catchUpFolded: boolean | null;
   /** The queue: how many items, how many are ready, and the first ready one ("Start next in queue"). */
