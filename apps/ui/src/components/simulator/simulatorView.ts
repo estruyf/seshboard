@@ -13,6 +13,9 @@ export const SIMULATOR_COVERS = 'Covers iOS Simulators (on a Mac, with Xcode) an
 export const SIMULATOR_CONTROL_DETAIL =
   'With this on, the agent in a session (Claude Code, Copilot or Codex) can use a simulator you boot: read the screen, tap, type and take pictures. One session uses a simulator at a time, and you can take it back in the panel. Sessions you start or resume after you change it get it or lose it.';
 
+/** Settings › Simulator › Show the device frame, shared with Settings search. */
+export const SIMULATOR_FRAME_DETAIL = 'Draws an iPhone or iPad inside its bezel in the Simulator panel, turned with the device when you rotate it. It needs SimDeck. Android emulators have no frame.';
+
 /** A simulator as the picker names it: "iPhone 17 Pro · iOS 27.2". */
 export const simulatorLabel = (simulator: Pick<Simulator, 'name' | 'os'>): string => (simulator.os ? `${simulator.name} · ${simulator.os}` : simulator.name);
 

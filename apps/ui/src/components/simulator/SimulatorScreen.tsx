@@ -6,6 +6,7 @@ import { useSimulators } from '../../state/simulatorStore.ts';
 import { useWindowSeen } from '../../state/streamWatch.ts';
 import { toast } from '../../state/toastStore.ts';
 import { isAppShortcut } from './appShortcut.ts';
+import { DeviceFrame } from './DeviceFrame.tsx';
 import { createInputQueue, type InputQueue } from './inputQueue.ts';
 import { buttonMessage, CHANNEL_KEY_MS, channelKeys, createFrameCoalescer, createThrottle, heldAfter, keyMessage, releaseMessage, settleDelay, touchMessage, touchPoint, type ChannelMessage, type FrameCoalescer, type TouchPhase } from './liveInput.ts';
 import { canStream, openLiveStream, type LiveStream } from './liveStream.ts';
@@ -315,6 +316,7 @@ export function SimulatorScreen({
 
   return (
     <div className="flex min-h-0 flex-1 p-3" data-simulator-body="screen">
+      <DeviceFrame simulator={simulator} picture={picture}>
       <div
         ref={boxRef}
         role="application"
@@ -368,6 +370,7 @@ export function SimulatorScreen({
           </p>
         )}
       </div>
+      </DeviceFrame>
     </div>
   );
 }

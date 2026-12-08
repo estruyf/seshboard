@@ -13,7 +13,7 @@ import { SIDE_PANEL_DETAIL, SIDE_PANEL_HALF_DETAIL } from '../transcript/sidePan
 import { ESCAPE_TWICE_DETAIL } from '../composer/escapeStop.ts';
 import { QUICK_REPLY_DETAIL } from '../composer/quickReply.ts';
 import { BROWSER_CONTROL_DETAIL, BROWSER_SCRIPTS_DETAIL, BROWSER_SEARCH_DETAIL, BROWSER_DETAIL, SITE_ACTIONS_DETAIL, VISUALS_DETAIL, WEB_PREVIEW_DETAIL } from '../general/visualsCopy.ts';
-import { SIMULATOR_CONTROL_DETAIL, SIMULATOR_COVERS } from '../simulator/simulatorView.ts';
+import { SIMULATOR_CONTROL_DETAIL, SIMULATOR_COVERS, SIMULATOR_FRAME_DETAIL } from '../simulator/simulatorView.ts';
 import type { SettingEntry } from './searchSettings.ts';
 
 /**
@@ -162,6 +162,14 @@ export function settingsIndex(): SettingEntry[] {
       detail: SIMULATOR_CONTROL_DETAIL,
       keywords: 'agent claude copilot codex simulator emulator ios android iphone ipad phone mobile app tools control tap type screenshot xcode',
       target: '[data-simulator-control-setting]',
+    },
+    {
+      id: 'simulator-frame',
+      page: 'simulator',
+      label: 'Show the device frame',
+      detail: SIMULATOR_FRAME_DETAIL,
+      keywords: 'simulator iphone ipad ios bezel chrome device frame rotate landscape mobile phone',
+      target: '[data-simulator-frame-setting]',
     },
     {
       id: 'simulator-status',
