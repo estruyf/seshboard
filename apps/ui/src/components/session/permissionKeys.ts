@@ -22,6 +22,15 @@ export type KeyTarget =
   /** Any other control somewhere else. */
   | 'other';
 
+/**
+ * Places that take the keys they are given as their own input: the simulator's screen types them into the simulator.
+ * Escape there is the simulator's, and digits are text, so neither may answer the session's card.
+ */
+export const KEY_CAPTURE_SELECTOR = '[data-simulator-screen]';
+
+/** The element is, or sits in, a place that captures keys (`KEY_CAPTURE_SELECTOR`). */
+export const capturesKeys = (el: { closest(selector: string): unknown } | null): boolean => el !== null && el.closest(KEY_CAPTURE_SELECTOR) !== null;
+
 export type CardKind = 'tool' | 'question' | 'plan';
 
 export type CardKeyAction = { type: 'allow' } | { type: 'deny' } | { type: 'pick'; index: number } | { type: 'enter' } | null;

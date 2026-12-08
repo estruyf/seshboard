@@ -122,6 +122,16 @@ export function helperProgressLine(helper: SimulatorSetup['helper'] | undefined)
 /** The rows to show in the panel's empty state: what needs something from you, and what is being set up now. */
 export const setupProblems = (rows: readonly SetupRow[]): SetupRow[] => rows.filter((row) => !row.ok || row.busy);
 
+/**
+ * The setup rows for the panel's empty state: SimDeck's, and the one for each kind of simulator that is missing its
+ * tools only when that is all there is. Without Xcode but with Android emulators listed (or the other way round) the
+ * missing half is no news there; Settings › Simulator still lists everything.
+ */
+export function panelSetupRows(rows: readonly SetupRow[], simulators: readonly Pick<Simulator, 'platform'>[]): SetupRow[] {
+  const has = (platform: Simulator['platform']) => simulators.some((s) => s.platform === platform);
+  return setupProblems(rows).filter((row) => (row.id === 'android' ? !has('ios') : row.id === 'xcode' ? !has('android') : true));
+}
+
 /** What the empty state says when no simulator exists at all. */
 export function noSimulatorsLine(platform: string): string {
   return platform === 'darwin'

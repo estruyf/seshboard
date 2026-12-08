@@ -1,6 +1,6 @@
-import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Power, Smartphone, X } from 'lucide-react';
+import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Lock, Power, Smartphone, X } from 'lucide-react';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { addSimulatorShotToMessage, bootSimulator, pressSimulatorButton, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
+import { addSimulatorShotToMessage, bootSimulator, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
 import { loadSimulators, useSimulatorList, useSimulators } from '../../state/simulatorStore.ts';
 import { Menu } from '../Menu.tsx';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
@@ -8,7 +8,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { SimulatorChoose } from './SimulatorChoose.tsx';
-import { SimulatorScreen, type SimulatorShot } from './SimulatorScreen.tsx';
+import { SimulatorScreen, type SimulatorControl, type SimulatorShot } from './SimulatorScreen.tsx';
 import { chooseSimulator, heldByOther, heldByPerson, panelBody, simulatorLabel } from './simulatorView.ts';
 
 interface SimulatorPanelProps {
@@ -41,14 +41,12 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
   const shotRef = useRef<SimulatorShot | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
-  const [pressing, setPressing] = useState<string | null>(null);
+  const controlRef = useRef<SimulatorControl | null>(null);
+  const [takingBack, setTakingBack] = useState(false);
   const shuttingDown = simulator?.busy === 'shutting-down';
 
-  const press = (button: 'home' | 'back') => {
-    if (!simulator || pressing) return;
-    setPressing(button);
-    void pressSimulatorButton(simulator.id, button).finally(() => setPressing(null));
-  };
+  // The buttons join the screen's queue, so a press keeps its place among taps and typing.
+  const press = (button: 'home' | 'back' | 'lock') => controlRef.current?.press(button);
 
   const onPanelKey = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape') return;
@@ -84,11 +82,11 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
         </header>
         {body === 'screen' && simulator && (
           <div className="flex items-center gap-0.5 px-2.5 pb-2" role="toolbar" aria-label="Simulator" data-simulator-toolbar>
-            <Button variant="quiet" size="sm" icon={<House size={14} aria-hidden />} aria-label="Home" aria-busy={pressing === 'home' || undefined} disabled={pressing !== null} onClick={() => press('home')} data-simulator-home>
+            <Button variant="quiet" size="sm" icon={<House size={14} aria-hidden />} aria-label="Home" onClick={() => press('home')} data-simulator-home>
               <span className="@max-[420px]/toolbar:hidden">Home</span>
             </Button>
             {simulator.platform === 'android' && (
-              <Button variant="quiet" size="sm" icon={<ArrowLeft size={14} aria-hidden />} aria-label="Back" aria-busy={pressing === 'back' || undefined} disabled={pressing !== null} onClick={() => press('back')} data-simulator-back>
+              <Button variant="quiet" size="sm" icon={<ArrowLeft size={14} aria-hidden />} aria-label="Back" onClick={() => press('back')} data-simulator-back>
                 <span className="@max-[420px]/toolbar:hidden">Back</span>
               </Button>
             )}
@@ -124,8 +122,18 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
             <Notice
               tone="info"
               actions={
-                <Button size="sm" onClick={() => void takeBackSimulator(simulator.id)} data-simulator-take-back>
-                  Take back
+                <Button
+                  size="sm"
+                  disabled={takingBack}
+                  aria-busy={takingBack || undefined}
+                  icon={takingBack ? <LoaderCircle size={12} className="animate-spin" aria-hidden /> : undefined}
+                  onClick={() => {
+                    setTakingBack(true);
+                    void takeBackSimulator(simulator.id).finally(() => setTakingBack(false));
+                  }}
+                  data-simulator-take-back
+                >
+                  {takingBack ? 'Taking back…' : 'Take back'}
                 </Button>
               }
               data-simulator-held-by={other.sessionId}
@@ -136,7 +144,7 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
         )}
       </div>
       {body === 'screen' && simulator ? (
-        <SimulatorScreen key={simulator.id} simulator={simulator} shotRef={shotRef} />
+        <SimulatorScreen key={simulator.id} simulator={simulator} shotRef={shotRef} controlRef={controlRef} />
       ) : body === 'booting' && simulator ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center" role="status" data-simulator-body="booting">
           <LoaderCircle size={18} className="animate-spin text-muted" aria-hidden />
@@ -161,7 +169,10 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
           width={200}
           label="Simulator menu"
           anchor={menuButton}
-          entries={[{ label: 'Shut down', icon: <Power size={13} aria-hidden />, disabled: shuttingDown, data: { 'data-simulator-shutdown': true }, onSelect: () => void shutDownSimulator(simulator.id) }]}
+          entries={[
+            { label: 'Lock', icon: <Lock size={13} aria-hidden />, data: { 'data-simulator-lock': true }, onSelect: () => press('lock') },
+            { label: 'Shut down', icon: <Power size={13} aria-hidden />, disabled: shuttingDown, data: { 'data-simulator-shutdown': true }, onSelect: () => void shutDownSimulator(simulator.id) },
+          ]}
           onClose={() => setMenu(null)}
         />
       )}

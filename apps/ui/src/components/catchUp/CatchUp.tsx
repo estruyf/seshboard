@@ -1,3 +1,4 @@
+import { capturesKeys } from '../session/permissionKeys.ts';
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { CatchUp as CatchUpCardData, GitChanges } from '@seshboard/protocol/client';
@@ -235,6 +236,8 @@ function keyTarget(el: Element | null, view: HTMLElement | null): KeyTarget {
   // The session's row in the sidebar or the rail, just clicked: its letters are the catch-up's (Enter and Space press the row).
   if (el.closest('[data-session-list] [data-session-id], [data-peek-row]')) return 'control';
   if (!view?.contains(el)) return 'elsewhere';
+  // The simulator's screen types the keys it is given.
+  if (capturesKeys(el)) return 'elsewhere';
   if (el.closest('[data-composer], .xterm, [data-changes-panel], [data-permission-request], [data-why-panel]')) return 'elsewhere';
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable)) return 'elsewhere';
   return el.closest('button, a, [role=button], [role=radio], [role=checkbox]') ? 'control' : 'view';
