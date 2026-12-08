@@ -8,25 +8,28 @@ import { useSimulators } from './simulatorStore.ts';
 
 /*
  * The device frame of the Simulator panel (docs/simulator.md): each simulator's bezel, which the engine reads from
- * SimDeck once (a device's bezel never changes), and the quarter turns the panel gave each simulator, which say which
- * way a wide picture's bezel is turned.
+ * SimDeck once (a device's bezel never changes), and the quarter turns the panel gave each iOS simulator, which the
+ * panel shows it turned by (SimDeck's iOS video stays upright and reports no turn; see deviceFrame.ts).
  */
 
 interface FrameStore {
   /** The bezel of each iOS simulator that has one, by id. A simulator without one (Android, no SimDeck yet) is not in it. */
   chromes: ReadonlyMap<string, SimulatorChrome>;
-  /** Clockwise quarter turns from the rotations done in the panel, by simulator id. Gone with the window. */
+  /**
+   * Clockwise quarter turns of each iOS simulator from the rotations done in the panel, by id. Gone with the window.
+   * shortcut: a simulator turned before (another window, Simulator.app) shows upright, as on SimDeck's page; read the
+   * turn from SimDeck if it ever reports one.
+   */
   turns: ReadonlyMap<string, number>;
   setChrome(id: string, chrome: SimulatorChrome): void;
-  /** `wide`: the screen is on its side now (see `turnsAfter`). */
-  rotated(id: string, direction: RotateDirection, wide?: boolean): void;
+  rotated(id: string, direction: RotateDirection): void;
 }
 
 export const useSimulatorFrame = create<FrameStore>()((set) => ({
   chromes: new Map(),
   turns: new Map(),
   setChrome: (id, chrome) => set((s) => ({ chromes: new Map(s.chromes).set(id, chrome) })),
-  rotated: (id, direction, wide) => set((s) => ({ turns: new Map(s.turns).set(id, turnsAfter(s.turns.get(id), direction, wide)) })),
+  rotated: (id, direction) => set((s) => ({ turns: new Map(s.turns).set(id, turnsAfter(s.turns.get(id), direction)) })),
 }));
 
 /** Asks that are on their way, so two panels showing one simulator ask once. */
@@ -55,12 +58,18 @@ export function useSimulatorChrome(simulator: Pick<Simulator, 'id' | 'platform'>
   return enabled ? chrome : null;
 }
 
+/** The quarter turns the panel shows a simulator turned by: an iOS one's count, never Android's (its video turns). */
+export function useViewTurns(simulator: Pick<Simulator, 'id' | 'platform'>): number {
+  const turns = useSimulatorFrame((s) => s.turns.get(simulator.id)) ?? 0;
+  return simulator.platform === 'ios' ? turns : 0;
+}
+
 /** Turns a simulator a quarter. A failure (SimDeck is not running) is the caller's to report. */
-export async function rotateSimulatorBy(id: string, direction: RotateDirection, wide = false): Promise<void> {
+export async function rotateSimulatorBy(id: string, direction: RotateDirection): Promise<void> {
   const connection = engineConnection.getSnapshot();
   if (connection.status !== 'connected') return;
   await connection.client.call('simulator.rotate', { id, direction });
-  useSimulatorFrame.getState().rotated(id, direction, wide);
+  useSimulatorFrame.getState().rotated(id, direction);
   // The picture changed shape: a new one soon.
   useSimulators.getState().screenChanged(id);
 }

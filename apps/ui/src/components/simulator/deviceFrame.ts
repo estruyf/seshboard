@@ -2,75 +2,57 @@ import type { SimulatorChrome } from '@seshboard/protocol/client';
 import type { Rect, Size } from './screenPoint.ts';
 
 /*
- * The device's bezel around the Simulator panel's screen, as CSS pixels. The engine gives the bezel as one picture of
- * the device upright, with the screen's place in it (`SimulatorChrome`). A device turned on its side gets the same
- * picture turned a quarter, and the screen box is placed over the turned screen, never rotated itself: the pointer
- * maths (`screenPoint.ts`) reads the box's own rectangle and needs no change. Pure, with tests.
+ * The device's bezel around the Simulator panel's screen, and how a turned iOS simulator is shown. SimDeck's iOS video
+ * stays upright when the simulator turns (the app is drawn on its side in it), and SimDeck reports no turn, so the
+ * panel counts the quarter turns it made and turns the whole device (bezel and screen) by them, as SimDeck's own page
+ * does. A point on the turned screen goes back to the upright screen's 0 to 1 point with `uprightPoint`. Android's
+ * screen turns in its video itself, so it is never turned here. Pure, with tests.
  */
 
-/** Upright, or turned a quarter: `left` is counter-clockwise (the top goes to the left), `right` clockwise. */
-export type DeviceOrientation = 'portrait' | 'left' | 'right';
 export type RotateDirection = 'left' | 'right';
 
 /** The parts of the engine's chrome the layout needs. */
 export type FrameChrome = Pick<SimulatorChrome, 'width' | 'height' | 'screen'>;
 
 export interface FrameLayout {
-  orientation: DeviceOrientation;
-  /** The bezel picture's own box, upright, before its turn: put it here and rotate it by `rotation` around its middle. */
+  /** The bezel picture's box. */
   bezel: Rect;
-  /** Degrees for the bezel picture's CSS `rotate()`: 0, -90 (left) or 90 (right). */
-  rotation: 0 | -90 | 90;
-  /** What the turned bezel covers on screen. */
-  bounds: Rect;
   /** Where the screen box goes, and its corner radius, in the same pixels as the available size. */
   screen: Rect & { radius: number };
 }
 
-/**
- * A device's quarter turns clockwise after a rotation, 0 to 3. `undefined` is not known (never rotated here): then a
- * device on its side (`wide`) counts as turned left, as `orientationOf` draws it, so the next turns stay in step.
- */
-export const turnsAfter = (turns: number | undefined, direction: RotateDirection, wide = false): number => (((turns ?? (wide ? 3 : 0)) + (direction === 'right' ? 1 : -1)) % 4 + 4) % 4;
+/** Quarter turns clockwise after a rotation, 0 to 3, from 0 when unknown. */
+export const turnsAfter = (turns: number | undefined, direction: RotateDirection): number => (((turns ?? 0) + (direction === 'right' ? 1 : -1)) % 4 + 4) % 4;
 
-/**
- * How the device sits: turned on its side when the screen's picture is wider than tall. Which side comes from the
- * rotations done in the panel (`turns`, clockwise quarters); a device already on its side when the panel opened, or
- * turned in the Simulator app, is not known, so it is drawn turned left. Without a picture it is upright.
- */
-export function orientationOf(picture: Size | null | undefined, turns: number | undefined): DeviceOrientation {
-  if (!picture || !(picture.width > picture.height)) return 'portrait';
-  return turns === 1 ? 'right' : 'left';
+/** A size as it shows after `turns` quarter turns. */
+export const turnedSize = (size: Size, turns: number): Size => (turns % 2 ? { width: size.height, height: size.width } : size);
+
+/** A 0 to 1 point on the screen as shown after `turns` clockwise quarter turns, as the point on the upright screen. */
+export function uprightPoint(point: { x: number; y: number }, turns: number): { x: number; y: number } {
+  switch (((turns % 4) + 4) % 4) {
+    case 1:
+      return { x: point.y, y: 1 - point.x };
+    case 2:
+      return { x: 1 - point.x, y: 1 - point.y };
+    case 3:
+      return { x: 1 - point.y, y: point.x };
+    default:
+      return point;
+  }
 }
 
 /**
- * The bezel as large as fits in `available` (letterboxed, centred, aspect kept) and the screen's place over it.
- * Null when there is nothing to draw: no room yet, or a chrome with no size.
+ * The upright bezel as large as fits in `available` (letterboxed, centred, aspect kept) and the screen's place over
+ * it. Null when there is nothing to draw: no room yet, or a chrome with no size.
  */
-export function frameLayout(available: Size, chrome: FrameChrome, orientation: DeviceOrientation): FrameLayout | null {
+export function frameLayout(available: Size, chrome: FrameChrome): FrameLayout | null {
   const { width: bw, height: bh, screen } = chrome;
   if (!(available.width > 0 && available.height > 0 && bw > 0 && bh > 0 && screen.width > 0 && screen.height > 0)) return null;
-  const turned = orientation !== 'portrait';
-  const turnedWidth = turned ? bh : bw;
-  const turnedHeight = turned ? bw : bh;
-  const scale = Math.min(available.width / turnedWidth, available.height / turnedHeight);
-  const bounds: Rect = { x: (available.width - turnedWidth * scale) / 2, y: (available.height - turnedHeight * scale) / 2, width: turnedWidth * scale, height: turnedHeight * scale };
-  // The upright picture shares its middle with the turned bounds.
-  const cx = bounds.x + bounds.width / 2;
-  const cy = bounds.y + bounds.height / 2;
-  const bezel: Rect = { x: cx - (bw * scale) / 2, y: cy - (bh * scale) / 2, width: bw * scale, height: bh * scale };
-  // The screen's rectangle in the turned bezel's own pixels (before scaling).
-  const rect =
-    orientation === 'portrait'
-      ? { x: screen.x, y: screen.y, width: screen.width, height: screen.height }
-      : orientation === 'right'
-        ? { x: bh - (screen.y + screen.height), y: screen.x, width: screen.height, height: screen.width }
-        : { x: screen.y, y: bw - (screen.x + screen.width), width: screen.height, height: screen.width };
+  const scale = Math.min(available.width / bw, available.height / bh);
+  const x = (available.width - bw * scale) / 2;
+  const y = (available.height - bh * scale) / 2;
   return {
-    orientation,
-    bezel,
-    rotation: orientation === 'right' ? 90 : orientation === 'left' ? -90 : 0,
-    bounds,
-    screen: { x: bounds.x + rect.x * scale, y: bounds.y + rect.y * scale, width: rect.width * scale, height: rect.height * scale, radius: screen.radius * scale },
+    bezel: { x, y, width: bw * scale, height: bh * scale },
+    screen: { x: x + screen.x * scale, y: y + screen.y * scale, width: screen.width * scale, height: screen.height * scale, radius: screen.radius * scale },
   };
 }
