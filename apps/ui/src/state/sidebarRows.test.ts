@@ -432,6 +432,17 @@ describe('buildListRows', () => {
     expect(shape(buildListRows(active, [], { now: NOW, archivedOpen: false, closed: new Set(['working']), selectedId: 'busy' }))).toEqual(['[working 1 first closed]', 'busy (kept)', '[open 2]', 'a', 'b']);
   });
 
+  it('hides every row of a closed section, remote ones too, and keeps only the open session', () => {
+    const remote = (id: string): SessionRowData => row(id, { remote: { computerId: 'm1', computerName: 'involv-elio', sessionId: id, projectId: 'p', projectName: 'app', status: null, waitingTool: null, workingSince: null, profile: null, offline: false, lastSeen: null } });
+    const open = [remote('remote:m1:x'), row('a')];
+    const closed = new Set(['open'] as const);
+    expect(shape(buildListRows(open, [], { now: NOW, archivedOpen: false, closed }))).toEqual(['[open 2 first closed]']);
+    // The open session stays under its closed header, a remote one as a local one does.
+    expect(shape(buildListRows(open, [], { now: NOW, archivedOpen: false, closed, selectedId: 'remote:m1:x' }))).toEqual(['[open 2 first closed]', 'remote:m1:x (kept)', '+1 hidden']);
+    // Alone in its section: its row stays, with no hidden line.
+    expect(shape(buildListRows([remote('remote:m1:x')], [], { now: NOW, archivedOpen: false, closed, selectedId: 'remote:m1:x' }))).toEqual(['[open 1 first closed]', 'remote:m1:x (kept)']);
+  });
+
   it('sums up a header: ready items on the Queue, unread sessions on a closed section', () => {
     // Unread pinned sessions stay in Pinned, so a closed Pinned has something to say.
     const unread = [row('u1', { unread: true, pinned: true, updatedAt: midnight + HOUR }), row('u2', { unread: true, pinned: true, updatedAt: midnight + 2 * HOUR }), row('r', { pinned: true, updatedAt: midnight + 3 * HOUR })];

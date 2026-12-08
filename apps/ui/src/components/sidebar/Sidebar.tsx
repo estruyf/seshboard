@@ -78,7 +78,7 @@ import { CompanionsIntro } from './CompanionsIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
 import { ComputerChip, useComputerTint } from '../computers/ComputerChip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
-import { filterBySource, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
+import { filterBySource, isRemoteCompanionChat, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
 import { openRow, useRemoteRowSplit, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
 import { ATTENTION_LABEL, waitedText, waitedWords, type AttentionState } from '@seshboard/protocol/client';
 import { oldestRequest, waitingFor as waitOfRow } from '../../state/attention.ts';
@@ -921,7 +921,10 @@ export function Sidebar() {
   // Other computers' sessions sit in the same groups; the Computers filter can leave out any computer, this one too.
   // A computer set to Mine leaves out the others' sessions there (its chip's menu counts them); a search still finds
   // them, marked as theirs.
-  const { shown: remoteRows, hidden: othersRows } = useRemoteRowSplit();
+  // Another computer's companion chats are in the Companions section too, as this computer's are.
+  const remoteSplit = useRemoteRowSplit();
+  const remoteRows = useMemo(() => remoteSplit.shown.filter((row) => !isRemoteCompanionChat(row)), [remoteSplit.shown]);
+  const othersRows = useMemo(() => remoteSplit.hidden.filter((row) => !isRemoteCompanionChat(row)), [remoteSplit.hidden]);
   const hidden = useComputers((s) => s.hidden);
   const searchingOthers = search.trim() !== '' && othersRows.length > 0;
   const merged = useMemo(

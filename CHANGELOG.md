@@ -105,6 +105,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A companion on another computer sits with your companions.** It shows in the Companions section, marked with its computer ("on involv-elio"), not as a session under Open. A click opens its chat. While that computer is offline, it stays there, dimmed.
 - **A companion's panel lists the sessions it started on another computer.** They show under Needs you, Running or Done today with their state and the computer's name, and open like any session there. While that computer is offline, they keep the state they last had. Your phone shows the same panel in a companion's Activity, with "on mystic" for a session on another computer.
 - **"Next:" no longer names a session in Done.** A session you marked done while it was still unread kept showing in the banner above the message box, with weeks of waiting. Sessions in Done, here or on another computer, no longer count as waiting.
 - **A companion's question bubble always shows in full.** It could run past the bottom of the window and lose its lower half. It now stays inside the window, wraps a long question to three lines, and Show the question opens the rest.

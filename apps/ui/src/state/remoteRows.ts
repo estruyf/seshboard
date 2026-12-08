@@ -50,6 +50,11 @@ export interface RemoteRowInfo {
    * sessions its pipeline runs started, which come back with it). `inactive`: it went there by itself.
    */
   done?: { inactive: boolean; steps: number } | null;
+  /**
+   * The chat of a companion on that computer (its `sessionId` in the list's `companions`): the Companions section lists
+   * it, not the session groups, as it does this computer's companions (#424).
+   */
+  companionChat?: { id: string; name: string } | null;
 }
 
 /**
@@ -94,7 +99,8 @@ export function remoteRowStatus(session: Pick<RemoteSession, 'status' | 'unread'
 }
 
 /** One remote session as a sidebar row; `runs`, that computer's, give the run whose tree it heads. */
-export function remoteRow(computer: RowComputer, session: RemoteSession, prompts: RemoteSessions['prompts'], runs: readonly RemoteRunState[] = []): SessionRowData {
+export function remoteRow(computer: RowComputer, session: RemoteSession, prompts: RemoteSessions['prompts'], runs: readonly RemoteRunState[] = [], companions: RemoteSessions['companions'] = []): SessionRowData {
+  const companion = companions?.find((c) => c.sessionId === session.id) ?? null;
   const asking = prompts.filter((p) => p.sessionId === session.id).sort((a, b) => a.createdAt - b.createdAt);
   const status = remoteRowStatus(session, asking.length > 0);
   const mine = isMine(session.id, session.parentId, { mineHere: computer.mineHere ?? [] });
@@ -133,6 +139,7 @@ export function remoteRow(computer: RowComputer, session: RemoteSession, prompts
       startedBy: mine ? null : startedByOf(session, computer),
       treeRunId: runOfParent(runs, session.id)?.run.id ?? null,
       trigger: triggerOriginOf(session.trigger)?.name ?? null,
+      ...(companion ? { companionChat: { id: companion.id, name: companion.name } } : {}),
     },
   };
 }
@@ -303,9 +310,12 @@ export function remoteRows(computers: readonly RowComputer[], lists: ReadonlyMap
     // Done is read apart from the list: a session reopened a moment ago is in the new list before Done is read again.
     const listed = new Set(list.sessions.map((s) => s.id));
     const doneRows = (done.get(computer.id) ?? []).filter((s) => !listed.has(s.id)).map((s) => remoteDoneRow(computer, s));
-    return [...list.sessions.map((session) => remoteRow(computer, session, list.prompts, runs)), ...runs.filter((state) => !state.run.parentSessionId).map((state) => remoteRunRow(computer, state)), ...doneRows];
+    return [...list.sessions.map((session) => remoteRow(computer, session, list.prompts, runs, list.companions)), ...runs.filter((state) => !state.run.parentSessionId).map((state) => remoteRunRow(computer, state)), ...doneRows];
   });
 }
+
+/** A companion's chat on another computer: the Companions section shows it, the session groups leave it out. */
+export const isRemoteCompanionChat = (row: Pick<SessionRowData, 'remote'>): boolean => !!row.remote?.companionChat;
 
 /**
  * Every computer's runs with their ids as the sidebar's rows have them (`remoteRowId`: the run, its parent and its
