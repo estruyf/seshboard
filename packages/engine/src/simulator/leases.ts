@@ -1,4 +1,4 @@
-import type { SimulatorHolder } from '@seshboard/protocol';
+import { SIMULATOR_PERSON_HOLDER, type SimulatorHolder } from '@seshboard/protocol';
 
 /*
  * One session per simulator at a time (docs/simulator.md): two agents tapping one simulator spoil each other's work.
@@ -12,7 +12,7 @@ export const LEASE_IDLE_MS = 30 * 60_000;
  * The person took a simulator back in the panel: a hold of their own, which no session can take over. It ends after
  * `PERSON_IDLE_MS` without input in the panel, and each input there renews it.
  */
-export const PERSON_HOLDER: SimulatorHolder = { sessionId: 'person', title: 'you, in the Simulator panel' };
+export const PERSON_HOLDER: SimulatorHolder = SIMULATOR_PERSON_HOLDER;
 export const PERSON_IDLE_MS = 5 * 60_000;
 /**
  * Whether a host's new state ends its session's use of a simulator: it closed, or its process failed. Another provider's
