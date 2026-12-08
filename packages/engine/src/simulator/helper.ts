@@ -18,10 +18,16 @@ export const SIMDECK_VERSION = '0.2.1';
 export type HelperAsset =
   /** A file to download as it is. */
   | { kind: 'file'; url: string; sha256: string; name: string }
-  /** One file out of a gzipped tarball (an npm package). `sha256` is the file's, not the tarball's. */
-  | { kind: 'tarball'; url: string; entry: string; sha256: string; name: string };
+  /**
+   * One file out of a gzipped tarball (an npm package). `tarballSha256` is checked before anything is unpacked,
+   * `sha256` is the file's.
+   */
+  | { kind: 'tarball'; url: string; tarballSha256: string; entry: string; sha256: string; name: string };
 
 const NPM_TARBALL = `https://registry.npmjs.org/simdeck/-/simdeck-${SIMDECK_VERSION}.tgz`;
+const NPM_TARBALL_SHA256 = 'ed3e7dd48ae597dd6ffa1f7656e4e94e4af72157eae1586587d858110f587efb';
+/** No download is bigger than this (the npm package is 60 MB): a bad mirror can't fill the engine's memory. */
+export const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
 /** The binary for this platform and processor, or null where SimDeck has none (Linux on ARM, Windows on ARM). */
 export function helperAsset(platform: NodeJS.Platform, arch: string): HelperAsset | null {
@@ -34,10 +40,10 @@ export function helperAsset(platform: NodeJS.Platform, arch: string): HelperAsse
     };
   }
   if (platform === 'linux' && arch === 'x64') {
-    return { kind: 'tarball', url: NPM_TARBALL, entry: 'package/build/simdeck-bin-linux-x64', sha256: 'ec7b98e38b7ca1aad981a25bcd2332fe5a9b769982ce32efb161b8098eec530e', name: 'simdeck-bin' };
+    return { kind: 'tarball', url: NPM_TARBALL, tarballSha256: NPM_TARBALL_SHA256, entry: 'package/build/simdeck-bin-linux-x64', sha256: 'ec7b98e38b7ca1aad981a25bcd2332fe5a9b769982ce32efb161b8098eec530e', name: 'simdeck-bin' };
   }
   if (platform === 'win32' && arch === 'x64') {
-    return { kind: 'tarball', url: NPM_TARBALL, entry: 'package/build/simdeck-bin-win32-x64.exe', sha256: '25fbe08a92643cb4e0cc089b2365da030abf6e537bfccaedf787535580033f95', name: 'simdeck-bin.exe' };
+    return { kind: 'tarball', url: NPM_TARBALL, tarballSha256: NPM_TARBALL_SHA256, entry: 'package/build/simdeck-bin-win32-x64.exe', sha256: '25fbe08a92643cb4e0cc089b2365da030abf6e537bfccaedf787535580033f95', name: 'simdeck-bin.exe' };
   }
   return null;
 }
@@ -54,7 +60,7 @@ export const sha256 = (data: Uint8Array): string => createHash('sha256').update(
  * packages: regular files with names up to 255 characters (the ustar prefix), and GNU long names.
  */
 export function fileFromTarball(tgz: Uint8Array, entry: string): Uint8Array | null {
-  const tar = gunzipSync(tgz);
+  const tar = gunzipSync(tgz, { maxOutputLength: MAX_DOWNLOAD_BYTES });
   let offset = 0;
   let longName: string | null = null;
   while (offset + 512 <= tar.length) {
@@ -73,6 +79,13 @@ export function fileFromTarball(tgz: Uint8Array, entry: string): Uint8Array | nu
     offset = start + Math.ceil(size / 512) * 512;
   }
   return null;
+}
+
+/** A download that doesn't match its pinned checksum: never run, and not downloaded again until the app restarts. */
+export class ChecksumError extends Error {
+  constructor() {
+    super(`The SimDeck ${SIMDECK_VERSION} download doesn't match its checksum, so Seshboard won't run it.`);
+  }
 }
 
 export interface InstallDeps {
@@ -104,9 +117,10 @@ export async function installHelper(dataDir: string, asset: HelperAsset, deps: I
   } catch (error) {
     throw new Error(`Couldn't download SimDeck ${SIMDECK_VERSION}: ${(error as Error).message}`);
   }
+  if (asset.kind === 'tarball' && sha256(bytes) !== asset.tarballSha256) throw new ChecksumError();
   const file = asset.kind === 'file' ? bytes : fileFromTarball(bytes, asset.entry);
   if (!file) throw new Error(`SimDeck ${SIMDECK_VERSION}'s package has no ${asset.kind === 'tarball' ? asset.entry : asset.name}.`);
-  if (sha256(file) !== asset.sha256) throw new Error(`The SimDeck ${SIMDECK_VERSION} download doesn't match its checksum, so Seshboard won't run it.`);
+  if (sha256(file) !== asset.sha256) throw new ChecksumError();
   const path = helperPath(dataDir, asset);
   mkdirSync(dirname(path), { recursive: true });
   // Written next to it and renamed, so a half-written file never has the binary's name.
@@ -117,20 +131,39 @@ export async function installHelper(dataDir: string, asset: HelperAsset, deps: I
   return path;
 }
 
-/** `fetch` with progress, for `InstallDeps.download`. */
-export async function fetchBytes(url: string, progress: (done: number) => void): Promise<Uint8Array> {
-  const response = await fetch(url, { redirect: 'follow' });
-  if (!response.ok || !response.body) throw new Error(`${response.status} ${response.statusText}`.trim());
-  const total = Number(response.headers.get('content-length')) || 0;
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    if (total) progress(Math.min(1, received / total));
+/**
+ * `fetch` with progress, for `InstallDeps.download`. Gives up when nothing arrives for `stallMs` (a stalled
+ * connection would otherwise hold every simulator call), and past `MAX_DOWNLOAD_BYTES`.
+ */
+export async function fetchBytes(url: string, progress: (done: number) => void, stallMs = 30_000): Promise<Uint8Array> {
+  const controller = new AbortController();
+  let stall = setTimeout(() => controller.abort(), stallMs);
+  const alive = () => {
+    clearTimeout(stall);
+    stall = setTimeout(() => controller.abort(), stallMs);
+  };
+  try {
+    const response = await fetch(url, { redirect: 'follow', signal: controller.signal });
+    if (!response.ok || !response.body) throw new Error(`${response.status} ${response.statusText}`.trim());
+    const total = Number(response.headers.get('content-length')) || 0;
+    if (total > MAX_DOWNLOAD_BYTES) throw new Error('The download is larger than expected.');
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      alive();
+      received += value.length;
+      if (received > MAX_DOWNLOAD_BYTES) throw new Error('The download is larger than expected.');
+      chunks.push(value);
+      if (total) progress(Math.min(1, received / total));
+    }
+    return Buffer.concat(chunks);
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('The download stalled.');
+    throw error;
+  } finally {
+    clearTimeout(stall);
   }
-  return Buffer.concat(chunks);
 }

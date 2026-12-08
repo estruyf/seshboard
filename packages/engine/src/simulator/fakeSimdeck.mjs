@@ -9,6 +9,12 @@ const port = Number(arg('--port'));
 const token = arg('--access-token');
 const home = process.env.SIMDECK_HOME;
 writeFileSync(join(home, 'argv.json'), JSON.stringify(process.argv.slice(2)));
+writeFileSync(join(home, 'env.json'), JSON.stringify(Object.keys(process.env)));
+// `--silent`: never answers, like a SimDeck that hangs while starting.
+if (process.argv.includes('--silent')) {
+  writeFileSync(join(home, 'pid'), String(process.pid));
+  setInterval(() => {}, 1000);
+}
 
 // A 1×1 PNG.
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
@@ -50,5 +56,5 @@ const server = createServer((req, res) => {
   }
   send(404, { error: 'Not found' });
 });
-server.listen(port, '127.0.0.1');
+if (!process.argv.includes('--silent')) server.listen(port, '127.0.0.1');
 process.on('SIGTERM', () => process.exit(0));

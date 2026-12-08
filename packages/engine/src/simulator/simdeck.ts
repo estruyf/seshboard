@@ -12,6 +12,17 @@ import type { SimulatorButton, SimulatorElement, SimulatorPoint } from '@seshboa
  * outlive it. `SimdeckClient` speaks its REST API, written for SimDeck 0.2.1 (`SIMDECK_VERSION`).
  */
 
+/**
+ * The environment SimDeck gets: what it needs to find Xcode, the Android SDK and its own folders, never the rest of
+ * the user's shell environment (API keys and tokens live there).
+ */
+export function simdeckEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const keep = /^(PATH|Path|HOME|USER|LOGNAME|SHELL|TMPDIR|TMP|TEMP|LANG|LC_[A-Z]+|DEVELOPER_DIR|ANDROID_[A-Z_]+|JAVA_HOME|XDG_[A-Z_]+|SystemRoot|SYSTEMROOT|windir|WINDIR|ComSpec|COMSPEC|PATHEXT|USERPROFILE|LOCALAPPDATA|APPDATA|ProgramData|PROGRAMDATA|ProgramFiles|PROGRAMFILES)$/;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) if (value !== undefined && keep.test(key)) out[key] = value;
+  return out;
+}
+
 /** A free TCP port on 127.0.0.1. */
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -65,7 +76,7 @@ export class SimdeckProcess {
     this.output = '';
     const args = ['service', 'run', '--port', String(this.port), '--bind', '127.0.0.1', '--access-token', this.token, '--metadata-path', join(home, 'service.json')];
     const child = spawn(binary, [...(this.options.prefixArgs ?? []), ...args], {
-      env: { ...env, SIMDECK_HOME: home, NO_COLOR: '1' } as NodeJS.ProcessEnv,
+      env: { ...simdeckEnv(env), SIMDECK_HOME: home, NO_COLOR: '1' } as NodeJS.ProcessEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -87,7 +98,13 @@ export class SimdeckProcess {
       child.once('error', (error) => reject(new Error(`Couldn't start SimDeck: ${error.message}`)));
       child.once('exit', (code) => reject(new Error(`SimDeck stopped while starting (exit code ${code ?? 'none'}).`)));
     });
-    await Promise.race([this.waitReady(), failed]);
+    try {
+      await Promise.race([this.waitReady(), failed]);
+    } catch (error) {
+      // Never leave a SimDeck that didn't answer running: the next try starts another.
+      await this.stop();
+      throw error;
+    }
     log('info', `SimDeck is running on port ${this.port}`);
   }
 
@@ -110,6 +127,11 @@ export class SimdeckProcess {
     const child = this.child;
     if (!child) return;
     this.stopping = true;
+    // One that never started (no such binary) or already ended gets no exit event to wait for.
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+      this.child = null;
+      return;
+    }
     const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
     child.kill();
     const forced = setTimeout(() => child.kill('SIGKILL'), 3000);

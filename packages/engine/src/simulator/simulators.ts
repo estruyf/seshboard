@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Simulator, SimulatorButton, SimulatorElement, SimulatorHelperState, SimulatorHolder, SimulatorPoint, SimulatorSetup } from '@seshboard/protocol';
-import { fetchBytes, helperAsset, installHelper, SIMDECK_VERSION, unsupportedReason, type InstallDeps } from './helper.ts';
+import { ChecksumError, fetchBytes, helperAsset, installHelper, SIMDECK_VERSION, unsupportedReason, type InstallDeps } from './helper.ts';
 import { SimulatorLeases } from './leases.ts';
 import { androidOsFromConfig, androidSdkPath, androidTools, emulatorArgs, freeConsolePort, parseAdbEmulators, parseAvdList, parseAvdName, parseSimctlDevices, parseXcodeVersion, type FoundSimulator } from './sdk.ts';
 import { flattenTree, SimdeckClient, SimdeckProcess } from './simdeck.ts';
@@ -18,6 +18,8 @@ import { flattenTree, SimdeckClient, SimdeckProcess } from './simdeck.ts';
 export interface RunResult {
   code: number;
   stdout: string;
+  /** For error messages: simctl and adb say what went wrong there. */
+  stderr?: string;
 }
 
 /** The commands the service runs; tests pass fakes. */
@@ -37,9 +39,9 @@ export function nodeSystem(env: () => Promise<Record<string, string | undefined>
     run: async (file, args, timeoutMs = 60_000) => {
       const e = await env();
       return new Promise((resolve) => {
-        execFile(file, args, { env: e as NodeJS.ProcessEnv, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
+        execFile(file, args, { env: e as NodeJS.ProcessEnv, timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
           const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? ((error as { code: number }).code) : 1) : 0;
-          resolve({ code, stdout: String(stdout ?? '') });
+          resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
         });
       });
     },
@@ -90,9 +92,10 @@ export interface SimulatorServiceDeps {
 const ANDROID = 'android:';
 const isAndroid = (id: string) => id.startsWith(ANDROID);
 
-/** Width and height from a PNG's header. */
+/** Width and height from a PNG's header; zero for anything that isn't a PNG. */
 export function pngSize(png: Uint8Array): { width: number; height: number } {
-  if (png.length < 24) return { width: 0, height: 0 };
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (png.length < 24 || signature.some((byte, i) => png[i] !== byte)) return { width: 0, height: 0 };
   const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
@@ -103,9 +106,21 @@ export function parseWmSize(text: string): { width: number; height: number } | n
   return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
 }
 
-/** Text for `adb shell input text`: spaces as %s, and the shell's special characters escaped. */
-export function adbInputText(text: string): string {
-  return text.replace(/[\\'"`$&|;<>()*?!#~[\]{}]/g, (c) => `\\${c}`).replace(/ /g, '%s');
+/**
+ * Text for `adb shell input text`, one line at a time: spaces as %s and the shell's special characters escaped,
+ * because `adb shell` hands the line to the emulator's `sh`. A newline or another control character would end the
+ * command there and run what follows, so lines are split first (`adbTextLines`) and control characters dropped.
+ */
+export function adbInputText(line: string): string {
+  return line
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[\\'"`$&|;<>()*?!#~[\]{}%]/g, (c) => `\\${c}`)
+    .replace(/ /g, '%s');
+}
+
+/** Typed text as lines: each is sent with `input text`, and Enter (`keyevent 66`) goes between them. */
+export function adbTextLines(text: string): string[] {
+  return text.replace(/\r\n?/g, '\n').split('\n');
 }
 
 export class SimulatorService {
@@ -116,13 +131,23 @@ export class SimulatorService {
   private process: SimdeckProcess | null = null;
   private client: SimdeckClient | null = null;
   private readonly busy = new Map<string, 'booting' | 'shutting-down'>();
-  private readonly pending = new Map<string, Promise<unknown>>();
+  /** Each simulator's running boot or shutdown, and what it is: a second call of the same kind shares it. */
+  private readonly pending = new Map<string, { op: 'boot' | 'shutdown'; promise: Promise<unknown> }>();
+  /** Android boots one at a time, so two never pick the same console port. */
+  private androidBoots: Promise<unknown> = Promise.resolve();
   /** The last list, so input doesn't run simctl again. */
   private last: Simulator[] = [];
   /** Android serials by emulator name, from the last list. */
   private serials = new Map<string, string>();
-  /** When SimDeck last failed: it is tried again at most once a minute, so one that keeps crashing doesn't loop. */
+  /**
+   * When SimDeck last failed, and how often in a row: it is tried again after a minute, then two, four… up to half an
+   * hour, so one that keeps crashing doesn't loop or download again and again.
+   */
   private failedAt = 0;
+  private failures = 0;
+  /** A download that didn't match its checksum: not tried again until the app restarts. */
+  private blocked = false;
+  private disposed = false;
 
   constructor(private readonly deps: SimulatorServiceDeps) {
     this.system = deps.system ?? nodeSystem(deps.env);
@@ -198,12 +223,19 @@ export class SimulatorService {
     this.deps.onChange(simulators, screen);
   }
 
-  /** One boot or shutdown at a time per simulator: a second call waits for the first. */
-  private once<T>(id: string, work: () => Promise<T>): Promise<T> {
+  /**
+   * One boot or shutdown at a time per simulator. A second call of the same kind shares the running one; a call of
+   * the other kind waits for it to end and then runs (a shutdown during a boot shuts it down after the boot).
+   */
+  private serial<T>(id: string, op: 'boot' | 'shutdown', work: () => Promise<T>): Promise<T> {
     const running = this.pending.get(id);
-    if (running) return running as Promise<T>;
-    const promise = work().finally(() => this.pending.delete(id));
-    this.pending.set(id, promise);
+    if (running?.op === op) return running.promise as Promise<T>;
+    const promise = (running?.promise ?? Promise.resolve()).catch(() => {}).then(work);
+    const entry = { op, promise };
+    this.pending.set(id, entry);
+    void promise.catch(() => {}).finally(() => {
+      if (this.pending.get(id) === entry) this.pending.delete(id);
+    });
     return promise;
   }
 
@@ -214,14 +246,17 @@ export class SimulatorService {
   }
 
   boot(id: string): Promise<Simulator> {
-    return this.once(id, async () => {
+    return this.serial(id, 'boot', async () => {
       const simulator = await this.find(id);
       if (simulator.booted) return simulator;
       this.busy.set(id, 'booting');
       await this.changed();
       try {
-        if (isAndroid(id)) await this.bootAndroid(id.slice(ANDROID.length));
-        else await this.bootIos(id);
+        if (isAndroid(id)) {
+          const turn = this.androidBoots.catch(() => {}).then(() => this.bootAndroid(id.slice(ANDROID.length)));
+          this.androidBoots = turn;
+          await turn;
+        } else await this.bootIos(id);
       } finally {
         this.busy.delete(id);
       }
@@ -233,7 +268,7 @@ export class SimulatorService {
   private async bootIos(udid: string): Promise<void> {
     const boot = await this.system.run('xcrun', ['simctl', 'boot', udid], 120_000);
     // 149: it was booted already (by Xcode, or another tool).
-    if (boot.code !== 0 && boot.code !== 149) throw new Error(`Couldn't boot the simulator: ${boot.stdout.trim() || `simctl exit code ${boot.code}`}`);
+    if (boot.code !== 0 && boot.code !== 149) throw new Error(`Couldn't boot the simulator: ${(boot.stderr ?? '').trim() || boot.stdout.trim() || `simctl exit code ${boot.code}`}`);
     const ready = await this.system.run('xcrun', ['simctl', 'bootstatus', udid, '-b'], this.deps.bootTimeoutMs ?? 300_000);
     if (ready.code !== 0) throw new Error('The simulator did not finish booting.');
   }
@@ -256,7 +291,9 @@ export class SimulatorService {
   }
 
   shutdown(id: string): Promise<void> {
-    return this.once(id, async () => {
+    return this.serial(id, 'shutdown', async () => {
+      // Only a simulator that is there: never `simctl shutdown all`, or an id read as an option.
+      await this.find(id);
       this.busy.set(id, 'shutting-down');
       await this.changed();
       try {
@@ -277,6 +314,7 @@ export class SimulatorService {
 
   /** Downloads and starts SimDeck once; later calls share it. Null when it can't run here. */
   ensureHelper(): Promise<SimdeckClient | null> {
+    if (this.disposed) return Promise.resolve(null);
     if (this.client && this.process?.running) return Promise.resolve(this.client);
     if (this.helperReady) return this.helperReady;
     this.helperReady = this.startHelper().finally(() => (this.helperReady = null));
@@ -284,8 +322,9 @@ export class SimulatorService {
   }
 
   private async startHelper(): Promise<SimdeckClient | null> {
-    if (this.helper.status === 'unsupported') return null;
-    if (this.helper.status === 'failed' && Date.now() - this.failedAt < 60_000) return null;
+    if (this.helper.status === 'unsupported' || this.blocked) return null;
+    const wait = Math.min(60_000 * 2 ** Math.max(0, this.failures - 1), 30 * 60_000);
+    if (this.helper.status === 'failed' && Date.now() - this.failedAt < wait) return null;
     try {
       let binary = this.deps.simdeck?.binary;
       if (!binary) {
@@ -308,17 +347,26 @@ export class SimulatorService {
         onExit: (_code, output) => {
           this.client = null;
           this.failedAt = Date.now();
+          this.failures++;
           this.setHelper({ status: 'failed', error: `SimDeck stopped. ${output.trim().split('\n').slice(-2).join(' ')}`.trim() });
         },
       });
       await process_.start();
+      if (this.disposed) {
+        // The engine stopped while SimDeck was starting: it must not outlive it.
+        await process_.stop();
+        return null;
+      }
       this.process = process_;
+      this.failures = 0;
       this.client = new SimdeckClient(() => process_.url, () => process_.token);
       this.setHelper({ status: 'running', error: null });
       return this.client;
     } catch (error) {
       this.deps.log('error', `SimDeck: ${(error as Error).message}`);
       this.failedAt = Date.now();
+      this.failures++;
+      if (error instanceof ChecksumError) this.blocked = true;
       this.setHelper({ status: 'failed', progress: null, error: (error as Error).message });
       return null;
     }
@@ -339,12 +387,24 @@ export class SimulatorService {
     return { adb: androidTools(sdk, this.deps.platform).adb, serial };
   }
 
+  /**
+   * SimDeck when it runs. A download in progress isn't waited for: Android carries on through adb meanwhile, and
+   * iOS says to try again (`noHelper`).
+   */
+  private async helperNow(): Promise<SimdeckClient | null> {
+    if (this.client && this.process?.running) return this.client;
+    const starting = this.ensureHelper();
+    if (this.helper.status === 'downloading') return null;
+    return starting;
+  }
+
   private noHelper(): Error {
+    if (this.helper.status === 'downloading') return new Error(`SimDeck is still downloading (${Math.round((this.helper.progress ?? 0) * 100)}%). Try again in a moment.`);
     return new Error(`This needs SimDeck, which isn't running: ${this.helper.error ?? 'it is not installed yet'}.`);
   }
 
   async screenshot(id: string): Promise<{ png: string; width: number; height: number }> {
-    const client = await this.ensureHelper();
+    const client = await this.helperNow();
     let png: Uint8Array;
     if (client) png = await client.screenshot(id);
     else if (isAndroid(id)) {
@@ -355,7 +415,7 @@ export class SimulatorService {
   }
 
   async tree(id: string): Promise<{ elements: SimulatorElement[]; screen: { width: number; height: number } | null }> {
-    const client = await this.ensureHelper();
+    const client = await this.helperNow();
     if (!client) return { elements: [], screen: null };
     // iOS's first snapshot after an app starts can time out inside SimDeck; the second one works.
     const first = flattenTree(await client.tree(id));
@@ -369,7 +429,7 @@ export class SimulatorService {
   }
 
   async tap(id: string, at: SimulatorPoint): Promise<void> {
-    const client = await this.ensureHelper();
+    const client = await this.helperNow();
     if (client) await client.tap(id, at);
     else if (isAndroid(id)) {
       const { adb, serial } = await this.android(id);
@@ -379,7 +439,7 @@ export class SimulatorService {
   }
 
   async swipe(id: string, from: SimulatorPoint, to: SimulatorPoint, durationMs: number): Promise<void> {
-    const client = await this.ensureHelper();
+    const client = await this.helperNow();
     if (client) await client.swipe(id, from, to, durationMs);
     else if (isAndroid(id)) {
       const { adb, serial } = await this.android(id);
@@ -390,17 +450,22 @@ export class SimulatorService {
   }
 
   async type(id: string, text: string): Promise<void> {
-    const client = await this.ensureHelper();
+    const client = await this.helperNow();
     if (client) await client.type(id, text);
     else if (isAndroid(id)) {
       const { adb, serial } = await this.android(id);
-      await this.system.run(adb, ['-s', serial, 'shell', 'input', 'text', adbInputText(text)]);
+      const lines = adbTextLines(text);
+      for (const [index, line] of lines.entries()) {
+        if (index > 0) await this.system.run(adb, ['-s', serial, 'shell', 'input', 'keyevent', '66']);
+        const escaped = adbInputText(line);
+        if (escaped) await this.system.run(adb, ['-s', serial, 'shell', 'input', 'text', escaped]);
+      }
     } else throw this.noHelper();
     await this.changed(id, false);
   }
 
   async press(id: string, button: SimulatorButton): Promise<void> {
-    const client = await this.ensureHelper();
+    const client = await this.helperNow();
     if (client) await client.press(id, button);
     else if (isAndroid(id)) {
       const { adb, serial } = await this.android(id);
@@ -427,6 +492,7 @@ export class SimulatorService {
 
   /** Stops SimDeck. Simulators keep running: they belong to the person, not to the engine. */
   async dispose(): Promise<void> {
+    this.disposed = true;
     await this.process?.stop();
     this.process = null;
     this.client = null;
