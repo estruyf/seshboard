@@ -9,7 +9,8 @@ How Seshboard shows an iOS Simulator or an Android emulator beside a session, an
 - **Download on first use**, into `<dataDir>/simulator/simdeck/<version>/`, checked against the SHA-256 written in `helper.ts`. A file that doesn't match is removed and never run. macOS gets the universal binary from SimDeck's GitHub release (signed and notarized by nStudio). Windows and Linux (x64) get theirs out of the npm package, until the releases carry them (NativeScript/SimDeck#96). Other platforms have none: `helper.status` is `unsupported`.
 - **A child of the engine:** `simdeck-bin service run` on a free loopback port, with a token of ours (`--access-token`) and its state in `<dataDir>/simulator/simdeck-home` (`SIMDECK_HOME`). It never registers SimDeck's LaunchAgent. It stops with the engine. Its output carries the token, so it is kept in memory for error messages and never written to Seshboard's log.
 - **SimDeck 0.2.1 still writes `~/.simdeck/service.json`**: it reads `SIMDECK_HOME` only from NativeScript/SimDeck#97 on.
-- **Retry:** when SimDeck fails to download or start, or stops by itself, the next call tries again at most once a minute.
+- **Retry:** when SimDeck fails to download or start, or stops by itself, it is tried again after a minute, then two, four, up to half an hour. A download that doesn't match its checksum is not tried again until the app restarts. A download that stalls for 30 seconds is given up. Android input never waits for a download: it goes through adb meanwhile.
+- **Its environment** is only what it needs (`simdeckEnv`: PATH, HOME, the temporary folder, Xcode's and Android's variables), never the user's API keys.
 
 Why SimDeck and not T3 Code's pair (expo-device-hub with agent-device) or our own helper: decision 0013 in the maintainers' notes, measured on 2026-12-08. In short: the fastest live view, one binary, Android on all three platforms, and it worked under Xcode 27's Device Hub. agent-device next to SimDeck does not work: after SimDeck sends input, agent-device's taps fail until the simulator restarts.
 
@@ -38,6 +39,8 @@ Android keeps working through `adb`: screenshots (`screencap`), taps and swipes 
 
 - The first tree read on iOS right after an app starts can time out inside SimDeck (8 s). `tree` reads once more when the first answer is empty.
 - The first screenshot after a boot waits for SimDeck to attach to the simulator, up to about 20 seconds.
+- Without SimDeck, Android taps through adb use `wm size`, the portrait size: in landscape they land in the wrong place.
+- SimDeck's token is passed on its command line, where other programs on this computer can read it. SimDeck has no other way to take it yet.
 
 ## Tests
 

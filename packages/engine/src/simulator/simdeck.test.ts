@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { flattenTree, SimdeckClient, SimdeckError, SimdeckProcess } from './simdeck.ts';
+import { flattenTree, SimdeckClient, SimdeckError, SimdeckProcess, simdeckEnv } from './simdeck.ts';
 
 const FAKE = fileURLToPath(new URL('./fakeSimdeck.mjs', import.meta.url));
 const running: SimdeckProcess[] = [];
@@ -57,6 +57,36 @@ describe('SimdeckProcess', () => {
     dirs.push(home);
     const p = new SimdeckProcess({ binary: join(home, 'no-such-binary'), home, env: process.env, log: () => {} });
     await expect(p.start()).rejects.toThrow(/Couldn't start SimDeck|stopped while starting/);
+  });
+});
+
+describe('a SimDeck that never answers', () => {
+  it('is stopped, not left running', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'sb-simdeck-home-'));
+    dirs.push(home);
+    const p = new SimdeckProcess({ binary: process.execPath, prefixArgs: [FAKE, '--silent'], home, env: process.env, log: () => {}, readyMs: 800 });
+    await expect(p.start()).rejects.toThrow(/did not answer/);
+    const pid = Number(readFileSync(join(home, 'pid'), 'utf8'));
+    expect(p.running).toBe(false);
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+});
+
+describe('simdeckEnv', () => {
+  it('keeps what SimDeck needs and drops the rest, API keys included', () => {
+    expect(simdeckEnv({ PATH: '/usr/bin', HOME: '/Users/me', DEVELOPER_DIR: '/x', ANDROID_HOME: '/sdk', ANTHROPIC_API_KEY: 'secret', GITHUB_TOKEN: 'secret', AWS_SECRET_ACCESS_KEY: 'secret' })).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/Users/me',
+      DEVELOPER_DIR: '/x',
+      ANDROID_HOME: '/sdk',
+    });
+  });
+
+  it('is what the real child gets', async () => {
+    const { home } = await startFake();
+    const keys = JSON.parse(readFileSync(join(home, 'env.json'), 'utf8')) as string[];
+    expect(keys).toContain('SIMDECK_HOME');
+    expect(keys.some((key) => /TOKEN|API_KEY|SECRET/.test(key))).toBe(false);
   });
 });
 

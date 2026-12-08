@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Simulator, SimulatorHelperState } from '@seshboard/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { adbInputText, parseWmSize, pngSize, SimulatorService, type RunResult, type SimulatorSystem } from './simulators.ts';
+import { adbInputText, adbTextLines, parseWmSize, pngSize, SimulatorService, type RunResult, type SimulatorSystem } from './simulators.ts';
 
 const FAKE_SIMDECK = fileURLToPath(new URL('./fakeSimdeck.mjs', import.meta.url));
 const SDK = '/home/me/Library/Android/sdk';
@@ -155,6 +155,14 @@ describe('SimulatorService.boot', () => {
     expect(spawned).toEqual([[EMULATOR, '-avd', 'Tablet', '-ports', '5556,5557', '-grpc', '8556', '-share-vid', '-qt-hide-window', '-no-audio', '-gpu', 'host']]);
   });
 
+  it('boots two Android emulators at once on different ports', async () => {
+    const { service, spawned, state } = make();
+    state.running.clear();
+    await Promise.all([service.boot('android:Tablet'), service.boot('android:Pixel_8')]);
+    const ports = spawned.map((args) => args[args.indexOf('-ports') + 1]);
+    expect(new Set(ports).size).toBe(2);
+  });
+
   it('says so for a simulator that isn’t there', async () => {
     const { service } = make();
     await expect(service.boot('NOPE')).rejects.toThrow(/no simulator NOPE/);
@@ -162,6 +170,23 @@ describe('SimulatorService.boot', () => {
 });
 
 describe('SimulatorService.shutdown', () => {
+  it('refuses an id that isn’t a simulator here, never running simctl shutdown all', async () => {
+    const { service, calls } = make();
+    await expect(service.shutdown('all')).rejects.toThrow(/no simulator all/);
+    expect(calls.some((c) => c.startsWith('xcrun simctl shutdown'))).toBe(false);
+  });
+
+  it('runs a shutdown asked for during a boot after the boot', async () => {
+    const { service, calls } = make();
+    await Promise.all([service.boot('IOS-2'), service.shutdown('IOS-2')]);
+    const boot = calls.indexOf('xcrun simctl boot IOS-2');
+    const shutdown = calls.indexOf('xcrun simctl shutdown IOS-2');
+    expect(boot).toBeGreaterThan(-1);
+    expect(shutdown).toBeGreaterThan(boot);
+    expect((await service.list()).find((s) => s.id === 'IOS-2')!.booted).toBe(false);
+  });
+
+
   it('shuts an emulator down through adb and frees it', async () => {
     const { service, calls } = make();
     await service.list();
@@ -213,6 +238,7 @@ describe('SimulatorService without SimDeck', () => {
 
   it('refuses iOS input without SimDeck, and says why', async () => {
     const { service } = make({ platform: 'darwin', simdeck: false });
+    await service.ensureHelper();
     await expect(service.tap('IOS-1', { x: 0.5, y: 0.5 })).rejects.toThrow(/needs SimDeck.*Couldn't download SimDeck/);
     expect(service.helperState()).toMatchObject({ status: 'failed' });
   });
@@ -224,6 +250,45 @@ describe('SimulatorService without SimDeck', () => {
     await service.ensureHelper();
     await service.ensureHelper();
     expect(downloads).toBe(1);
+  });
+});
+
+describe('SimulatorService and SimDeck’s life', () => {
+  it('stops SimDeck when the engine stops while it starts', async () => {
+    const { service } = make();
+    const starting = service.ensureHelper();
+    await service.dispose();
+    expect(await starting).toBeNull();
+    expect(await service.ensureHelper()).toBeNull();
+  });
+
+  it('never downloads again after a checksum mismatch', async () => {
+    let downloads = 0;
+    const { service } = make({ platform: 'darwin', simdeck: false });
+    (service as unknown as { deps: { download: () => Promise<Uint8Array> } }).deps.download = async () => (downloads++, Buffer.from('not simdeck'));
+    await service.ensureHelper();
+    (service as unknown as { failedAt: number }).failedAt = 0;
+    await service.ensureHelper();
+    expect(downloads).toBe(1);
+    expect(service.helperState().error).toMatch(/checksum/);
+  });
+
+  it('doesn’t make Android input wait for a download in progress', async () => {
+    const { service, calls } = make({ platform: 'darwin', simdeck: false });
+    (service as unknown as { deps: { download: () => Promise<never> } }).deps.download = () => new Promise<never>(() => {});
+    await service.list();
+    await service.tap('android:Pixel_8', { x: 0.5, y: 0.5 });
+    expect(service.helperState().status).toBe('downloading');
+    expect(calls.some((c) => c.includes('shell input tap'))).toBe(true);
+    await expect(service.tap('IOS-1', { x: 0.5, y: 0.5 })).rejects.toThrow(/still downloading/);
+  });
+
+  it('types a newline as Enter on Android, never into the shell', async () => {
+    const { service, calls } = make({ platform: 'linux', arch: 'arm64', simdeck: false });
+    await service.list();
+    await service.type('android:Pixel_8', 'a\nreboot');
+    const typed = calls.filter((c) => c.includes(' shell input '));
+    expect(typed).toEqual([`${ADB} -s emulator-5554 shell input text a`, `${ADB} -s emulator-5554 shell input keyevent 66`, `${ADB} -s emulator-5554 shell input text reboot`]);
   });
 });
 
@@ -239,7 +304,16 @@ describe('helpers', () => {
     expect(parseWmSize('error')).toBeNull();
   });
 
-  it('escapes text for adb', () => {
-    expect(adbInputText("it's a (test) & more")).toBe("it\\'s%sa%s\\(test\\)%s\\&%smore");
+  it('escapes text for adb, and drops control characters', () => {
+    expect(adbInputText("it's a (test) & 100%")).toBe("it\\'s%sa%s\\(test\\)%s\\&%s100\\%");
+    expect(adbInputText('a\u0000b\tc')).toBe('abc');
+  });
+
+  it('splits typed text into lines, so a newline never reaches the emulator’s shell', () => {
+    expect(adbTextLines('a\r\nreboot\nb')).toEqual(['a', 'reboot', 'b']);
+  });
+
+  it('reads no size from something that isn’t a PNG', () => {
+    expect(pngSize(Buffer.from('000000000000000000000000000004380000096008060000', 'hex'))).toEqual({ width: 0, height: 0 });
   });
 });

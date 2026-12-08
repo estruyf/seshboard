@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fileFromTarball, helperAsset, helperPath, installedHelper, installHelper, sha256, type HelperAsset } from './helper.ts';
+import { createServer } from 'node:http';
+import { ChecksumError, fetchBytes, fileFromTarball, helperAsset, helperPath, installedHelper, installHelper, sha256, type HelperAsset } from './helper.ts';
 
 /** A ustar archive, as npm packs, with these files. */
 function tarball(files: Record<string, string>): Uint8Array {
@@ -80,16 +81,23 @@ describe('installHelper', () => {
     expect(downloads).toBe(1);
   });
 
-  it('takes the file out of a tarball', async () => {
+  it('takes the file out of a tarball whose own checksum matches', async () => {
     const dataDir = tempDir();
-    const asset: HelperAsset = { kind: 'tarball', url: 'https://example.test/simdeck.tgz', entry: 'package/build/simdeck-bin-linux-x64', sha256: sha256(Buffer.from(content)), name: 'simdeck-bin' };
-    const path = await installHelper(dataDir, asset, { download: async () => tarball({ 'package/build/simdeck-bin-linux-x64': content }) });
+    const tgz = tarball({ 'package/build/simdeck-bin-linux-x64': content });
+    const asset: HelperAsset = { kind: 'tarball', url: 'https://example.test/simdeck.tgz', tarballSha256: sha256(tgz), entry: 'package/build/simdeck-bin-linux-x64', sha256: sha256(Buffer.from(content)), name: 'simdeck-bin' };
+    const path = await installHelper(dataDir, asset, { download: async () => tgz });
     expect(readFileSync(path, 'utf8')).toBe(content);
+  });
+
+  it('checks the tarball before unpacking anything', async () => {
+    const asset: HelperAsset = { kind: 'tarball', url: 'https://example.test/simdeck.tgz', tarballSha256: '0'.repeat(64), entry: 'x', sha256: '0'.repeat(64), name: 'simdeck-bin' };
+    // Not even gzip: unpacking it would throw something else than the checksum error.
+    await expect(installHelper(tempDir(), asset, { download: async () => Buffer.from('not a tarball') })).rejects.toBeInstanceOf(ChecksumError);
   });
 
   it('refuses a download that doesn’t match the checksum, and leaves nothing behind', async () => {
     const dataDir = tempDir();
-    await expect(installHelper(dataDir, fileAsset, { download: async () => Buffer.from('something else') })).rejects.toThrow(/checksum/);
+    await expect(installHelper(dataDir, fileAsset, { download: async () => Buffer.from('something else') })).rejects.toBeInstanceOf(ChecksumError);
     expect(existsSync(helperPath(dataDir, fileAsset))).toBe(false);
   });
 
@@ -105,5 +113,23 @@ describe('installHelper', () => {
       expect(installedHelper(dataDir, fileAsset)).toBeNull();
       expect(existsSync(path)).toBe(false);
     });
+  });
+});
+
+describe('fetchBytes', () => {
+  it('gives up on a download that stalls', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Length': '1000' });
+      res.write('a few bytes');
+      // …and nothing more.
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    try {
+      await expect(fetchBytes(`http://127.0.0.1:${port}/simdeck-bin`, () => {}, 300)).rejects.toThrow(/stalled/);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
