@@ -51,7 +51,7 @@ import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
 import { runBrowserAgentStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
-import { runSimulatorServerStep } from './simulatorSmoke.ts';
+import { runSimulatorPanelStep, runSimulatorServerStep } from './simulatorSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -138,6 +138,10 @@ if (scripted) {
   process.env.SESHBOARD_STUB_FIT = '1';
   // Queued items that start by themselves leave the queue without sending their prompt to Claude.
   process.env.SESHBOARD_STUB_QUEUE = '1';
+  // The Simulator panel shows a made-up Android emulator: no real simulator boots, the user's adb never runs, and
+  // SimDeck is never downloaded. Its inputs go to a file in the throwaway profile for the simulator steps.
+  process.env.SESHBOARD_STUB_SIMULATOR = '1';
+  process.env.SESHBOARD_SIMULATOR_LOG ??= join(app.getPath('userData'), 'simulator-inputs.log');
   // Clone from GitHub clones from local bare repositories in the throwaway profile, never from the network.
   process.env.SESHBOARD_CLONE_SOURCE ??= join(app.getPath('userData'), 'clone-source');
 }
@@ -19275,6 +19279,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   const filesPictures = process.env.SESHBOARD_SMOKE_DEMO || process.env.SESHBOARD_SMOKE_FILES_PICTURES
     ? { shot: (name: string) => shot(win, name), setScheme: (scheme: 'light' | 'dark') => setColorScheme(win, scheme), scheme: () => preferences.get().colorScheme, restoreScheme: (colorScheme: string) => updatePreferences({ colorScheme: colorScheme as 'light' | 'dark' | 'system' }) }
     : undefined;
+  await step('simulator panel: boot the made-up emulator, see its screen, tap, Home, type, shut down', () => runSimulatorPanelStep(win, process.env.SESHBOARD_SIMULATOR_LOG));
   await step('files tree', () => runFilesTreeStep(win, filesPictures));
   // Quick open, search and lines to the message open the Files panel themselves.
   await step('files quick open', () => runFilesQuickOpenStep(win, filesPictures));
