@@ -85,6 +85,33 @@ describe('ProviderHosts visuals', () => {
   });
 });
 
+describe('ProviderHosts simulator', () => {
+  it('starts and resumes sessions with the simulator server, tied to the session, and read-only ones without', async () => {
+    const started: Array<Record<string, unknown> | undefined> = [];
+    const owners: Array<() => string | null> = [];
+    const server = { command: '/Apps/Seshboard', args: ['/Apps/simulator-mcp.js'], env: { SESHBOARD_SIMULATOR_TOKEN: 'secret' } };
+    const { hosts, driver } = setup([], { simulatorServer: async (sessionId) => (owners.push(sessionId), server) });
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.mcpServers), start(config, events));
+    // Resumed.
+    await send(hosts, 'go on');
+    // New: a normal session gets it, a read-only step does not.
+    const id = await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Check the app', attachments: [], model: null });
+    await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'Just read', attachments: [], model: null, readOnly: true });
+    expect(started).toEqual([{ simulator: server }, { simulator: server }, undefined]);
+    expect(owners.at(-1)!()).toBe(id);
+  });
+
+  it('gives no simulator server while the tools are off', async () => {
+    const started: Array<Record<string, unknown> | undefined> = [];
+    const { hosts, driver } = setup([], { simulatorServer: async () => null });
+    const start = driver.start.bind(driver);
+    driver.start = (config, events) => (started.push(config.mcpServers), start(config, events));
+    await send(hosts, 'go on');
+    expect(started).toEqual([undefined]);
+  });
+});
+
 describe('ProviderHosts orchestrator', () => {
   it('starts and resumes an orchestrator with the orchestrator server and its role, and other sessions without', async () => {
     const started: Array<{ servers: unknown; instructions: unknown }> = [];
