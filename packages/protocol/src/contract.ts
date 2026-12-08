@@ -46,6 +46,7 @@ import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
 import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
+import { Simulator, SimulatorButton, SimulatorElement, SimulatorHelperState, SimulatorId, SimulatorPoint, SimulatorSetup } from './simulator.ts';
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
@@ -791,6 +792,24 @@ export const contract = {
     'browser.bookmarks.remove': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     /** Your browser profiles (not the built-in Default one), in order; `browser.profiles.changed` follows each change. */
     'browser.profiles.list': { params: z.object({}), result: z.object({ profiles: z.array(BrowserProfile) }) },
+
+    /** The iOS Simulators and Android emulators on this computer, and what it has for them (docs/simulator.md). */
+    'simulator.list': { params: z.object({}), result: z.object({ simulators: z.array(Simulator), setup: SimulatorSetup }) },
+    /** Boots a simulator (one boot at a time each) and answers when its screen is ready. */
+    'simulator.boot': { params: z.object({ id: SimulatorId }), result: z.object({ simulator: Simulator }) },
+    'simulator.shutdown': { params: z.object({ id: SimulatorId }), result: z.object({}) },
+    /** The screen now, as a PNG in base64, at the simulator's own size. */
+    'simulator.screenshot': { params: z.object({ id: SimulatorId }), result: z.object({ png: z.string(), width: z.number().int(), height: z.number().int() }) },
+    /** The screen's accessibility tree, flattened in order, and the screen's size in the tree's units. Empty when the platform gives none. */
+    'simulator.tree': { params: z.object({ id: SimulatorId }), result: z.object({ elements: z.array(SimulatorElement), screen: z.object({ width: z.number(), height: z.number() }).nullable() }) },
+    'simulator.tap': { params: z.object({ id: SimulatorId, at: SimulatorPoint }), result: z.object({}) },
+    'simulator.swipe': { params: z.object({ id: SimulatorId, from: SimulatorPoint, to: SimulatorPoint, durationMs: z.number().int().min(50).max(5000).default(300) }), result: z.object({}) },
+    'simulator.type': { params: z.object({ id: SimulatorId, text: z.string().min(1).max(5000) }), result: z.object({}) },
+    'simulator.press': { params: z.object({ id: SimulatorId, button: SimulatorButton }), result: z.object({}) },
+    /** Frees a simulator from the session that holds it: the person takes it back in the panel. */
+    'simulator.release': { params: z.object({ id: SimulatorId }), result: z.object({}) },
+    /** Downloads the pinned SimDeck now, instead of on first use. */
+    'simulator.helper.install': { params: z.object({}), result: z.object({ helper: SimulatorHelperState }) },
     /** A new browser profile, last in the list. Fails when another profile would answer to the same name there. */
     'browser.profiles.create': {
       params: z.object({ name: z.string().min(1).max(60), color: ProfileColor, projectRoot: z.string().max(4096).nullable() }),
@@ -2415,6 +2434,9 @@ export const contract = {
     'upNext.changed': z.object({ sessionId: z.string(), queue: z.array(QueuedMessage) }),
     /** The browser profiles changed (in any window): the whole list. */
     'browser.profiles.changed': z.object({ profiles: z.array(BrowserProfile) }),
+    /** A simulator booted, shut down, changed hands or the list changed; or the screen changed after input. */
+    'simulator.changed': z.object({ simulators: z.array(Simulator), screen: SimulatorId.nullable() }),
+    'simulator.helper': z.object({ helper: SimulatorHelperState }),
     /** A profile hit or left a usage limit, or a resume was armed, fired or gave up. */
     'limits.changed': LimitsState,
     /** A session armed with Resume when it resets was sent its message after the reset (for the notification). */
