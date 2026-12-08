@@ -1,6 +1,6 @@
 import { isSnoozed, waitingAttention, type AttentionState } from '@seshboard/protocol/client';
 import type { SessionRowData } from './sessionsStore.ts';
-import { rowStatus } from './sidebarRows.ts';
+import { isActive, rowStatus } from './sidebarRows.ts';
 import type { WaitingRequest } from './sidebarOrder.ts';
 
 /**
@@ -34,8 +34,17 @@ export function waitingFor(row: SessionRowData, requests: Iterable<WaitingReques
   if (status !== 'error' && status !== 'unread') return null;
   // Snoozed (Remind me later): off your mind until it comes back.
   if (row.summary && isSnoozed(row.summary)) return null;
+  // Done (marked done, or in Done on another computer): off your mind too, as main's `sessionAttentions` counts it.
+  if (isDone(row)) return null;
   return { state: status === 'error' ? 'error' : 'review', since: row.updatedAt, ms: Math.max(0, now - row.updatedAt) };
 }
+
+/**
+ * Whether a row is in Done rather than the main list (`isActive`). Only a row marked done, by hand or by its merged pull
+ * request, with nothing new since, or one another computer has in Done: what is unread or failed never ages out
+ * (`listedInMainList` keeps it listed), so the archive days don't change the answer and none are passed.
+ */
+const isDone = (row: SessionRowData): boolean => !isActive(row, 0, Infinity);
 
 /** The open request a row's detail line reads: its oldest. */
 export function oldestRequest(rowId: string, requests: Iterable<WaitingRequest>): WaitingRequest | null {

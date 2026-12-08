@@ -100,6 +100,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **"Next:" no longer names a session in Done.** A session you marked done while it was still unread kept showing in the banner above the message box, with weeks of waiting. Sessions in Done, here or on another computer, no longer count as waiting.
 - **A companion's question bubble always shows in full.** It could run past the bottom of the window and lose its lower half. It now stays inside the window, wraps a long question to three lines, and Show the question opens the rest.
 - **Start syncing works on a computer with a long name.** A computer name over 60 characters became the device name, and setting up sync refused it. The name is now cut to fit.
 - **Settings search finds Companion animations before you have a companion.** The setting now shows on Settings › Companions with no companions yet.
