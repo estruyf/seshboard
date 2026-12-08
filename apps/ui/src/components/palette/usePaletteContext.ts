@@ -50,6 +50,7 @@ import { useCompanions } from '../../state/companionsStore.ts';
 import { localSessionId } from '../../state/remoteSelection.ts';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
+import { useSimulators } from '../../state/simulatorStore.ts';
 import { useBrowserFavorites, useFavoriteOf } from '../../state/browserFavoritesStore.ts';
 import { useBookmarkOf, useBrowserBookmarks } from '../../state/browserBookmarksStore.ts';
 import { usePageState } from '../webPreview/webPreviewPages.ts';
@@ -163,6 +164,7 @@ export function usePaletteContext(): PaletteContext {
   const pageBookmarked = useBookmarkOf(pageTab ?? null) !== undefined;
   const bookmarks = useBrowserBookmarks((s) => s.bookmarks.length);
   const browserTabs = useWebPreview((s) => s.tabs.length);
+  const simulatorsBooted = useSimulators((s) => s.simulators.filter((sim) => sim.booted).length);
   const browserClosed = useWebPreview((s) => s.closed.length > 0);
   const favorites = useBrowserFavorites((s) => s.favorites.length);
 
@@ -244,6 +246,7 @@ export function usePaletteContext(): PaletteContext {
         ? { url: !!pageTab.url, favorite: pageFavorite, bookmarked: pageBookmarked, pinned: pageTab.pinned, back: pageState.back, forward: pageState.forward, loading: pageState.loading, owner: view === 'browser' ? 'view' : 'session', full: pageFull, muted: pageTab.muted }
         : null,
     browserTabs,
+    simulatorsBooted,
     browserClosed,
     favorites,
     bookmarks,

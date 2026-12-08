@@ -35,14 +35,14 @@ export function askWidthForKey(key: string, width: number, windowWidth: number):
 }
 
 /** The panels that can share the right side: the terminal joins them when it is docked there. */
-export type PanelTab = 'files' | 'changes' | 'ask' | 'agents' | 'commands' | 'note' | 'web' | 'terminal';
+export type PanelTab = 'files' | 'changes' | 'ask' | 'agents' | 'commands' | 'note' | 'web' | 'simulator' | 'terminal';
 /** A Claude Code mod's pane, by its id. */
 export type ModPaneTab = `mod:${string}`;
 /** A project's canvas (docs/canvases.md), by its id. */
 export type CanvasTab = `canvas:${string}`;
 export type RightTab = PanelTab | ModPaneTab | CanvasTab;
 /** Their order as tabs (mods' panes go after Ask). */
-export const RIGHT_TABS: readonly PanelTab[] = ['files', 'changes', 'ask', 'agents', 'commands', 'note', 'web', 'terminal'];
+export const RIGHT_TABS: readonly PanelTab[] = ['files', 'changes', 'ask', 'agents', 'commands', 'note', 'web', 'simulator', 'terminal'];
 
 export const modPaneTab = (paneId: string): ModPaneTab => `mod:${paneId}`;
 export const canvasTab = (canvasId: string): CanvasTab => `canvas:${canvasId}`;
@@ -58,10 +58,10 @@ export const paneOfTab = (tab: RightTab | null): string | null => (tab?.startsWi
  */
 export function rightPanel(isOpen: Record<PanelTab, boolean>, tab: RightTab, modPanes: readonly string[] = [], canvases: readonly string[] = []): { tab: RightTab | null; tabs: boolean; open: RightTab[] } {
   const own = (id: PanelTab) => (isOpen[id] ? [id] : []);
-  const open: RightTab[] = [...own('files'), ...own('changes'), ...own('ask'), ...modPanes.map(modPaneTab), ...own('agents'), ...own('commands'), ...own('note'), ...own('web'), ...own('terminal'), ...canvases.map(canvasTab)];
+  const open: RightTab[] = [...own('files'), ...own('changes'), ...own('ask'), ...modPanes.map(modPaneTab), ...own('agents'), ...own('commands'), ...own('note'), ...own('web'), ...own('simulator'), ...own('terminal'), ...canvases.map(canvasTab)];
   return { tab: open.includes(tab) ? tab : (open[0] ?? null), tabs: open.length > 1, open };
 }
 
 /** A stored tab, or Changes for anything else. */
 export const readTab = (value: string | null): RightTab =>
-  value === 'files' || value === 'ask' || value === 'agents' || value === 'commands' || value === 'note' || value === 'web' || value === 'terminal' ? value : value && /^mod:[A-Za-z0-9_-]{1,64}$/.test(value) ? (value as ModPaneTab) : value && /^canvas:~?[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? (value as CanvasTab) : 'changes';
+  value === 'files' || value === 'ask' || value === 'agents' || value === 'commands' || value === 'note' || value === 'web' || value === 'simulator' || value === 'terminal' ? value : value && /^mod:[A-Za-z0-9_-]{1,64}$/.test(value) ? (value as ModPaneTab) : value && /^canvas:~?[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? (value as CanvasTab) : 'changes';

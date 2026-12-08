@@ -71,6 +71,16 @@ Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the `simulator` MC
 - Without SimDeck, Android taps through adb use `wm size`, the portrait size: in landscape they land in the wrong place.
 - SimDeck's token is passed on its command line, where other programs on this computer can read it. SimDeck has no other way to take it yet.
 
+## The panel
+
+`apps/ui/src/components/simulator/`, a rail tool (`'simulator'` in `RAIL_TOOLS`, `PanelTab`) next to Browser, for every session on this computer. A session on another computer has none (`RemoteSessionView` passes `simulator: false`), since simulators are local. Open state is per session (`state/simulatorPanelStore.ts`, like Note); the list, the setup and the simulator each session picked are in `state/simulatorStore.ts`.
+
+- **The list is asked for late.** `simulator.list` runs `simctl`, `xcodebuild` and `adb`, so nothing asks at startup. The panel, Settings › Simulator and Boot simulator… ask when they show; `useSimulatorSync` (main and pop-out windows) then follows `simulator.changed` and `simulator.helper`. The palette refreshes a list that was asked for once and is older than 30 seconds.
+- **What it shows** (`simulatorView.ts`, pure): the picked simulator, else one this session holds, else the first booted one. Booted: its screen. Booting: a spinner. Otherwise `SimulatorChoose`: the simulators with Boot, and Xcode, the Android SDK and SimDeck where they need something (downloading shows its progress, failed its error with Retry).
+- **The picture** is a screenshot (`simulator.screenshot`), not video. `createRefresher` (`refreshPacing.ts`) asks about once a second while the panel is mounted and the window can be seen, soon after an input and once more 450 ms later (animations), and when `simulator.changed` names the simulator in `screen` (the agent's input too). One ask runs at a time, and requests that come meanwhile become one more. A hidden panel (another tab, closed) isn't mounted, a hidden window pauses it.
+- **Input** (`SimulatorScreen.tsx`): a click is a tap and a drag a swipe, as points 0 to 1 of the screen (`screenPoint.ts` maps a pixel in the letterboxed picture, `gestureOf` tells tap from swipe). Typing and pasting while the picture has the focus go through `createTypeBuffer` (`typeBuffer.ts`): text waits 120 ms (500 ms at most), goes as one `simulator.type` and never two at once; Enter types a line break. A key with ⌘, Ctrl or Alt that is one of `SHORTCUTS` goes to the app, not the simulator. Backspace and arrows are not typed: the contract has no key press yet besides `home`, `back` and `lock`. Inputs reach the engine in order.
+- **Hooks for smoke steps:** `data-simulator-panel`, `-picker`, `-screen`, `-picture` (and `data-simulator-size`), `-home`, `-back`, `-screenshot`, `-menu`, `-shutdown`, `-take-back`, `-close`, `-boot=<id>`, `-show=<id>`, `-row=<id>`, `-helper-action`, `-error`; Settings: `data-simulator-control-setting`, `-status`, `-setup-row=<id>`, `-recheck`.
+
 ## Tests
 
 `simulator/*.test.ts` run with a fake `simctl`, `emulator` and `adb` (`SimulatorSystem`) and a fake SimDeck (`fakeSimdeck.mjs`, a Node script serving the few routes Seshboard uses). Nothing boots a real simulator or downloads anything. `EngineOptions.simulator` passes the same fakes to a whole engine.

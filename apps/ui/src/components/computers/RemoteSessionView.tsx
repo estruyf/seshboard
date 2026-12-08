@@ -366,7 +366,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const web = useSessionWeb(rowId);
   const browserAway = useBrowserPopouts((s) => s.tabs.has(rowId));
   const rightTab = useRightTab(rowId);
-  const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, files: false, agents: false, commands: false, note: false, terminal: false }, rightTab);
+  const right = rightPanel({ changes: changesOpen, ask: ask.open, web: web !== null, simulator: false, files: false, agents: false, commands: false, note: false, terminal: false }, rightTab);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyWidth = useWidth(bodyRef);
   const sizing = useRightPanel((s) => s.sizing);
@@ -403,6 +403,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     changes: true,
     terminal: false,
     web: browserOn || web !== null || browserAway,
+    // Simulators are on this computer, not on the other one.
+    simulator: false,
     ask: true,
     agents: false,
     commands: false,

@@ -39,6 +39,8 @@ import { goToTab, openFavoriteHere } from '../../state/browserActions.ts';
 import { useBrowserFavorites } from '../../state/browserFavoritesStore.ts';
 import { useBrowserBookmarks } from '../../state/browserBookmarksStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
+import { bootSimulator } from '../../state/simulatorActions.ts';
+import { loadSimulators, refreshSimulatorsIfUsed, useSimulators } from '../../state/simulatorStore.ts';
 import { BROWSER_OWNER, tabName } from '../webPreview/browserTabs.ts';
 import { markFromOthers } from '../../state/remoteRows.ts';
 import { openRow, useRemoteRowSplit } from '../../state/useRemoteRows.ts';
@@ -129,6 +131,7 @@ const PICK_PLACEHOLDER: Record<PickList, string> = {
   'browser-tabs': 'Pick a tab',
   favorites: 'Pick a favourite',
   bookmarks: 'Pick a bookmark',
+  simulators: 'Pick a simulator to boot',
 };
 /** Run pipeline…'s last choice, Edit pipelines… (pipeline ids never start with a line break). */
 const EDIT_PIPELINES = '\nedit';
@@ -202,6 +205,12 @@ export function CommandPalette() {
   const browserTabs = useWebPreview((s) => s.tabs);
   const favorites = useBrowserFavorites((s) => s.favorites);
   const bookmarks = useBrowserBookmarks((s) => s.bookmarks);
+  const simulators = useSimulators((s) => s.simulators);
+  // Simulators are listed by running simctl and adb: only for a window that has used them, or when Boot simulator… asks.
+  useEffect(() => {
+    if (step?.kind === 'pick' && step.list === 'simulators') void loadSimulators();
+    else refreshSimulatorsIfUsed();
+  }, [step?.kind === 'pick' ? step.list : null]);
   const pageProject = useSessions((s) => (s.view === 'session' && s.selectedId ? (s.sessions.get(s.selectedId)?.projectRoot ?? null) : null));
   const rank = (root: string | null) => (root !== null && root === pageProject ? 0 : root === null ? 1 : 2);
   const sessionSummaries = useSessions((s) => s.sessions);
@@ -320,7 +329,7 @@ export function CommandPalette() {
       return rows.length ? [{ id: list, label: PICK_PLACEHOLDER[list].replace(/^Pick (a |an )?/, ''), rows }] : [];
     }
     // The pick lists and project rows read these; the functions above are only called from here.
-  }, [state, step, ctx, sessionRows, othersFound, projectRoots, projectOrder, projects, models, hosts, focusLimit, queue, digest, unsent, memoryList, schedules, triggers, pipelines, browserTabs, favorites, bookmarks, pageProject, sessionSummaries]);
+  }, [state, step, ctx, sessionRows, othersFound, projectRoots, projectOrder, projects, models, hosts, focusLimit, queue, digest, unsent, memoryList, schedules, triggers, pipelines, browserTabs, favorites, bookmarks, simulators, pageProject, sessionSummaries]);
 
   /** The choices of a pick step, the current one marked. */
   function pickOptions(list: PickList): Option[] {
@@ -420,6 +429,11 @@ export function CommandPalette() {
             title: tabName(tab),
             detail: [tab.owner === BROWSER_OWNER ? 'Browser' : (sessionSummaries.get(tab.owner)?.title ?? 'A session'), tab.url ? shortUrl(tab.url) : null].filter(Boolean).join(' · '),
           }));
+      case 'simulators':
+        // The ones not booted first, with the OS and platform; a booted one shows in the panel.
+        return [...simulators]
+          .sort((a, b) => Number(a.booted) - Number(b.booted))
+          .map((simulator) => ({ value: simulator.id, title: simulator.name, detail: [simulator.platform === 'ios' ? 'iOS Simulator' : 'Android emulator', simulator.os && simulator.os !== simulator.name ? simulator.os : null, simulator.booted ? 'Booted' : null].filter(Boolean).join(' · ') }));
       case 'favorites':
         return favorites.map((favorite) => ({ value: favorite.url, title: favorite.title, detail: shortUrl(favorite.url) }));
       case 'bookmarks':
@@ -536,6 +550,9 @@ export function CommandPalette() {
         return;
       case 'browser-tabs':
         return goToTab(value);
+      case 'simulators':
+        if (sessionId) void bootSimulator(value, sessionId);
+        return;
       case 'favorites':
         return openFavoriteHere(value);
       case 'bookmarks':

@@ -19,6 +19,8 @@ export interface RailAvailable {
   changes: boolean;
   terminal: boolean;
   web: boolean;
+  /** The Simulator panel: any session on this computer. */
+  simulator: boolean;
   ask: boolean;
   agents: boolean;
   commands: boolean;
@@ -34,7 +36,7 @@ export interface RailAvailable {
 
 /** The rail's groups, top to bottom: what the session made, then questions about it, then the mods' panes, the project's canvases, then the apps. */
 const GROUPS: readonly (readonly Exclude<RailTool, 'mods'>[])[] = [
-  ['files', 'changes', 'terminal', 'web'],
+  ['files', 'changes', 'terminal', 'web', 'simulator'],
   ['ask', 'agents', 'commands', 'note'],
 ];
 
@@ -87,7 +89,7 @@ export interface RailCounts {
   commands?: number;
 }
 
-const NAMES: Record<Exclude<RailTool, 'mods'>, string> = { files: 'Files', changes: 'Changes', terminal: 'Terminal', web: 'Browser', ask: 'Ask', agents: 'Agents', commands: 'Commands', note: 'Note' };
+const NAMES: Record<Exclude<RailTool, 'mods'>, string> = { files: 'Files', changes: 'Changes', terminal: 'Terminal', web: 'Browser', simulator: 'Simulator', ask: 'Ask', agents: 'Agents', commands: 'Commands', note: 'Note' };
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** What the badge says in words: "3 files", "2 tabs", "1 running". Null with nothing to count. */
