@@ -87,10 +87,17 @@ export interface SimulatorServiceDeps {
   simdeck?: { binary: string; prefixArgs?: string[] };
   /** How long a boot may take before it is given up (tests shorten it). */
   bootTimeoutMs?: number;
+  /** How long to wait before trying an iOS boot again after a transient error (tests shorten it). */
+  bootRetryMs?: number;
 }
 
 const ANDROID = 'android:';
 const isAndroid = (id: string) => id.startsWith(ANDROID);
+
+/** simctl's answers to a boot that work a few seconds later: right after a shutdown, or while one finishes. */
+export function transientBootError(output: string): boolean {
+  return /NSPOSIXErrorDomain, code=22|Invalid argument|current state: Shutting Down/i.test(output);
+}
 
 /** Width and height from a PNG's header; zero for anything that isn't a PNG. */
 export function pngSize(png: Uint8Array): { width: number; height: number } {
@@ -259,14 +266,21 @@ export class SimulatorService {
         } else await this.bootIos(id);
       } finally {
         this.busy.delete(id);
+        // After a failed boot too: the panel would show "Booting…" until something else changed.
+        await this.changed().catch(() => {});
       }
-      await this.changed();
       return this.find(id);
     });
   }
 
   private async bootIos(udid: string): Promise<void> {
-    const boot = await this.system.run('xcrun', ['simctl', 'boot', udid], 120_000);
+    let boot = await this.system.run('xcrun', ['simctl', 'boot', udid], 120_000);
+    // Soon after a shutdown, CoreSimulator can refuse a boot with "Invalid argument" (NSPOSIXErrorDomain code 22) or
+    // while the device still shuts down; a few seconds later the same boot works.
+    for (let attempt = 1; attempt < 4 && boot.code !== 0 && boot.code !== 149 && transientBootError(`${boot.stderr ?? ''}${boot.stdout}`); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, this.deps.bootRetryMs ?? 3000));
+      boot = await this.system.run('xcrun', ['simctl', 'boot', udid], 120_000);
+    }
     // 149: it was booted already (by Xcode, or another tool).
     if (boot.code !== 0 && boot.code !== 149) throw new Error(`Couldn't boot the simulator: ${(boot.stderr ?? '').trim() || boot.stdout.trim() || `simctl exit code ${boot.code}`}`);
     const ready = await this.system.run('xcrun', ['simctl', 'bootstatus', udid, '-b'], this.deps.bootTimeoutMs ?? 300_000);
