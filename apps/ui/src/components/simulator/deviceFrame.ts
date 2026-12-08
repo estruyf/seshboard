@@ -27,8 +27,11 @@ export interface FrameLayout {
   screen: Rect & { radius: number };
 }
 
-/** A device's quarter turns clockwise after a rotation, 0 to 3. `undefined` is not known (never rotated here). */
-export const turnsAfter = (turns: number | undefined, direction: RotateDirection): number => (((turns ?? 0) + (direction === 'right' ? 1 : -1)) % 4 + 4) % 4;
+/**
+ * A device's quarter turns clockwise after a rotation, 0 to 3. `undefined` is not known (never rotated here): then a
+ * device on its side (`wide`) counts as turned left, as `orientationOf` draws it, so the next turns stay in step.
+ */
+export const turnsAfter = (turns: number | undefined, direction: RotateDirection, wide = false): number => (((turns ?? (wide ? 3 : 0)) + (direction === 'right' ? 1 : -1)) % 4 + 4) % 4;
 
 /**
  * How the device sits: turned on its side when the screen's picture is wider than tall. Which side comes from the

@@ -100,9 +100,10 @@ export function addSimulatorShotToMessage(sessionId: string, name: string, png: 
 }
 
 /** Turns a simulator a quarter left or right, and its frame with it. Needs SimDeck: without it a toast says so. */
-export async function rotateSimulator(id: string, direction: 'left' | 'right'): Promise<void> {
+/** `wide`: the screen is on its side now, which tells where an unknown rotation starts. */
+export async function rotateSimulator(id: string, direction: 'left' | 'right', wide = false): Promise<void> {
   try {
-    await rotateSimulatorBy(id, direction);
+    await rotateSimulatorBy(id, direction, wide);
   } catch (error) {
     failed('rotate the simulator', error);
   }
