@@ -1,5 +1,5 @@
 import { ArrowLeft, Camera, Ellipsis, House, LoaderCircle, Lock, Power, Smartphone, X } from 'lucide-react';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { addSimulatorShotToMessage, bootSimulator, shutDownSimulator, takeBackSimulator } from '../../state/simulatorActions.ts';
 import { loadSimulators, useSimulatorList, useSimulators } from '../../state/simulatorStore.ts';
 import { Menu } from '../Menu.tsx';
@@ -9,6 +9,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { SimulatorChoose } from './SimulatorChoose.tsx';
 import { SimulatorScreen, type SimulatorControl, type SimulatorShot } from './SimulatorScreen.tsx';
+import type { StreamMode } from './streamMode.ts';
 import { chooseSimulator, heldByOther, heldByPerson, panelBody, simulatorLabel } from './simulatorView.ts';
 
 interface SimulatorPanelProps {
@@ -23,9 +24,17 @@ interface SimulatorPanelProps {
 
 const STATE_HINT = { booting: 'Booting…', 'shutting-down': 'Shutting down…' } as const;
 
+/** The header's mark for what the screen shows, and its tooltip. */
+const MODE_MARK: Record<StreamMode, { label: string; tip: string }> = {
+  live: { label: 'Live', tip: 'Live video from SimDeck' },
+  connecting: { label: 'Pictures', tip: 'Still pictures while the live video connects' },
+  failed: { label: 'Pictures', tip: 'Still pictures: the live video stopped' },
+  pictures: { label: 'Pictures', tip: "Still pictures: SimDeck isn't running" },
+};
+
 /**
  * The Simulator panel on the right of a session (a tab beside Changes, Ask and the browser): an iOS Simulator or an
- * Android emulator as a picture you can tap, swipe and type into, while the session's agent can use it too. With none
+ * Android emulator as live video (or still pictures without SimDeck) you can tap, swipe and type into, while the session's agent can use it too. With none
  * booted it lists them to boot, and what this computer is missing. See docs/simulator.md.
  */
 export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull, onClose }: SimulatorPanelProps) {
@@ -44,6 +53,8 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
   const controlRef = useRef<SimulatorControl | null>(null);
   const [takingBack, setTakingBack] = useState(false);
   const shuttingDown = simulator?.busy === 'shutting-down';
+  const [stream, setStream] = useState<{ mode: StreamMode; error: string | null }>({ mode: 'pictures', error: null });
+  const onMode = useCallback((mode: StreamMode, error: string | null) => setStream((was) => (was.mode === mode && was.error === error ? was : { mode, error })), []);
 
   // The buttons join the screen's queue, so a press keeps its place among taps and typing.
   const press = (button: 'home' | 'back' | 'lock') => controlRef.current?.press(button);
@@ -77,6 +88,11 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
               <h2 className="truncate text-ui font-semibold text-text">Simulator</h2>
             )}
           </div>
+          {body === 'screen' && simulator && (
+            <span className="shrink-0 px-1 text-meta text-muted" data-tooltip={MODE_MARK[stream.mode].tip} data-simulator-mode={stream.mode}>
+              {MODE_MARK[stream.mode].label}
+            </span>
+          )}
           {onFull && <PanelSize full={full} onChange={onFull} />}
           <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} aria-label="Close simulator" onClick={onClose} data-simulator-close />
         </header>
@@ -112,6 +128,16 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
             />
           </div>
         )}
+        {body === 'screen' && stream.mode === 'failed' && (
+          <div className="flex items-center gap-2 px-3 pb-2 text-meta text-muted" data-simulator-stream-failed>
+            <span className="min-w-0 flex-1 truncate" data-tooltip={stream.error ?? undefined}>
+              The live video stopped. Showing still pictures.
+            </span>
+            <Button variant="quiet" size="sm" onClick={() => controlRef.current?.retryLive()} data-simulator-stream-retry>
+              Retry
+            </Button>
+          </div>
+        )}
         {heldByPerson(simulator) && (
           <p className="px-3 pb-2 text-meta text-muted" data-simulator-person-hold>
             Agents wait while you use it.
@@ -144,7 +170,7 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
         )}
       </div>
       {body === 'screen' && simulator ? (
-        <SimulatorScreen key={simulator.id} simulator={simulator} shotRef={shotRef} controlRef={controlRef} />
+        <SimulatorScreen key={simulator.id} simulator={simulator} shotRef={shotRef} controlRef={controlRef} onMode={onMode} />
       ) : body === 'booting' && simulator ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center" role="status" data-simulator-body="booting">
           <LoaderCircle size={18} className="animate-spin text-muted" aria-hidden />
