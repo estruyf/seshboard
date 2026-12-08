@@ -433,7 +433,7 @@ export function CommandPalette() {
         // The ones not booted first, with the OS and platform; a booted one shows in the panel.
         return [...simulators]
           .sort((a, b) => Number(a.booted) - Number(b.booted))
-          .map((simulator) => ({ value: simulator.id, title: simulator.name, detail: [simulator.platform === 'ios' ? 'iOS Simulator' : 'Android emulator', simulator.os && simulator.os !== simulator.name ? simulator.os : null, simulator.booted ? 'Booted' : null].filter(Boolean).join(' · ') }));
+          .map((simulator) => ({ value: simulator.id, title: simulator.booted ? `Show ${simulator.name}` : simulator.name, detail: [simulator.platform === 'ios' ? 'iOS Simulator' : 'Android emulator', simulator.os && simulator.os !== simulator.name ? simulator.os : null, simulator.booted ? 'Booted' : null].filter(Boolean).join(' · ') }));
       case 'favorites':
         return favorites.map((favorite) => ({ value: favorite.url, title: favorite.title, detail: shortUrl(favorite.url) }));
       case 'bookmarks':

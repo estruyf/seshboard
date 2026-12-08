@@ -1,10 +1,10 @@
-import { CircleAlert, Download, LoaderCircle, Play, RefreshCw, Smartphone, Tablet } from 'lucide-react';
+import { CircleAlert, LoaderCircle, Play, RefreshCw, Smartphone, Tablet } from 'lucide-react';
 import type { Simulator, SimulatorSetup } from '@seshboard/protocol/client';
 import { currentPlatform } from '../../lib/platform.ts';
-import { installSimulatorHelper } from '../../state/simulatorActions.ts';
 import { Button } from '../ui/Button.tsx';
+import { HelperActionButton } from './HelperActionButton.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { noSimulatorsLine, setupProblems, setupRows, SIMULATOR_COVERS, type SetupRow } from './simulatorView.ts';
+import { noSimulatorsLine, panelSetupRows, setupRows, SIMULATOR_COVERS, type SetupRow } from './simulatorView.ts';
 
 interface SimulatorChooseProps {
   simulators: readonly Simulator[];
@@ -28,7 +28,7 @@ const kindIcon = (simulator: Simulator) => (/ipad|tablet/i.test(simulator.name) 
  */
 export function SimulatorChoose({ simulators, setup, error, starting, onBoot, onShow, onRetry }: SimulatorChooseProps) {
   const platform = currentPlatform();
-  const problems = setup ? setupProblems(setupRows(setup, platform)) : [];
+  const problems = setup ? panelSetupRows(setupRows(setup, platform), simulators) : [];
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3" data-simulator-body="choose">
       <p className="text-ui text-muted">Boot a simulator to see it here and let the agent use it. {SIMULATOR_COVERS}</p>
@@ -89,17 +89,13 @@ export function SimulatorChoose({ simulators, setup, error, starting, onBoot, on
 function Missing({ row }: { row: SetupRow }) {
   return (
     <div className="flex items-start gap-2.5" data-simulator-problem={row.id} data-simulator-problem-state={row.state}>
-      {row.busy ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-muted" aria-hidden /> : <CircleAlert size={14} className="mt-0.5 shrink-0 text-caution" aria-hidden />}
+      {row.busy ? <LoaderCircle size={14} className="mt-0.5 shrink-0 animate-spin text-muted" aria-hidden /> : <CircleAlert size={14} className="mt-0.5 shrink-0 text-accent-ink" aria-hidden />}
       <div className="min-w-0 flex-1">
         <p className="text-ui text-text">
           {row.label}: {row.state}
         </p>
         {row.fix && <p className="mt-0.5 text-meta text-muted select-text">{row.fix}</p>}
-        {row.action && (
-          <Button size="sm" className="mt-1.5" icon={row.action === 'download' ? <Download size={12} aria-hidden /> : <RefreshCw size={12} aria-hidden />} onClick={() => void installSimulatorHelper()} data-simulator-helper-action={row.action}>
-            {row.action === 'download' ? 'Download now' : 'Retry'}
-          </Button>
-        )}
+        {row.action && <HelperActionButton action={row.action} className="mt-1.5" />}
       </div>
     </div>
   );

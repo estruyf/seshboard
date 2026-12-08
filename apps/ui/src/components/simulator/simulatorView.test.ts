@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Simulator, SimulatorHelperState, SimulatorSetup } from '@seshboard/protocol/client';
-import { chooseSimulator, heldByOther, heldByPerson, helperProgressLine, noSimulatorsLine, panelBody, setupProblems, setupRows, simulatorLabel } from './simulatorView.ts';
+import { chooseSimulator, heldByOther, panelSetupRows, heldByPerson, helperProgressLine, noSimulatorsLine, panelBody, setupProblems, setupRows, simulatorLabel } from './simulatorView.ts';
 
 const sim = (id: string, rest: Partial<Simulator> = {}): Simulator => ({ id, platform: 'ios', name: id, os: 'iOS 27.2', booted: false, busy: null, heldBy: null, ...rest });
 const helper = (rest: Partial<SimulatorHelperState> = {}): SimulatorHelperState => ({ status: 'running', version: '0.2.1', progress: null, error: null, ...rest });
@@ -123,5 +123,20 @@ describe('noSimulatorsLine', () => {
   it('mentions Xcode on a Mac only', () => {
     expect(noSimulatorsLine('darwin')).toMatch(/Xcode/);
     expect(noSimulatorsLine('win32')).not.toMatch(/Xcode/);
+  });
+});
+
+describe('panelSetupRows', () => {
+  const missing = setupRows(setup({ xcode: null, androidSdk: null, helper: helper({ status: 'missing' }) }), 'darwin');
+  const ids = (rows: ReturnType<typeof panelSetupRows>) => rows.map((r) => r.id);
+
+  it('shows every missing piece when there are no simulators at all', () => {
+    expect(ids(panelSetupRows(missing, []))).toEqual(['xcode', 'android', 'helper']);
+  });
+
+  it('leaves out the Android SDK where iOS simulators are listed, and Xcode where Android ones are', () => {
+    expect(ids(panelSetupRows(missing, [{ platform: 'ios' }]))).toEqual(['xcode', 'helper']);
+    expect(ids(panelSetupRows(missing, [{ platform: 'android' }]))).toEqual(['android', 'helper']);
+    expect(ids(panelSetupRows(missing, [{ platform: 'ios' }, { platform: 'android' }]))).toEqual(['helper']);
   });
 });

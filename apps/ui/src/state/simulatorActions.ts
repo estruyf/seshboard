@@ -18,6 +18,13 @@ const client = () => {
   return connection.status === 'connected' ? connection.client : null;
 };
 
+/** Opens `sessionId`'s panel on a simulator that is booted already (unless `quiet`: the panel is open). */
+export function showSimulator(id: string, sessionId: string | null, quiet = false): void {
+  if (!sessionId) return;
+  useSimulators.getState().pick(sessionId, id);
+  if (!quiet) openSimulator(sessionId);
+}
+
 /**
  * Boots a simulator and shows it in `sessionId`'s panel (opening the panel, unless `quiet`). A boot takes a while: the
  * panel shows "Booting…" at once, and again from the engine's own state, until the screen is ready.
@@ -25,6 +32,8 @@ const client = () => {
 export async function bootSimulator(id: string, sessionId: string | null, options: { quiet?: boolean } = {}): Promise<void> {
   const store = useSimulators.getState();
   if (store.starting.has(id)) return;
+  // Already booted: Show, not another boot.
+  if (store.simulators.find((s) => s.id === id)?.booted) return showSimulator(id, sessionId, options.quiet);
   const engine = client();
   if (!engine) return;
   if (sessionId) {
@@ -70,15 +79,6 @@ export async function installSimulatorHelper(): Promise<void> {
     if (result.helper.status === 'failed') failed('set up SimDeck', new Error(result.helper.error ?? 'it did not start'));
   } catch (error) {
     failed('set up SimDeck', error);
-  }
-}
-
-/** A button of the simulator (Home, Back, Lock). The picture follows from the engine's change event. */
-export async function pressSimulatorButton(id: string, button: 'home' | 'back' | 'lock'): Promise<void> {
-  try {
-    await client()?.call('simulator.press', { id, button });
-  } catch (error) {
-    failed(`press ${button} in the simulator`, error);
   }
 }
 
