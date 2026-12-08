@@ -85,3 +85,11 @@ Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the `simulator` MC
 ## Tests
 
 `simulator/*.test.ts` run with a fake `simctl`, `emulator` and `adb` (`SimulatorSystem`) and a fake SimDeck (`fakeSimdeck.mjs`, a Node script serving the few routes Seshboard uses). Nothing boots a real simulator or downloads anything. `EngineOptions.simulator` passes the same fakes to a whole engine.
+
+
+**Smoke steps.** Scripted runs (the smoke test and the screenshots) set `SESHBOARD_STUB_SIMULATOR`: the engine then uses a made-up Android emulator (`simulator/demoSimulator.ts`) instead of the real `simctl`, `emulator` and `adb`, and never SimDeck. It lists one emulator, `Demo_Pixel`, boots it at once, draws a screen whose colour changes with each input, and writes every input to `SESHBOARD_SIMULATOR_LOG` in the throwaway profile. The steps:
+
+- **simulator panel:** the rail opens Simulator, Boot shows the screen, a click taps its middle and the screen refreshes, Home and typing with Backspace arrive in order, and Shut down stops it (`runSimulatorPanelStep`).
+- **simulator server:** the `simulator` MCP server runs as the app, lists its tools and says when it has no session (`runSimulatorServerStep`).
+
+Live checks with a real simulator stay by hand: boot one in the panel of a development build.
