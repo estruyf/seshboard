@@ -141,6 +141,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'sessionLinks.ts',
   'sessionNote.ts',
   'sideQuestionConstants.ts',
+  'simulatorHolder.ts',
   'simulatorTools.ts',
   'sitePages.ts',
   'skimMarks.ts',
