@@ -46,7 +46,7 @@ import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
 import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
-import { Simulator, SimulatorButton, SimulatorElement, SimulatorHelperState, SimulatorId, SimulatorKey, SimulatorPoint, SimulatorSetup } from './simulator.ts';
+import { Simulator, SimulatorButton, SimulatorChrome, SimulatorElement, SimulatorHelperState, SimulatorId, SimulatorKey, SimulatorPoint, SimulatorRotation, SimulatorSetup } from './simulator.ts';
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, WorktreeStatus } from './git.ts';
 import { Capabilities } from './capabilities.ts';
@@ -809,6 +809,29 @@ export const contract = {
     'simulator.press': { params: z.object({ id: SimulatorId, button: SimulatorButton }), result: z.object({}) },
     /** The person takes a simulator back in the panel: the session that holds it is refused from now on, until five minutes pass without input there. */
     'simulator.release': { params: z.object({ id: SimulatorId }), result: z.object({}) },
+    /**
+     * The panel's live view: the renderer's WebRTC offer (receive-only video, and the `simdeck-control` data channel for
+     * input) goes to SimDeck with the engine's token, so the token never reaches the renderer. `width` and `height` are the
+     * box's size in CSS pixels: the stream's size follows its long edge. `clientId` stays the same for one screen across
+     * offers, so SimDeck replaces that screen's earlier stream instead of keeping it. Fails when SimDeck isn't running:
+     * the panel shows still pictures then.
+     */
+    'simulator.stream.offer': {
+      params: z.object({
+        id: SimulatorId,
+        sdp: z.string().min(1).max(100_000),
+        width: z.number().min(0).max(100_000),
+        height: z.number().min(0).max(100_000),
+        clientId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+      }),
+      result: z.object({ sdp: z.string(), width: z.number().int(), height: z.number().int() }),
+    },
+    /** The device's bezel for the live view, or null when it has none (Android, or no SimDeck). */
+    'simulator.chrome': { params: z.object({ id: SimulatorId }), result: z.object({ chrome: SimulatorChrome.nullable() }) },
+    /** Turns the simulator a quarter left or right. */
+    'simulator.rotate': { params: z.object({ id: SimulatorId, direction: SimulatorRotation }), result: z.object({}) },
+    /** Input the panel sent over the data channel, which skips the engine: keeps the person's hold (at most every few seconds). */
+    'simulator.panelInput': { params: z.object({ id: SimulatorId }), result: z.object({}) },
     /** Downloads the pinned SimDeck now, instead of on first use. */
     'simulator.helper.install': { params: z.object({}), result: z.object({ helper: SimulatorHelperState }) },
     /** A new browser profile, last in the list. Fails when another profile would answer to the same name there. */

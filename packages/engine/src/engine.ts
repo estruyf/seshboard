@@ -5300,6 +5300,10 @@ export function createEngine(options: EngineOptions): Engine {
     'simulator.press': async ({ id, button }) => (simulators.panelInput(id), await simulators.press(id, button), {}),
     // The person takes it back: a hold of theirs, so the session's next call doesn't take it again.
     'simulator.release': ({ id }) => (simulators.takeBack(id), {}),
+    'simulator.stream.offer': ({ id, sdp, width, height, clientId }) => simulators.streamOffer(id, sdp, { width, height }, clientId),
+    'simulator.chrome': async ({ id }) => ({ chrome: await simulators.chrome(id) }),
+    'simulator.rotate': async ({ id, direction }) => (simulators.panelInput(id), await simulators.rotate(id, direction), {}),
+    'simulator.panelInput': ({ id }) => (simulators.panelInput(id), {}),
     'simulator.helper.install': async () => ({ helper: await simulators.installHelper() }),
     'browser.profiles.create': ({ name, color, projectRoot }) => {
       const profile = browserProfileChange(() => browserProfiles.create({ name, color, projectRoot }));

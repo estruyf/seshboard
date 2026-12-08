@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import type { SimulatorButton, SimulatorElement, SimulatorKey, SimulatorPoint } from '@seshboard/protocol';
+import type { SimulatorButton, SimulatorChrome, SimulatorElement, SimulatorKey, SimulatorPoint, SimulatorRotation } from '@seshboard/protocol';
 import { hidUsage } from './sdk.ts';
 
 /*
@@ -22,6 +22,33 @@ export function simdeckEnv(env: Record<string, string | undefined>): Record<stri
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) if (value !== undefined && keep.test(key)) out[key] = value;
   return out;
+}
+
+/**
+ * SimDeck's ICE server. Left empty, SimDeck asks Google's STUN server for every stream. The live view only ever runs
+ * over loopback, which needs no STUN: a closed port on this computer keeps every lookup here, and SimDeck answers with
+ * its host candidates (it waits at most 250 ms for more when the offer has host candidates, as the renderer's does).
+ */
+export const LOCAL_ICE_SERVER = 'stun:127.0.0.1:9';
+
+/** What the live view asks SimDeck for. */
+export interface StreamConfig {
+  fps: number;
+  /** SimDeck's quality profile: `balanced` sends at most 1280 px on the long edge on iOS (960 on Android), `full` the screen's own size. */
+  profile: 'balanced' | 'full';
+  /**
+   * Always `auto`: SimDeck's default, which uses the hardware encoder when it can and falls back to software. `hardware`
+   * has no fallback, so an Intel Mac without a T2 chip or a virtual Mac would get no stream at all.
+   */
+  videoCodec: 'auto';
+}
+
+/**
+ * The stream for a screen box `width` × `height` CSS pixels: below 640 on the long edge (about 1280 device pixels on a
+ * Retina screen) SimDeck's balanced size is all the box can show, so the full one would only cost encoding time.
+ */
+export function streamConfig(width: number, height: number): StreamConfig {
+  return { fps: 60, profile: Math.max(width, height) < 640 ? 'balanced' : 'full', videoCodec: 'auto' };
 }
 
 /** A free TCP port on 127.0.0.1. */
@@ -77,7 +104,7 @@ export class SimdeckProcess {
     this.output = '';
     const args = ['service', 'run', '--port', String(this.port), '--bind', '127.0.0.1', '--access-token', this.token, '--metadata-path', join(home, 'service.json')];
     const child = spawn(binary, [...(this.options.prefixArgs ?? []), ...args], {
-      env: { ...simdeckEnv(env), SIMDECK_HOME: home, NO_COLOR: '1' } as NodeJS.ProcessEnv,
+      env: { ...simdeckEnv(env), SIMDECK_HOME: home, NO_COLOR: '1', SIMDECK_WEBRTC_ICE_SERVERS: LOCAL_ICE_SERVER } as NodeJS.ProcessEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -235,6 +262,35 @@ export class SimdeckClient {
     return (body.entries ?? []).map((e) => [e.timestamp, e.level, e.process ? `${e.process}:` : '', e.message].filter((part) => part).join(' '));
   }
 
+  /** Hands SimDeck a WebRTC offer and answers with its answer and the video's size. */
+  async offer(id: string, sdp: string, config: StreamConfig, clientId: string): Promise<{ sdp: string; width: number; height: number }> {
+    // SimDeck ends an earlier stream with the same client id, so a screen that offers again doesn't leave one running.
+    const body = JSON.stringify({ clientId: `seshboard-${clientId}`, type: 'offer', sdp, streamConfig: config });
+    // SimDeck waits for the first keyframe (up to a few seconds after a boot) before it answers.
+    const response = await this.call(`/api/simulators/${encodeURIComponent(id)}/webrtc/offer`, { method: 'POST', body }, 20_000);
+    const answer = (await response.json()) as { sdp?: string; video?: { width?: number; height?: number } };
+    if (typeof answer.sdp !== 'string' || !answer.sdp) throw new SimdeckError('SimDeck gave no answer to the stream offer.', 502);
+    return { sdp: answer.sdp, width: Math.round(answer.video?.width ?? 0), height: Math.round(answer.video?.height ?? 0) };
+  }
+
+  /** The bezel around an iOS Simulator's screen; null for Android, which has none. */
+  async chrome(id: string): Promise<SimulatorChrome | null> {
+    const path = `/api/simulators/${encodeURIComponent(id)}`;
+    const profile = chromeProfile(await (await this.call(`${path}/chrome-profile`)).json());
+    if (!profile) return null;
+    try {
+      const png = new Uint8Array(await (await this.call(`${path}/chrome.png`)).arrayBuffer());
+      return { ...profile, png: Buffer.from(png).toString('base64') };
+    } catch (error) {
+      if (error instanceof SimdeckError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async rotate(id: string, direction: SimulatorRotation): Promise<void> {
+    await this.action(id, { action: direction === 'left' ? 'rotateLeft' : 'rotateRight' });
+  }
+
   async key(id: string, key: SimulatorKey): Promise<void> {
     await this.action(id, { action: 'key', keyCode: hidUsage(key) });
   }
@@ -244,6 +300,21 @@ export class SimdeckClient {
     else if (button === 'back') await this.action(id, { action: 'back' });
     else await this.action(id, { action: 'button', button: 'lock' });
   }
+}
+
+/** SimDeck's chrome profile as the frame's size and where the screen sits in it; null when it isn't one. */
+export function chromeProfile(value: unknown): Omit<SimulatorChrome, 'png'> | null {
+  const p = (value ?? {}) as Record<string, unknown>;
+  const n = (key: string) => (typeof p[key] === 'number' && Number.isFinite(p[key]) ? (p[key] as number) : null);
+  const width = n('totalWidth');
+  const height = n('totalHeight');
+  const x = n('screenX');
+  const y = n('screenY');
+  const sw = n('screenWidth');
+  const sh = n('screenHeight');
+  if (width === null || height === null || x === null || y === null || sw === null || sh === null) return null;
+  if (width <= 0 || height <= 0 || sw <= 0 || sh <= 0) return null;
+  return { width, height, screen: { x, y, width: sw, height: sh, radius: Math.max(0, n('cornerRadius') ?? 0) } };
 }
 
 type TreeNode = {

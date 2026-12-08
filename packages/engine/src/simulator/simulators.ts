@@ -1,11 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Simulator, SimulatorButton, SimulatorElement, SimulatorHelperState, SimulatorHolder, SimulatorKey, SimulatorPoint, SimulatorSetup } from '@seshboard/protocol';
+import type { Simulator, SimulatorButton, SimulatorChrome, SimulatorElement, SimulatorHelperState, SimulatorHolder, SimulatorKey, SimulatorPoint, SimulatorRotation, SimulatorSetup } from '@seshboard/protocol';
 import { ChecksumError, fetchBytes, helperAsset, installHelper, SIMDECK_VERSION, unsupportedReason, type InstallDeps } from './helper.ts';
 import { SimulatorLeases } from './leases.ts';
 import { androidKeyCode, androidOsFromConfig, androidSdkPath, androidTools, emulatorArgs, freeConsolePort, parseAdbEmulators, parseAvdList, parseAvdName, parseSimctlDevices, parseXcodeVersion, type FoundSimulator } from './sdk.ts';
-import { flattenTree, SimdeckClient, SimdeckProcess } from './simdeck.ts';
+import { flattenTree, SimdeckClient, SimdeckProcess, streamConfig } from './simdeck.ts';
 
 /*
  * The simulators on this computer for the Simulator panel and the agent's `simulator` tools (docs/simulator.md).
@@ -505,6 +505,39 @@ export class SimulatorService {
       const { adb, serial } = await this.android(id);
       await this.system.run(adb, ['-s', serial, 'shell', 'input', 'keyevent', { home: '3', back: '4', lock: '26' }[button]]);
     } else throw this.noHelper();
+    await this.changed(id, false);
+  }
+
+  /**
+   * The panel's live view: hands the renderer's WebRTC offer to SimDeck and answers with SimDeck's answer. Only with
+   * SimDeck: without it the panel keeps to still pictures.
+   */
+  async streamOffer(id: string, sdp: string, size: { width: number; height: number }, clientId: string): Promise<{ sdp: string; width: number; height: number }> {
+    const client = await this.helperNow();
+    if (!client) throw this.noHelper();
+    return client.offer(id, sdp, streamConfig(size.width, size.height), clientId);
+  }
+
+  /**
+   * The device's bezel for the live view; null without SimDeck, for Android (SimDeck has no picture for it), or when
+   * SimDeck can't read the profile: the panel then shows the screen without a frame.
+   */
+  async chrome(id: string): Promise<SimulatorChrome | null> {
+    if (isAndroid(id)) return null;
+    const client = await this.helperNow();
+    if (!client) return null;
+    try {
+      return await client.chrome(id);
+    } catch (error) {
+      this.deps.log('warn', `SimDeck couldn't give the device frame: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
+  async rotate(id: string, direction: SimulatorRotation): Promise<void> {
+    const client = await this.helperNow();
+    if (!client) throw this.noHelper();
+    await client.rotate(id, direction);
     await this.changed(id, false);
   }
 

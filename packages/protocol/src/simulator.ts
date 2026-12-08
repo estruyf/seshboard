@@ -80,3 +80,20 @@ export type SimulatorKey = z.infer<typeof SimulatorKey>;
 
 export const SimulatorButton = z.enum(['home', 'back', 'lock']);
 export type SimulatorButton = z.infer<typeof SimulatorButton>;
+
+/** Which way to turn a simulator in the panel's ⋯ menu. */
+export const SimulatorRotation = z.enum(['left', 'right']);
+export type SimulatorRotation = z.infer<typeof SimulatorRotation>;
+
+/**
+ * The device's bezel around the screen (iOS only: Android emulators have none in SimDeck), in the picture's pixels:
+ * the whole frame, and where the screen sits in it with its corner radius.
+ */
+export const SimulatorChrome = z.object({
+  /** The bezel as a PNG in base64. */
+  png: z.string(),
+  width: z.number().positive(),
+  height: z.number().positive(),
+  screen: z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive(), radius: z.number().min(0) }),
+});
+export type SimulatorChrome = z.infer<typeof SimulatorChrome>;
