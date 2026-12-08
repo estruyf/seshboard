@@ -197,7 +197,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const peek = `document.querySelector('[data-companion-peek="${name}"]')`;
     if (!(await waitInPage(win, `${peek}?.querySelector('[data-companion-peek-text]')?.innerText.includes('Fix the smoke redirect')`, 5_000))) return `no peek with its question from another session (${String(await js(win, `${peek}?.innerText ?? null`))})`;
     // It never covers the message box, its send button or its tray; it names the companion and the project, and shows
-    // the top two thirds of its body.
+    // its whole body.
     await new Promise((r) => setTimeout(r, 500)); // the peek follows the box's place every 400ms: let it settle.
     const overlap = (await js(win, `(() => {
       const parts = [...${peek}.querySelectorAll('[role=status], [data-companion-peek-body]')].map((e) => e.getBoundingClientRect());
@@ -208,7 +208,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (overlap) return 'the peek covers the message box or its tray';
     const peekText = (await js(win, `${peek}.querySelector('[data-companion-peek-text]').innerText`)) as string;
     if (!peekText.startsWith(`${name} wants to start a session in `)) return `the peek's question reads ${JSON.stringify(peekText)}, not as ${name}`;
-    if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return body.top - face.top <= 1 && body.height >= 40; })()`))) return 'the peek does not show the top two thirds of the body';
+    if (!(await js(win, `(() => { const body = ${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(); const face = ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect(); return face.top >= body.top - 1 && face.bottom <= body.bottom + 1 && face.bottom <= innerHeight; })()`))) return `the peek cuts off the companion's body (${String(await js(win, `JSON.stringify([${peek}.querySelector('[data-companion-peek-body]').getBoundingClientRect(), ${peek}.querySelector('[data-companion-avatar]').getBoundingClientRect()])`))})`;
     // The whole peek shows, in a large window and in the smallest one, with the question on three lines at most.
     const inside = `(() => { const r = ${peek}?.querySelector('[role=status]')?.getBoundingClientRect(); const o = ${peek}?.getBoundingClientRect(); const t = ${peek}?.querySelector('[data-companion-peek-text]'); return !!r && !!o && o.left >= 0 && o.top >= 0 && o.right <= innerWidth && r.bottom <= innerHeight && t.clientHeight <= 3 * parseFloat(getComputedStyle(t).lineHeight) + 1; })()`;
     const [startW = 1280, startH = 820] = win.getContentSize();
@@ -217,6 +217,15 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
       if (!(await waitInPage(win, `innerWidth === ${w} && ${inside}`, 3_000))) return `the peek runs past the window at ${w}×${h} (${String(await js(win, `JSON.stringify(${peek}?.getBoundingClientRect())`))})`;
     }
     await deps.shotBoth('companion-peek');
+    // Over Settings, the session's message box stays behind the sheet: the peek takes the window's bottom right corner,
+    // never a spot above that hidden box, over the settings' content.
+    await js(win, "document.querySelector('[data-open-settings]').click()");
+    if (!(await waitInPage(win, "!!document.querySelector('[data-settings]')", 3_000))) return 'Settings did not open over the session';
+    const cornered = `(() => { const o = ${peek}?.getBoundingClientRect(); return !!o && Math.abs(innerHeight - 8 - o.bottom) <= 1 && Math.abs(innerWidth - o.right - 24) <= 1; })()`;
+    if (!(await waitInPage(win, cornered, 3_000))) return `over Settings the peek is not in the window's corner (${String(await js(win, `JSON.stringify(${peek}?.getBoundingClientRect())`))}, ${String(await js(win, 'innerWidth + "×" + innerHeight'))})`;
+    await deps.shotBoth('companion-peek-settings');
+    await js(win, "document.querySelector('[data-close-settings]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) return 'Settings did not close';
     deps.setPrefs({ notificationsPausedUntil: Date.now() + 10 * 60_000 });
     if (!(await waitInPage(win, `!${peek}`, 3_000))) {
       deps.setPrefs({ notificationsPausedUntil: null });

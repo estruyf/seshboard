@@ -44,7 +44,7 @@ function useWindowFocused(): boolean {
 /**
  * Where the peek sits: just above the message box's area (its notices, actions, the box and its tray) in the view
  * furthest right, at the box's right edge, peeking up from it, so it never covers any of them; where there is no message
- * box, the window's bottom right corner. Always the whole peek inside the window (`peekPlace`): a box scrolled away, in a
+ * box that shows (Settings, Sync, Activity, Home), the window's bottom right corner. Always the whole peek inside the window (`peekPlace`): a box scrolled away, in a
  * hidden pane, or a short or narrow window never cuts its bubble off.
  */
 function usePlace(shown: boolean, peekRef: RefObject<HTMLDivElement | null>): PeekPlace {
@@ -52,12 +52,13 @@ function usePlace(shown: boolean, peekRef: RefObject<HTMLDivElement | null>): Pe
   useEffect(() => {
     if (!shown) return;
     const measure = () => {
-      // Only boxes that show: a hidden split pane keeps its layout under visibility: hidden.
+      // Only boxes that show: a hidden split pane keeps its layout under visibility: hidden, and a view under Settings or
+      // reading mode stays on screen, inert, behind it (`covered`).
       const anchors: PeekAnchor[] = [...document.querySelectorAll<HTMLElement>('[data-composer-root]')]
         .filter((el) => el.checkVisibility?.({ visibilityProperty: true }) ?? true)
         .map((el) => {
           const r = el.getBoundingClientRect();
-          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, areaTop: (el.closest('[data-composer-area]') ?? el).getBoundingClientRect().top };
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, areaTop: (el.closest('[data-composer-area]') ?? el).getBoundingClientRect().top, covered: !!el.closest('[inert]') };
         });
       const peek = peekRef.current;
       const next = peekPlace(anchors, { width: window.innerWidth, height: window.innerHeight }, { width: peek?.offsetWidth ?? 0, height: peek?.offsetHeight ?? 0 });
@@ -77,7 +78,7 @@ function usePlace(shown: boolean, peekRef: RefObject<HTMLDivElement | null>): Pe
 
 /**
  * The corner peek (#424): when a companion moves to a question and its page isn't open, its 64px body peeks up from the
- * message box's top right edge (its top two thirds; the window's corner without a box), with a bubble holding the question's first three lines and Show the
+ * message box's top right edge (all of it; the window's corner without a box), with a bubble holding the question's first three lines and Show the
  * question. A click opens the session the question is in; the x or Escape hides it until the next question. One at a
  * time, the oldest, with "+2" for the others. Never while the window isn't focused, under Do not disturb, or when
  * Attention gives questions no banner (Quiet and Pull): the sidebar's badge is enough then.
@@ -139,8 +140,8 @@ export function CompanionPeek() {
           <X size={13} aria-hidden />
         </button>
       </div>
-      {/* Its body, the top two thirds up from the window's edge. */}
-      <button type="button" onClick={open} className="pointer-events-auto flex h-[43px] shrink-0 items-start overflow-hidden" data-companion-peek-rise={rise || undefined} aria-label={`Show ${companion.name}'s question`} data-companion-peek-body>
+      {/* Its whole body: the rise starts inside the button, which clips it until it is up. */}
+      <button type="button" onClick={open} className="pointer-events-auto flex h-16 shrink-0 items-start overflow-hidden" data-companion-peek-rise={rise || undefined} aria-label={`Show ${companion.name}'s question`} data-companion-peek-body>
         <CompanionAvatar companion={companion} state="question" size={64} labelled={false} loop className={rise ? 'companion-peek-rise' : ''} />
       </button>
     </div>

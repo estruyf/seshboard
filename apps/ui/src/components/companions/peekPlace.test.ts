@@ -21,6 +21,11 @@ describe('peekPlace', () => {
     expect(peekPlace([parked, below, empty], view, size)).toEqual(PEEK_CORNER);
   });
 
+  it('takes the window corner when the only box is covered, as a session view under Settings is', () => {
+    expect(peekPlace([{ ...box(700, 646, 1208, 808, 560), covered: true }], view, size)).toEqual(PEEK_CORNER);
+    expect(peekPlace([{ ...box(700, 646, 1208, 808, 560), covered: true }, box(100, 600, 600, 780, 540)], view, size)).toEqual({ right: 680, bottom: 284 });
+  });
+
   it('shows the whole peek above an area near the bottom', () => {
     const place = peekPlace([box(700, 810, 1208, 900, 800)], view, size);
     expect(place.bottom).toBe(24);
