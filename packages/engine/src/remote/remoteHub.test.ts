@@ -636,6 +636,31 @@ describe('Remote hub', () => {
     expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toMatch(/refused start for "Windows login fix"/);
   });
 
+  it('lets an agent there read a session it started here at Start, by this computer’s own record, and nothing else', async () => {
+    const { hub, db, port, on } = await setup();
+    await on();
+    const { remote } = await pair(hub, port);
+    const device = hub.status().devices[0]!;
+    const agent = { sessionId: 'a1', title: 'Windows login fix' };
+    const web = projectIdOf(ROOT);
+    db.prepare('INSERT INTO remote_session_origins (session_id, device_id, device_name, started_at, agent_session_id, agent_title) VALUES (?, ?, ?, 1, ?, ?)').run(SESSION, device.id, device.name, 'a1', 'Windows login fix');
+
+    // Start, the default: the session it started reads, as wait_for_session ends with.
+    expect(await remote.call('session.brief', { sessionId: SESSION, agent })).toEqual({ brief: expect.stringContaining(SESSION) });
+    // Another session's agent, or another session, still needs Read; so does finding.
+    await expect(remote.call('session.brief', { sessionId: SESSION, agent: { sessionId: 'a2', title: 'Windows login fix' } })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not find or read/) });
+    await expect(remote.call('session.brief', { sessionId: HIDDEN, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not find or read/) });
+    await expect(remote.call('sessions.find', { projectId: web, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not find or read/) });
+    // Messaging it still needs Message.
+    await expect(remote.call('session.reply', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not message/) });
+    // The projects picked still apply.
+    hub.agentAccess.set('in', device.id, { level: 'start', projects: [projectIdOf(FIRST)], modeCap: 'none' });
+    await expect(remote.call('session.brief', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/this project/) });
+    // Off refuses even its own.
+    hub.agentAccess.set('in', device.id, { level: 'off', projects: 'all', modeCap: 'none' });
+    await expect(remote.call('session.brief', { sessionId: SESSION, agent })).rejects.toMatchObject({ code: 'FORBIDDEN', message: expect.stringMatching(/may not read the sessions they started/) });
+  });
+
   it('lists its companions to an agent on another computer behind Read, with only the projects it may see (#424)', async () => {
     const { hub, port, on } = await setup();
     await on();

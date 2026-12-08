@@ -1187,7 +1187,7 @@ export class RemoteHub {
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
     if (device.kind !== 'computer') throw new RpcError('INVALID_PARAMS', 'Only a computer has agents');
     this.agentAccess.set('in', deviceId, policy);
-    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions' : policy.level === 'message' ? 'start, find, read and message sessions' : 'start, find and read sessions'} here`);
+    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions and read the ones they started' : policy.level === 'message' ? 'start, find, read and message sessions' : 'start, find and read sessions'} here`);
     this.statusChanged();
   }
 
@@ -1222,13 +1222,21 @@ export class RemoteHub {
     // A companion's chat (#424) is in no project: agents there may message it where the Message level allows.
     const companion = this.options.companions?.list().some((c) => c.sessionId === sessionId) ?? false;
     this.checkAgent(device, agent, 'message', companion ? null : listed.projectId);
-    const origin = this.origins.agentOf(sessionId);
-    const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
+    const started = this.startedBy(device, agent, sessionId);
     if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
       this.log('info', `Remote: refused a message from "${agent.title}" on ${device.name} to "${listed.title}": not started by it, not linked`);
       throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
     }
     return listed;
+  }
+
+  /**
+   * `agent`, the asking session on `device`, started `sessionId` here (`session.create` with that agent), by this
+   * computer's own record (`remote_session_origins`), never by what the call says beyond the agent's id.
+   */
+  private startedBy(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): boolean {
+    const origin = this.origins.agentOf(sessionId);
+    return origin !== null && origin.deviceId === device.id && origin.agentSessionId === agent.sessionId;
   }
 
   /** The session on another computer whose agent started `sessionId` here (start_session with computer), or null. */
@@ -1711,10 +1719,11 @@ export class RemoteHub {
         return { reply: (await this.options.lastReply?.(sessionId).catch(() => null)) ?? null };
       },
       'session.brief': async ({ sessionId, agent }) => {
-        // A session the list shows, or one `sessions.find` finds (in Done, say), in a project the policy allows.
+        // A session the list shows, or one `sessions.find` finds (in Done, say), in a project the policy allows. One the
+        // asking session started here needs only Start, by this computer's own record of who started it.
         const listed = this.readable(sessionId);
         if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
-        this.checkAgent(device, agent, 'read', listed.projectId);
+        this.checkAgent(device, agent, this.startedBy(device, agent, sessionId) ? 'readOwn' : 'read', listed.projectId);
         if (!this.options.brief) throw new RpcError('UNSUPPORTED', 'This computer can’t brief a session');
         this.log('info', `Remote: "${agent.title}" on ${device.name} read "${listed.title}"`);
         return { brief: await this.options.brief(sessionId, listed.title) };

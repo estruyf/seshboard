@@ -19,6 +19,14 @@ describe('agentRefusal', () => {
     expect(agentRefusal(policy({ level: 'read' }), 'read', 'p1', true, 'mystic')).toBeNull();
   });
 
+  it('lets Start read the sessions the asking session started, and nothing less than Start', () => {
+    expect(agentRefusal(DEFAULT_AGENT_POLICY, 'readOwn', 'p1', true, 'mystic')).toBeNull();
+    expect(agentRefusal(DEFAULT_AGENT_POLICY, 'readOwn', 'p1', true, 'mystic', 'out')).toBeNull();
+    expect(agentRefusal(policy({ level: 'off' }), 'readOwn', 'p1', true, 'mystic', 'out')).toMatch(/^Agents here may not read the sessions they started on mystic\./);
+    expect(agentRefusal(DEFAULT_AGENT_POLICY, 'readOwn', 'p1', false, 'mystic')).toMatch(/are off on mystic/);
+    expect(agentRefusal(policy({ projects: ['p1'] }), 'readOwn', 'p2', true, 'mystic')).toMatch(/this project/);
+  });
+
   it('keeps to the projects picked', () => {
     const picked = policy({ level: 'read', projects: ['p1'] });
     expect(agentRefusal(picked, 'read', 'p1', true, 'mystic')).toBeNull();

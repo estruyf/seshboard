@@ -167,6 +167,13 @@ export const REMOTE_FEATURE_COMPANION_PANEL = 'companion.panel';
 export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
 
 /**
+ * In `hello`'s `features`: `session.brief` lets an agent on the calling computer read a session it started itself here
+ * at the Start level (this computer's record of who started it, `remote_session_origins`). A computer without it needs
+ * Read for that too, so the calling computer says so when one refuses.
+ */
+export const REMOTE_FEATURE_AGENT_READ_STARTED = 'agents.read-started';
+
+/**
  * In `hello`'s `features`: `agents.policy` takes `engineKey` (#419 follow-up), and answers which of its paired
  * devices the calling computer is (`deviceId`) and what its own agents may do there (`out`), so Settings › Remote
  * shows each computer once, with both directions.

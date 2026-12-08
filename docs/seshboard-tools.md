@@ -38,7 +38,7 @@ The same server serves Claude Code, Copilot, Codex and Antigravity: it is the or
 
 An orchestrator keeps its own four tools and gets `run_pipeline` (a run row of its own, without a card, as its starts go), `get_run` and `list_computers` too; its `start_session` takes `computer`, and its `read_session` reads a session it started there.
 
-**Agents across computers** (#419): what agents here may do on a paired computer is checked here first (`agent_access`, direction `out`; `Orchestrator.refusedOut`), then by that computer's own policy for agents from here ([remote-access.md](remote-access.md#the-methods)). Off, Start (the default) or Read. A start or read sends `agent` (this session's id and title), so that computer's "Started by" names this session.
+**Agents across computers** (#419): what agents here may do on a paired computer is checked here first (`agent_access`, direction `out`; `Orchestrator.refusedOut`), then by that computer's own policy for agents from here ([remote-access.md](remote-access.md#the-methods)). Off, Start (the default), Read or Message. Start also reads and waits for the sessions this session started there (`readOwn`); finding, and reading any other session, needs Read. A start or read sends `agent` (this session's id and title), so that computer's "Started by" names this session.
 
 ## The code
 

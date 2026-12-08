@@ -484,7 +484,7 @@ describe('Orchestrator: a session that asks to start another', () => {
 
 describe('Orchestrator: a session that asks to start one on another computer', () => {
   const PROJECTS = { projects: [{ id: '0000000000000a01', name: 'site', repo: 'me/site' }, { id: '0000000000000a02', name: 'Work app', repo: 'me/app' }] };
-  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown; linked?: unknown } = {}) {
+  function remote(overrides: { connected?: boolean; projects?: unknown; created?: unknown; fail?: string; clonePlan?: unknown; cloned?: unknown; features?: string[]; policy?: unknown; linked?: unknown; briefRefusal?: string } = {}) {
     const calls: Array<{ computerId: string; method: string; params: unknown }> = [];
     const computers = {
       list: () => [
@@ -515,6 +515,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
         if (method === 'links.create') return overrides.linked ?? { direction: 'both', deviceId: 'dev-here' };
         if (method === 'links.update' || method === 'links.remove') return {};
         if (method === 'session.reply') return { reply: 'myapp://auth/callback' };
+        if (method === 'session.brief' && overrides.briefRefusal) throw new Error(overrides.briefRefusal);
         if (method === 'session.brief') return { brief: `Brief of ${(params as { sessionId: string }).sessionId}` };
         throw new Error(`unexpected ${method}`);
       },
@@ -622,7 +623,7 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     const { orchestrator } = setup({ computers, localProject });
     const { text } = await orchestrator.listComputers('plain');
     // An older Seshboard there can't say what agents may do: start, as before.
-    expect(text.split('\n').slice(0, 2)).toEqual(['- mystic: connected, has this project as "Work app"; agents may start sessions there', '- Windows box: not connected now']);
+    expect(text.split('\n').slice(0, 2)).toEqual(['- mystic: connected, has this project as "Work app"; agents may start sessions there and read the ones they started', '- Windows box: not connected now']);
     expect((await setup().orchestrator.listComputers('plain')).text).toContain('No other computers are paired');
   });
 
@@ -647,6 +648,39 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     // An orchestrator reads its session there too.
     await orchestrator.run('orc', 'start_session', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
     expect((await orchestrator.run('orc', 'read_session', { session: 'remote:c1:remote-1' })).text).toContain('Brief of remote-1');
+  });
+
+  it('reads and waits for the sessions it started there at Start, and finds or reads no other', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents', 'agents.read-started'] });
+    // No agentsOut: Start, the default, here.
+    const { orchestrator } = setup({ computers, localProject });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect((await orchestrator.readOn('plain', 'mystic', 'remote-1')).text).toMatch(/^Brief of remote-1\n\nThis is a session on mystic\./);
+    expect(calls.at(-1)).toEqual({ computerId: 'c1', method: 'session.brief', params: { sessionId: 'remote-1', agent: { sessionId: 'plain', title: 'A session' } } });
+    expect((await orchestrator.waitFor('plain', { session: 'remote:c1:remote-1' })).text).toContain('Brief of remote-1');
+    // Another session's, or the same one asked by another session: Read.
+    expect(await orchestrator.readOn('plain', 'mystic', 'r9')).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not find or read sessions on mystic') });
+    expect(await orchestrator.readOn('other', 'mystic', 'remote-1')).toMatchObject({ error: true, text: expect.stringContaining('may not find or read') });
+    expect(await orchestrator.findOn('plain', 'mystic', null, 10)).toMatchObject({ error: true, text: expect.stringContaining('may not find or read') });
+    // An orchestrator reads its own session there at Start too.
+    await orchestrator.run('orc', 'start_session', { title: 'Lint', prompt: 'Lint it.', computer: 'mystic' });
+    expect((await orchestrator.run('orc', 'read_session', { session: 'remote:c1:remote-1' })).text).toContain('Brief of remote-1');
+  });
+
+  it('refuses its own session there when agents here are off, and says when an older Seshboard there wants Read', async () => {
+    const off = remote({ features: ['agents', 'agents.read-started'] });
+    // Started at Start, then the user turned agents here off for that computer.
+    let level: 'start' | 'off' = 'start';
+    const here = setup({ computers: off.computers, localProject: off.localProject, agentsOut: () => ({ enabled: true, level, projects: 'all', modeCap: 'none' }) });
+    await here.orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    level = 'off';
+    expect(await here.orchestrator.readOn('plain', 'mystic', 'remote-1')).toMatchObject({ error: true, text: expect.stringContaining('Agents here may not read the sessions they started on mystic') });
+    expect(await here.orchestrator.waitFor('plain', { session: 'remote:c1:remote-1' })).toMatchObject({ error: true });
+
+    const older = remote({ features: ['agents'], briefRefusal: 'Agents may not find or read sessions on mystic. The user allows it in Settings › Remote › Paired devices there.' });
+    const { orchestrator } = setup({ computers: older.computers, localProject: older.localProject });
+    await orchestrator.startChild('plain', { title: 'A', prompt: 'a', computer: 'mystic' });
+    expect(await orchestrator.readOn('plain', 'mystic', 'remote-1')).toMatchObject({ error: true, text: expect.stringMatching(/may not find or read sessions on mystic\..* mystic runs an older Seshboard, which needs the Read level even for the sessions you started there\.$/) });
   });
 
   it('reports a turn there to the session that asked with report_back, from that computer’s list and catch-up (#419)', async () => {

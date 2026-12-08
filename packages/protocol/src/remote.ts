@@ -847,7 +847,8 @@ export const remoteContract = {
     },
     /**
      * A session's brief, as session linking writes it, without its folder, for an agent on the calling computer. Needs
-     * the Read level for its project. Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
+     * the Read level for its project, or Start for a session that asking session started here
+     * (`REMOTE_FEATURE_AGENT_READ_STARTED`). Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
      */
     'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
     /**
