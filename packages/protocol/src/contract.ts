@@ -806,6 +806,8 @@ export const contract = {
     'simulator.swipe': { params: z.object({ id: SimulatorId, from: SimulatorPoint, to: SimulatorPoint, durationMs: z.number().int().min(50).max(5000).default(300) }), result: z.object({}) },
     'simulator.type': { params: z.object({ id: SimulatorId, text: z.string().min(1).max(5000) }), result: z.object({}) },
     'simulator.press': { params: z.object({ id: SimulatorId, button: SimulatorButton }), result: z.object({}) },
+    /** Frees a simulator from the session that holds it: the person takes it back in the panel. */
+    'simulator.release': { params: z.object({ id: SimulatorId }), result: z.object({}) },
     /** Downloads the pinned SimDeck now, instead of on first use. */
     'simulator.helper.install': { params: z.object({}), result: z.object({ helper: SimulatorHelperState }) },
     /** A new browser profile, last in the list. Fails when another profile would answer to the same name there. */

@@ -5264,6 +5264,7 @@ export function createEngine(options: EngineOptions): Engine {
     'simulator.swipe': async ({ id, from, to, durationMs }) => (await simulators.swipe(id, from, to, durationMs), {}),
     'simulator.type': async ({ id, text }) => (await simulators.type(id, text), {}),
     'simulator.press': async ({ id, button }) => (await simulators.press(id, button), {}),
+    'simulator.release': ({ id }) => (simulators.release(id), {}),
     'simulator.helper.install': async () => ({ helper: await simulators.installHelper() }),
     'browser.profiles.create': ({ name, color, projectRoot }) => {
       const profile = browserProfileChange(() => browserProfiles.create({ name, color, projectRoot }));
