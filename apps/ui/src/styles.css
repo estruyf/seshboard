@@ -1478,6 +1478,40 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
   --companion: var(--companion-dark);
 }
 
+/* A reply's quote and the reply strip in a companion's chat (#424, board 10): `--companion` for their bar, by the mode. */
+[data-companion-tint] {
+  --companion: var(--companion-light);
+}
+@media (prefers-color-scheme: dark) {
+  [data-companion-tint] {
+    --companion: var(--companion-dark);
+  }
+}
+.theme-dark [data-companion-tint] {
+  --companion: var(--companion-dark);
+}
+
+/* The message a quote jumped to: a background that fades in 1.2s. With reduced motion it shows still, then goes. */
+.reply-flash > * {
+  animation: reply-flash 1.2s ease-out;
+  border-radius: 0.75rem;
+}
+@keyframes reply-flash {
+  0%,
+  45% {
+    background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reply-flash > * {
+    animation: none;
+    background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+}
+
 /* The bar at the rail's edge beside a companion in its view (`RailCompanion`): its colour, by the mode. */
 [data-companion-bar] {
   background: var(--companion-light);

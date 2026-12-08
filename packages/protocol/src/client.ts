@@ -78,6 +78,7 @@ export * from './computerMine.ts';
 export * from './remoteConstants.ts';
 export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
+export * from './companionReply.ts';
 export * from './remoteOrchestrator.ts';
 export * from './appUpdate.ts';
 export type * from './mods.ts';

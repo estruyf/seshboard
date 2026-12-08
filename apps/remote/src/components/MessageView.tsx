@@ -1,12 +1,37 @@
 import { useState } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Link2, TextQuote } from 'lucide-react';
-import { parseAgentMessage, parseBriefs, parseGithubBlocks, parseSessionUpdate, withoutContext, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import type { ListedCompanion } from '../lib/companions.ts';
+import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
 import { editLines, type resultsByCall } from '../lib/transcript.ts';
 import { Markdown } from './Markdown.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { toast } from './Toasts.tsx';
+
+/** What a companion's own chat adds to its items (#424, board 10): jobs, quotes, the filter and replies. */
+export interface ReplyChat {
+  companion: ListedCompanion;
+  /** Each item's job (a session the companion started), by its key. */
+  tags: ReadonlyMap<string, string>;
+  /** Each job's starting message. */
+  starts: ReadonlyMap<string, string>;
+  /** The companion's answers to your replies, by the answer's key. */
+  answers: ReadonlyMap<string, { replyKey: string; reply: CompanionReply }>;
+  titles: ReadonlyMap<string, string>;
+  relays: readonly RemoteCompanionRelay[];
+  filter: string | null;
+  onFilter: (job: string | null) => void;
+  onReply: (key: string) => void;
+}
+
+/** What an item needs to show a reply's quote and offer Reply. */
+export interface ItemReply {
+  companion: ListedCompanion;
+  onReply: (() => void) | null;
+  onJump: (key: string) => void;
+}
 
 /**
  * One item of the conversation. Your messages are cards; Claude's text (markdown, drawn as React elements, never HTML)
@@ -15,10 +40,10 @@ import { toast } from './Toasts.tsx';
  * under a finished reply puts all of it in the message box; your messages and Claude's replies are `data-quote-source`,
  * so a selection in them can be quoted too (`SelectionQuote`). Listen reads a finished reply aloud (`ReadAloud`).
  */
-export function ItemView({ item, results, live, onRead, onQuote, companionOf, onOpenSession }: { item: TranscriptItem; results: ReturnType<typeof resultsByCall>; live: boolean; onRead?: () => void; onQuote?: (text: string) => void; /** The companion whose own session this is, for a message one sends (its box, not the dashed note). */ companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession?: ((sessionId: string) => void) | null }) {
+export function ItemView({ item, results, live, onRead, onQuote, companionOf, onOpenSession, reply = null }: { reply?: ItemReply | null; item: TranscriptItem; results: ReturnType<typeof resultsByCall>; live: boolean; onRead?: () => void; onQuote?: (text: string) => void; /** The companion whose own session this is, for a message one sends (its box, not the dashed note). */ companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession?: ((sessionId: string) => void) | null }) {
   switch (item.kind) {
     case 'message':
-      return <UserMessage message={item.message} companionOf={companionOf} onOpenSession={onOpenSession ?? null} />;
+      return <UserMessage message={item.message} companionOf={companionOf} onOpenSession={onOpenSession ?? null} reply={reply} />;
     case 'notice':
       return <p className="text-center text-meta break-words whitespace-pre-wrap text-muted">{item.text}</p>;
     case 'text':
@@ -33,6 +58,7 @@ export function ItemView({ item, results, live, onRead, onQuote, companionOf, on
               {onQuote && <QuoteButton onClick={() => onQuote(item.text)} />}
               {onRead && <ReadButton onClick={onRead} />}
               <ReadAloudButton id={item.key} text={item.text} />
+              {reply?.onReply && <ReplyButton onClick={reply.onReply} />}
             </div>
           )}
         </div>
@@ -91,8 +117,8 @@ function ReadButton({ onClick }: { onClick: () => void }) {
 }
 
 /** What Seshboard or another session's agent sent this session (#419): a dashed note with who, not your message. */
-function NoteMessage({ who, lines, data }: { who: string; lines: string[]; data: Record<`data-${string}`, string> }) {
-  return (
+function NoteMessage({ who, lines, data, onReply = null }: { who: string; lines: string[]; data: Record<`data-${string}`, string>; onReply?: (() => void) | null }) {
+  const note = (
     <div className="rounded-lg border border-dashed border-border px-3 py-2 text-meta text-muted" {...data}>
       <p className="break-words">{who}</p>
       {lines.map((line, i) => (
@@ -102,12 +128,22 @@ function NoteMessage({ who, lines, data }: { who: string; lines: string[]; data:
       ))}
     </div>
   );
+  if (!onReply) return note;
+  return (
+    <div className="flex flex-col gap-1">
+      {note}
+      <ReplyButton onClick={onReply} />
+    </div>
+  );
 }
 
-function UserMessage({ message, companionOf, onOpenSession }: { message: RemoteMessage; companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession: ((sessionId: string) => void) | null }) {
-  const sent = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+function UserMessage({ message, companionOf, onOpenSession, reply }: { message: RemoteMessage; companionOf?: (sessionId: string) => BoxCompanion | null; onOpenSession: ((sessionId: string) => void) | null; reply: ItemReply | null }) {
+  const raw = message.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+  // A reply in a companion's chat: its quote is drawn from the parsed reply, never its head (#424, board 10).
+  const replied = parseCompanionReply(raw);
+  const sent = replied ? replied.text : raw;
   const update = parseSessionUpdate(sent);
-  if (update) return <NoteMessage who={`Session update: ${update.title}`} lines={update.lines} data={{ 'data-session-update': update.sessionId }} />;
+  if (update) return <NoteMessage who={`Session update: ${update.title}`} lines={update.lines} data={{ 'data-session-update': update.sessionId }} onReply={reply?.onReply ?? null} />;
   const fromAgent = parseAgentMessage(sent);
   // A companion's message (`message_session`, on this computer) comes in its own box; other agents keep the note.
   const companion = fromAgent && !fromAgent.computer ? (companionOf?.(fromAgent.sessionId) ?? null) : null;
@@ -122,7 +158,8 @@ function UserMessage({ message, companionOf, onOpenSession }: { message: RemoteM
   const linked = parseBriefs(attached.text).briefs;
   return (
     <div className="flex flex-col gap-1">
-      <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source>
+      <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
+        {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
         {text && <p className="text-body break-words whitespace-pre-wrap">{text}</p>}
         {linked.map((brief) => (
           <p key={brief.sessionId} className="mt-1 flex items-center gap-1.5 border-t border-border pt-1 text-meta text-muted" data-linked-session={brief.sessionId}>
@@ -141,9 +178,10 @@ function UserMessage({ message, companionOf, onOpenSession }: { message: RemoteM
         {message.blocks.some((b) => b.type === 'image') && <p className="text-meta text-faint">Image (on your computer)</p>}
         {message.device && <p className="pt-1 text-meta text-faint">From {message.device}</p>}
       </div>
-      {text && (
+      {(text || reply?.onReply) && (
         <div className="flex justify-end">
-          <CopyButton text={text} label="Copy message" kind="message" />
+          {reply?.onReply && <ReplyButton onClick={reply.onReply} />}
+          {text && <CopyButton text={text} label="Copy message" kind="message" />}
         </div>
       )}
     </div>

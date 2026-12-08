@@ -1,4 +1,4 @@
-import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol/client';
+import { parsePeerMessage, skimMarks, VISUAL_TOOL, type CompanionAsk, type CompanionRelay, type ImageRef, type McpAppCall, type PeerMessage, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol/client';
 import type { AnsweredQuestion } from '../../state/companionQuestions.ts';
 import { answeredQuestions } from './questionAnswers.ts';
 
@@ -222,7 +222,12 @@ export type CompanionAskItem = { kind: 'companion-ask'; key: string; at: number;
  * where it asked (`withTimed`). Never in any other session's conversation.
  */
 export type CompanionQuestionItem = { kind: 'companion-question'; key: string; at: number; pending: PermissionRequest | null; answered: AnsweredQuestion | null };
-export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem;
+/**
+ * A reply you sent from a companion's chat straight to one of its sessions (To the session, #424 board 10): a compact
+ * row in the chat, where you sent it (`withTimed`). The text itself is in that session's conversation.
+ */
+export type CompanionRelayItem = { kind: 'companion-relay'; key: string; at: number; relay: CompanionRelay };
+export type RenderItem = DisplayItem | ActivityGroup | CompanionAskItem | CompanionQuestionItem | CompanionRelayItem;
 
 /** When an item was written (an activity group: its first step), or null when it isn't known. */
 const renderAt = (item: RenderItem): number | null => (item.kind === 'activity' ? (item.items.find((i) => i.at !== null)?.at ?? null) : item.at);

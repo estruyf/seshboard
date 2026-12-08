@@ -1492,6 +1492,16 @@
       "page": "new-session/form"
     },
     {
+      "id": "shortcut:companion.reply-pick",
+      "name": "companion.reply-pick",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "shortcut:companion.reply",
+      "name": "companion.reply",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "shortcut:composer.mention",
       "name": "composer.mention",
       "page": "new-session/form"
@@ -6124,6 +6134,11 @@
     {
       "id": "feature:companion-address",
       "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-replies",
+      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; chips under the chat's header (All, then one per job with its state) filter the chat to one job; on your phone too",
       "page": "sessions/orchestrator"
     },
     {

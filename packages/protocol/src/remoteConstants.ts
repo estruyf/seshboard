@@ -148,6 +148,12 @@ export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
 export const REMOTE_FEATURE_COMPANIONS = 'companions';
 
 /**
+ * In `hello`'s `features`: replies in a companion's chat can go straight to one of its sessions (To the session, #424
+ * board 10): `companion.relay` and `companion.relays` answer. A computer without it takes replies to the companion only.
+ */
+export const REMOTE_FEATURE_COMPANION_RELAY = 'companion-relay';
+
+/**
  * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
  * by name (#424, section 9), behind the Read level of this computer's policy for that device.
  */

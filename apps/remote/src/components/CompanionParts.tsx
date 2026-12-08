@@ -15,7 +15,7 @@ import { Button, ComputerTag, SectionHeader } from './ui.tsx';
 const STATE_DOT: Record<ListedCompanion['state'], string> = { 'needs-you': 'bg-warn', working: 'bg-accent-ink', idle: 'bg-faint' };
 
 /** Dark mode on the phone: Appearance's choice (`data-mode`), or the phone's own. */
-function useDark(): boolean {
+export function useDark(): boolean {
   const query = () => window.matchMedia('(prefers-color-scheme: dark)');
   const read = () => (document.documentElement.dataset.mode ? document.documentElement.dataset.mode === 'dark' : query().matches);
   const [dark, setDark] = useState(read);
@@ -373,7 +373,7 @@ export type BoxCompanion = Pick<RemoteCompanion, 'name' | 'appearance' | 'body' 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /** Its face at `size` in a state, or its initial in its colour (violet for one deleted since). */
-function BoxFace({ companion, state, size }: { companion: BoxCompanion; state: AvatarState | 'default'; size: 16 | 24 }) {
+export function BoxFace({ companion, state, size }: { companion: BoxCompanion; state: AvatarState | 'default'; size: 16 | 24 }) {
   const dark = useDark();
   const image = state === 'default' ? null : boxFaceImage(companion, state, dark);
   if (image) return <img src={image} alt="" width={size} height={size} className="shrink-0" style={{ width: size, height: size }} data-companion-avatar="face" data-avatar-state={state} data-avatar-size={size} />;

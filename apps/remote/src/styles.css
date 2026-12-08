@@ -510,3 +510,24 @@ body {
     display: none;
   }
 }
+
+/* The message a quote jumped to in a companion's chat (#424, board 10): a background that fades in 1.2s. With reduced
+   motion it shows still, then goes. */
+.reply-flash {
+  animation: reply-flash 1.2s ease-out;
+}
+@keyframes reply-flash {
+  0%,
+  45% {
+    background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reply-flash {
+    animation: none;
+    background-color: color-mix(in srgb, var(--sb-accent) 16%, transparent);
+  }
+}

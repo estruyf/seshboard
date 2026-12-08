@@ -283,6 +283,8 @@ describe('the shortcut registry', () => {
       'composer.next-blank': [SESSION, HOME],
       'composer.previous-blank': [at({ view: 'new-session' }), HOME],
       'composer.history': [SESSION, at({ view: 'new-session' })],
+      'companion.reply-pick': [SESSION, at({ view: 'new-session' })],
+      'companion.reply': [SESSION, at({ view: 'new-session' })],
       'composer.add-context': [at({ view: 'new-session' }), HOME],
       'composer.screenshot': [at({ view: 'new-session' }), HOME],
       'composer.github': [SESSION, HOME],

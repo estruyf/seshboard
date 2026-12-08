@@ -124,6 +124,13 @@ export interface ComposerProps {
   controls?: ReactNode;
   /** A line inside the box, right above its buttons (New session: what switching to another provider turned off). */
   above?: ReactNode;
+  /** A strip at the top of the box, over the text (a companion's chat: the message you reply to). */
+  top?: ReactNode;
+  /**
+   * Sees a key in the box before anything else does; true when it used it (a companion's chat: ⌥↑ and ⌥↓ through the
+   * messages, R to reply). The box then does nothing more with it.
+   */
+  onKeyFirst?(event: KeyboardEvent<HTMLTextAreaElement>): boolean;
   /** Tools on the tray's right, for a session that has them. */
   tools?: (() => void) | null;
   /** Usage on the tray's right, before the context ring (plan usage and cost, or another provider's premium requests). */
@@ -1099,6 +1106,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!event.nativeEvent.isComposing && props.onKeyFirst?.(event)) {
+      event.preventDefault();
+      return;
+    }
     // Backspace right after a tag takes the whole tag out, and what it added with it (the project, the chip).
     const box = event.currentTarget;
     const pill = event.key === 'Backspace' && !event.altKey && !modKey(event) && box.selectionStart === box.selectionEnd ? tagTokens.find((token) => tagBeforeCaret(text, box.selectionStart, token)) : undefined;
@@ -1470,6 +1481,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         data-side-question={sideToken || undefined}
         data-composer-card
       >
+        {props.top}
         {fillState && (
           <>
             <PromptFiller

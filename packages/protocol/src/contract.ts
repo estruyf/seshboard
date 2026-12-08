@@ -237,6 +237,18 @@ const CompanionAskSchema = z.object({
   error: z.string().nullable(),
   doneAt: z.number().nullable(),
 });
+/** A reply sent from a companion's chat straight to one of its sessions (`CompanionRelay`). */
+const CompanionRelaySchema = z.object({
+  id: z.string(),
+  companionId: z.string(),
+  chatSessionId: z.string(),
+  sessionId: z.string(),
+  title: z.string(),
+  text: z.string(),
+  quoteKey: z.string(),
+  excerpt: z.string(),
+  at: z.number(),
+});
 /** What New companion and Edit save; the engine checks the name against the others. */
 const CompanionDraftSchema = z.object({
   name: z.string().trim().min(1).max(MAX_COMPANION_NAME),
@@ -1796,6 +1808,13 @@ export const contract = {
     'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string(), askId: z.string().nullable() }) },
     /** The questions you sent companions from a session (`@Nova …`) and their answers, oldest first. */
     'companions.asks': { params: z.object({ sessionId: SessionId }), result: z.object({ asks: z.array(CompanionAskSchema) }) },
+    /**
+     * To the session (#424 board 10): a reply from a companion's chat goes straight to one of the sessions it started, as
+     * your prompt there (queued while it works), and the chat keeps a row of it. The companion gets no prompt.
+     */
+    'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }) }), result: z.object({ relay: CompanionRelaySchema }) },
+    /** The replies sent from a companion's chat straight to its sessions, oldest first. */
+    'companions.relays': { params: z.object({ sessionId: SessionId }), result: z.object({ relays: z.array(CompanionRelaySchema) }) },
     /** Pauses or resumes a companion: paused, it starts no sessions. */
     /** The companions pinned to the nav rail, in order (at most `RAIL_PIN_LIMIT`); the others are unpinned. */
     'companions.setRailPins': { params: z.object({ ids: z.array(z.string().min(1).max(100)).max(RAIL_PIN_LIMIT) }), result: z.object({}) },
@@ -2384,6 +2403,7 @@ export const contract = {
     'companions.changed': z.object({ companions: z.array(NamedCompanionSchema) }),
     /** A session's asks of companions changed (one was sent, picked up, answered, failed or stopped): all of them. */
     'companions.asks': z.object({ sessionId: z.string(), asks: z.array(CompanionAskSchema) }),
+    'companions.relays': z.object({ sessionId: z.string(), relays: z.array(CompanionRelaySchema) }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),
