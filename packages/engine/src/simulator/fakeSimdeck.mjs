@@ -10,6 +10,7 @@ const token = arg('--access-token');
 const home = process.env.SIMDECK_HOME;
 writeFileSync(join(home, 'argv.json'), JSON.stringify(process.argv.slice(2)));
 writeFileSync(join(home, 'env.json'), JSON.stringify(Object.keys(process.env)));
+writeFileSync(join(home, 'ice.txt'), process.env.SIMDECK_WEBRTC_ICE_SERVERS ?? '');
 // `--silent`: never answers, like a SimDeck that hangs while starting.
 if (process.argv.includes('--silent')) {
   writeFileSync(join(home, 'pid'), String(process.pid));
@@ -49,6 +50,19 @@ const server = createServer((req, res) => {
     // Like SimDeck: `entries`, oldest first, and `limit` of them.
     const all = ['one', 'two', 'three'].map((message, i) => ({ timestamp: `12:00:0${i}`, level: 'Info', process: 'App', message }));
     return send(200, { entries: all.slice(-Number(url.searchParams.get('limit') ?? 250)), query: url.search });
+  }
+  // iOS has a bezel; Android answers with a profile but no picture, as SimDeck does.
+  if (rest === 'chrome-profile') return send(200, { totalWidth: 500, totalHeight: 1000, screenX: 40, screenY: 50, screenWidth: 420, screenHeight: 900, cornerRadius: 55 });
+  if (rest === 'chrome.png') return decodeURIComponent(id).startsWith('android:') ? send(404, { error: 'Android emulators do not expose device chrome assets.' }) : send(200, PNG, 'image/png');
+  // A canned answer, and the offer as it came in `<SIMDECK_HOME>/offers.jsonl`.
+  if (rest === 'webrtc/offer' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      appendFileSync(join(home, 'offers.jsonl'), JSON.stringify({ id: decodeURIComponent(id), ...JSON.parse(body) }) + '\n');
+      send(200, { type: 'answer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=fake answer\r\n', video: { width: 1206, height: 2622 } });
+    });
+    return;
   }
   if ((rest === 'action' || rest === 'install') && req.method === 'POST') {
     let body = '';

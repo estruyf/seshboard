@@ -62,7 +62,17 @@ Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the `simulator` MC
 
 ## Requests
 
-`simulator.list` (with `setup`: Xcode, the Android SDK, SimDeck's state), `simulator.boot`, `simulator.shutdown`, `simulator.screenshot` (PNG in base64), `simulator.tree` (flattened, with the screen's size in the tree's units: points on iOS, pixels on Android), `simulator.tap`, `simulator.swipe`, `simulator.type`, `simulator.key` (`backspace`, `delete`, `enter`, `tab`, `escape`, the arrows: SimDeck's `key` action with the HID usage, or `adb input keyevent` on Android without it), `simulator.press` (`home`, `back`, `lock`), `simulator.helper.install`. The agent tools don't use them: they go through the bridge. Points are 0 to 1 from the top left. Events: `simulator.changed` (the list, and `screen`, a simulator whose screen changed after input) and `simulator.helper`.
+`simulator.list` (with `setup`: Xcode, the Android SDK, SimDeck's state), `simulator.boot`, `simulator.shutdown`, `simulator.screenshot` (PNG in base64), `simulator.tree` (flattened, with the screen's size in the tree's units: points on iOS, pixels on Android), `simulator.tap`, `simulator.swipe`, `simulator.type`, `simulator.key` (`backspace`, `delete`, `enter`, `tab`, `escape`, the arrows: SimDeck's `key` action with the HID usage, or `adb input keyevent` on Android without it), `simulator.press` (`home`, `back`, `lock`), `simulator.helper.install`, and for the live view `simulator.stream.offer`, `simulator.chrome`, `simulator.rotate` and `simulator.panelInput` (see Live view). The agent tools don't use them: they go through the bridge. Points are 0 to 1 from the top left. Events: `simulator.changed` (the list, and `screen`, a simulator whose screen changed after input) and `simulator.helper`.
+
+## Live view
+
+With SimDeck running, the panel can show SimDeck's WebRTC stream instead of still pictures, and send input over its data channel instead of REST (a tap through REST took 2 to 5 seconds to show).
+
+- **The engine proxies the offer.** The renderer makes the `RTCPeerConnection` (receive-only video, data channel `simdeck-control`) and sends its offer with `simulator.stream.offer { id, sdp, width }`. The engine posts it to SimDeck's `/api/simulators/{id}/webrtc/offer` with its token and answers with SimDeck's answer and the video's size. The token never reaches the renderer and SimDeck needs no CORS. Media flows over loopback, straight from SimDeck to the renderer.
+- **The stream fits the panel** (`streamConfig` in `simdeck.ts`, pure): 60 fps, SimDeck's `balanced` profile (960 px on the long edge) below 600 CSS pixels, `full` above, the hardware encoder on a Mac and SimDeck's pick elsewhere.
+- **Nothing leaves the computer.** SimDeck asks Google's STUN server when `SIMDECK_WEBRTC_ICE_SERVERS` is empty. `SimdeckProcess` sets it to a closed port on loopback (`LOCAL_ICE_SERVER`). The offer has host candidates, so SimDeck waits at most 250 ms for more before it answers. The renderer's peer connection has no ICE servers.
+- **Input over the data channel skips the engine,** so it doesn't renew the person's hold by itself: the panel calls `simulator.panelInput` once per burst. `simulator.rotate` turns the simulator (SimDeck's `rotateLeft` and `rotateRight`). `simulator.chrome` gives the bezel (`chrome-profile` and `chrome.png`) for iOS, and null for Android, which has none.
+- **Without SimDeck** `simulator.stream.offer` and `simulator.rotate` fail and `simulator.chrome` gives null: the panel keeps to still pictures and REST input.
 
 ## Known behaviour
 
