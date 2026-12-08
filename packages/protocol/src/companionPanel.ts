@@ -141,11 +141,11 @@ export function panelStateLine(face: AvatarState, running: number, paused: boole
   return running ? `${state} · ${running} running` : state;
 }
 
-/** "3 projects", "1 project" or "All projects": the header's second line, its reach. */
-export function reachLine(projects: readonly string[] | null): string {
-  if (projects === null) return 'All projects';
-  if (!projects.length) return 'No projects';
-  return `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`;
+/** "3 projects", "1 project" or "All projects", with ", Anywhere" when its reach is: the header's second line. */
+export function reachLine(projects: readonly string[] | null, reach: 'projects' | 'anywhere' = 'projects'): string {
+  const line = projects === null ? 'All projects' : !projects.length ? 'No projects' : `${projects.length} ${projects.length === 1 ? 'project' : 'projects'}`;
+  // Anywhere is said in the header, so a companion that may use any folder never looks like one kept to its projects.
+  return reach === 'anywhere' ? `${line}, Anywhere` : line;
 }
 
 /** How many wait for you in the panel's Needs you: its own requests and its sessions that wait. */

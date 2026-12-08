@@ -1,5 +1,5 @@
 import { posix, win32 } from 'node:path';
-import { isSameOrInside, type RuleChoice } from '@seshboard/protocol';
+import { isSameOrInside, type CompanionReach, type RuleChoice } from '@seshboard/protocol';
 
 /** What the companion's scope hook says about one tool call: refuse it, show its card whatever the settings say, or go on. */
 export type ScopeCheck = { decision: 'deny'; reason: string } | { decision: 'ask'; reason: string } | null;
@@ -23,7 +23,7 @@ export const OUT_OF_SCOPE_REASON = 'That folder is outside your projects. Work o
 export const SHELL_REASON = 'A companion asks before every command it runs, also read-only ones, until Run shell commands is allowed in its Rules.';
 /** Said when its Run shell commands rule is Block. */
 export const SHELL_BLOCKED_REASON = 'The user blocked shell commands for you in your Rules. Use your tools, or start a session in the project for the work.';
-/** Said on the card of a command that reaches outside its projects while its rule allows commands. */
+/** Said on the card of a command that reaches outside its projects while its rule allows commands (its reach is Its projects). */
 export const shellOutsideReason = (what: string) => `This command reaches outside the companion’s projects (${what}), so it asks even though shell commands are allowed.`;
 
 /** What the companion's own shell may do: its Run shell commands rule, and its projects' GitHub repositories (`owner/name`, lowercased). */
@@ -47,18 +47,22 @@ function globBase(pattern: string): string {
  * `git` can still read any repository); Block refuses them; Allow leaves them to the chat's mode, except a command that
  * plainly reaches outside its projects, which still asks. `roots` are the folders it may use, `cwd` its own folder
  * (relative paths start there). Pure: the platform and home folder are parameters.
+ *
+ * With its reach set to `anywhere`, the folders are no limit: path tools go on to the usual permissions wherever they
+ * point, and an allowed command is left to the chat's mode whatever it reaches. Ask and Block on its shell stay.
  */
-export function companionScopeCheck(name: string, input: Record<string, unknown>, cwd: string, roots: readonly string[], platform: string = process.platform, home = '', shell: ShellScope = { rule: 'ask', repos: [] }): ScopeCheck {
+export function companionScopeCheck(name: string, input: Record<string, unknown>, cwd: string, roots: readonly string[], platform: string = process.platform, home = '', shell: ShellScope = { rule: 'ask', repos: [] }, reach: CompanionReach = 'projects'): ScopeCheck {
   if (name === 'Bash' || name === 'PowerShell') {
     if (shell.rule === 'block') return { decision: 'deny', reason: SHELL_BLOCKED_REASON };
     if (shell.rule === 'ask') return { decision: 'ask', reason: SHELL_REASON };
+    if (reach === 'anywhere') return null;
     // Allowed: the chat's own mode decides, unless the command plainly reaches outside its projects.
     const command = typeof input.command === 'string' ? input.command : '';
     const outside = shellReachesOutside(command, cwd, roots, shell.repos, name === 'PowerShell' ? 'win32' : platform, home);
     return outside ? { decision: 'ask', reason: shellOutsideReason(outside) } : null;
   }
   const fields = PATH_FIELDS[name];
-  if (!fields) return null;
+  if (!fields || reach === 'anywhere') return null;
   const path = platform === 'win32' ? win32 : posix;
   for (const field of fields) {
     const raw = input[field];

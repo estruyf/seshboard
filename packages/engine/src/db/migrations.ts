@@ -1411,4 +1411,9 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE agent_access ADD COLUMN companion_work INTEGER NOT NULL DEFAULT 0;
   `,
+  // v92: how far a companion's own session reaches (#424): 'projects' (its projects and its own folder, as before) or
+  // 'anywhere' (any folder on this computer, within its rules). Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN reach TEXT NOT NULL DEFAULT 'projects';
+  `,
 ];

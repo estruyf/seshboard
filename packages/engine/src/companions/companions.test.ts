@@ -865,6 +865,90 @@ describe('Companions: scope (only the projects you picked, as they are now)', ()
   });
 });
 
+describe('Companions: reach (its projects, or anywhere on this computer)', () => {
+  it('keeps Its projects by default and across an edit that leaves reach out, and refuses a reach it does not know', async () => {
+    const { companions, store } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect(companions.infos()[0]!.reach).toBe('projects');
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'anywhere' });
+    expect(companions.infos()[0]!.reach).toBe('anywhere');
+    // A phone's rename or an older window's Edit sends no reach: it stays as it is.
+    companions.update(id, { ...DRAFT, projects: [APP.root] });
+    expect(store.get(id)!.reach).toBe('anywhere');
+    expect(readCompanionDraft({ ...DRAFT, reach: 'everywhere' as never }, [])).toEqual({ error: 'Its reach is Its projects or Anywhere on this computer.' });
+  });
+
+  it('says Anywhere in its prompt, and restarts a running session that started with the other reach', async () => {
+    const { companions, own } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const startedWith = own[0]!.appendSystem;
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'anywhere' });
+    expect(companions.systemOutdated('own-1', startedWith)).toBe(true);
+    const text = companions.systemTextFor('own-1')!;
+    expect(text).toContain('Your projects:\n- app (/work/app)');
+    expect(text).toContain('your reach to Anywhere on this computer');
+    expect(text).toContain('They never take a folder that is not a Seshboard project');
+    expect(text).not.toContain('Work only in this project');
+    expect(text).not.toContain('not even read-only ones such as git or gh');
+  });
+
+  it.skipIf(process.platform === 'win32')('lets file tools use any folder with Anywhere, and leaves allowed commands to the chat’s mode wherever they reach', async () => {
+    const { companions } = setup({ reposOf: (root) => (root === APP.root ? ['estruyf/app'] : []) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const folder = companions.folderOf(id);
+    const outside = { command: 'gh pr list -R estruyf/other && cat /work/site/README.md' };
+    // Its projects: refused, and an allowed command outside asks.
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/work/site/README.md' })).toMatchObject({ decision: 'deny' });
+    companions.setRule(id, null, 'run_commands', 'allow');
+    expect(companions.scopeCheck(folder, 'Bash', outside)).toMatchObject({ decision: 'ask' });
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'anywhere' });
+    expect(companions.scopeCheck(folder, 'Read', { file_path: '/work/site/README.md' })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Edit', { file_path: '/tmp/x.txt' })).toBeNull();
+    expect(companions.scopeCheck(folder, 'Bash', outside)).toBeNull();
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'gh repo list estruyf' })).toBeNull();
+    // Ask and Block on its shell still hold.
+    companions.setRule(id, null, 'run_commands', null);
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'git status' })).toMatchObject({ decision: 'ask' });
+    companions.setRule(id, null, 'run_commands', 'block');
+    expect(companions.scopeCheck(folder, 'Bash', { command: 'git status' })).toMatchObject({ decision: 'deny' });
+  });
+
+  it('lets its tools take any Seshboard project with Anywhere, its own first, but never a folder that is none', async () => {
+    const { companions, started, sessions, asks, orchestrators, toolCalls } = setup();
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    expect(await companions.run(id, 'own-1', 'start_session', { project: 'other', title: 'X', prompt: 'Go.' })).toMatchObject({ error: true, text: expect.stringContaining('not one of your projects') });
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'anywhere' });
+    const listed = (await companions.run(id, 'own-1', 'list_projects', {})).text;
+    expect(listed).toMatch(/^Your projects:\n- app \(\/work\/app\)\n\nOther projects in Seshboard your tools take too/);
+    expect(listed).toContain('- other (/work/other)');
+    // A start in a project that isn't its own: still on a card, with the project's own settings.
+    expect((await companions.run(id, 'own-1', 'start_session', { project: 'other', title: 'Fix other', prompt: 'Go.' })).text).toContain('Started "Fix other" in other');
+    expect(asks.at(-1)!.ask).toMatchObject({ project: 'other' });
+    expect(started.at(-1)!.draft.cwd).toBe(OTHER.root);
+    // Without a project: its only own one, not the others.
+    await companions.run(id, 'own-1', 'start_session', { title: 'Fix app', prompt: 'Go.' });
+    expect(started.at(-1)!.draft.cwd).toBe(APP.root);
+    // A folder that is no Seshboard project is refused, by name or by folder.
+    expect(await companions.run(id, 'own-1', 'start_session', { project: '/tmp/scratch', title: 'X', prompt: 'Go.' })).toMatchObject({ error: true, text: expect.stringContaining('not a project in Seshboard') });
+    expect(started).toHaveLength(2);
+    await companions.run(id, 'own-1', 'start_orchestrator', { project: 'site', goal: 'Do it' });
+    expect(orchestrators).toEqual([{ root: SITE.root, goal: 'Do it' }]);
+    expect((await companions.run(id, 'own-1', 'find_sessions', {})).text).toContain('secret');
+    sessions.set('secret', { projectRoot: OTHER.root, title: 'Elsewhere', profileId: null });
+    expect((await companions.run(id, 'own-1', 'read_session', { session: 'secret' })).text).toBe('brief of Elsewhere (secret)');
+    expect((await companions.run(id, 'own-1', 'list_sessions', {})).text).toContain('"Fix other"');
+    await companions.run(id, 'own-1', 'list_pipelines', { project: 'other' });
+    expect(toolCalls.at(-1)).toMatchObject({ tool: 'list_pipelines', acting: { projectRoot: OTHER.root } });
+    // Its rules still decide: a Block for all projects covers the others too.
+    companions.setRule(id, null, 'start_session', 'block');
+    expect(await companions.run(id, 'own-1', 'start_session', { project: 'other', title: 'Y', prompt: 'Go.' })).toMatchObject({ error: true });
+    expect(started).toHaveLength(2);
+    // Back to Its projects: the others are out again.
+    companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'projects' });
+    expect(await companions.run(id, 'own-1', 'read_session', { session: 'secret' })).toMatchObject({ error: true });
+  });
+});
+
 describe('Companions: passing on your approval (on_behalf_of_user)', () => {
   const relay = { session: 'worker-1', text: 'The user approved: commit and push to dev.', on_behalf_of_user: true };
 

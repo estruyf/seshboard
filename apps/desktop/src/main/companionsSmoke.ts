@@ -119,6 +119,13 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog]')`, 1_000))) return 'Escape in the project picker closed New companion';
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="all"]').click()`);
+    // Reach: Its projects by default; Anywhere shows its warning. Back to Its projects, which the steps after expect.
+    const dialogReach = `document.querySelector('[data-companion-dialog] [data-companion-reach]')?.dataset.companionReach`;
+    if (!(await js(win, `${dialogReach} === 'projects' && !document.querySelector('[data-companion-dialog] [data-companion-reach-warning]')`))) return 'New companion’s Reach is not Its projects by default';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-reach-choice="anywhere"]').click()`);
+    if (!(await waitInPage(win, `${dialogReach} === 'anywhere' && !!document.querySelector('[data-companion-dialog] [data-companion-reach-warning]')`, 3_000))) return 'Anywhere on this computer in New companion shows no warning';
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-reach-choice="projects"]').click()`);
+    if (!(await waitInPage(win, `${dialogReach} === 'projects'`, 3_000))) return 'New companion’s Reach did not go back to Its projects';
     await deps.shotBoth('companion-new-where');
     // Back keeps what step 1 holds.
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-back]').click()`);
@@ -388,6 +395,17 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'the hint did not come back with no rules';
     await js(win, `${settingsCard}.querySelector('[data-companion-rules-hint] [aria-label="Dismiss"]').click()`);
     if (!(await waitInPage(win, `!${settingsCard}.querySelector('[data-companion-rules-hint]')`, 3_000))) return 'Dismiss did not put the hint away';
+    // Reach: Its projects by default; Anywhere warns before Save and shows its badge after, then back to Its projects
+    // (the same role text as before, so its chat does not restart for the steps after this one).
+    const reachOf = `${settingsCard}.querySelector('[data-companion-settings-reach]')?.dataset.companionSettingsReach`;
+    if (!(await js(win, `${reachOf} === 'projects' && !${settingsCard}.querySelector('[data-companion-settings-reach-badge]')`))) return 'a new companion’s reach is not Its projects';
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="anywhere"]').click()`);
+    if (!(await waitInPage(win, `${reachOf} === 'anywhere' && !!${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 3_000))) return 'Anywhere on this computer shows no warning';
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-save]').click()`);
+    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && ${settingsCard}.querySelector('[data-companion-rules] p')?.innerText.includes('Its reach is Anywhere')`, 5_000))) return 'Save did not show the Anywhere badge, or the Rules text still says commands outside ask';
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="projects"]').click()`);
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-save]').click()`);
+    if (!(await waitInPage(win, `!${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && !${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 5_000))) return 'back to Its projects, the Anywhere badge or warning stayed';
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
 
@@ -410,7 +428,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `!document.querySelector('[data-sidebar-companions]')`, 5_000))) return 'the companion did not go after Delete';
     const onVibe = await runVibeCompanion(win, deps, beforeStarts, (id, folder) => ((vibeId = id), (vibeFolder = folder)));
     if (!onVibe.startsWith('ok')) return onVibe;
-    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's three steps (Who, Where, How much on its own) created Smokey with its role and persona, Back kept its name and step 3 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Delete automation offered no Allow; ${replies.slice(4)}; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
+    return `ok: the sidebar card opened New companion; its chat's header named it without an icon and its box said Message Smokey; its face slept, asked with the badge (no animation with reduced motion), peeked from another session, hid under Do not disturb and opened its question; Look went to Plain initial and back; the project picker searched and picked; New companion's three steps (Who, Where with its Reach and warning, How much on its own) created Smokey with its role and persona, Back kept its name and step 3 offered three presets; its row opened its session; start_session asked on a card and started a session that says Started by Smokey, counted on its row; @ in that session offered Smokey, and @Smokey there showed the question, "is on it", then its answer in its 24px box in its colour, with no prompt to that session's agent; Open led back; its Activity showed it working; Look now left two suggestions, Never and Start answered them; start_orchestrator asked and started one; Show on the rail pinned its face under the rail's Companions item and its menu there unpinned it; Settings showed the no-rules hint and Ask me every time, an added Allow rule showed Custom, the next start had no card, and the rule said when it applied; the presets set and removed their rules, never Allow on what always asks, and Dismiss put the hint away; Reach Anywhere warned, showed its badge once saved, and went back to Its projects; Delete automation offered no Allow; ${replies.slice(4)}; ${quiet.slice(4)}; Delete took it away; ${onVibe.slice(4)}`;
   } finally {
     for (const id of [workerId, orchestratorId, allowedId, ...viewIds].filter(Boolean)) deps.host(id, project.path, 'closed');
     if (ownId) deps.host(ownId, ownFolder, 'closed');

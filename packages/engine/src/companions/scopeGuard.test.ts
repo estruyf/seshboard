@@ -61,6 +61,28 @@ describe('companionScopeCheck', () => {
     expect(companionScopeCheck('Read', { file_path: '/work/other/a.ts' }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'allow', repos: REPOS })).toEqual({ decision: 'deny', reason: OUT_OF_SCOPE_REASON });
   });
 
+  it('lets path tools use any folder with its reach set to Anywhere, also through ~ or ..', () => {
+    const anywhere = (name: string, input: Record<string, unknown>) => companionScopeCheck(name, input, OWN, ROOTS, 'darwin', '/home/me', { rule: 'ask', repos: REPOS }, 'anywhere');
+    expect(anywhere('Read', { file_path: '/work/other/a.ts' })).toBeNull();
+    expect(anywhere('Write', { file_path: '/tmp/x' })).toBeNull();
+    expect(anywhere('Read', { file_path: '~/.zshrc' })).toBeNull();
+    expect(anywhere('Glob', { pattern: '/work/**/*.ts' })).toBeNull();
+    expect(anywhere('Read', { file_path: '../../../../work/other/a.ts' })).toBeNull();
+    // Its projects (the default, and said out loud) still refuse them.
+    expect(companionScopeCheck('Read', { file_path: '/work/other/a.ts' }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'ask', repos: REPOS }, 'projects')).toEqual({ decision: 'deny', reason: OUT_OF_SCOPE_REASON });
+  });
+
+  it('follows the shell rule alone with Anywhere: Allow never asks for reaching outside, Ask and Block stay', () => {
+    const anywhere = (rule: 'ask' | 'allow' | 'block', command: string, name = 'Bash') => companionScopeCheck(name, { command }, OWN, ROOTS, 'darwin', '/home/me', { rule, repos: REPOS }, 'anywhere');
+    for (const command of ['cat /work/other/README.md', 'gh repo list estruyf', 'gh pr list --repo octo/thing', 'cd ~ && ls', 'gh search prs --author @me', 'gh api user/repos']) {
+      expect(anywhere('allow', command), command).toBeNull();
+      expect(shell('allow', 'Bash', command), command).toMatchObject({ decision: 'ask' });
+      expect(anywhere('ask', command), command).toEqual({ decision: 'ask', reason: SHELL_REASON });
+      expect(anywhere('block', command), command).toEqual({ decision: 'deny', reason: SHELL_BLOCKED_REASON });
+    }
+    expect(anywhere('allow', 'Get-Content D:\\elsewhere\\a.txt', 'PowerShell')).toBeNull();
+  });
+
   it('leaves other tools to their own checks', () => {
     expect(check('mcp__seshboard__start_session', { project: 'other' })).toBeNull();
     expect(check('WebFetch', { url: 'https://example.com' })).toBeNull();

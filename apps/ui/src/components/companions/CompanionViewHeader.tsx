@@ -34,7 +34,7 @@ export function CompanionChatHeader({ companion }: { companion: NamedCompanion }
       <div className="min-w-24 flex-1" data-companion-chat-header={companion.name}>
         <h1 className="truncate text-body leading-snug font-semibold">Chat with {companion.name}</h1>
         <p className="truncate text-meta text-muted" data-companion-chat-line>
-          {chatLine(companion.agent, several ? profile : null, reachLine(companion.projects))}
+          {chatLine(companion.agent, several ? profile : null, reachLine(companion.projects, companion.reach))}
         </p>
       </div>
       <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} className="no-drag shrink-0" data-companion-chat-menu />

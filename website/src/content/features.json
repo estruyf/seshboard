@@ -6490,6 +6490,11 @@
       "id": "feature:activity-waiting",
       "name": "Activity › Waiting: how long agents waited for you, how often you checked in, the typical and the longest wait, waiting per hour in the state colours with your check-ins, your rhythm and the longest waits; kept 90 days",
       "page": "sessions/activity"
+    },
+    {
+      "id": "feature:companion-reach",
+      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default) or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
+      "page": "settings"
     }
   ]
 }

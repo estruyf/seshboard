@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
+import { ALL_PROJECTS_ONLY, ALWAYS_ASK, ruleChoicesFor, BUILTIN_PROFILE_ID, LOOK_HOURS, type LookSchedule, companionNameError, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RULE_TOOL_LABELS, RULE_TOOLS, ruleLine, type CompanionReach, type CompanionVoice, type Effort, type NamedCompanion, type RuleChoice, type RuleTool } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { shortAge } from '../../lib/format.ts';
 import { pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
@@ -23,6 +23,8 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import type { CompanionAnimations } from '@seshboard/protocol/bridge';
 import { autonomyPresetOf } from '@seshboard/protocol/client';
 import { Notice } from '../ui/Notice.tsx';
+import { Pill } from '../ui/Pill.tsx';
+import { CompanionReachField } from './CompanionReachField.tsx';
 import { AutonomyLimits, AutonomyPicker, usePresetApply } from './AutonomyPresets.tsx';
 
 /** How much every companion's face moves (#424): one setting for all of them. */
@@ -145,6 +147,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const [name, setName] = useState(companion.name);
   const [all, setAll] = useState(companion.projects === null);
   const [picked, setPicked] = useState<string[]>(companion.projects ?? []);
+  const [reach, setReach] = useState<CompanionReach>(companion.reach);
   const [profileId, setProfileId] = useState(companion.profileId ?? BUILTIN_PROFILE_ID);
   const [model, setModel] = useState(companion.model ?? '');
   const [effort, setEffort] = useState<string>(companion.effort ?? '');
@@ -170,6 +173,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     name.trim() !== companion.name ||
     all !== (companion.projects === null) ||
     (!all && picked.join('\n') !== (companion.projects ?? []).join('\n')) ||
+    reach !== companion.reach ||
     (profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ||
     (model || null) !== companion.model ||
     (effort || null) !== companion.effort ||
@@ -186,7 +190,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
     setBusy(true);
     setError(null);
     try {
-      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, persona, ...lookDraft(look, voice) } });
+      await client.call('companions.update', { id: companion.id, draft: { name: name.trim(), projects: all ? null : picked, reach, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: model || null, effort: (effort || null) as Effort | null, instructions, persona, ...lookDraft(look, voice) } });
       toast(`Saved ${name.trim()}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -204,6 +208,12 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         <h3 id={`${id}-title`} className="min-w-0 flex-1 truncate text-body font-semibold text-text">
           {companion.name}
         </h3>
+        {/* Its saved reach, in view at the top: Anywhere lifts the folder limit. */}
+        {companion.reach === 'anywhere' && (
+          <Pill tone="caution" data-tooltip="Reaches any folder on this computer, within its rules" data-companion-settings-reach-badge>
+            Anywhere
+          </Pill>
+        )}
         <span className="text-meta text-muted">{companion.paused ? 'Paused' : 'On'}</span>
         <Switch checked={!companion.paused} label={`${companion.name} starts sessions`} onChange={(on) => void client?.call('companions.setPaused', { id: companion.id, paused: !on }).catch((e: Error) => toast(`Could not change ${companion.name}: ${e.message}`))} dataAttrs={{ 'data-companion-settings-pause': true }} />
       </div>
@@ -245,6 +255,9 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
             </div>
           )}
         </div>
+
+        <span className="pt-1 text-ui text-text">Reach</span>
+        <CompanionReachField name={name.trim() || companion.name} value={reach} onChange={setReach} hook="companion-settings" />
 
         {agent.profiles.length > 1 && (
           <>
@@ -303,7 +316,8 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
 
       <LookSettings companion={companion} />
 
-      <Rules companion={companion} nameOf={nameOf} projects={companion.projects === null ? projects.map((p) => p.root) : companion.projects} />
+      {/* Anywhere: its tools take every project, so a rule can be for any of them. */}
+      <Rules companion={companion} nameOf={nameOf} projects={companion.projects === null || companion.reach === 'anywhere' ? projects.map((p) => p.root) : companion.projects} />
     </section>
   );
 }
@@ -394,7 +408,8 @@ function Rules({ companion, projects, nameOf }: { companion: NamedCompanion; pro
       <div>
         <h4 className="text-ui font-semibold text-text">Rules</h4>
         <p className="text-meta text-muted">
-          Each start, message, shell command and automation change asks you on a card, unless a rule here allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first). A command that reaches outside its projects still asks.
+          Each start, message, shell command and automation change asks you on a card, unless a rule here allows or blocks it. Once Run shell commands is allowed, its commands follow its chat’s mode, which you set in its composer (Auto or Ask first).{' '}
+          {companion.reach === 'anywhere' ? 'Its reach is Anywhere, so a command outside its projects asks only when its chat’s mode does.' : 'A command that reaches outside its projects still asks.'}
         </p>
       </div>
       <AutonomySetting companion={companion} />

@@ -62,7 +62,7 @@ import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitP
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
-import { COMPANION_ASK_STATES, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
+import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
@@ -220,6 +220,7 @@ const NamedCompanionSchema = z.object({
   color: z.enum(COMPANION_COLOR_NAMES as [CompanionColor, ...CompanionColor[]]),
   voice: z.enum(COMPANION_VOICES),
   persona: z.string().max(MAX_COMPANION_PERSONA),
+  reach: z.enum(COMPANION_REACHES),
   pinnedToRail: z.boolean(),
   railOrder: z.number().int().nullable(),
 });
@@ -253,6 +254,7 @@ const CompanionRelaySchema = z.object({
 const CompanionDraftSchema = z.object({
   name: z.string().trim().min(1).max(MAX_COMPANION_NAME),
   projects: z.array(AbsolutePath).max(500).nullable(),
+  reach: z.enum(COMPANION_REACHES).optional(),
   profileId: z.string().min(1).max(100).nullable(),
   model: z.string().max(200).nullable(),
   effort: Effort.nullable(),

@@ -11,6 +11,7 @@ import {
   companionRoleText,
   companionSystemText,
   isSameOrInside,
+  isCompanionReach,
   MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
   findInNotes,
   indexLine,
@@ -214,6 +215,7 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
   if (nameError) return { error: nameError };
   if (draft.instructions.length > MAX_COMPANION_INSTRUCTIONS) return { error: `Instructions have at most ${MAX_COMPANION_INSTRUCTIONS} characters.` };
   if ((draft.persona ?? '').length > MAX_COMPANION_PERSONA) return { error: `A persona has at most ${MAX_COMPANION_PERSONA} characters.` };
+  if (draft.reach !== undefined && !isCompanionReach(draft.reach)) return { error: 'Its reach is Its projects or Anywhere on this computer.' };
   // An empty pick would be stored as no rows, which reads back as All projects: refuse it rather than widen the scope.
   if (draft.projects !== null && draft.projects.length === 0) return { error: 'Pick at least one project, or All projects.' };
   const projects = draft.projects === null ? null : [...new Set(draft.projects)];
@@ -255,6 +257,7 @@ export class Companions {
       id: c.id,
       name: c.name,
       projects: c.projects,
+      reach: c.reach,
       profileId: c.profileId,
       model: c.model,
       effort: c.effort,
@@ -515,6 +518,19 @@ export class Companions {
     return companion.projects === null ? all : all.filter((p) => companion.projects!.includes(p.root));
   }
 
+  /**
+   * The projects its Seshboard tools take (start_session, find_sessions, read_session, automation): its own, or with
+   * its reach set to Anywhere every Seshboard project, its own first. Never a folder that is no project: a session there
+   * would have none of a project's settings (mode, model, worktree base, rules per project), and its file tools and
+   * shell already reach any folder.
+   */
+  private toolProjectsOf(companion: StoredCompanion): Array<{ root: string; name: string }> {
+    const own = this.projectsOf(companion);
+    if (companion.reach !== 'anywhere') return own;
+    const roots = new Set(own.map((p) => p.root));
+    return [...own, ...this.deps.projects().filter((p) => !roots.has(p.root))];
+  }
+
   private readNotes(id: string): string {
     try {
       return readFileSync(this.notesPath(id), 'utf8');
@@ -525,7 +541,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
@@ -542,14 +558,14 @@ export class Companions {
   systemOutdated(sessionId: string, startedWith: string | null): boolean {
     const companion = this.ofSession(sessionId);
     if (!companion) return false;
-    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
     return !(startedWith ?? '').startsWith(role);
   }
 
   /**
    * The scope hook of a companion's own session (`cwd` in its folder): a path outside its projects as they are now is
-   * refused, and its shell commands follow its Run shell commands rule (Ask by default). Null for a session that is no
-   * companion's.
+   * refused, and its shell commands follow its Run shell commands rule (Ask by default). With its reach set to Anywhere,
+   * only the rule is left: no folder is out of scope. Null for a session that is no companion's.
    */
   scopeCheck(cwd: string, name: string, input: Record<string, unknown>): ScopeCheck {
     const companion = this.ofFolder(cwd);
@@ -557,8 +573,8 @@ export class Companions {
     const projects = this.projectsOf(companion);
     const shellTool = name === 'Bash' || name === 'PowerShell';
     const { choice, rule } = shellTool ? resolveRule(this.deps.store.rulesOf(companion.id), 'run_commands', null) : { choice: 'ask' as const, rule: null };
-    const repos = shellTool && choice === 'allow' ? [...new Set(projects.flatMap((p) => this.deps.reposOf?.(p.root) ?? []))] : [];
-    const said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root)], process.platform, homedir(), { rule: choice, repos });
+    const repos = shellTool && choice === 'allow' && companion.reach !== 'anywhere' ? [...new Set(projects.flatMap((p) => this.deps.reposOf?.(p.root) ?? []))] : [];
+    const said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root)], process.platform, homedir(), { rule: choice, repos }, companion.reach);
     // The rule decided when no card was shown because of it: marked, for Settings.
     if (rule && shellTool && said?.decision !== 'ask') {
       this.deps.store.ruleApplied(rule);
@@ -639,15 +655,24 @@ export class Companions {
 
   private listProjects(companion: StoredCompanion): string {
     const projects = this.projectsOf(companion);
-    if (!projects.length) return companion.projects === null ? 'The user has not added any projects to Seshboard yet.' : 'None of your projects are in Seshboard any more. The user picks new ones in your Edit dialog.';
-    return projects.map((p) => `- ${p.name} (${p.root})`).join('\n');
+    const own = projects.length ? projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : companion.projects === null ? 'The user has not added any projects to Seshboard yet.' : 'None of your projects are in Seshboard any more. The user picks new ones in your Edit dialog.';
+    if (companion.reach !== 'anywhere') return own;
+    // Anywhere: every other Seshboard project too, apart, so it still knows which ones are its own.
+    const others = this.toolProjectsOf(companion).slice(projects.length);
+    const rest = others.length ? `Other projects in Seshboard your tools take too (your reach is Anywhere):\n${others.map((p) => `- ${p.name} (${p.root})`).join('\n')}` : 'There are no other projects in Seshboard.';
+    return `${projects.length ? 'Your projects:\n' : ''}${own}\n\n${rest}\nA folder that is no project in Seshboard is no project for start_session: the user adds it in Seshboard first.`;
   }
 
-  /** One of the companion's projects, by name or folder; its only one when `wanted` is empty. */
+  /**
+   * One of the projects its tools take (`toolProjectsOf`), by name or folder; its only own one when `wanted` is empty.
+   * Its own come first, so a name two projects share picks its own.
+   */
   private project(companion: StoredCompanion, wanted: unknown): { root: string; name: string } | { error: string } {
-    const projects = this.projectsOf(companion);
+    const projects = this.toolProjectsOf(companion);
     const name = typeof wanted === 'string' ? wanted.trim() : '';
     if (!name) {
+      const own = this.projectsOf(companion);
+      if (own.length === 1) return own[0]!;
       if (projects.length === 1) return projects[0]!;
       if (!projects.length) return { error: 'You reach no projects yet. The user adds them in Seshboard.' };
       return { error: `Say which project: one of ${projects.map((p) => p.name).join(', ')}.` };
@@ -655,6 +680,7 @@ export class Companions {
     const lower = name.toLowerCase();
     const found = projects.find((p) => p.root === name) ?? projects.find((p) => p.name.toLowerCase() === lower);
     if (found) return found;
+    if (companion.reach === 'anywhere') return { error: `"${name}" is not a project in Seshboard. Pick one of: ${projects.map((p) => p.name).join(', ') || 'none yet'}. A folder that is none: the user adds it to Seshboard first.` };
     return { error: `"${name}" is not one of your projects. Pick one of: ${projects.map((p) => p.name).join(', ') || 'none yet'}.` };
   }
 
@@ -933,9 +959,9 @@ export class Companions {
     this.items.delete(itemId);
   }
 
-  /** Whether a folder is in one of the projects the companion reaches now (its picks can change while it runs). */
+  /** Whether a folder is in one of the projects its tools take now (its picks and reach can change while it runs). */
   private inScope(companion: StoredCompanion, root: string): boolean {
-    return this.projectsOf(companion).some((p) => isSameOrInside(root, p.root));
+    return this.toolProjectsOf(companion).some((p) => isSameOrInside(root, p.root));
   }
 
   private listSessions(companion: StoredCompanion): string {
@@ -966,7 +992,7 @@ export class Companions {
       if ('error' in project) return fail(project.error);
       return this.deps.elsewhere.find(sessionId, args.computer.trim(), query, limit, project.root);
     }
-    let projects = this.projectsOf(companion);
+    let projects = this.toolProjectsOf(companion);
     if (typeof args.project === 'string' && args.project.trim()) {
       const one = this.project(companion, args.project);
       if ('error' in one) return fail(one.error);
@@ -999,7 +1025,7 @@ export class Companions {
     const other = this.deps.session(id);
     // Only in its projects: a session elsewhere may hold what it has no business reading.
     const root = other?.projectRoot ?? this.deps.store.starterOf(id)?.projectRoot ?? null;
-    if (!root || !this.inScope(companion, root)) return fail('No session with that id in your projects. find_sessions lists them.');
+    if (!root || !this.inScope(companion, root)) return fail('No session with that id in the projects list_projects names. find_sessions lists them.');
     return { text: await this.deps.brief(sessionId, id, other?.title || this.deps.store.starterOf(id)?.title || 'A session') };
   }
 
@@ -1247,7 +1273,7 @@ export class Companions {
   targetLines(): string[] {
     const companions = this.deps.store.list();
     if (!companions.length) return [];
-    return ['Companions (message_session takes these ids):', ...companions.map((c) => `- ${companionTarget(c.name)} "${c.name}": a companion that reaches ${this.projectsOf(c).map((p) => p.name).join(', ') || 'no projects yet'}`)];
+    return ['Companions (message_session takes these ids):', ...companions.map((c) => `- ${companionTarget(c.name)} "${c.name}": a companion that reaches ${this.projectsOf(c).map((p) => p.name).join(', ') || 'no projects yet'}${c.reach === 'anywhere' ? ', and anywhere on this computer' : ''}`)];
   }
 
   /**

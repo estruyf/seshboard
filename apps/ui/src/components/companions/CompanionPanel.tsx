@@ -154,7 +154,7 @@ function Panel({ companion }: { companion: NamedCompanion }) {
             {panelStateLine(face, sections.running.length, companion.paused)}
           </p>
           <p className="truncate text-meta text-muted" data-companion-panel-reach>
-            {reachLine(companion.projects)}
+            {reachLine(companion.projects, companion.reach)}
           </p>
         </div>
         <Button variant="quiet" iconOnly icon={<MoreHorizontal size={15} aria-hidden />} aria-label={`${companion.name} options`} data-tooltip="More" onClick={(e) => menu.openBelow(e.currentTarget)} data-companion-panel-menu />

@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
-import { firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, companionNameError, suggestCompanionName, type AutonomyPreset, type CompanionVoice } from '@seshboard/protocol/client';
+import { firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, companionNameError, suggestCompanionName, type AutonomyPreset, type CompanionReach, type CompanionVoice } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -11,6 +11,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { CompanionReachField } from './CompanionReachField.tsx';
 import { LookRadios, useOtherBodies, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { applyPreset, AutonomyLimits, AutonomyPicker } from './AutonomyPresets.tsx';
 import { toast } from '../../state/toastStore.ts';
@@ -26,7 +27,7 @@ export function CompanionDialogHost() {
 /** The wizard's steps, in order: who it is, where it works, and how much it does on its own. */
 const STEPS = [
   { title: 'Who', line: 'Its name, how it looks and how it writes.' },
-  { title: 'Where', line: 'The projects it works in and the agent it runs on.' },
+  { title: 'Where', line: 'The projects it works in, how far it reaches, and the agent it runs on.' },
   { title: 'How much on its own', line: 'What it may do without asking you on a card.' },
 ] as const;
 const LAST = STEPS.length - 1;
@@ -45,6 +46,8 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
   const [name, setName] = useState(() => suggestCompanionName(others));
   const [all, setAll] = useState(true);
   const [picked, setPicked] = useState<string[]>([]);
+  // Its projects unless you choose otherwise: Anywhere is a choice made with its warning in view.
+  const [reach, setReach] = useState<CompanionReach>('projects');
   const [profileId, setProfileId] = useState(BUILTIN_PROFILE_ID);
   const [instructions, setInstructions] = useState('');
   const [persona, setPersona] = useState('');
@@ -70,7 +73,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
     if (!client) return setError('Not connected to the engine');
     setBusy(true);
     setError(null);
-    const draft = { name: name.trim(), projects: all ? null : picked, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, persona, ...lookDraft(look, voice) };
+    const draft = { name: name.trim(), projects: all ? null : picked, reach, profileId: profileId === BUILTIN_PROFILE_ID ? null : profileId, model: null, effort: null, instructions, persona, ...lookDraft(look, voice) };
     let created: { id: string; sessionId: string | null };
     try {
       created = await client.call('companions.create', { draft });
@@ -222,6 +225,11 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
                   {noProjects && projects.length > 0 && <p className="text-meta text-error">Pick at least one.</p>}
                 </div>
               )}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <p className="text-ui font-medium text-text">Reach</p>
+              <CompanionReachField name={name.trim() || 'It'} value={reach} onChange={setReach} hook="companion" />
             </div>
 
             {agent.profiles.length > 1 && (

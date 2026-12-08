@@ -64,6 +64,9 @@ describe('the header', () => {
     expect(reachLine(['/a'])).toBe('1 project');
     expect(reachLine(['/a', '/b', '/c'])).toBe('3 projects');
     expect(reachLine([])).toBe('No projects');
+    expect(reachLine(['/a'], 'anywhere')).toBe('1 project, Anywhere');
+    expect(reachLine(null, 'anywhere')).toBe('All projects, Anywhere');
+    expect(reachLine(['/a'], 'projects')).toBe('1 project');
   });
 
   it('takes a request to one line', () => {

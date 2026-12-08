@@ -41,6 +41,7 @@ A companion starts an orchestrator for a large job: Nova sees five related fixes
 |---|---|
 | Name | Given by you. Setup suggests one from a short built-in list (Nova, Atlas, Juno…). Unique per computer, up to 24 characters, no `@` or spaces. Rename in its menu. |
 | Projects | All, or the ones you pick. One project is a valid setup. Two companions may share a project. |
+| Reach | Its projects (the default), or Anywhere on this computer. See [Reach](#reach). |
 | Profile | The Claude Code or provider profile it runs with. Work and personal stay apart this way. |
 | Model and effort | Its own defaults. Sessions it starts use each project's defaults. |
 | Notes | A Markdown file in `~/.seshboard/companions/<id>/notes.md`. It reads them at each start and updates them after each task. You read and edit them too. |
@@ -97,6 +98,24 @@ The approval card stays the gate. Rules only lower the number of cards.
 - **Per companion, per project:** Ask (default), Allow or Block for starting sessions, starting orchestrators, messaging sessions, passing on your approvals and each automation tool. No preset sets Pass on your approvals, and a preset leaves its rule as it is (`NOT_IN_PRESETS`).
 - **Built-in, never changed:** no bypass mode, no deletes outside the Trash guard, no tool from the background look that writes.
 - **Shown in Settings › Companions › Nova › Rules** as one list, with when each rule last applied.
+
+### Reach
+
+Where a companion's own chat may work, set per companion in New companion's Where step and in Settings › Companions (`companions.reach`, `CompanionReach`, one `CompanionReachField` for both). Its rules apply either way, and the cross-computer agent policy (`agentPolicy.ts`) is a separate setting that reach doesn't change.
+
+| | Its projects (the default) | Anywhere on this computer |
+|---|---|---|
+| File tools (Read, Edit, Write, Grep, Glob, LS, notebooks) | Only in its projects and its own folder. Any other path is refused (`OUT_OF_SCOPE_REASON`) | Any folder. The chat's permission mode decides |
+| Shell, Run shell commands on Ask or Block | Asks on a card for each command, or refuses it | The same |
+| Shell, Run shell commands on Allow | The chat's mode decides, but a command that reaches outside its projects still asks (`shellReachesOutside`: absolute, `~` or `..` paths, `cd`, `git -C`, `gh` on another repository or across repositories) | The chat's mode decides, wherever the command reaches |
+| Seshboard tools (`start_session`, `start_orchestrator`, `find_sessions`, `read_session`, the automation tools) | Its projects | Any project in Seshboard, its own first. Never a folder that is no project |
+| Its role text | Work only in its projects | Its reach is Anywhere, within its rules. Its tools take any Seshboard project, never another folder |
+
+- **Why not sessions in any folder:** a session needs a project's settings (mode, model, agent, worktree base, instructions) and the rules per project. A folder that is no project has none of these, and nothing in the sidebar would hold the session. A companion that needs one asks you to add the folder to Seshboard. Its own shell and file tools already reach the folder for one-off work.
+- **`list_projects`** names its own projects, then the other Seshboard projects its tools take. Without `project`, a tool picks its only own project, never one of the others.
+- **Its chat restarts** with the new role text when reach changes (`systemOutdated`), as it does when its projects change.
+- **The background look** keeps its own read-only hook (`lookAllows`): reach doesn't change what a look may do.
+- **Shown** as an Anywhere badge on its card in Settings, ", Anywhere" in its view's header and panel, and in the Rules text. Choosing Anywhere shows a warning before you create or save.
 
 ### Passing on your approval (`on_behalf_of_user`)
 
@@ -165,7 +184,7 @@ New tables, user data that must survive a cache rebuild (add them to the list in
 
 | Table | What it holds |
 |---|---|
-| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created |
+| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created, reach (`projects` or `anywhere`) |
 | `companion_projects` | companion id, project id (none means all) |
 | `companion_sessions` | companion id, session id, kind (worker, orchestrator, its own session), started at |
 | `companion_rules` | companion id, project id, tool, Ask, Allow or Block |
@@ -176,7 +195,7 @@ The notes stay a file in `~/.seshboard/companions/<id>/`, through `seshboardHome
 ## UI
 
 - **Sidebar:** a Companions section above Projects, one row per companion with its state (idle, working, a question). New companion… at its end.
-- **New companion:** a short dialog: name (with a suggestion), projects, profile. The rest has defaults.
+- **New companion:** a short dialog: name (with a suggestion), projects, reach, profile. The rest has defaults.
 - **The companion's page:** its conversation, the Activity feed above it, and its menu (Rename, Notes, Rules, Pause, Delete).
 - **Settings › Companions:** each companion's fields, Rules and background look.
 - **Command palette:** *Message Nova*, *Go to Nova*, *New companion*.
