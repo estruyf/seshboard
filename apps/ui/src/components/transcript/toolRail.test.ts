@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { moveRailButton, railCanvases, railEntries, railLabel, railStep, railToolState, sameRailGroup, stepRailButton, toggleRailApp, toggleRailTool, type RailAvailable, type RailEntry } from './toolRail.ts';
 
-const ALL: RailAvailable = { changes: true, terminal: true, web: true, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: [] };
+const ALL: RailAvailable = { changes: true, terminal: true, web: true, simulator: false, files: true, ask: true, agents: true, commands: true, note: false, mods: ['notes'], apps: [] };
 const short = (entries: RailEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.id)).join(' ');
 
 describe('railEntries', () => {
@@ -21,7 +21,13 @@ describe('railEntries', () => {
     expect(short(railEntries({ ...ALL, ask: false, agents: false, commands: false }))).toBe('files changes terminal web | mod:notes');
     expect(short(railEntries({ ...ALL, mods: [] }))).toBe('files changes terminal web | ask agents commands');
     expect(short(railEntries({ ...ALL, changes: false, terminal: false, web: false, files: false, mods: [] }))).toBe('ask agents commands');
-    expect(railEntries({ changes: false, terminal: false, web: false, files: false, ask: false, agents: false, commands: false, note: false, mods: [], apps: [] })).toEqual([]);
+    expect(railEntries({ changes: false, terminal: false, web: false, simulator: false, files: false, ask: false, agents: false, commands: false, note: false, mods: [], apps: [] })).toEqual([]);
+  });
+
+  it('puts the Simulator after the browser, in the first group', () => {
+    expect(short(railEntries({ ...ALL, simulator: true }))).toBe('files changes terminal web simulator | ask agents commands | mod:notes');
+    expect(short(railEntries({ ...ALL, simulator: true, web: false, files: false, changes: false, terminal: false, ask: false, agents: false, commands: false, mods: [] }))).toBe('simulator');
+    expect(short(railEntries({ ...ALL, simulator: true }, ['simulator']))).toBe('files changes terminal web | ask agents commands | mod:notes');
   });
 
   it('puts the Note after Commands, while the session has a note', () => {

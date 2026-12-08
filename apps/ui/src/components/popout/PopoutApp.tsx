@@ -1,3 +1,4 @@
+import { useSimulatorSync } from '../../state/simulatorStore.ts';
 import { useSelectAllInText } from '../transcript/useSelectAllInText.ts';
 import { QuickOpenHost } from '../files/QuickOpen.tsx';
 import { useEffect } from 'react';
@@ -94,6 +95,8 @@ export function PopoutApp({ sessionId }: { sessionId: string }) {
   useModsSync();
   useLimitsSync();
   useSignInSync();
+  // The Simulator panel shows in a pop-out too.
+  useSimulatorSync();
   useAskSync();
   // Saved prompts reach the slash menu and the message box here too; a change made in any window shows in all.
   useSavedPromptsSync();

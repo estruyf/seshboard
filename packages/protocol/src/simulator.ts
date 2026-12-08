@@ -74,5 +74,9 @@ export type SimulatorElement = z.infer<typeof SimulatorElement>;
 export const SimulatorPoint = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) });
 export type SimulatorPoint = z.infer<typeof SimulatorPoint>;
 
+/** A key on the simulator's keyboard that is not text: for editing and moving in a field. */
+export const SimulatorKey = z.enum(['backspace', 'delete', 'enter', 'tab', 'escape', 'left', 'right', 'up', 'down']);
+export type SimulatorKey = z.infer<typeof SimulatorKey>;
+
 export const SimulatorButton = z.enum(['home', 'back', 'lock']);
 export type SimulatorButton = z.infer<typeof SimulatorButton>;

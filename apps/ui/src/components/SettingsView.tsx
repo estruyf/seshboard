@@ -61,6 +61,8 @@ import { jumpToSetting, resultId, SettingsSearchField, SettingsSearchResults } f
 import { settingsIndex } from './settingsSearch/settingsIndex.ts';
 import { BrowserSearchSettings } from './webPreview/BrowserSearchSettings.tsx';
 import { navGroups, SETTINGS_GROUP_LABEL, SETTINGS_SECTIONS, settingsPageOrder, settingsPageShown, settingsSectionLabel, type SettingsPage } from './settingsSections.ts';
+import { CheckAgainButton, SimulatorStatus } from './simulator/SimulatorSettings.tsx';
+import { SIMULATOR_CONTROL_DETAIL, SIMULATOR_COVERS } from './simulator/simulatorView.ts';
 import { BrowserProfilesSettings } from './webPreview/BrowserProfilesSettings.tsx';
 import { SiteActionsSettings } from './webPreview/SiteActionsSettings.tsx';
 import { SectionHeader } from './ui/SectionHeader.tsx';
@@ -758,6 +760,23 @@ function SectionPage({ section, scrollRef }: { section: SettingsSection; scrollR
           </Section>
           <Section title="Site actions" description={SITE_ACTIONS_DETAIL}>
             <SiteActionsSettings />
+          </Section>
+        </>
+      );
+    case 'simulator':
+      return (
+        <>
+          <Section title="Agents">
+            <Toggle
+              label="Allow Seshboard to control the simulator"
+              detail={SIMULATOR_CONTROL_DETAIL}
+              checked={prefs.simulatorControl}
+              attr="data-simulator-control-setting"
+              onChange={(simulatorControl) => update({ simulatorControl })}
+            />
+          </Section>
+          <Section title="On this computer" description={SIMULATOR_COVERS} action={<CheckAgainButton />}>
+            <SimulatorStatus />
           </Section>
         </>
       );

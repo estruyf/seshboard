@@ -967,6 +967,26 @@
       "page": "browser/in-a-session"
     },
     {
+      "id": "feature:simulator",
+      "name": "The Simulator panel: an iOS Simulator or Android emulator beside a session as a picture you can tap, swipe and type into, with Home, Back, Screenshot to message and Shut down, and the agent can use it too",
+      "page": "sessions/tool-rail"
+    },
+    {
+      "id": "palette:open-simulator",
+      "name": "Open simulator",
+      "page": "sessions/tool-rail"
+    },
+    {
+      "id": "palette:boot-simulator",
+      "name": "Boot simulator…",
+      "page": "sessions/tool-rail"
+    },
+    {
+      "id": "palette:shut-down-simulator",
+      "name": "Shut down simulator",
+      "page": "sessions/tool-rail"
+    },
+    {
       "id": "palette:open-browser-in-new-window",
       "name": "Open browser in new window",
       "page": "browser/in-a-session"
@@ -1080,6 +1100,16 @@
       "id": "palette:settings-browser",
       "name": "settings-browser",
       "page": "browser/agents"
+    },
+    {
+      "id": "palette:settings-simulator",
+      "name": "settings-simulator",
+      "page": "sessions/tool-rail"
+    },
+    {
+      "id": "settings:simulator",
+      "name": "Settings › Simulator: Allow Seshboard to control the simulator, and what this computer has for simulators (Xcode, the Android SDK and SimDeck, with Download now)",
+      "page": "sessions/tool-rail"
     },
     {
       "id": "feature:browser-terminal-links",

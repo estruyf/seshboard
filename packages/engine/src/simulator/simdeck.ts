@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import type { SimulatorButton, SimulatorElement, SimulatorPoint } from '@seshboard/protocol';
+import type { SimulatorButton, SimulatorElement, SimulatorKey, SimulatorPoint } from '@seshboard/protocol';
+import { hidUsage } from './sdk.ts';
 
 /*
  * SimDeck run by the engine (docs/simulator.md): one `simdeck-bin service run` child on a free loopback port, with a
@@ -232,6 +233,10 @@ export class SimdeckClient {
     const response = await this.call(`/api/simulators/${encodeURIComponent(id)}/logs?backfill=true&seconds=${seconds}&limit=${lines}`, {}, 60_000);
     const body = (await response.json()) as { entries?: Array<{ timestamp?: string; level?: string; process?: string; message?: string }> };
     return (body.entries ?? []).map((e) => [e.timestamp, e.level, e.process ? `${e.process}:` : '', e.message].filter((part) => part).join(' '));
+  }
+
+  async key(id: string, key: SimulatorKey): Promise<void> {
+    await this.action(id, { action: 'key', keyCode: hidUsage(key) });
   }
 
   async press(id: string, button: SimulatorButton): Promise<void> {

@@ -50,6 +50,8 @@ import { useCompanions } from '../../state/companionsStore.ts';
 import { localSessionId } from '../../state/remoteSelection.ts';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
+import { useSimulators } from '../../state/simulatorStore.ts';
+import { chooseSimulator } from '../simulator/simulatorView.ts';
 import { useBrowserFavorites, useFavoriteOf } from '../../state/browserFavoritesStore.ts';
 import { useBookmarkOf, useBrowserBookmarks } from '../../state/browserBookmarksStore.ts';
 import { usePageState } from '../webPreview/webPreviewPages.ts';
@@ -163,6 +165,8 @@ export function usePaletteContext(): PaletteContext {
   const pageBookmarked = useBookmarkOf(pageTab ?? null) !== undefined;
   const bookmarks = useBrowserBookmarks((s) => s.bookmarks.length);
   const browserTabs = useWebPreview((s) => s.tabs.length);
+  // The simulator this session's panel shows (what Shut down simulator acts on), as the panel picks it.
+  const simulatorShown = useSimulators((s) => (id ? chooseSimulator(s.simulators, s.picked.get(id), id)?.booted === true : false));
   const browserClosed = useWebPreview((s) => s.closed.length > 0);
   const favorites = useBrowserFavorites((s) => s.favorites.length);
 
@@ -244,6 +248,7 @@ export function usePaletteContext(): PaletteContext {
         ? { url: !!pageTab.url, favorite: pageFavorite, bookmarked: pageBookmarked, pinned: pageTab.pinned, back: pageState.back, forward: pageState.forward, loading: pageState.loading, owner: view === 'browser' ? 'view' : 'session', full: pageFull, muted: pageTab.muted }
         : null,
     browserTabs,
+    simulatorShown,
     browserClosed,
     favorites,
     bookmarks,

@@ -20,6 +20,11 @@ import { isAskOpen } from '../../state/askStore.ts';
 import { isAgentsOpen, toggleAgentsPanel } from '../../state/agentsPanelStore.ts';
 import { isCommandsOpen, toggleCommandsPanel } from '../../state/commandsPanelStore.ts';
 import { openPanelLauncher } from '../../state/panelLauncherStore.ts';
+import { openSimulator } from '../../state/simulatorPanelStore.ts';
+import { shutDownSimulator } from '../../state/simulatorActions.ts';
+import { useSimulators } from '../../state/simulatorStore.ts';
+import { localSessionId } from '../../state/remoteSelection.ts';
+import { chooseSimulator } from '../simulator/simulatorView.ts';
 import { showWebPanel, useWebPreview } from '../../state/webPreviewStore.ts';
 import { currentPageTab, newBrowserTab, openBrowserView } from '../../state/browserViewStore.ts';
 import { toggleFavorite } from '../../state/browserFavoritesStore.ts';
@@ -301,6 +306,19 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     openWeb: () => {
       const id = useSessions.getState().selectedId;
       if (id) showWebPanel(id, sessionServerOffers(useTerminals.getState().terminals.values(), id)[0]?.url ?? null);
+    },
+    openSimulator: () => {
+      const id = localSessionId(useSessions.getState().selectedId);
+      if (id) openSimulator(id);
+    },
+    shutDownSimulator: () => {
+      const id = localSessionId(useSessions.getState().selectedId);
+      if (!id) return;
+      const { simulators, picked } = useSimulators.getState();
+      const simulator = chooseSimulator(simulators, picked.get(id), id);
+      if (!simulator?.booted) return;
+      toast(`Shutting down ${simulator.name}…`);
+      void shutDownSimulator(simulator.id);
     },
     reloadWeb: () => {
       const id = useSessions.getState().selectedId;

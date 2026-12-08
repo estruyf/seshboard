@@ -1,4 +1,5 @@
 import { fileManagerName } from '../../lib/platform.ts';
+import { localSessionId } from '../../state/remoteSelection.ts';
 import type { AttentionMode } from '@seshboard/protocol/client';
 import {
   Activity,
@@ -120,6 +121,7 @@ import {
   Zap,
   ZapOff,
   Power,
+  Smartphone,
   ListTree,
   type LucideIcon,
   CalendarClock,
@@ -283,6 +285,10 @@ export interface PaletteApi {
   showSidePanel(): void;
   /** Opens the session's web preview in front, on the newest server running in it when none is open yet. */
   openWeb(): void;
+  /** Opens the session's Simulator panel in front. */
+  openSimulator(): void;
+  /** Shuts down the simulator the session's panel shows. */
+  shutDownSimulator(): void;
   reloadWeb(): void;
   /** The browser: the Browser view, with its tabs in the sidebar. */
   openBrowserView(): void;
@@ -413,6 +419,8 @@ export const hintOf = (command: PaletteCommand, ctx: PaletteContext) => (typeof 
 
 const always = () => true;
 const hasSession = (ctx: PaletteContext) => ctx.view === 'session' && ctx.session !== null;
+/** A session on this computer: simulators are here, so one on another computer has no Simulator panel. */
+const hasLocalSession = (ctx: PaletteContext) => hasSession(ctx) && localSessionId(ctx.session!.id) !== null;
 /** The session view is on screen with a session: the precondition of everything in "This session". */
 const session = (ctx: PaletteContext) => (hasSession(ctx) ? ctx.session! : null);
 const indexed = (ctx: PaletteContext) => session(ctx)?.indexed === true;
@@ -1071,6 +1079,9 @@ export const COMMANDS: PaletteCommand[] = [
   { id: 'open-web-preview', title: 'Open web preview', group: 'session', shortcut: keysFor('web.toggle'), icon: Globe, keywords: 'browser localhost dev server site page', when: (ctx) => hasSession(ctx) && !ctx.browser && ctx.webPreview !== false, run: (api) => api.openWeb() },
   { id: 'reload-web-preview', title: 'Reload web preview', group: 'session', icon: RotateCw, keywords: 'refresh browser localhost dev server page', when: (ctx) => hasSession(ctx) && ctx.session!.web && !ctx.browser && ctx.webPreview !== false, run: (api) => api.reloadWeb() },
   { id: 'open-session-browser', title: 'Open browser', group: 'session', shortcut: keysFor('web.toggle'), icon: Globe, keywords: 'web preview page tab github pull request localhost dev server site', when: (ctx) => hasSession(ctx) && !!ctx.browser, run: (api) => api.openWeb() },
+  { id: 'open-simulator', title: 'Open simulator', group: 'session', icon: Smartphone, keywords: 'ios android iphone ipad emulator simulator phone mobile device app panel screen', when: hasLocalSession, run: (api) => api.openSimulator() },
+  { id: 'boot-simulator', title: 'Boot simulator…', group: 'session', icon: Smartphone, keywords: 'start ios android iphone ipad emulator simulator phone mobile device app launch', when: (ctx) => hasLocalSession(ctx) && ctx.connected, next: () => ({ kind: 'pick', list: 'simulators', chip: 'Boot simulator' }) },
+  { id: 'shut-down-simulator', title: 'Shut down simulator', group: 'session', icon: Power, keywords: 'stop quit close turn off ios android iphone emulator simulator phone mobile device', when: (ctx) => hasLocalSession(ctx) && ctx.simulatorShown === true, run: (api) => api.shutDownSimulator() },
   { id: 'open-browser-in-new-window', title: 'Open browser in new window', group: 'session', icon: AppWindow, keywords: 'pop out popout detach separate window monitor screen display web page tabs', when: (ctx) => hasSession(ctx) && !!ctx.browser, run: (api) => api.openBrowserInNewWindow() },
   { id: 'reload-browser-page', title: 'Reload page', group: 'general', shortcut: keysFor('browser.reload'), icon: RotateCw, keywords: 'refresh browser web preview tab', when: onLoadedPage, run: (api) => api.browserAction('reload') },
   { id: 'browser-hard-reload', title: 'Hard reload page', group: 'general', shortcut: keysFor('browser.hard-reload'), icon: RotateCw, keywords: 'refresh browser web preview tab cache force empty clear', when: onLoadedPage, run: (api) => api.browserAction('hard-reload') },

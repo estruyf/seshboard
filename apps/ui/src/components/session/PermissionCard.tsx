@@ -15,7 +15,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { CheckMark } from '../ui/Checkbox.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
 import { toolSummary } from '../transcript/toolSummary.ts';
-import { cardKeyAction, OVERLAY_SELECTOR, waitingLabel, type CardKind, type KeyTarget } from './permissionKeys.ts';
+import { capturesKeys, cardKeyAction, OVERLAY_SELECTOR, waitingLabel, type CardKind, type KeyTarget } from './permissionKeys.ts';
 import { nextOpenQuestion, toggleAnswer } from './questionFlow.ts';
 import { EMPTY_QUESTION_DRAFT, usePermissionDrafts } from '../../state/permissionDraftsStore.ts';
 
@@ -68,6 +68,8 @@ function useRespond(request: PermissionRequest): { respond: Respond; busy: boole
 function keyTarget(el: Element | null, card: HTMLElement): KeyTarget {
   if (!el || el === document.body || el === document.documentElement) return 'body';
   const session = card.closest('[data-current-session]');
+  // The simulator's screen types the keys it is given: Escape and digits there are never an answer.
+  if (capturesKeys(el)) return 'field';
   // Only this session's own message box counts: the other pane's is just a field somewhere else.
   const composer = el.closest('[data-composer]');
   if (composer) return !session || session.contains(composer) ? 'composer' : 'field';
