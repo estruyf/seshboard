@@ -811,11 +811,19 @@ export const contract = {
     'simulator.release': { params: z.object({ id: SimulatorId }), result: z.object({}) },
     /**
      * The panel's live view: the renderer's WebRTC offer (receive-only video, and the `simdeck-control` data channel for
-     * input) goes to SimDeck with the engine's token, so the token never reaches the renderer. `width` is the panel's in
-     * CSS pixels: the stream's size follows it. Fails when SimDeck isn't running: the panel shows still pictures then.
+     * input) goes to SimDeck with the engine's token, so the token never reaches the renderer. `width` and `height` are the
+     * box's size in CSS pixels: the stream's size follows its long edge. `clientId` stays the same for one screen across
+     * offers, so SimDeck replaces that screen's earlier stream instead of keeping it. Fails when SimDeck isn't running:
+     * the panel shows still pictures then.
      */
     'simulator.stream.offer': {
-      params: z.object({ id: SimulatorId, sdp: z.string().min(1).max(100_000), width: z.number().min(0).max(100_000) }),
+      params: z.object({
+        id: SimulatorId,
+        sdp: z.string().min(1).max(100_000),
+        width: z.number().min(0).max(100_000),
+        height: z.number().min(0).max(100_000),
+        clientId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
+      }),
       result: z.object({ sdp: z.string(), width: z.number().int(), height: z.number().int() }),
     },
     /** The device's bezel for the live view, or null when it has none (Android, or no SimDeck). */

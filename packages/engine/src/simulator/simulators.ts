@@ -512,16 +512,26 @@ export class SimulatorService {
    * The panel's live view: hands the renderer's WebRTC offer to SimDeck and answers with SimDeck's answer. Only with
    * SimDeck: without it the panel keeps to still pictures.
    */
-  async streamOffer(id: string, sdp: string, width: number): Promise<{ sdp: string; width: number; height: number }> {
+  async streamOffer(id: string, sdp: string, size: { width: number; height: number }, clientId: string): Promise<{ sdp: string; width: number; height: number }> {
     const client = await this.helperNow();
     if (!client) throw this.noHelper();
-    return client.offer(id, sdp, streamConfig(width, this.deps.platform));
+    return client.offer(id, sdp, streamConfig(size.width, size.height), clientId);
   }
 
-  /** The device's bezel for the live view; null without SimDeck or for Android. */
+  /**
+   * The device's bezel for the live view; null without SimDeck, for Android (SimDeck has no picture for it), or when
+   * SimDeck can't read the profile: the panel then shows the screen without a frame.
+   */
   async chrome(id: string): Promise<SimulatorChrome | null> {
+    if (isAndroid(id)) return null;
     const client = await this.helperNow();
-    return client ? client.chrome(id) : null;
+    if (!client) return null;
+    try {
+      return await client.chrome(id);
+    } catch (error) {
+      this.deps.log('warn', `SimDeck couldn't give the device frame: ${(error as Error).message}`);
+      return null;
+    }
   }
 
   async rotate(id: string, direction: SimulatorRotation): Promise<void> {

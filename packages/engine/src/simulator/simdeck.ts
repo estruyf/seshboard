@@ -34,17 +34,21 @@ export const LOCAL_ICE_SERVER = 'stun:127.0.0.1:9';
 /** What the live view asks SimDeck for. */
 export interface StreamConfig {
   fps: number;
-  /** SimDeck's quality profile: `balanced` sends at most 960 px on the long edge, `full` the screen's own size. */
+  /** SimDeck's quality profile: `balanced` sends at most 1280 px on the long edge on iOS (960 on Android), `full` the screen's own size. */
   profile: 'balanced' | 'full';
-  videoCodec: 'hardware' | 'auto';
+  /**
+   * Always `auto`: SimDeck's default, which uses the hardware encoder when it can and falls back to software. `hardware`
+   * has no fallback, so an Intel Mac without a T2 chip or a virtual Mac would get no stream at all.
+   */
+  videoCodec: 'auto';
 }
 
 /**
- * The stream for a panel `width` CSS pixels wide: a narrow panel can't show more than SimDeck's balanced size, so the
- * full one would only cost encoding time. A Mac encodes in hardware (VideoToolbox); elsewhere SimDeck picks.
+ * The stream for a screen box `width` × `height` CSS pixels: below 640 on the long edge (about 1280 device pixels on a
+ * Retina screen) SimDeck's balanced size is all the box can show, so the full one would only cost encoding time.
  */
-export function streamConfig(width: number, platform: NodeJS.Platform): StreamConfig {
-  return { fps: 60, profile: width < 600 ? 'balanced' : 'full', videoCodec: platform === 'darwin' ? 'hardware' : 'auto' };
+export function streamConfig(width: number, height: number): StreamConfig {
+  return { fps: 60, profile: Math.max(width, height) < 640 ? 'balanced' : 'full', videoCodec: 'auto' };
 }
 
 /** A free TCP port on 127.0.0.1. */
@@ -259,8 +263,9 @@ export class SimdeckClient {
   }
 
   /** Hands SimDeck a WebRTC offer and answers with its answer and the video's size. */
-  async offer(id: string, sdp: string, config: StreamConfig): Promise<{ sdp: string; width: number; height: number }> {
-    const body = JSON.stringify({ clientId: `seshboard-${randomBytes(6).toString('hex')}`, type: 'offer', sdp, streamConfig: config });
+  async offer(id: string, sdp: string, config: StreamConfig, clientId: string): Promise<{ sdp: string; width: number; height: number }> {
+    // SimDeck ends an earlier stream with the same client id, so a screen that offers again doesn't leave one running.
+    const body = JSON.stringify({ clientId: `seshboard-${clientId}`, type: 'offer', sdp, streamConfig: config });
     // SimDeck waits for the first keyframe (up to a few seconds after a boot) before it answers.
     const response = await this.call(`/api/simulators/${encodeURIComponent(id)}/webrtc/offer`, { method: 'POST', body }, 20_000);
     const answer = (await response.json()) as { sdp?: string; video?: { width?: number; height?: number } };
