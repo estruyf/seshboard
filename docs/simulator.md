@@ -1,0 +1,44 @@
+# The Simulator panel
+
+How Seshboard shows an iOS Simulator or an Android emulator beside a session, and lets the agent use it. "Simulator" covers both: Seshboard already says "device" for paired phones, other computers and device sync. Read this before you change `packages/engine/src/simulator/`, the `simulator` agent tools or the Simulator panel.
+
+## SimDeck
+
+[SimDeck](https://github.com/NativeScript/SimDeck) (MIT, by NativeScript) reads a simulator's screen, sends taps, swipes, typing and buttons, and reads the accessibility tree. Seshboard runs one pinned version (`SIMDECK_VERSION` in `simulator/helper.ts`) and nothing else:
+
+- **Download on first use**, into `<dataDir>/simulator/simdeck/<version>/`, checked against the SHA-256 written in `helper.ts`. A file that doesn't match is removed and never run. macOS gets the universal binary from SimDeck's GitHub release (signed and notarized by nStudio). Windows and Linux (x64) get theirs out of the npm package, until the releases carry them (NativeScript/SimDeck#96). Other platforms have none: `helper.status` is `unsupported`.
+- **A child of the engine:** `simdeck-bin service run` on a free loopback port, with a token of ours (`--access-token`) and its state in `<dataDir>/simulator/simdeck-home` (`SIMDECK_HOME`). It never registers SimDeck's LaunchAgent. It stops with the engine. Its output carries the token, so it is kept in memory for error messages and never written to Seshboard's log.
+- **SimDeck 0.2.1 still writes `~/.simdeck/service.json`**: it reads `SIMDECK_HOME` only from NativeScript/SimDeck#97 on.
+- **Retry:** when SimDeck fails to download or start, or stops by itself, the next call tries again at most once a minute.
+
+Why SimDeck and not T3 Code's pair (expo-device-hub with agent-device) or our own helper: decision 0013 in the maintainers' notes, measured on 2026-12-08. In short: the fastest live view, one binary, Android on all three platforms, and it worked under Xcode 27's Device Hub. agent-device next to SimDeck does not work: after SimDeck sends input, agent-device's taps fail until the simulator restarts.
+
+## Booting is Seshboard's
+
+`SimulatorService` (`simulator/simulators.ts`) lists, boots and shuts down simulators itself, never through SimDeck:
+
+- iOS: `xcrun simctl list devices available --json`, `simctl boot` and `simctl bootstatus -b`, `simctl shutdown`. iPhones and iPads only.
+- Android: the SDK from `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android Studio's folder (`androidSdkPath`). `emulator -list-avds`, then `adb devices` and `adb emu avd name` for the running ones. A boot starts the emulator detached, without a window, with gRPC and shared video on, the flags SimDeck uses for its own boots (`emulatorArgs`), and waits for `sys.boot_completed`.
+
+So a simulator outlives SimDeck and the engine, and one simulator is never booted twice at once: a double boot crashed the iOS Simulator's home screen in our tests (`once`).
+
+## Without SimDeck
+
+Android keeps working through `adb`: screenshots (`screencap`), taps and swipes (`input`, in pixels from `wm size`), typing and buttons. There is no tree. iOS gets screenshots (`simctl io screenshot`) and nothing else: input there needs SimDeck.
+
+## One session per simulator
+
+`SimulatorLeases`: a session holds a simulator from its first call on it until it ends, lets go, or leaves it alone for 30 minutes. Another session's call is refused with who holds it. The person can always take it back in the panel. In memory only.
+
+## Requests
+
+`simulator.list` (with `setup`: Xcode, the Android SDK, SimDeck's state), `simulator.boot`, `simulator.shutdown`, `simulator.screenshot` (PNG in base64), `simulator.tree` (flattened, with the screen's size in the tree's units: points on iOS, pixels on Android), `simulator.tap`, `simulator.swipe`, `simulator.type`, `simulator.press` (`home`, `back`, `lock`), `simulator.helper.install`. Points are 0 to 1 from the top left. Events: `simulator.changed` (the list, and `screen`, a simulator whose screen changed after input) and `simulator.helper`.
+
+## Known behaviour
+
+- The first tree read on iOS right after an app starts can time out inside SimDeck (8 s). `tree` reads once more when the first answer is empty.
+- The first screenshot after a boot waits for SimDeck to attach to the simulator, up to about 20 seconds.
+
+## Tests
+
+`simulator/*.test.ts` run with a fake `simctl`, `emulator` and `adb` (`SimulatorSystem`) and a fake SimDeck (`fakeSimdeck.mjs`, a Node script serving the few routes Seshboard uses). Nothing boots a real simulator or downloads anything. `EngineOptions.simulator` passes the same fakes to a whole engine.
