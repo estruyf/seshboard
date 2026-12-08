@@ -1,6 +1,6 @@
 import { randomUUID, type UUID } from 'node:crypto';
 import type { CanUseTool, HookCallback, ModelInfo, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
+import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SIMULATOR_SERVER, SIMULATOR_TOOL_NAMES, SKIM_MARKS_PROMPT, type CacheTtl } from '@seshboard/protocol';
 import type {
   Effort,
   HostState,
@@ -121,6 +121,8 @@ export interface HostConfig {
   visualize?: McpStdioServer | null;
   /** The browser tools: Seshboard's `browser` MCP server, tied to this session. Its bridge checks sites and asks. */
   browser?: McpStdioServer | null;
+  /** The simulator tools: Seshboard's `simulator` MCP server, tied to this session. Its bridge holds the session's simulator. */
+  simulator?: McpStdioServer | null;
   /** Only tools that read (`isReadOnlyTool`), through a PreToolUse hook: a read-only pipeline step (#179). */
   readOnly?: boolean;
   /**
@@ -274,6 +276,12 @@ export function buildOptions(config: HostConfig, log: HostEvents['log']): Option
   if (config.browser && !config.readOnly) {
     options.mcpServers = { ...options.mcpServers, [BROWSER_SERVER]: { type: 'stdio', ...config.browser } };
     options.allowedTools = [...(options.allowedTools ?? []), ...BROWSER_TOOL_NAMES];
+  }
+  // Allowed up front: none of them destroys anything (no erase, uninstall or permissions), and the bridge lets one
+  // session use a simulator at a time. A read-only step gets none.
+  if (config.simulator && !config.readOnly) {
+    options.mcpServers = { ...options.mcpServers, [SIMULATOR_SERVER]: { type: 'stdio', ...config.simulator } };
+    options.allowedTools = [...(options.allowedTools ?? []), ...SIMULATOR_TOOL_NAMES];
   }
   // An orchestrator's tools never ask: the engine holds each start behind the focus and usage limits, and a started
   // session runs in the project's own mode.

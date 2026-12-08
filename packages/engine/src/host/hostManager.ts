@@ -176,6 +176,8 @@ export interface HostManagerDeps {
    * `sessionId` names when a call comes; null while Settings › Browser has them off.
    */
   browserServer?: (sessionId: () => string | null) => Promise<McpStdioServer | null>;
+  /** The simulator tools (docs/simulator.md): Seshboard's `simulator` MCP server for one process, tied to a session as `browserServer` is; null while Settings › Simulator has them off. */
+  simulatorServer?: (sessionId: () => string | null) => Promise<McpStdioServer | null>;
   /**
    * The orchestrator (docs/orchestrator.md): its `orchestrator` MCP server for one process, tied to the session
    * `sessionId` names when a call comes (null while main has not sent the server), whether a session being resumed is
@@ -1228,6 +1230,11 @@ export class HostManager {
     this.discardWarm();
   }
 
+  /** The simulator tools on or off (`simulatorServer`): the same as for the browser's. */
+  simulatorChanged(): void {
+    this.discardWarm();
+  }
+
 
   /**
    * Let the agent mark its key sentences, on or off. Claude Code reads its system prompt at startup, so running
@@ -1323,6 +1330,7 @@ export class HostManager {
     this.deps.ephemeral?.add(sessionId);
     const route: Warm['route'] = { canUseTool: null, sessionId: null };
     const browser = (await this.deps.browserServer?.(() => route.sessionId?.() ?? null)) ?? null;
+    const simulator = (await this.deps.simulatorServer?.(() => route.sessionId?.() ?? null)) ?? null;
     const sessions = (await this.deps.sessionsServer?.(() => route.sessionId?.() ?? null, cwd)) ?? null;
     // Settings changed while the server started: this process would start with the old ones.
     if (generation !== this.warmGeneration) return;
@@ -1341,6 +1349,7 @@ export class HostManager {
         chrome: this.chrome,
         visualize: this.visualize,
         browser,
+        simulator,
         sessions,
         skimMarks: this.skimMarks,
         env,
@@ -1450,6 +1459,7 @@ export class HostManager {
         visualize: this.visualize,
         // A pre-warmed process has its tools already; a new one gets them here.
         browser: warm ? null : ((await this.deps.browserServer?.(() => hostRef?.sessionId ?? null)) ?? null),
+        simulator: warm ? null : ((await this.deps.simulatorServer?.(() => hostRef?.sessionId ?? null)) ?? null),
         orchestrator: orchestrate ? ((await this.deps.orchestratorServer?.(() => hostRef?.sessionId ?? null)) ?? null) : null,
         // Any other session asks before it starts one; a pre-warmed process has the server already, a read-only one gets none.
         sessions: warm || orchestrate || config.readOnly ? null : ((await this.deps.sessionsServer?.(() => hostRef?.sessionId ?? null, config.cwd)) ?? null),

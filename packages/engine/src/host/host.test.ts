@@ -314,6 +314,7 @@ function setup(
     autoAnswer?: HostManagerDeps['autoAnswer'];
     assertTrusted?: HostManagerDeps['assertTrusted'];
     browserServer?: HostManagerDeps['browserServer'];
+    simulatorServer?: HostManagerDeps['simulatorServer'];
     orchestratorServer?: HostManagerDeps['orchestratorServer'];
     sessionsServer?: HostManagerDeps['sessionsServer'];
     isOrchestrator?: HostManagerDeps['isOrchestrator'];
@@ -399,6 +400,7 @@ function setup(
     autoAnswer: opts.autoAnswer,
     assertTrusted: opts.assertTrusted,
     browserServer: opts.browserServer,
+    simulatorServer: opts.simulatorServer,
     orchestratorServer: opts.orchestratorServer,
     sessionsServer: opts.sessionsServer,
     isOrchestrator: opts.isOrchestrator,
@@ -756,6 +758,27 @@ describe('HostManager', () => {
     await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi', orchestrator: true, appendSystem: 'You are the orchestrator.' });
     expect(t.queries[1]!.options.mcpServers?.seshboard).toBeUndefined();
     expect(t.queries[1]!.options.mcpServers?.orchestrator).toBeDefined();
+    t.manager.closeAll();
+  });
+
+  it('gives sessions the simulator server while it is on, with its tools allowed, tied to the session', async () => {
+    let on = false;
+    const owners: Array<() => string | null> = [];
+    const t = setup({
+      simulatorServer: async (sessionId) => {
+        if (!on) return null;
+        owners.push(sessionId);
+        return { command: '/app/Seshboard', args: ['simulator-mcp.js'], env: { SESHBOARD_SIMULATOR_TOKEN: 'secret' } };
+      },
+    });
+    await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    expect(t.queries[0]!.options.mcpServers).toBeUndefined();
+    on = true;
+    t.manager.simulatorChanged();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'Say hi' });
+    expect(t.queries[1]!.options.mcpServers?.simulator).toEqual({ type: 'stdio', command: '/app/Seshboard', args: ['simulator-mcp.js'], env: { SESHBOARD_SIMULATOR_TOKEN: 'secret' } });
+    expect(t.queries[1]!.options.allowedTools).toEqual(expect.arrayContaining(['mcp__simulator__list', 'mcp__simulator__tap', 'mcp__simulator__screenshot']));
+    expect(owners.at(-1)!()).toBe(id);
     t.manager.closeAll();
   });
 
@@ -2353,6 +2376,14 @@ describe('buildOptions', () => {
     expect(options.allowedTools).toEqual(['mcp__visualize__read_me', 'mcp__visualize__show_widget']);
     expect(buildOptions({ ...config, visualize, readOnly: true }, () => {}).mcpServers).toBeUndefined();
     expect(buildOptions(config, () => {}).mcpServers).toBeUndefined();
+  });
+
+  it("gives the session Seshboard's simulator server with its tools allowed, never a read-only one", () => {
+    const simulator = { command: '/Apps/Seshboard', args: ['/Apps/simulator-mcp.js'], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    const options = buildOptions({ ...config, simulator }, () => {});
+    expect(options.mcpServers).toEqual({ simulator: { type: 'stdio', ...simulator } });
+    expect(options.allowedTools).toContain('mcp__simulator__snapshot');
+    expect(buildOptions({ ...config, simulator, readOnly: true }, () => {}).mcpServers).toBeUndefined();
   });
 
   it("starts with the title it was given (a companion's name), so Claude Code makes none from the first message", () => {

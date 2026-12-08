@@ -314,6 +314,13 @@ process.parentPort.on('message', (event) => {
     engine.setBrowserControl(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null);
     return;
   }
+  // Settings › Simulator › Allow Seshboard to control the simulator: the `simulator` server to start, or null.
+  if (data?.type === 'simulatorControl') {
+    const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;
+    const valid = server && typeof server.command === 'string' && Array.isArray(server.args) && server.args.every((a) => typeof a === 'string') && server.env && typeof server.env === 'object';
+    engine.setSimulatorControl(valid ? { command: server.command as string, args: server.args as string[], env: server.env as Record<string, string> } : null);
+    return;
+  }
   // The orchestrator's `orchestrator` server (docs/orchestrator.md), for sessions started or resumed as one.
   if (data?.type === 'orchestratorServer') {
     const server = (data as { server?: { command?: unknown; args?: unknown; env?: unknown } | null }).server;

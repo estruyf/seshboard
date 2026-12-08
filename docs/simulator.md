@@ -31,9 +31,34 @@ Android keeps working through `adb`: screenshots (`screencap`), taps and swipes 
 
 `SimulatorLeases`: a session holds a simulator from its first call on it until it ends, lets go, or leaves it alone for 30 minutes. Another session's call is refused with who holds it. The person can always take it back in the panel. In memory only.
 
+## Agents in the simulator
+
+Every agent Seshboard runs (Claude Code, Copilot, Codex) gets the `simulator` MCP server, the way it gets `browser`. It is on while Settings › Simulator › Allow Seshboard to control the simulator is (`Preferences.simulatorControl`), for sessions started or resumed after a change. A read-only pipeline step gets none, and Claude Code has the tools in `allowedTools` (`SIMULATOR_TOOL_NAMES`): none of them erases, uninstalls or changes permissions, so there are no permission cards.
+
+**The tools** (`SIMULATOR_TOOL_SPECS` in `packages/protocol/src/simulatorTools.ts`):
+
+| Tool | Does |
+|---|---|
+| `list` | The simulators: name, id, platform, OS, booted, and who uses it |
+| `boot` | Boots one by name (any case) or id, or takes a booted one, and makes it the session's simulator |
+| `install`, `launch`, `open_url` | An `.app` or `.ipa` (iOS) or `.apk` (Android), by full path. An app by bundle id or package name. A deep link or web address |
+| `snapshot` | The accessibility tree as text, with refs |
+| `tap`, `swipe`, `type`, `press` | By ref, or by x and y. `type` with a ref taps the field first. `press`: `home`, `lock`, `back` (Android) |
+| `screenshot`, `logs` | The screen as a PNG. The last log lines |
+
+**Refs and coordinates.** `snapshot` lists each element that has a label, identifier or value (and buttons and fields without one) as `[e12] Button "General" (x, y, width, height)`, indented by what it sits in (`snapshotView.ts`). The frames and the x and y of `tap` and `swipe` are in the tree's units: points on iOS, pixels on Android. The bridge keeps the refs and the screen's size of each session's last snapshot and turns them into the 0 to 1 `SimulatorPoint` the service takes (`pointOf`). A point outside the screen is refused with the screen's size, which catches a screenshot's pixels used as points. `swipe`, `press`, `launch` and `open_url` drop the refs, so the next tap asks for a new snapshot. Without a tree (Flutter without semantics, React Native without accessibility labels, or no SimDeck) `snapshot` says so and points at `screenshot`; an Android point then counts in the screenshot's pixels, which are the same units.
+
+**One session per simulator.** The bridge holds each session's current simulator (set by `boot`, dropped when the session ends). Every call takes the session's lease (`simulators.take`) and is refused with "<name> is in use by <title>. Use list to pick another." while another session holds it. Booting another one lets go of the first. The lease also ends when the session closes or fails (`catchUpOnInfo` in `engine.ts` calls `releaseSession`), when the person takes it back in the panel, and after 30 idle minutes.
+
+**The path of a call.** The agent starts Seshboard's own binary run as Node (`apps/desktop/src/simulatorMcp/`, built as `simulator-mcp.js`), with the engine's socket and a token of its session in its environment. A call is one line of JSON over the socket (a Unix socket in a `0600` folder, a named pipe on Windows) to `SimulatorBridge` (`simulator/simulatorBridge.ts`), which finds the session by its token when the call comes (a fork changes it), takes the lease, and calls `SimulatorService` directly, not over RPC. The reply is text, and a picture for `screenshot`. Every result names the simulator it worked on, and text that comes from the app (labels, logs) is marked as data, not instructions.
+
+**Without SimDeck** the service does what adb or simctl can: `install` (an `.ipa` needs SimDeck), `launch`, `open_url` and `logs` on both platforms, and everything on Android. An Android address goes through the device's shell, so it is quoted (`shellQuote`) and an app id may only hold letters, digits, dots, dashes and underscores. iOS logs without SimDeck come from `simctl spawn log show`.
+
+**Screenshots** go to the agent as SimDeck gives them: full-size PNGs, not scaled down. The answer says the size, and for iOS how many pixels make a point.
+
 ## Requests
 
-`simulator.list` (with `setup`: Xcode, the Android SDK, SimDeck's state), `simulator.boot`, `simulator.shutdown`, `simulator.screenshot` (PNG in base64), `simulator.tree` (flattened, with the screen's size in the tree's units: points on iOS, pixels on Android), `simulator.tap`, `simulator.swipe`, `simulator.type`, `simulator.press` (`home`, `back`, `lock`), `simulator.helper.install`. Points are 0 to 1 from the top left. Events: `simulator.changed` (the list, and `screen`, a simulator whose screen changed after input) and `simulator.helper`.
+`simulator.list` (with `setup`: Xcode, the Android SDK, SimDeck's state), `simulator.boot`, `simulator.shutdown`, `simulator.screenshot` (PNG in base64), `simulator.tree` (flattened, with the screen's size in the tree's units: points on iOS, pixels on Android), `simulator.tap`, `simulator.swipe`, `simulator.type`, `simulator.press` (`home`, `back`, `lock`), `simulator.helper.install`. The agent tools don't use them: they go through the bridge. Points are 0 to 1 from the top left. Events: `simulator.changed` (the list, and `screen`, a simulator whose screen changed after input) and `simulator.helper`.
 
 ## Known behaviour
 
