@@ -62,7 +62,10 @@ export function snapshotView(elements: SimulatorElement[], screen: ScreenSize | 
     }
     while (open.length && open[open.length - 1]! >= element.depth) open.pop();
     const ref = `e${refs.size + 1}`;
-    refs.set(ref, { x: x + width / 2, y: y + height / 2, label: clip(element.label || element.identifier || element.value || roleName(element.role), 80) });
+    // The middle of what shows: a tap on the middle of a half-hidden row would land off the screen.
+    const [left, right] = screen ? [Math.max(x, 0), Math.min(x + width, screen.width)] : [x, x + width];
+    const [top, bottom] = screen ? [Math.max(y, 0), Math.min(y + height, screen.height)] : [y, y + height];
+    refs.set(ref, { x: (left + right) / 2, y: (top + bottom) / 2, label: clip(element.label || element.identifier || element.value || roleName(element.role), 80) });
     const parts = [`[${ref}]`, roleName(element.role)];
     if (element.label) parts.push(`"${clip(element.label, 120)}"`);
     if (element.value) parts.push(`value="${clip(element.value, 80)}"`);
@@ -76,8 +79,7 @@ export function snapshotView(elements: SimulatorElement[], screen: ScreenSize | 
     return {
       text: [
         'The screen has no accessibility tree to read.',
-        'Flutter apps expose one only with semantics on, and React Native only with accessibility labels. Use screenshot to see the screen, and tap by x and y.',
-        ...(screen ? [`Screen: ${round(screen.width)} x ${round(screen.height)} ${units}. x and y are in ${units}.`] : []),
+        'Flutter apps expose one only with semantics on, and React Native only with accessibility labels. Use screenshot to see the screen, and tap by x and y in the screenshot’s pixels.',
       ].join('\n'),
       refs,
     };
@@ -103,23 +105,35 @@ export function targetOf(value: unknown): Target | null {
   return null;
 }
 
-/** The target as a point from 0 to 1 on the screen, with what to call it; or why it can't be. */
-export function pointOf(target: Target, refs: ReadonlyMap<string, RefEntry>, screen: ScreenSize | null, platform: SimulatorPlatform): { point: SimulatorPoint; label: string } | { error: string } {
+/** The numbers x and y are in: a screen size, and what to call its unit. */
+export interface CoordSpace {
+  size: ScreenSize;
+  /** `points`, `pixels`, or the screenshot's pixels when the screen has no tree to read. */
+  units: string;
+}
+
+export const PICTURE_UNITS = 'the screenshot’s pixels';
+
+/**
+ * The target as a point from 0 to 1 on the screen, with what to call it (`app`: the label is text from the app); or
+ * why it can't be. `space` is null until a snapshot or a screenshot says what x and y count in.
+ */
+export function pointOf(target: Target, refs: ReadonlyMap<string, RefEntry>, space: CoordSpace | null): { point: SimulatorPoint; label: string; app: boolean } | { error: string } {
   let x: number;
   let y: number;
   let label: string;
+  const app = 'ref' in target;
   if ('ref' in target) {
     const entry = refs.get(target.ref);
     if (!entry) return { error: `There is no ${target.ref} in the last snapshot. Take a new snapshot and use a ref from it.` };
-    ({ x, y, label } = entry);
-    label = `${target.ref} (${entry.label})`;
+    ({ x, y } = entry);
+    label = `${target.ref} ("${entry.label}")`;
   } else {
     ({ x, y } = target);
     label = `(${round(x)}, ${round(y)})`;
   }
-  if (!screen) return { error: `The screen's size isn't known, so x and y can't be placed. Take a snapshot first, or use a ref.` };
-  if (x < 0 || y < 0 || x > screen.width || y > screen.height) {
-    return { error: `${label} is outside the screen, which is ${round(screen.width)} x ${round(screen.height)} ${unitsOf(platform)}. x and y are in ${unitsOf(platform)}, as snapshot shows them, not in the screenshot's pixels.` };
-  }
-  return { point: { x: x / screen.width, y: y / screen.height }, label };
+  if (!space) return { error: 'Say where x and y count from: take a snapshot or a screenshot first, and use the units it names.' };
+  const { size, units } = space;
+  if (x < 0 || y < 0 || x > size.width || y > size.height) return { error: `${label} is outside the screen, which is ${round(size.width)} x ${round(size.height)} ${units}. x and y are in ${units}.` };
+  return { point: { x: x / size.width, y: y / size.height }, label, app };
 }

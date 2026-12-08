@@ -533,7 +533,9 @@ export class SimulatorService {
 
   /** Opens a deep link or a web address. */
   async openUrl(id: string, url: string): Promise<void> {
-    const client = await this.helperNow();
+    // Android never goes through SimDeck: it passes the address to the device's shell as it is (SimDeck 0.2.1), and a
+    // `&` or `;` in it would run as a command. adb with our quoting is safe.
+    const client = isAndroid(id) ? null : await this.helperNow();
     if (client) await client.openUrl(id, url);
     else if (isAndroid(id)) {
       const { adb, serial } = await this.android(id);
@@ -553,9 +555,14 @@ export class SimulatorService {
     if (client) all = await client.logs(id, lines);
     else if (isAndroid(id)) {
       const { adb, serial } = await this.android(id);
-      all = (await this.system.run(adb, ['-s', serial, 'logcat', '-d', '-t', String(lines)], 30_000)).stdout.split('\n');
+      const result = await this.system.run(adb, ['-s', serial, 'logcat', '-d', '-t', String(lines)], 30_000);
+      if (result.code !== 0) throw new Error(`Couldn't read the logs: ${why(result) || `adb exit code ${result.code}`}`);
+      all = result.stdout.split('\n');
     } else {
-      all = (await this.system.run('xcrun', ['simctl', 'spawn', id, 'log', 'show', '--last', '2m', '--style', 'compact'], 60_000)).stdout.split('\n');
+      // `log show` prints oldest first, and a busy simulator can print a lot: the newest lines are the ones kept.
+      const result = await this.system.run('xcrun', ['simctl', 'spawn', id, 'log', 'show', '--last', '2m', '--style', 'compact'], 60_000);
+      if (result.code !== 0) throw new Error(`Couldn't read the logs: ${why(result) || `simctl exit code ${result.code}`}`);
+      all = result.stdout.split('\n');
     }
     return all.filter((line) => line.trim() !== '').slice(-lines);
   }
@@ -567,11 +574,31 @@ export class SimulatorService {
     return result;
   }
 
-  /** The person takes it back in the panel, or a session ends. */
+  /**
+   * The person takes it back in the panel: the session's lease goes to a hold of theirs, so its next call is refused
+   * and doesn't take the simulator again. Panel input renews the hold; five minutes without ends it.
+   */
+  takeBack(id: string): void {
+    this.leases.takeBack(id);
+    void this.changed(null, false);
+  }
+
+  /** Input from the panel: keeps the person's hold, when they have one. */
+  panelInput(id: string): void {
+    this.leases.renewPerson(id);
+  }
+
+  /** A session's id changed in place: what it held follows it. */
+  moveSession(from: string, to: string): void {
+    if (this.leases.rename(from, to).length) void this.changed(null, false);
+  }
+
+  /** Lets go of a simulator, whoever holds it (a session that moved on to another one). */
   release(id: string): void {
     if (this.leases.release(id)) void this.changed(null, false);
   }
 
+  /** A session ended: it lets go of everything it held. */
   releaseSession(sessionId: string): void {
     if (this.leases.releaseSession(sessionId).length) void this.changed(null, false);
   }

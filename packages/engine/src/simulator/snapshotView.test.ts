@@ -1,6 +1,6 @@
 import type { SimulatorElement } from '@seshboard/protocol';
 import { describe, expect, it } from 'vitest';
-import { pointOf, snapshotView, targetOf } from './snapshotView.ts';
+import { PICTURE_UNITS, pointOf, snapshotView, targetOf } from './snapshotView.ts';
 
 const el = (depth: number, role: string, label: string, frame: [number, number, number, number], extra: Partial<SimulatorElement> = {}): SimulatorElement => ({ depth, role, label, identifier: '', value: '', frame, ...extra });
 const SCREEN = { width: 400, height: 800 };
@@ -38,13 +38,19 @@ describe('snapshotView', () => {
     expect(text).toContain('[e1] Button "OK" (0, 0, 100, 50)');
   });
 
+  it('gives a half-hidden element the middle of what shows', () => {
+    const { refs } = snapshotView([el(0, 'Cell', 'Row', [300, 700, 200, 400])], SCREEN, 'ios');
+    expect(refs.get('e1')).toEqual({ x: 350, y: 750, label: 'Row' });
+    expect(snapshotView([el(0, 'Cell', 'Row', [-100, -50, 200, 100])], SCREEN, 'ios').refs.get('e1')).toEqual({ x: 50, y: 25, label: 'Row' });
+  });
+
   it('says so when there is nothing to read, and what to do', () => {
     const { text, refs } = snapshotView([el(0, 'Application', '', [0, 0, 400, 800])], SCREEN, 'ios');
     expect(refs.size).toBe(0);
     expect(text).toContain('no accessibility tree');
     expect(text).toContain('Flutter');
     expect(text).toContain('React Native');
-    expect(text).toContain('screenshot');
+    expect(text).toContain('screenshot’s pixels');
     expect(snapshotView([], null, 'android').text).toContain('no accessibility tree');
   });
 
@@ -70,15 +76,21 @@ describe('targetOf', () => {
 
 describe('pointOf', () => {
   const refs = new Map([['e1', { x: 200, y: 200, label: 'General' }]]);
+  const points = { size: SCREEN, units: 'points' };
 
-  it('turns a ref and a point into 0 to 1', () => {
-    expect(pointOf({ ref: 'e1' }, refs, SCREEN, 'ios')).toEqual({ point: { x: 0.5, y: 0.25 }, label: 'e1 (General)' });
-    expect(pointOf({ x: 100, y: 400 }, refs, SCREEN, 'ios')).toEqual({ point: { x: 0.25, y: 0.5 }, label: '(100, 400)' });
+  it('turns a ref and a point into 0 to 1, and says the ref’s label comes from the app', () => {
+    expect(pointOf({ ref: 'e1' }, refs, points)).toEqual({ point: { x: 0.5, y: 0.25 }, label: 'e1 ("General")', app: true });
+    expect(pointOf({ x: 100, y: 400 }, refs, points)).toEqual({ point: { x: 0.25, y: 0.5 }, label: '(100, 400)', app: false });
   });
 
-  it('refuses a ref that is gone, a point off the screen and an unknown screen', () => {
-    expect(pointOf({ ref: 'e9' }, refs, SCREEN, 'ios')).toEqual({ error: expect.stringContaining('no e9 in the last snapshot') });
-    expect(pointOf({ x: 1206, y: 400 }, refs, SCREEN, 'ios')).toEqual({ error: expect.stringContaining('outside the screen, which is 400 x 800 points') });
-    expect(pointOf({ x: 1, y: 1 }, refs, null, 'ios')).toEqual({ error: expect.stringContaining("size isn't known") });
+  it('refuses a ref that is gone, a point off the screen and an unknown space, each saying what to use', () => {
+    expect(pointOf({ ref: 'e9' }, refs, points)).toEqual({ error: expect.stringContaining('no e9 in the last snapshot') });
+    expect(pointOf({ x: 1206, y: 400 }, refs, points)).toEqual({ error: expect.stringContaining('outside the screen, which is 400 x 800 points. x and y are in points') });
+    expect(pointOf({ x: 1, y: 1 }, refs, null)).toEqual({ error: expect.stringContaining('take a snapshot or a screenshot first') });
+  });
+
+  it('counts in the screenshot’s pixels when it is told to', () => {
+    expect(pointOf({ x: 600, y: 1200 }, refs, { size: { width: 1200, height: 2400 }, units: PICTURE_UNITS })).toMatchObject({ point: { x: 0.5, y: 0.5 } });
+    expect(pointOf({ x: 1300, y: 1 }, refs, { size: { width: 1200, height: 2400 }, units: PICTURE_UNITS })).toEqual({ error: expect.stringContaining('the screenshot’s pixels') });
   });
 });

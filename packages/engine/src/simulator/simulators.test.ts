@@ -21,7 +21,7 @@ const SIMCTL = JSON.stringify({
 });
 
 /** A fake simctl, emulator and adb: answers by the command line, records every call. */
-function fakeSystem(state: { booted: Set<string>; running: Map<string, string> }) {
+function fakeSystem(state: { booted: Set<string>; running: Map<string, string>; logFails?: boolean }) {
   const calls: string[] = [];
   const spawned: string[][] = [];
   const system: SimulatorSystem = {
@@ -38,6 +38,7 @@ function fakeSystem(state: { booted: Set<string>; running: Map<string, string> }
         state.booted.add(args[2]!);
         return { code: 0, stdout: '' };
       }
+      if (line.startsWith('xcrun simctl spawn') && state.logFails) return { code: 1, stdout: '', stderr: 'Invalid device state' };
       if (line.startsWith('xcrun simctl bootstatus')) return { code: 0, stdout: '' };
       if (line.startsWith('xcrun simctl shutdown ')) {
         state.booted.delete(args[2]!);
@@ -80,7 +81,7 @@ afterEach(async () => {
 function make(options: { platform?: NodeJS.Platform; arch?: string; simdeck?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'sb-simulators-'));
   dirs.push(dataDir);
-  const state = { booted: new Set(['IOS-1']), running: new Map([['Pixel_8', 'emulator-5554']]) };
+  const state: { booted: Set<string>; running: Map<string, string>; logFails?: boolean } = { booted: new Set(['IOS-1']), running: new Map([['Pixel_8', 'emulator-5554']]) };
   const fake = fakeSystem(state);
   const changes: Array<{ simulators: Simulator[]; screen: string | null }> = [];
   const helpers: SimulatorHelperState[] = [];
@@ -279,6 +280,13 @@ describe('SimulatorService apps and logs', () => {
     await expect(service.install('IOS-1', '/work/App.ipa')).rejects.toThrow(/needs SimDeck/);
   });
 
+  it('says why the iOS logs could not be read, instead of an empty list', async () => {
+    const { service, state } = make({ simdeck: false });
+    state.logFails = true;
+    await service.list();
+    await expect(service.logs('IOS-1', 50)).rejects.toThrow("Couldn't read the logs: Invalid device state");
+  });
+
   it('uses adb for Android without SimDeck', async () => {
     const { service, calls } = make({ platform: 'linux', arch: 'arm64', simdeck: false });
     await service.list();
@@ -290,6 +298,49 @@ describe('SimulatorService apps and logs', () => {
     expect(calls).toContain(`${ADB} -s emulator-5554 shell monkey -p com.example.app -c android.intent.category.LAUNCHER 1`);
     expect(calls).toContain(`${ADB} -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d 'myapp://item/3'`);
     expect(calls).toContain(`${ADB} -s emulator-5554 logcat -d -t 200`);
+  });
+});
+
+describe('SimulatorService leases', () => {
+  it('takes a simulator back for the person, keeps the hold while the panel is used, and tells the panel', async () => {
+    const { service, changes } = make();
+    await service.list();
+    service.take('IOS-1', { sessionId: 's1', title: 'Fix login' });
+    service.takeBack('IOS-1');
+    expect(service.take('IOS-1', { sessionId: 's1', title: 'Fix login' })).toEqual({ ok: false, heldBy: { sessionId: 'person', title: 'you, in the Simulator panel' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(changes.at(-1)!.simulators.find((s) => s.id === 'IOS-1')!.heldBy).toMatchObject({ sessionId: 'person' });
+    service.panelInput('IOS-1');
+    expect(service.leases.holder('IOS-1')).toMatchObject({ sessionId: 'person' });
+  });
+
+  it('moves a session’s lease to its new id', async () => {
+    const { service } = make();
+    await service.list();
+    service.take('IOS-1', { sessionId: 's1', title: 'Fix login' });
+    service.moveSession('s1', 's2');
+    expect(service.leases.holder('IOS-1')).toMatchObject({ sessionId: 's2' });
+    service.releaseSession('s2');
+    expect(service.leases.holder('IOS-1')).toBeNull();
+  });
+});
+
+describe('SimulatorService open_url on Android', () => {
+  it('never sends an address to SimDeck, which would hand it to the device’s shell unquoted', async () => {
+    const { service, calls, dataDir } = make();
+    await service.list();
+    await service.openUrl('android:Pixel_8', 'https://x.com/?a=1&b=2');
+    expect(calls).toContain(`${ADB} -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d 'https://x.com/?a=1&b=2'`);
+    // SimDeck may not even have started: if it has, it was never sent the address.
+    let actions: Array<{ action: string }> = [];
+    try {
+      actions = simdeckActions(dataDir);
+    } catch {
+      // No action reached SimDeck at all.
+    }
+    expect(actions.filter((a) => a.action === 'openUrl')).toEqual([]);
+    await service.openUrl('IOS-1', 'myapp://x');
+    expect(simdeckActions(dataDir).filter((a) => a.action === 'openUrl')).toEqual([{ id: 'IOS-1', action: 'openUrl', url: 'myapp://x' }]);
   });
 });
 
