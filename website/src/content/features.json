@@ -3958,7 +3958,7 @@
     },
     {
       "id": "feature:pasted-text",
-      "name": "Pasted text cards",
+      "name": "Pasted text tags in the message",
       "page": "sessions/conversation"
     },
     {

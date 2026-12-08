@@ -40,7 +40,7 @@ When even the smallest level and the right side don't fit, the tray folds (`tray
 
 ## Pasted text
 
-A long paste (`isLongPaste` in `composer/contextItems.ts`) becomes a `paste` context item rather than text in the box, shown in the context tray as a card (`PastedCard` in `ContextTray.tsx`): its first lines in `text-meta` mono, a small "Pasted" label, and edit and remove on hover or focus; a click opens `PastedTextDialog`. Anything that sends from a message box checks `tooLongReason` first (`MAX_PROMPT_LENGTH` in the protocol), so a long message gets a plain reason instead of the engine's "Invalid params".
+A long paste (`isLongPaste` in `composer/contextItems.ts`) becomes a `paste` context item rather than text in the box. Its tag (`@Pasted text`, `chipToken`) goes in the text where it was pasted and is drawn as a pill, like a linked session's; a click on the pill opens `PastedTextDialog`, and `promptWithContext` sends the text as a fenced block in the tag's place. A paste without its tag in the text (one from before, or review comments from Changes) shows in the context tray as a card (`PastedCard` in `ContextTray.tsx`) and goes after what you typed. Anything that sends from a message box checks `tooLongReason` first (`MAX_PROMPT_LENGTH` in the protocol), so a long message gets a plain reason instead of the engine's "Invalid params".
 
 ## A message back in the box
 

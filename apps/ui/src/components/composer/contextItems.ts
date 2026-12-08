@@ -1,6 +1,6 @@
 import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
-import { stripTagPads, tagIndex } from './tags.ts';
+import { splitTags, stripTagPads, tagIndex } from './tags.ts';
 
 /** A chip in the context tray: an item to send with the message, and an id to remove it by. */
 export type ContextChip = ContextItem & { id: string };
@@ -84,9 +84,9 @@ const characters = (n: number) => (n === 1 ? '1 character' : `${n.toLocaleString
 /** The start of a pasted text for its card: the first lines, cut short so a long one-line blob doesn't cost a layout. */
 export const pastePreview = (text: string) => text.trimStart().slice(0, 400);
 
-/** A long paste as context: "Pasted text", then "Pasted text 2" and on while others are in the box. */
+/** A long paste as context: "Pasted text", then "Pasted text 2" and on while others are in the box (or a linked session has the name, so their tags differ). */
 export function pastedItem(text: string, chips: readonly ContextItem[]): Extract<ContextItem, { kind: 'text' }> {
-  const taken = new Set(chips.filter((c) => c.kind === 'text' && c.source === 'paste').map((c) => (c as { label: string }).label));
+  const taken = new Set(chips.filter((c) => (c.kind === 'text' && c.source === 'paste') || c.kind === 'session').map((c) => (c as { label: string }).label));
   let n = 1;
   while (taken.has(n === 1 ? 'Pasted text' : `Pasted text ${n}`)) n++;
   return { kind: 'text', source: 'paste', label: n === 1 ? 'Pasted text' : `Pasted text ${n}`, text };
@@ -122,8 +122,9 @@ export function fenceFor(text: string): string {
 }
 
 /**
- * The message Claude gets: what you typed (without the tags' padding), then the files as `@` mentions on one line (Claude reads them itself), then
- * each piece of text in a fenced block under its label, then a stub for each linked session, which the engine turns
+ * The message Claude gets: what you typed (without the tags' padding, and with a pasted text in a fenced block where its
+ * tag stands), then the files as `@` mentions on one line (Claude reads them itself), then
+ * each other piece of text in a fenced block under its label, then a stub for each linked session, which the engine turns
  * into a brief about it when the message goes to Claude (docs/session-linking.md), then a stub for each attached issue
  * or pull request, which the engine turns into its title, link, labels and text.
  */
@@ -132,19 +133,46 @@ export function promptWithContext(text: string, chips: readonly ContextItem[], c
   text = stripTagPads(text);
   // A file whose tag is in the text already (`@src/app.ts`, picked from the @ list) is mentioned there.
   const files = chips.filter((c): c is Extract<ContextItem, { kind: 'file' }> => c.kind === 'file' && tagIndex(text, mentionFor(c, cwd)) < 0);
-  const texts = chips.filter((c): c is Extract<ContextItem, { kind: 'text' }> => c.kind === 'text');
+  // A pasted text whose tag is in the text (`@Pasted text`) goes in its place; the others go after what you typed.
+  const inline = new Map<string, Extract<ContextItem, { kind: 'text' }>>();
+  for (const c of chips) if (c.kind === 'text' && c.source === 'paste' && tagIndex(text, `@${c.label}`) >= 0) inline.set(`@${c.label}`, c);
+  if (inline.size) text = withPastesInPlace(text, inline);
+  const inPlace = new Set<ContextItem>(inline.values());
+  const texts = chips.filter((c): c is Extract<ContextItem, { kind: 'text' }> => c.kind === 'text' && !inPlace.has(c));
   const sessions = chips.filter((c): c is Extract<ContextItem, { kind: 'session' }> => c.kind === 'session');
   const parts = [text.trim()];
   if (files.length) parts.push(files.map((f) => mentionFor(f, cwd)).join(' '));
   for (const item of texts) {
-    const fence = fenceFor(item.text);
     // Lines from the Files panel go under their path and lines, which Claude can open, rather than the chip's short name.
     const heading = item.source === 'file' && item.path && item.range ? `${relativeTo(item.path, cwd)}:${lines(item.range)}` : item.label;
-    parts.push(`${heading}:\n${fence}${item.language ?? ''}\n${item.text.replace(/\n+$/, '')}\n${fence}`);
+    parts.push(`${heading}:\n${fenced(item.text, item.language)}`);
   }
   for (const item of sessions) parts.push(writeStub(item.label, item.sessionId));
   for (const item of chips) if (item.kind === 'github') parts.push(writeGithubStub(item));
   return parts.filter(Boolean).join('\n\n');
+}
+
+/** A fenced block of the text, longer fences when the text holds backticks. */
+function fenced(text: string, language?: string): string {
+  const fence = fenceFor(text);
+  return `${fence}${language ?? ''}\n${text.replace(/\n+$/, '')}\n${fence}`;
+}
+
+/**
+ * The text with each pasted text's tag replaced by its fenced block, on lines of its own. Cut at all tags at once, so
+ * a tag inside a pasted text stays as it is.
+ */
+function withPastesInPlace(text: string, pastes: ReadonlyMap<string, Extract<ContextItem, { kind: 'text' }>>): string {
+  let out = '';
+  let afterBlock = false;
+  for (const part of splitTags(text, [...pastes.keys()])) {
+    const paste = part.tag ? pastes.get(part.text) : undefined;
+    if (paste) out = `${out.trimEnd()}${out.trim() ? '\n\n' : ''}${fenced(paste.text, paste.language)}\n\n`;
+    // What follows a block starts on its own line, without the space or line break that stood after the tag.
+    else out += afterBlock ? part.text.trimStart() : part.text;
+    afterBlock = !!paste;
+  }
+  return out;
 }
 
 const MENTION = String.raw`@(?:"[^"\n]+"|[^\s"]\S*)`;
@@ -232,11 +260,12 @@ export function chipsSummary(chips: readonly ContextItem[]): string {
 
 /**
  * The tag a chip has in the message's text, drawn as a pill while it is there: a file's `@` mention, a linked
- * session's `@label`, an issue's or pull request's `#148`. Pasted text has none.
+ * session's `@label`, an issue's or pull request's `#148`, a pasted text's `@Pasted text`. Other text has none.
  */
 export function chipToken(item: ContextItem, cwd: string | null): string | null {
   if (item.kind === 'file') return mentionFor(item, cwd);
   if (item.kind === 'session') return `@${item.label}`;
+  if (item.kind === 'text' && item.source === 'paste') return `@${item.label}`;
   if (item.kind === 'github') return `#${item.number}`;
   return null;
 }

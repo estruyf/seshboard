@@ -8,7 +8,7 @@ import { pasteSize } from './contextItems.ts';
  * Shows and edits a pasted text before it is sent. Saving empty text removes it. Portalled to the body: the session
  * view is an `@container`, which would otherwise hold the fixed scrim inside it.
  */
-export function PastedTextDialog({ label, text, onSave, onRemove, onClose }: { label: string; text: string; onSave(text: string): void; onRemove(): void; onClose(): void }) {
+export function PastedTextDialog({ label, text, inline, onSave, onRemove, onClose }: { label: string; text: string; /** Its tag is in the message, where it goes. */ inline?: boolean; onSave(text: string): void; onRemove(): void; onClose(): void }) {
   const [value, setValue] = useState(text);
   const save = () => {
     if (value !== text) onSave(value);
@@ -18,7 +18,7 @@ export function PastedTextDialog({ label, text, onSave, onRemove, onClose }: { l
     <Dialog
       width="lg"
       title={label}
-      subtitle={value.trim() ? `${pasteSize(value)}. Sent with your message, after what you type.` : 'Empty: saving removes it.'}
+      subtitle={value.trim() ? `${pasteSize(value)}. ${inline ? 'Sent where its tag is in your message.' : 'Sent with your message, after what you type.'}` : 'Empty: saving removes it.'}
       onClose={onClose}
       onSubmit={save}
       data-pasted-text-dialog

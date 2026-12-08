@@ -7,6 +7,7 @@ import { attachmentsAfterSend, textAfterSend } from './afterSend.ts';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
 import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
+import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
 import { hasContent } from '../../state/drafts.ts';
 import { ComposerTray, type TrayUsage } from './ComposerTray.tsx';
@@ -363,6 +364,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       if (chip.kind === 'file') looks.set(token, { kind: chip.directory ? 'folder' : 'file' });
       else if (chip.kind === 'session') looks.set(token, { kind: 'session' });
       else if (chip.kind === 'github') looks.set(token, { kind: chip.type });
+      else if (chip.kind === 'text') looks.set(token, { kind: 'paste' });
     }
     if (tagToken) looks.set(tagToken, { kind: 'project', ...(tagRoot ? { root: tagRoot } : {}) });
     return looks;
@@ -430,6 +432,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     tagSeen.current = tagToken !== null && tagIndex(text, tagToken) >= 0;
     if (previous && previous !== tagToken) setText((current) => removeTag(current, previous)?.text ?? current);
   }, [tagToken]);
+  /** The pasted text open in its dialog, from a click on its pill. */
+  const [pasteOpen, setPasteOpen] = useState<string | null>(null);
+  /** A click on a pasted text's pill (with no text selected) opens it, as a click on its card in the tray does. */
+  const openPastePill = (event: { clientX: number; clientY: number; currentTarget: HTMLTextAreaElement }) => {
+    const el = event.currentTarget;
+    if (el.selectionStart !== el.selectionEnd) return;
+    for (const pill of tagWrap.current?.querySelectorAll<HTMLElement>('[data-tag-kind="paste"]') ?? []) {
+      const over = [...pill.getClientRects()].some((r) => event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom);
+      const id = over ? chipTagsInText.find((tag) => tag.token === pill.dataset.tagPill)?.id : undefined;
+      if (id) return setPasteOpen(id);
+    }
+  };
+  const pasteChip = pasteOpen ? chips.find((chip): chip is Extract<ContextChip, { kind: 'text' }> => chip.id === pasteOpen && chip.kind === 'text') : undefined;
   /** The pill under the pointer, and where its × shows (relative to the box's wrapper). */
   const [tagX, setTagX] = useState<{ token: string; left: number; top: number } | null>(null);
   const tagWrap = useRef<HTMLDivElement>(null);
@@ -446,6 +461,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
     setTagX(null);
   };
+  /** Replaces a text chip's text (a pasted text, edited); empty text removes the chip. */
+  const editChipText = (id: string, value: string) => {
+    if (draftKey !== undefined) return useDrafts.getState().editContextText(draftKey, id, value);
+    setLocalChips((current) => current.flatMap((chip) => (chip.id !== id ? [chip] : chip.kind !== 'text' ? [chip] : value.trim() ? [{ ...chip, text: value }] : [])));
+  };
   const addContext =
     draftKey !== undefined
       ? (items: readonly ContextItem[]) => useDrafts.getState().addContext(draftKey, items)
@@ -453,7 +473,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         ? (items: readonly ContextItem[]) => setLocalChips((current) => addChips(current, items))
         : undefined;
   const { attachments, setAttachments, addFiles, onPaste: pasteImages, drop } = useAttachments({ initial: saved?.attachments, rootRef, textareaRef: ref, cwd: props.cwd, disabledReason: props.disabledReason, setText, onNotice: setNotice, onContext: addContext });
-  /** Images are attached; a long text becomes a Pasted text card (where the box keeps chips), so the box stays quick. */
+  /** Images are attached; a long text becomes a Pasted text tag where it was pasted (where the box keeps chips), so the box stays quick. */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     pasteImages(event);
     if (event.defaultPrevented) return;
@@ -465,7 +485,16 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     } else if (addContext && isLongPaste(pasted)) {
       event.preventDefault();
       setNotice(null);
-      addContext([pastedItem(pasted, chips)]);
+      const item = pastedItem(pasted, chips);
+      // Its tag goes where the text would have, as a pill, with a space on each side so it reads as a tag.
+      const el = event.currentTarget;
+      const [start, end] = [el.selectionStart, el.selectionEnd];
+      const live = el.value;
+      const before = live.slice(0, start);
+      const tag = `${before && !/\s$/.test(before) ? ' ' : ''}${padTag(`@${item.label}`)} `;
+      setText(`${before}${tag}${live.slice(end).replace(/^ /, '')}`);
+      requestAnimationFrame(() => el.setSelectionRange(start + tag.length, start + tag.length));
+      addContext([item]);
     } else {
       // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
       const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
@@ -1508,11 +1537,28 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             else useDrafts.getState().removeContext(draftKey, [id]);
             ref.current?.focus();
           }}
-          onEditText={(id, value) => {
-            if (draftKey !== undefined) return useDrafts.getState().editContextText(draftKey, id, value);
-            setLocalChips((current) => current.flatMap((chip) => (chip.id !== id ? [chip] : chip.kind !== 'text' ? [chip] : value.trim() ? [{ ...chip, text: value }] : [])));
-          }}
+          onEditText={editChipText}
         />
+        {pasteChip && (
+          <PastedTextDialog
+            inline
+            label={pasteChip.label}
+            text={pasteChip.text}
+            onSave={(value) => {
+              // Saved empty, the chip goes, and its tag with it.
+              if (!value.trim()) removePill(padTag(`@${pasteChip.label}`));
+              else editChipText(pasteChip.id, value);
+            }}
+            onRemove={() => {
+              setPasteOpen(null);
+              removePill(padTag(`@${pasteChip.label}`));
+            }}
+            onClose={() => {
+              setPasteOpen(null);
+              ref.current?.focus();
+            }}
+          />
+        )}
         {reply && (
           <div className="mb-2 flex min-w-0 items-center gap-1.5" data-quick-reply-row>
             <Button
@@ -1625,6 +1671,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             onKeyDown={onKeyDown}
             {...deadKeyWrap(setText)}
             onPaste={onPaste}
+            onClick={chipTagsInText.length ? openPastePill : undefined}
             onContextMenu={(e) => {
               e.preventDefault();
               const pointer = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : null;
