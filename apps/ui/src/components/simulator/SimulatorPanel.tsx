@@ -9,7 +9,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { SimulatorChoose } from './SimulatorChoose.tsx';
 import { SimulatorScreen, type SimulatorShot } from './SimulatorScreen.tsx';
-import { chooseSimulator, heldByOther, panelBody, simulatorLabel } from './simulatorView.ts';
+import { chooseSimulator, heldByOther, heldByPerson, panelBody, simulatorLabel } from './simulatorView.ts';
 
 interface SimulatorPanelProps {
   sessionId: string;
@@ -113,6 +113,11 @@ export function SimulatorPanel({ sessionId, width, onWidth, full = false, onFull
               data-simulator-menu
             />
           </div>
+        )}
+        {heldByPerson(simulator) && (
+          <p className="px-3 pb-2 text-meta text-muted" data-simulator-person-hold>
+            Agents wait while you use it.
+          </p>
         )}
         {other && simulator && (
           <div className="px-3 pb-2">

@@ -1,3 +1,4 @@
+import { SIMULATOR_PERSON_HOLDER } from '@seshboard/protocol/client';
 import type { Simulator, SimulatorSetup } from '@seshboard/protocol/client';
 
 /*
@@ -35,9 +36,12 @@ export function panelBody(simulator: Simulator | null): PanelBody {
   return simulator.booted ? 'screen' : 'choose';
 }
 
-/** Another session has the simulator: its name, for "In use by …" and Take back. Null when it is free or this session's. */
+/** You took it back and use it in the panel: agents wait. */
+export const heldByPerson = (simulator: Simulator | null): boolean => simulator?.heldBy?.sessionId === SIMULATOR_PERSON_HOLDER.sessionId;
+
+/** Another session has the simulator: its name, for "In use by …" and Take back. Null when it is free, this session's, or yours. */
 export const heldByOther = (simulator: Simulator | null, sessionId: string): { sessionId: string; title: string } | null =>
-  simulator?.heldBy && simulator.heldBy.sessionId !== sessionId ? simulator.heldBy : null;
+  simulator?.heldBy && simulator.heldBy.sessionId !== sessionId && !heldByPerson(simulator) ? simulator.heldBy : null;
 
 /** One thing this computer needs, or has, for simulators. */
 export interface SetupRow {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { androidOsFromConfig, androidSdkPath, androidTools, emulatorArgs, freeConsolePort, parseAdbEmulators, parseAvdList, parseAvdName, parseSimctlDevices, parseXcodeVersion } from './sdk.ts';
+import { androidKeyCode, androidOsFromConfig, androidSdkPath, androidTools, emulatorArgs, freeConsolePort, hidUsage, parseAdbEmulators, parseAvdList, parseAvdName, parseSimctlDevices, parseXcodeVersion } from './sdk.ts';
 
 describe('androidSdkPath', () => {
   const only = (...paths: string[]) => (path: string) => paths.includes(path);
@@ -89,5 +89,17 @@ describe('parseXcodeVersion', () => {
   it('reads Xcode’s version', () => {
     expect(parseXcodeVersion('Xcode 27.2\nBuild version 27B52\n')).toBe('Xcode 27.2');
     expect(parseXcodeVersion('xcode-select: error: tool xcodebuild requires Xcode')).toBeNull();
+  });
+});
+
+describe('keys', () => {
+  const KEYS = ['backspace', 'delete', 'enter', 'tab', 'escape', 'left', 'right', 'up', 'down'] as const;
+
+  it('maps each key to its USB HID usage, for SimDeck', () => {
+    expect(KEYS.map(hidUsage)).toEqual([42, 76, 40, 43, 41, 80, 79, 82, 81]);
+  });
+
+  it('maps each key to its Android key code, for adb', () => {
+    expect(KEYS.map(androidKeyCode)).toEqual([67, 112, 66, 61, 111, 21, 22, 19, 20]);
   });
 });

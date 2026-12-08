@@ -1,20 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTypeBuffer, TYPE_CHUNK, typedText } from './typeBuffer.ts';
+import { createTypeBuffer, keyOf, TYPE_CHUNK, typedText } from './typeBuffer.ts';
 
 const key = (key: string, rest: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; isComposing: boolean }> = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, ...rest });
 
 describe('typedText', () => {
-  it('types a character, a space and a line break for Enter', () => {
+  it('types a character or a space', () => {
     expect(typedText(key('a'))).toBe('a');
     expect(typedText(key('A'))).toBe('A');
     expect(typedText(key(' '))).toBe(' ');
     expect(typedText(key('é'))).toBe('é');
     expect(typedText(key('😀'))).toBe('😀');
-    expect(typedText(key('Enter'))).toBe('\n');
   });
 
   it('types nothing for named keys, shortcuts or a composition in progress', () => {
-    for (const name of ['Tab', 'Escape', 'ArrowUp', 'Backspace', 'Shift', 'Dead', 'F2']) expect(typedText(key(name))).toBeNull();
+    for (const name of ['Tab', 'Enter', 'Escape', 'ArrowUp', 'Backspace', 'Shift', 'Dead', 'F2']) expect(typedText(key(name))).toBeNull();
     expect(typedText(key('c', { metaKey: true }))).toBeNull();
     expect(typedText(key('c', { ctrlKey: true }))).toBeNull();
     expect(typedText(key('a', { isComposing: true }))).toBeNull();
@@ -23,6 +22,22 @@ describe('typedText', () => {
   it('types what AltGr and Option make', () => {
     expect(typedText(key('@', { ctrlKey: true, altKey: true }))).toBe('@');
     expect(typedText(key('π', { altKey: true }))).toBe('π');
+  });
+});
+
+describe('keyOf', () => {
+  it('names the keys that edit and move', () => {
+    const names = ['Backspace', 'Delete', 'Enter', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+    expect(names.map((n) => keyOf(key(n)))).toEqual(['backspace', 'delete', 'enter', 'tab', 'escape', 'left', 'right', 'up', 'down']);
+  });
+
+  it('is null for characters, shortcuts and Shift+Tab, which leaves the picture', () => {
+    expect(keyOf(key('a'))).toBeNull();
+    expect(keyOf(key('F2'))).toBeNull();
+    expect(keyOf(key('ArrowLeft', { metaKey: true }))).toBeNull();
+    expect(keyOf(key('Backspace', { altKey: true }))).toBeNull();
+    expect(keyOf({ ...key('Tab'), shiftKey: true })).toBeNull();
+    expect(keyOf(key('Enter', { isComposing: true }))).toBeNull();
   });
 });
 
@@ -37,7 +52,8 @@ describe('createTypeBuffer', () => {
       sent.push(text);
       return new Promise<void>((resolve) => resolvers.push(resolve));
     });
-    return { sent, send, finish: () => resolvers.shift()?.() };
+    const io = { text: send, key: (key: string) => send(`<${key}>`) };
+    return { sent, send: io as never, calls: send, finish: () => resolvers.shift()?.() };
   };
 
   it('sends what was typed as one piece after a quiet moment', async () => {
@@ -66,7 +82,7 @@ describe('createTypeBuffer', () => {
   });
 
   it('holds text typed during a send and sends it as soon as that one is done', async () => {
-    const { sent, send, finish } = sender();
+    const { sent, send, calls, finish } = sender();
     const buffer = createTypeBuffer(send);
     buffer.push('one');
     vi.advanceTimersByTime(120);
@@ -76,7 +92,7 @@ describe('createTypeBuffer', () => {
     finish();
     await vi.advanceTimersByTimeAsync(0);
     expect(sent).toEqual(['one', ' two']);
-    expect(send).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveBeenCalledTimes(2);
   });
 
   it('flushes at once, and does nothing when nothing waits', () => {
@@ -104,9 +120,12 @@ describe('createTypeBuffer', () => {
     const sent: string[] = [];
     const errors: unknown[] = [];
     const buffer = createTypeBuffer(
-      (text) => {
-        sent.push(text);
-        return Promise.reject(new Error('no helper'));
+      {
+        text: (text) => {
+          sent.push(text);
+          return Promise.reject(new Error('no helper'));
+        },
+        key: () => Promise.resolve(),
       },
       (error) => errors.push(error),
     );
@@ -117,6 +136,32 @@ describe('createTypeBuffer', () => {
     buffer.push('b');
     vi.advanceTimersByTime(120);
     expect(sent).toEqual(['a', 'b']);
+  });
+
+  it('sends a key at once, after the text typed before it, in order', async () => {
+    const { sent, send, finish } = sender();
+    const buffer = createTypeBuffer(send);
+    buffer.push('ab');
+    buffer.key('backspace');
+    expect(sent).toEqual(['ab']);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual(['ab', '<backspace>']);
+    buffer.push('c');
+    finish();
+    await vi.advanceTimersByTimeAsync(130);
+    expect(sent).toEqual(['ab', '<backspace>', 'c']);
+  });
+
+  it('holds a key until the request running is done', async () => {
+    const { sent, send, finish } = sender();
+    const buffer = createTypeBuffer(send);
+    buffer.key('enter');
+    buffer.key('tab');
+    expect(sent).toEqual(['<enter>']);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual(['<enter>', '<tab>']);
   });
 
   it('stops when disposed', () => {

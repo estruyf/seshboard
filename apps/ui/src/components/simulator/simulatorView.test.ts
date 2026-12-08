@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Simulator, SimulatorHelperState, SimulatorSetup } from '@seshboard/protocol/client';
-import { chooseSimulator, heldByOther, helperProgressLine, noSimulatorsLine, panelBody, setupProblems, setupRows, simulatorLabel } from './simulatorView.ts';
+import { chooseSimulator, heldByOther, heldByPerson, helperProgressLine, noSimulatorsLine, panelBody, setupProblems, setupRows, simulatorLabel } from './simulatorView.ts';
 
 const sim = (id: string, rest: Partial<Simulator> = {}): Simulator => ({ id, platform: 'ios', name: id, os: 'iOS 27.2', booted: false, busy: null, heldBy: null, ...rest });
 const helper = (rest: Partial<SimulatorHelperState> = {}): SimulatorHelperState => ({ status: 'running', version: '0.2.1', progress: null, error: null, ...rest });
@@ -53,6 +53,14 @@ describe('heldByOther', () => {
     expect(heldByOther(held, 's1')).toBeNull();
     expect(heldByOther(sim('a'), 's1')).toBeNull();
     expect(heldByOther(null, 's1')).toBeNull();
+  });
+
+  it('is not another session when you hold it yourself: agents wait', () => {
+    const yours = sim('a', { heldBy: { sessionId: 'person', title: 'you, in the Simulator panel' } });
+    expect(heldByPerson(yours)).toBe(true);
+    expect(heldByOther(yours, 's1')).toBeNull();
+    expect(heldByPerson(sim('a', { heldBy: { sessionId: 's1', title: 'T' } }))).toBe(false);
+    expect(heldByPerson(null)).toBe(false);
   });
 });
 

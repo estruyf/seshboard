@@ -9,7 +9,7 @@ import { toast } from '../../state/toastStore.ts';
 import { createRefresher, type Refresher } from './refreshPacing.ts';
 import { gestureOf } from './screenPoint.ts';
 import { helperProgressLine } from './simulatorView.ts';
-import { createTypeBuffer, typedText, type TypeBuffer } from './typeBuffer.ts';
+import { createTypeBuffer, keyOf, typedText, type TypeBuffer } from './typeBuffer.ts';
 
 /** The last picture the engine sent, as the engine gave it: what Screenshot to message attaches. */
 export interface SimulatorShot {
@@ -69,7 +69,10 @@ export function SimulatorScreen({ simulator, shotRef }: { simulator: Simulator; 
       }
     });
     const typing = createTypeBuffer(
-      (text) => client.call('simulator.type', { id, text }).then(() => refresher.request()),
+      {
+        text: (text) => client.call('simulator.type', { id, text }).then(() => refresher.request()),
+        key: (key) => client.call('simulator.key', { id, key }).then(() => refresher.request()),
+      },
       (e) => toast(`Couldn't type into the simulator: ${messageOf(e)}`, { tone: 'error' }),
     );
     // Something changed the screen (an input here, in another window, or the agent's): a new picture soon.
@@ -125,6 +128,14 @@ export function SimulatorScreen({ simulator, shotRef }: { simulator: Simulator; 
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (isAppShortcut(event)) return;
+    // Backspace, Enter, Tab, Escape and the arrows are the simulator's keys here; what was typed goes first.
+    const key = keyOf(event);
+    if (key !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      parts.current?.typing.key(key);
+      return;
+    }
     const text = typedText(event);
     if (text === null) return;
     // Typed text is the simulator's, not a one-key shortcut's of the app.
