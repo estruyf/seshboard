@@ -130,8 +130,8 @@ export function adbTextLines(text: string): string[] {
   return text.replace(/\r\n?/g, '\n').split('\n');
 }
 
-/** What a failed command said: stderr, else stdout. */
-const why = (result: RunResult): string => ((result.stderr ?? '').trim() || result.stdout.trim());
+/** What a command said, on stderr and stdout: adb and simctl put their errors on either. */
+const why = (result: RunResult): string => [result.stderr ?? '', result.stdout].map((part) => part.trim()).filter(Boolean).join('\n');
 
 /** One argument for the device's shell, which adb runs the arguments through: `&` and `;` in an address must not run anything. */
 export function shellQuote(text: string): string {
