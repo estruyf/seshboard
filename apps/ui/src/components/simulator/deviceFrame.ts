@@ -2,11 +2,11 @@ import type { SimulatorChrome } from '@seshboard/protocol/client';
 import type { Rect, Size } from './screenPoint.ts';
 
 /*
- * The device's bezel around the Simulator panel's screen, and how a turned iOS simulator is shown. SimDeck's iOS video
- * stays upright when the simulator turns (the app is drawn on its side in it), and SimDeck reports no turn, so the
- * panel counts the quarter turns it made and turns the whole device (bezel and screen) by them, as SimDeck's own page
- * does. A point on the turned screen goes back to the upright screen's 0 to 1 point with `uprightPoint`. Android's
- * screen turns in its video itself, so it is never turned here. Pure, with tests.
+ * The device's bezel around the Simulator panel's screen, and how a turned simulator's live view is shown. SimDeck's
+ * video stays upright when the simulator turns (the app is drawn on its side in it, on iOS and Android), and on iOS
+ * SimDeck reports no turn, so the panel counts the quarter turns it made and turns the whole device (bezel and screen)
+ * by them, as SimDeck's own page does on iOS. Its screenshots do turn, so a picture is never turned. A point on the
+ * turned screen goes back to the upright screen's 0 to 1 point with `uprightPoint`. Pure, with tests.
  */
 
 export type RotateDirection = 'left' | 'right';

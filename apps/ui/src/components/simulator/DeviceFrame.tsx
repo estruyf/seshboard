@@ -1,21 +1,21 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Simulator } from '@seshboard/protocol/client';
 import { usePreferences } from '../../state/preferencesStore.ts';
-import { useSimulatorChrome, useViewTurns } from '../../state/simulatorFrameStore.ts';
+import { useSimulatorChrome } from '../../state/simulatorFrameStore.ts';
 import { frameLayout, turnedSize } from './deviceFrame.ts';
 import type { Size } from './screenPoint.ts';
 
 /**
  * The device's bezel around whatever shows its screen (picture or video). It fills the space it is given and puts
- * `children` over the screen's hole, which clips them to the screen's rounded corners. A turned iOS simulator is shown
- * turned as a whole, bezel and screen (`useViewTurns`): the screen maps its pointer back with `uprightPoint`. With no
- * bezel (Android, no SimDeck, still loading, a failure) or the setting off, `children` fill the space. The same
- * elements either way, so a change does not remount them. See docs/simulator.md.
+ * `children` over the screen's hole, which clips them to the screen's rounded corners. `turns` shows the device turned
+ * as a whole, bezel and screen: the screen maps its pointer back with `uprightPoint`. `bare` (a picture on its side)
+ * leaves the upright bezel out. With no bezel (Android, no SimDeck, still loading, a failure) or the setting off,
+ * `children` fill the space. The same elements either way, so a change does not remount them. See docs/simulator.md.
  */
-export function DeviceFrame({ simulator, children }: { simulator: Pick<Simulator, 'id' | 'platform'>; children: ReactNode }) {
+export function DeviceFrame({ simulator, turns, bare, children }: { simulator: Pick<Simulator, 'id' | 'platform'>; turns: number; bare: boolean; children: ReactNode }) {
   const on = usePreferences((s) => s.prefs.simulatorFrame);
-  const chrome = useSimulatorChrome(simulator, on);
-  const turns = useViewTurns(simulator);
+  const found = useSimulatorChrome(simulator, on);
+  const chrome = bare ? null : found;
   const hostRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
 

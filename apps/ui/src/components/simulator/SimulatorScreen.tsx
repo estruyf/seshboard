@@ -2,7 +2,7 @@ import { LoaderCircle } from 'lucide-react';
 import { useEffect, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react';
 import type { Simulator, SimulatorButton } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { useViewTurns } from '../../state/simulatorFrameStore.ts';
+import { useSimulatorFrame } from '../../state/simulatorFrameStore.ts';
 import { useSimulators } from '../../state/simulatorStore.ts';
 import { useWindowSeen } from '../../state/streamWatch.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -99,9 +99,14 @@ export function SimulatorScreen({
   const lastPng = useRef('');
   const lastShot = useRef<SimulatorShot | null>(null);
   const helperRunning = useSimulators((s) => s.setup?.helper.status === 'running');
-  const turns = useViewTurns(simulator);
   const [stream, dispatch] = useReducer(streamStep, INITIAL_STREAM);
   const live = stream.mode === 'live';
+  // SimDeck's live video stays upright when the simulator turns (the app is drawn on its side in it), while its
+  // screenshots turn: so the panel turns the live view by the turns it made, and never a picture. A picture on its side
+  // shows without the upright bezel.
+  const panelTurns = useSimulatorFrame((s) => s.turns.get(id)) ?? 0;
+  const turns = live ? panelTurns : 0;
+  const sideways = !live && !!picture && picture.width > picture.height;
   const liveRef = useRef(false);
   liveRef.current = live;
   const attempt = openConnection(stream);
@@ -193,6 +198,7 @@ export function SimulatorScreen({
   // The live view is wanted while SimDeck runs and the window can be seen; hidden, the stream closes.
   const wantLive = !!client && helperRunning && seen && canStream();
   useEffect(() => dispatch({ type: 'want', want: wantLive }), [wantLive]);
+
   useEffect(() => onMode?.(stream.mode, stream.error), [onMode, stream.mode, stream.error]);
   useEffect(() => () => onMode?.('pictures', null), [onMode]);
 
@@ -322,7 +328,7 @@ export function SimulatorScreen({
 
   return (
     <div className="flex min-h-0 flex-1 p-3" data-simulator-body="screen">
-      <DeviceFrame simulator={simulator}>
+      <DeviceFrame simulator={simulator} turns={turns} bare={sideways}>
       <div
         ref={boxRef}
         role="application"

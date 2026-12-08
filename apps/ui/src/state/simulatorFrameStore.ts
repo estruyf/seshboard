@@ -8,15 +8,15 @@ import { useSimulators } from './simulatorStore.ts';
 
 /*
  * The device frame of the Simulator panel (docs/simulator.md): each simulator's bezel, which the engine reads from
- * SimDeck once (a device's bezel never changes), and the quarter turns the panel gave each iOS simulator, which the
- * panel shows it turned by (SimDeck's iOS video stays upright and reports no turn; see deviceFrame.ts).
+ * SimDeck once (a device's bezel never changes), and the quarter turns the panel gave each simulator, which the live
+ * view is shown turned by (SimDeck's video stays upright; see deviceFrame.ts).
  */
 
 interface FrameStore {
   /** The bezel of each iOS simulator that has one, by id. A simulator without one (Android, no SimDeck yet) is not in it. */
   chromes: ReadonlyMap<string, SimulatorChrome>;
   /**
-   * Clockwise quarter turns of each iOS simulator from the rotations done in the panel, by id. Gone with the window.
+   * Clockwise quarter turns of each simulator from the rotations done in the panel, by id. Gone with the window.
    * shortcut: a simulator turned before (another window, Simulator.app) shows upright, as on SimDeck's page; read the
    * turn from SimDeck if it ever reports one.
    */
@@ -56,12 +56,6 @@ export function useSimulatorChrome(simulator: Pick<Simulator, 'id' | 'platform'>
       .finally(() => asking.delete(id));
   }, [client, id, platform, enabled, chrome, helper]);
   return enabled ? chrome : null;
-}
-
-/** The quarter turns the panel shows a simulator turned by: an iOS one's count, never Android's (its video turns). */
-export function useViewTurns(simulator: Pick<Simulator, 'id' | 'platform'>): number {
-  const turns = useSimulatorFrame((s) => s.turns.get(simulator.id)) ?? 0;
-  return simulator.platform === 'ios' ? turns : 0;
 }
 
 /** Turns a simulator a quarter. A failure (SimDeck is not running) is the caller's to report. */
