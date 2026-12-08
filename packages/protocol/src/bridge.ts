@@ -24,6 +24,7 @@ export * from "./retention.ts";
 export * from "./autoModel.ts";
 export * from "./appIcons.ts";
 export * from "./browserSites.ts";
+export * from "./simulatorTools.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
 export * from "./companionFaces.ts";

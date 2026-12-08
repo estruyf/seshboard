@@ -45,11 +45,16 @@ const server = createServer((req, res) => {
   if (decodeURIComponent(id) === 'missing') return send(404, { error: 'Simulator missing was not found.' });
   if (rest === 'screenshot.png') return send(200, PNG, 'image/png');
   if (rest === 'accessibility-tree') return send(200, TREE);
-  if (rest === 'action' && req.method === 'POST') {
+  if (rest === 'logs') {
+    // Like SimDeck: `entries`, oldest first, and `limit` of them.
+    const all = ['one', 'two', 'three'].map((message, i) => ({ timestamp: `12:00:0${i}`, level: 'Info', process: 'App', message }));
+    return send(200, { entries: all.slice(-Number(url.searchParams.get('limit') ?? 250)), query: url.search });
+  }
+  if ((rest === 'action' || rest === 'install') && req.method === 'POST') {
     let body = '';
     req.on('data', (chunk) => (body += chunk));
     req.on('end', () => {
-      appendFileSync(join(home, 'actions.jsonl'), JSON.stringify({ id: decodeURIComponent(id), ...JSON.parse(body) }) + '\n');
+      appendFileSync(join(home, 'actions.jsonl'), JSON.stringify({ id: decodeURIComponent(id), ...(rest === 'install' ? { action: 'install' } : {}), ...JSON.parse(body) }) + '\n');
       send(200, { ok: true });
     });
     return;

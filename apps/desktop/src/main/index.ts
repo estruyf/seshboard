@@ -51,6 +51,7 @@ import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
 import { runBrowserAgentStep, runBrowserFileStep, runBrowserScriptsStep, runBrowserServerStep } from './browserAgentSmoke.ts';
+import { runSimulatorServerStep } from './simulatorSmoke.ts';
 import { runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -370,6 +371,8 @@ const visualizeServer = () => ({ command: process.execPath, args: [join(here, 'v
  * token. `scripts`: Settings › Browser › Allow scripts in pages, so it lists evaluate and network.
  */
 const browserMcpServer = (scripts = false) => ({ command: process.execPath, args: [join(here, 'browser-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1', ...(scripts ? { [BROWSER_SCRIPTS_ENV]: '1' } : {}) } });
+/** Seshboard's `simulator` MCP server (`src/simulatorMcp/`), started the same way; the engine adds its socket and a session's token. */
+const simulatorMcpServer = () => ({ command: process.execPath, args: [join(here, 'simulator-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 /** Seshboard's `orchestrator` MCP server (`src/orchestratorMcp/`), started the same way by an orchestrator's agent (docs/orchestrator.md). */
 const orchestratorMcpServer = () => ({ command: process.execPath, args: [join(here, 'orchestrator-mcp.js')], env: { ELECTRON_RUN_AS_NODE: '1' } });
 
@@ -408,6 +411,8 @@ function sendEngineSettings(prefs: Preferences): void {
   // Settings › Browser › Allow Seshboard to control the browser: sessions started or resumed from now on get
   // the browser server, whatever their agent; with Allow scripts in pages, its evaluate and network too.
   engine?.sendStanding({ type: 'browserControl', server: prefs.browserEnabled && prefs.browserControl ? browserMcpServer(prefs.browserScripts) : null });
+  // Settings › Simulator › Allow Seshboard to control the simulator: sessions started or resumed from now on get the simulator server, whatever their agent.
+  engine?.sendStanding({ type: 'simulatorControl', server: prefs.simulatorControl ? simulatorMcpServer() : null });
   // The orchestrator's tools: a session started or resumed as an orchestrator gets its server, whatever its agent.
   engine?.sendStanding({ type: 'orchestratorServer', server: orchestratorMcpServer() });
   engine?.sendStanding({ type: 'canvasRunner', runner: canvasRunner() });
@@ -19589,6 +19594,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     const scripts = await runBrowserServerStep(browserMcpServer(true));
     return scripts.startsWith('ok') ? `${plain}; with scripts on, it lists evaluate and network too` : `with scripts on: ${scripts}`;
   });
+  await step('simulator server: runs as this app, lists its tools, and says when it has no session', () => runSimulatorServerStep(simulatorMcpServer()));
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
