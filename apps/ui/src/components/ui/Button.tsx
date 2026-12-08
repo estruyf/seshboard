@@ -28,7 +28,7 @@ interface BaseProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   selected?: boolean;
   /** Only for `SplitButton`: which half of it this is. */
   segment?: 'main' | 'menu';
-  /** A long label wraps onto more lines in a narrow pane instead of being cut off (the permission card's Always allow). */
+  /** A long label wraps onto more lines in a narrow pane instead of being cut off (the Triggers dialog's choices). */
   wrap?: boolean;
   'data-tooltip'?: string;
   /** The keys the tooltip shows, when they are not just `kbd` or `shortcut` (the catch-up's primary action: ↩ or its letter). */

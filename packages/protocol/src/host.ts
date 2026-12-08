@@ -322,8 +322,10 @@ export const PermissionRequest = z.object({
   description: z.string().nullable(),
   decisionReason: z.string().nullable(),
   blockedPath: z.string().nullable(),
-  /** What "Always allow" would do, e.g. `Allow Bash(npm test:*) in this project`. Null when not offered. */
+  /** What "Always allow" would do, in a few words for its button, e.g. `Allow npm test commands here`. Null when not offered. */
   alwaysLabel: z.string().nullable(),
+  /** Everything "Always allow" saves, one change a line with where it goes (`Allow Bash(npm test:*) in this project (just you)`), for its tooltip. */
+  alwaysDetail: z.string().optional(),
   /** The card also offers "Allow for this session" (the browser tools' cards): kept in memory until the engine restarts. */
   sessionAllow: z.boolean().optional(),
   /** What the call does, in words, for the line under the title (a browser card's "Click “Sign in”"); the input otherwise. */

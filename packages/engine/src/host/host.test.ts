@@ -9,7 +9,7 @@ import type { RawSessionMessage } from '../claude/transcript.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { HostManager, type HostManagerDeps, type SdkRuntime } from './hostManager.ts';
 import type { LimitStop } from '../usageLimit/usageLimit.ts';
-import { describeSuggestions, RECHECK_MESSAGE } from './permissions.ts';
+import { commandPrograms, describeSuggestions, RECHECK_MESSAGE } from './permissions.ts';
 import { buildOptions, CLAUDE_MISSING_MESSAGE, failureMessage, isFallbackModel, toModelOption, type HostConfig } from './sessionHost.ts';
 import { createMemorySessionSettings, createSessionSettingsStore, type SessionSettingsStore } from './sessionSettings.ts';
 import { summarise, type StoredUpNext } from './upNextStore.ts';
@@ -669,7 +669,8 @@ describe('HostManager', () => {
     const request = t.permissions[0]!;
     expect(request).toMatchObject({ sessionId: id, toolName: 'Bash', toolUseId: 'tool-1', input: { command: 'npm test' } });
     expect(request.truncated).toBeUndefined();
-    expect(request.alwaysLabel).toBe('Allow Bash(npm test:*) in this project (just you)');
+    expect(request.alwaysLabel).toBe('Allow npm test commands here');
+    expect(request.alwaysDetail).toBe('Allow Bash(npm test:*) in this project (just you)');
     expect(t.manager.list().permissions).toHaveLength(1);
     t.manager.respond(request.requestId, { behavior: 'allow', always: true });
     await until(() => t.messages.some((m) => m.messages.some((x) => x.uuid === 'a-allow+always')));
@@ -2443,10 +2444,39 @@ describe('buildOptions', () => {
 });
 
 describe('describeSuggestions', () => {
+  const label = (s: Parameters<typeof describeSuggestions>[0]) => describeSuggestions(s)?.label;
   it('says what always-allow changes', () => {
     expect(describeSuggestions(undefined)).toBeNull();
-    expect(describeSuggestions([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])).toBe('Switch to Accept edits for this session');
-    expect(describeSuggestions([{ type: 'addRules', rules: [{ toolName: 'WebFetch' }], behavior: 'allow', destination: 'userSettings' }])).toBe('Allow WebFetch everywhere');
+    expect(describeSuggestions([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])).toEqual({ label: 'Switch to Accept edits for this session', detail: 'Switch to Accept edits for this session' });
+    expect(describeSuggestions([{ type: 'addRules', rules: [{ toolName: 'WebFetch' }], behavior: 'allow', destination: 'userSettings' }])).toEqual({ label: 'Allow WebFetch everywhere', detail: 'Allow WebFetch everywhere' });
+  });
+
+  it('keeps a long exact command short, by its programs, with every rule in the detail', () => {
+    const command = 'cd /Users/me/switchboard && grep -rn "ready to review" --include=*.ts --include=*.tsx . 2>/dev/null | grep -v node_modules | head -20';
+    const text = describeSuggestions([
+      { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: command }], behavior: 'allow', destination: 'localSettings' },
+      { type: 'addRules', rules: [{ toolName: 'Read', ruleContent: '//Users/me/switchboard/**' }], behavior: 'allow', destination: 'session' },
+    ]);
+    expect(text?.label).toBe('Allow this grep, head command here');
+    expect(text?.detail).toBe(`Allow Bash(${command}) in this project (just you)\nAllow Read(//Users/me/switchboard/**) for this session`);
+  });
+
+  it('names a rule by its program, domain or folder', () => {
+    expect(label([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'localSettings' }])).toBe('Allow npm test commands here');
+    expect(label([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'git status *' }], behavior: 'allow', destination: 'projectSettings' }])).toBe('Allow git status commands here for everyone');
+    expect(label([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'ls -la' }], behavior: 'allow', destination: 'localSettings' }])).toBe('Allow this ls command here');
+    expect(label([{ type: 'addRules', rules: [{ toolName: 'WebFetch', ruleContent: 'domain:docs.example.com' }], behavior: 'allow', destination: 'localSettings' }])).toBe('Allow fetches from docs.example.com here');
+    expect(label([{ type: 'addRules', rules: [{ toolName: 'Read', ruleContent: '//Users/me/app/**' }], behavior: 'allow', destination: 'session' }])).toBe('Allow reads in app/ for this session');
+    expect(label([{ type: 'addDirectories', directories: ['/Users/me/shared'], destination: 'session' }])).toBe('Allow access to shared/ for this session');
+    expect(label([{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }, { toolName: 'Bash', ruleContent: 'npm run lint:*' }], behavior: 'allow', destination: 'localSettings' }])).toBe('Allow npm test commands and 1 more here');
+  });
+});
+
+describe('commandPrograms', () => {
+  it('lists the programs a command runs, once each', () => {
+    expect(commandPrograms('cd /x && grep -rn "a|b;c" . 2>&1 | grep -v y | head -20')).toEqual(['grep', 'head']);
+    expect(commandPrograms('FOO=1 sudo -E ./node_modules/.bin/vitest run; npm test || true')).toEqual(['vitest', 'npm']);
+    expect(commandPrograms('cd /x')).toEqual(['cd']);
   });
 });
 

@@ -315,6 +315,18 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
           {JSON.stringify(request.input, null, 2)}
         </pre>
       )}
+      {showInput && request.alwaysDetail && (
+        <div className="grid gap-1" data-permission-always-detail>
+          <p className="text-meta text-muted">Always allow saves:</p>
+          <ul className="grid gap-0.5 rounded-lg bg-bg px-3 py-2 font-mono text-meta text-muted select-text">
+            {request.alwaysDetail.split('\n').map((line, i) => (
+              <li key={i} className="[overflow-wrap:anywhere]">
+                {line}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button ref={allowRef} variant="primary" size="lg" shortcut="permission.allow" data-permission-allow disabled={busy} onClick={allow} data-tooltip={`Allow this once; ${midSentence(agent)} asks again next time`}>
           Allow
@@ -329,12 +341,11 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
             size="lg"
             disabled={busy}
             data-permission-always
-            data-tooltip={alwaysText(request.alwaysLabel)}
+            data-tooltip={request.alwaysDetail ?? alwaysText(request.alwaysLabel)}
             onClick={() => void respond({ behavior: 'allow', always: true })}
-            wrap
-            className="max-w-80"
+            className="max-w-80 min-w-0"
           >
-            {alwaysText(request.alwaysLabel)}
+            <span className="truncate">{alwaysText(request.alwaysLabel)}</span>
           </Button>
         )}
         <DenyButton label="Deny" busy={busy} onClick={deny} />
