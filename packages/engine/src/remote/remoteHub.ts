@@ -5,6 +5,7 @@ import {
   type AgentLevel,
   agentName,
   agentRefusal,
+  relayRefusal,
   capMode,
   type AgentNeed,
   type AgentPolicy,
@@ -1232,6 +1233,26 @@ export class RemoteHub {
   }
 
   /**
+   * A relayed approval (`session.message` with `approval`) from `agent` on `device`: taken only when that very agent
+   * started the session here (this computer's record, `startedBy`), the policy for that device is at Message in its
+   * project, and its **Accept your approvals passed on from …** (`relayApprovals`) is on. Never a companion's chat,
+   * nor a session they are only linked with. Refused with the reason otherwise: the user allowed the text as their own
+   * words, so it doesn't go as an agent's instead, which would change what it means without anyone seeing.
+   */
+  private checkRelay(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string, listed: { title: string; projectId: string; companion: boolean }): void {
+    const name = this.options.computerName?.() ?? computerName();
+    const refuse = (reason: string, why: string) => {
+      this.log('info', `Remote: refused your approval passed on by "${agent.title}" on ${device.name} to "${listed.title}": ${why}`);
+      throw new RpcError('FORBIDDEN', reason);
+    };
+    if (device.kind !== 'computer') refuse('Only Seshboard on another computer can pass on your approvals.', 'not a computer');
+    if (listed.companion || !this.startedBy(device, agent, sessionId)) refuse(`on_behalf_of_user works only for a session you started. "${listed.title}" on ${name} wasn’t started by your session.`, 'not started by it');
+    const policy = this.agentPolicy(device);
+    const refused = relayRefusal(policy, listed.projectId, policy.enabled, name, device.name);
+    if (refused) refuse(refused, policy.relayApprovals === true ? 'its level' : 'not accepted from that computer');
+  }
+
+  /**
    * `agent`, the asking session on `device`, started `sessionId` here (`session.create` with that agent), by this
    * computer's own record (`remote_session_origins`), never by what the call says beyond the agent's id.
    */
@@ -1673,8 +1694,10 @@ export class RemoteHub {
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
       },
-      'session.message': async ({ sessionId, text, agent, waits }) => {
+      'session.message': async ({ sessionId, text, agent, waits, approval }) => {
         const listed = this.agentTarget(device, agent, sessionId);
+        // A relayed approval: refused unless this computer's own records and settings allow it, never sent as an agent's.
+        if (approval) this.checkRelay(device, agent, sessionId, listed);
         const deadlock = this.options.agentWaits?.(agent.sessionId, sessionId, waits === true);
         if (deadlock) {
           this.log('info', `Remote: refused a waiting message from "${agent.title}" on ${device.name} to "${listed.title}": it waits on that session already`);
@@ -1684,8 +1707,8 @@ export class RemoteHub {
         // An agent elsewhere can't pass its words off as an approval you gave here. A companion's message into a companion's
         // chat is marked as work handed over (message_companion), still an agent's, never the user's.
         if (claimsUserApproval(text)) throw new RpcError('FORBIDDEN', CLAIMS_APPROVAL);
-        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text, ...(agent.companion && listed.companion ? { companion: true } : {}) }));
-        this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
+        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text, ...(approval ? { approval } : agent.companion && listed.companion ? { companion: true } : {}) }));
+        this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"${approval ? `, as your words (approved on ${device.name})` : ''}`);
         return {};
       },
       'links.create': ({ sessionId, peer, agent }) => {

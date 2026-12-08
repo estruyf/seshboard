@@ -573,6 +573,55 @@ describe('Companions: through #419’s links', () => {
   });
 });
 
+describe('Companions: passing on your approval to a session on another computer (#424)', () => {
+  const relay = { session: 'remote:m:x1', text: 'Commit and push to dev.', on_behalf_of_user: true };
+  const start = async (links: NonNullable<Parameters<typeof setup>[0]>['links'], askCard?: (s: string, card: { title: string; lines: Array<[string, string]> }) => Promise<boolean>) => {
+    const fx = setup({ links, ...(askCard ? { askCard } : {}) });
+    const { id } = await fx.companions.create({ ...DRAFT, projects: [APP.root] });
+    await fx.companions.run(id, 'own-1', 'start_session', { project: 'app', computer: 'mystic', title: 'Win fix', prompt: 'Go' });
+    return { ...fx, id };
+  };
+
+  it('shows the card here naming that computer, then hands it on with the approval only after Allow', async () => {
+    const routed: Array<[string, unknown, unknown]> = [];
+    const shown: Array<{ title: string; lines: Array<[string, string]> }> = [];
+    let allow = false;
+    const links = {
+      startedBy: () => undefined,
+      message: async (session: string, args: Record<string, unknown>, approval?: unknown) => (routed.push([session, args.session, approval]), { text: 'Sent to "Win fix".' }),
+      relayTarget: async (_s: string, id: string) => ({ id, title: 'Win fix', computer: 'mystic' }),
+      wait: async () => ({ text: 'waited' }),
+    };
+    const { companions, id } = await start(links, async (_s, card) => (shown.push(card), allow));
+    // Denied: nothing goes there.
+    expect((await companions.run(id, 'own-1', 'message_session', relay)).text).toContain('nothing was sent');
+    expect(routed).toEqual([]);
+    expect(shown[0]).toMatchObject({ title: 'wants to pass on your words to "Win fix" on mystic', lines: [['To', 'Win fix on mystic'], ['As', 'Your own words']] });
+    allow = true;
+    expect((await companions.run(id, 'own-1', 'message_session', relay)).text).toContain('Sent to "Win fix"');
+    expect(routed).toEqual([['own-1', 'remote:m:x1', 'card']]);
+  });
+
+  it('refuses before the card when that computer can’t take it, and without a route there', async () => {
+    const routed: unknown[] = [];
+    const links = {
+      startedBy: () => undefined,
+      message: async () => (routed.push(1), { text: 'sent' }),
+      relayTarget: async () => ({ error: 'mystic doesn’t take your approvals passed on from this computer.' }),
+      wait: async () => ({ text: 'waited' }),
+    };
+    const shown: unknown[] = [];
+    const { companions, id } = await start(links, async (_s, card) => (shown.push(card), true));
+    expect(await companions.run(id, 'own-1', 'message_session', relay)).toMatchObject({ error: true, text: expect.stringContaining('doesn’t take your approvals') });
+    expect(shown.filter((c) => (c as { title: string }).title.startsWith('wants to pass on'))).toEqual([]);
+    expect(routed).toEqual([]);
+    // An older engine wiring without relayTarget: refused too, never sent as an agent's.
+    const bare = await start({ startedBy: () => undefined, message: async () => (routed.push(2), { text: 'sent' }), wait: async () => ({ text: 'waited' }) });
+    expect(await bare.companions.run(bare.id, 'own-1', 'message_session', relay)).toMatchObject({ error: true });
+    expect(routed).toEqual([]);
+  });
+});
+
 describe('Companions: handing work to one on another computer', () => {
   it('sends message_companion as message_session to companion:<name>@<computer>, and refuses a bad call before any route (#424)', async () => {
     const routed: Array<[string, Record<string, unknown>]> = [];

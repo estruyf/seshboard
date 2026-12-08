@@ -14,7 +14,10 @@ import {
   writeAgentMessage,
   claimsUserApproval,
   CLAIMS_APPROVAL,
-  RELAY_HERE_ONLY,
+  relayOffline,
+  relayOldComputer,
+  relayRefusal,
+  REMOTE_FEATURE_AGENT_RELAY,
   RELAY_STARTED_ONLY,
   type AgentMessageApproval,
   inheritedDefault,
@@ -465,9 +468,10 @@ export class Orchestrator {
     // Only Seshboard writes a relayed approval's header: a text that holds its words would pass for one.
     if (claimsUserApproval(text)) return fail(CLAIMS_APPROVAL);
     if (args.on_behalf_of_user === true && !approval) return fail('on_behalf_of_user needs the user’s Allow on a card first, and none was asked here.');
-    // Here it goes as an agent message; another computer writes that itself, with this computer's name.
+    // Here it goes as an agent message; another computer writes that itself, with this computer's name (and, for a
+    // relayed approval, that the user allowed it here, once its own checks pass).
     const wrapped = writeAgentMessage({ sessionId, title: this.agentOf(sessionId).title, computer: null, text, ...(approval ? { approval } : {}) });
-    const route = this.routeTo(sessionId, child.id, child.title, parseRemoteKey(child.id) ? text : wrapped, args.wait === true);
+    const route = this.routeTo(sessionId, child.id, child.title, parseRemoteKey(child.id) ? text : wrapped, args.wait === true, approval);
     if ('error' in route) return fail(route.error);
     return this.deliver(sessionId, child.id, child.title, route, args);
   }
@@ -477,8 +481,8 @@ export class Orchestrator {
    * exact text on a card (`ask`), as your own words. Denied, nothing is sent: the text says what you would have said,
    * and you said no to that, so it doesn't go as an agent's either.
    */
-  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string }, text: string) => Promise<boolean>): Promise<OrchestratorToolResult> {
-    const child = this.startedChild(sessionId, args.session);
+  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string; computer: string | null }, text: string) => Promise<boolean>): Promise<OrchestratorToolResult> {
+    const child = await this.relayTarget(sessionId, args.session);
     if ('error' in child) return fail(child.error);
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) return fail('message_session needs a text.');
@@ -488,9 +492,9 @@ export class Orchestrator {
   }
 
   /**
-   * The session `session` names, when `sessionId` started it on this computer: the only kind a relayed approval
-   * (`on_behalf_of_user`) may reach. Not one that started it, one it is linked with, or one on another computer (that
-   * computer writes the header of what it receives itself, always as an agent's).
+   * The session `session` names, when `sessionId` started it: the only kind a relayed approval (`on_behalf_of_user`)
+   * may reach. Not one that started it, nor one it is linked with. One on another computer is checked there again
+   * (`session.message` with `approval`), from that computer's own records and settings.
    */
   startedChild(sessionId: string, session: unknown): { id: string; title: string } | { error: string } {
     const id = typeof session === 'string' ? session.trim() : '';
@@ -498,8 +502,30 @@ export class Orchestrator {
     const found = this.deps.links.allows(sessionId, id);
     if (found && 'error' in found) return found;
     if (!found || found.link.kind !== 'started' || found.reversed) return { error: RELAY_STARTED_ONLY };
-    if (found.link.peerComputerId || parseRemoteKey(found.link.peerSessionId)) return { error: RELAY_HERE_ONLY };
     return { id: found.link.peerSessionId, title: found.link.peerTitle };
+  }
+
+  /**
+   * `startedChild`, and for one on another computer whether a relayed approval can get there, before the user sees a
+   * card for it: connected (it is never held in the outbox), new enough (`REMOTE_FEATURE_AGENT_RELAY`), Message out
+   * from here, and that computer's policy for this one at Message with its Accept your approvals passed on (as
+   * `agents.policy` says; it checks again when the message arrives). `computer`: its name, null here.
+   */
+  async relayTarget(sessionId: string, session: unknown): Promise<{ id: string; title: string; computer: string | null } | { error: string }> {
+    const child = this.startedChild(sessionId, session);
+    if ('error' in child) return child;
+    const remote = parseRemoteKey(child.id);
+    if (!remote) return { ...child, computer: null };
+    const computer = this.deps.computers?.list().find((c) => c.id === remote.computerId);
+    if (!computer) return { error: 'That session’s computer is no longer paired. Ask the user to tell that session themselves.' };
+    if (!computer.connected) return { error: relayOffline(computer.name) };
+    if (!computer.features?.includes(REMOTE_FEATURE_AGENT_RELAY)) return { error: relayOldComputer(computer.name) };
+    const refused = this.refusedOut(computer, 'message');
+    if (refused) return { error: refused };
+    const there = (await this.deps.computers!.call(computer.id, 'agents.policy', {}).catch(() => null)) as RemoteAgentPolicy | null;
+    const refusedThere = there ? relayRefusal(there, null, there.enabled, computer.name, null) : null;
+    if (refusedThere) return { error: refusedThere };
+    return { ...child, computer: computer.name };
   }
 
   /** wait_for_session: waits until a session it may message ends its turn, then its brief; at once when it isn't working. */
@@ -567,11 +593,13 @@ export class Orchestrator {
    * How a message from `from` reaches `to`, and how its reply comes back: into its Up next here, or through
    * `session.message` and `session.reply` on its computer, where agents here may message (#419).
    */
-  private routeTo(from: string, to: string, title: string, text: string, wait: boolean): Route | { error: string } {
+  private routeTo(from: string, to: string, title: string, text: string, wait: boolean, approval?: AgentMessageApproval): Route | { error: string } {
     const remote = parseRemoteKey(to);
     if (!remote) return { send: () => this.deps.send(to, text), reply: async () => (await this.deps.lastReply?.(to).catch(() => null)) ?? null };
-    // Paired but not connected: it waits in the outbox, where this computer lets agents message it.
+    // Paired but not connected: it waits in the outbox, where this computer lets agents message it. Never a relayed
+    // approval: what the user allowed now goes now, or not at all.
     const offline = this.deps.computers?.list().find((c) => c.id === remote.computerId && !c.connected);
+    if (offline && approval) return { error: relayOffline(offline.name) };
     if (offline && this.deps.outbox) {
       const refused = this.refusedOut(offline, 'message');
       if (refused) return { error: refused };
@@ -580,9 +608,11 @@ export class Orchestrator {
     }
     const reach = this.reachable(remote.computerId, 'message', REMOTE_FEATURE_AGENT_MESSAGES);
     if ('error' in reach) return reach;
+    // An older Seshboard would drop `approval` and deliver the text as an agent's: refused here instead.
+    if (approval && !reach.computer.features?.includes(REMOTE_FEATURE_AGENT_RELAY)) return { error: relayOldComputer(reach.computer.name) };
     const call = (method: 'session.message' | 'session.reply', params: Record<string, unknown>) => this.deps.computers!.call(reach.computer.id, method, { sessionId: remote.sessionId, agent: this.agentOf(from), ...params });
     return {
-      send: async () => void (await call('session.message', { text, ...(wait ? { waits: true } : {}) })),
+      send: async () => void (await call('session.message', { text, ...(wait ? { waits: true } : {}), ...(approval ? { approval } : {}) })),
       reply: async () => ((await call('session.reply', {}).catch(() => null)) as { reply?: string | null } | null)?.reply ?? null,
     };
   }

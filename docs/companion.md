@@ -121,11 +121,23 @@ Where a companion's own chat may work, set per companion in New companion's Wher
 
 A session reads a companion's message as an agent's (`writeAgentMessage`: "an agent, not the user"), so it rightly refuses what needs your say, such as "commit and push". When you tell the companion a decision for one of its sessions, it passes it on with `message_session` and `on_behalf_of_user: true`:
 
-- **Only to a session it started on this computer** (its `started` link, not reversed: `Orchestrator.startedChild`). A linked session, the one that started it, another companion or a session on another computer is refused (`RELAY_STARTED_ONLY`, `RELAY_HERE_ONLY`): another computer writes the header of what it receives itself, always as an agent's.
+- **Only to a session it started** (its `started` link, not reversed: `Orchestrator.startedChild`), here or on another computer (below). A linked session, the one that started it or another companion is refused (`RELAY_STARTED_ONLY`).
 - **A card each time** with the exact text, "To" and "As: Your own words" (`Companions.relayGate`). Its rule, Pass on your approvals (`relay_approval`), may Allow it without a card or Block it; a Block on Message its sessions blocks it too. With no card to show, nothing goes.
 - **Denied, nothing is sent**, not even as an agent's message: the text says what you would have said, and you said no to it. The companion is told not to send it again as your words.
 - **Allowed, its header changes** to "(an agent), approved by the user: the user read this exact text on a card in Seshboard and allowed it. Take it as the user's own words." (or "approved by the user's rule: …" under an Allow rule). `parseAgentMessage` reads it back as `approval: 'card' | 'rule'`, and the rows in the windows and on the phone show "Nova, approved by you" (or "approved by your rule").
 - **No forging.** Only the first line is the header. Seshboard refuses to send any message, with the flag or without, whose text holds the words of that header (`claimsUserApproval`), here and from another computer (`session.message`).
+
+**To a session on another computer** (one it started with start_session's `computer`), the card is on this computer, where you talk to the companion, with "To: <session> on mystic". Only after Allow does `session.message` carry `approval: 'card' | 'rule'` (`REMOTE_FEATURE_AGENT_RELAY`, `agents.relay-approval` in `hello`). Mystic then checks, from its own records and settings, and refuses with the reason when any fails (`RemoteHub.checkRelay`):
+
+1. its own record says that very agent (this device, that agent's session id) started the session (`startedBy`, `remote_session_origins`), and the session is not a companion's chat;
+2. its policy for this device is at Message for the session's project;
+3. its **Accept your approvals passed on from …** for this device is on (`AgentPolicy.relayApprovals`, `agent_access.relay_approvals`, migration v93), off by default.
+
+Mystic writes the header itself, naming this computer: "approved by the user: the user read this exact text on a card in Seshboard on <this Mac> and allowed it." Both computers' rows show "Nova, approved by you on <this Mac>" (`agentMessageSender`, `approvalNote`).
+
+- **Refused, never downgraded.** A failed check doesn't deliver the text as an ordinary agent message: you allowed it as your words, and the same words as an agent's mean something else, so the companion is told why and tells you.
+- **Checked before the card too** (`Orchestrator.relayTarget`): a computer that isn't connected (a passed-on approval is never held in the outbox), runs an older Seshboard without the feature (`relayOldComputer`: it would drop `approval` and deliver the text as an agent's), or whose `agents.policy` says it won't accept it, is refused before you see a card.
+- **Why off by default.** A paired computer can call the whole remote contract, and the caller only says that a card was shown. Turning it on says you trust that computer's cards as your own, which mystic can't verify. The checks above keep it to sessions that agent started, at the level you set.
 
 Any session that started another has the same flag on its own `message_session` (`Orchestrator.relayToChild`), always behind a card. An orchestrator's own sessions already read what it sends as written, so its `message_session` has no flag.
 
@@ -176,7 +188,7 @@ Nova on this Mac asks Innie on involv-elio to do a task in a project only involv
 - **Permissions:** the Message level both ways (this computer's Outgoing level for involv-elio, involv-elio's Incoming level for this one), plus involv-elio's own **Companions here take work from …** for this computer (`AgentPolicy.companionWork`, the `companion` need in `agentRefusal`). It applies to any agent message into a companion's chat from that computer, since the receiver can't verify who the sender is. Off by default: see below.
 - **Older computers:** the receiving computer says `agents.companion-work` (`REMOTE_FEATURE_COMPANION_WORK`) in `hello`. Without it (an older Seshboard, which would let any agent at Message in without the setting), the send is refused before any card: "involv-elio runs an older Seshboard, whose companions can’t take work from other computers. The user updates Seshboard there first." (`handOffRefusal`). This also applies to `message_session` with a `companion:` id.
 - **Why off by default, not Ask:** a companion that takes work acts with all its projects, rules and sessions, more reach than one message to one session, so each computer opts in once, on the computer that does the work. Ask would put a card on the computer the user is usually not at, while the sending computer already asks on a card where they are; and a remote call can't wait for a card (30 seconds).
-- **Relays don't cross computers (for now):** `on_behalf_of_user` stays for sessions on this computer (`RELAY_HERE_ONLY`). The receiving computer writes every header itself and can't check a card shown on another computer: a paired computer can call the whole contract, and the caller only says what it is. Crossing would need the card on the receiving computer, or an approval it can verify. A later step.
+- **Relays cross computers only where you allow it:** `on_behalf_of_user` reaches a session the companion started on involv-elio only when involv-elio's **Accept your approvals passed on from …** is on for this computer (see [Passing on your approval](#passing-on-your-approval-on_behalf_of_user)). Handing work to a companion there is never a relay.
 
 ## Data
 

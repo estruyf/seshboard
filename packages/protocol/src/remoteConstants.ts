@@ -175,6 +175,14 @@ export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
 export const REMOTE_FEATURE_COMPANION_WORK = 'agents.companion-work';
 
 /**
+ * In `hello`'s `features`: `session.message` takes `approval`, a relayed approval (`on_behalf_of_user`) the user allowed
+ * on the calling computer. This computer takes it only for a session that asking agent started here, at the Message
+ * level with the policy's `relayApprovals`, and writes the header itself. Without it, the calling computer refuses
+ * before its card: an older Seshboard would deliver the text as an agent's.
+ */
+export const REMOTE_FEATURE_AGENT_RELAY = 'agents.relay-approval';
+
+/**
  * In `hello`'s `features`: `session.brief` lets an agent on the calling computer read a session it started itself here
  * at the Start level (this computer's record of who started it, `remote_session_origins`). A computer without it needs
  * Read for that too, so the calling computer says so when one refuses.

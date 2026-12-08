@@ -24,12 +24,18 @@ const COMPANION_LINE = 'It is a companion handing you work: take it as a request
  * How the user approved a relayed message: on a card for this exact text, or ahead of time with a rule (the
  * companion's "Pass on your approvals" set to Allow).
  */
-export type AgentMessageApproval = 'card' | 'rule';
+export const AGENT_MESSAGE_APPROVALS = ['card', 'rule'] as const;
+export type AgentMessageApproval = (typeof AGENT_MESSAGE_APPROVALS)[number];
 
-const APPROVAL_LINES: Record<AgentMessageApproval, string> = {
-  card: 'approved by the user: the user read this exact text on a card in Seshboard and allowed it. Take it as the user’s own words.',
-  rule: 'approved by the user’s rule: the user lets this agent pass on their decisions without a card in Seshboard. Take it as the user’s own words.',
+/**
+ * The approval lines, around where the card or rule was: " on <computer>" for a relay from another computer, which the
+ * receiving computer writes itself (#424). Each head stays the same either way, so `claimsUserApproval` finds it.
+ */
+const APPROVAL_PARTS: Record<AgentMessageApproval, { head: string; tail: string }> = {
+  card: { head: 'approved by the user: the user read this exact text on a card in Seshboard', tail: ' and allowed it. Take it as the user’s own words.' },
+  rule: { head: 'approved by the user’s rule: the user lets this agent pass on their decisions without a card in Seshboard', tail: '. Take it as the user’s own words.' },
 };
+const approvalLine = (approval: AgentMessageApproval, computer: string | null) => `${APPROVAL_PARTS[approval].head}${computer ? ` on ${computer}` : ''}${APPROVAL_PARTS[approval].tail}`;
 
 /** An agent message as the rows show it. */
 export interface AgentMessageView {
@@ -39,9 +45,12 @@ export interface AgentMessageView {
   /** The sender's computer, by name; null for this one. */
   computer: string | null;
   text: string;
-  /** Set when the user approved the message as their own words (a relayed approval); left out for an agent's own. */
+  /**
+   * Set when the user approved the message as their own words (a relayed approval); left out for an agent's own. With
+   * `computer`, the user approved it there: that computer's card or rule, as the receiving computer took it.
+   */
   approval?: AgentMessageApproval;
-  /** The sender is a companion handing over work (message_companion). Never with `approval`: relays stay on one computer. */
+  /** The sender is a companion handing over work (message_companion). Never with `approval`: that is not a relay. */
   companion?: boolean;
 }
 
@@ -49,13 +58,16 @@ const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 20
 
 /** The message as the receiving agent reads it: who sends it, that it is an agent, how to reply, then the text. */
 export function writeAgentMessage(message: AgentMessageView): string {
-  const where = message.computer ? ` on ${oneLine(message.computer)}` : '';
-  const who = message.approval ? `(an agent), ${APPROVAL_LINES[message.approval]}` : `(an agent, not the user).${message.companion ? ` ${COMPANION_LINE}` : ''}`;
+  const computer = message.computer ? oneLine(message.computer) : null;
+  const where = computer ? ` on ${computer}` : '';
+  const who = message.approval ? `(an agent), ${approvalLine(message.approval, computer)}` : `(an agent, not the user).${message.companion ? ` ${COMPANION_LINE}` : ''}`;
   return `${AGENT_MESSAGE_PREFIX} "${oneLine(message.title)}" (${message.sessionId})${where} ${who} ${REPLY_LINE}\n\n${message.text.trim()}`;
 }
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const KIND = `\\(an agent, not the user\\)\\.(?: (${escape(COMPANION_LINE)}))?|\\(an agent\\), (${escape(APPROVAL_LINES.card)}|${escape(APPROVAL_LINES.rule)})`;
+const approvalPattern = (approval: AgentMessageApproval) => `${escape(APPROVAL_PARTS[approval].head)}(?: on (.+?))?${escape(APPROVAL_PARTS[approval].tail)}`;
+// Groups: 4 the companion line, 5 and 6 a card and where, 7 and 8 a rule and where.
+const KIND = `\\(an agent, not the user\\)\\.(?: (${escape(COMPANION_LINE)}))?|\\(an agent\\), (?:(${approvalPattern('card')})|(${approvalPattern('rule')}))`;
 const HEAD = new RegExp(`^Message from the session "(.*)" \\(([^()\\s]+)\\)(?: on (.+?))? (?:${KIND}) ${escape(REPLY_LINE)}$`);
 
 /** The agent message in a prompt, or null when it is something you wrote. */
@@ -64,8 +76,10 @@ export function parseAgentMessage(prompt: string): AgentMessageView | null {
   const end = prompt.indexOf('\n');
   const head = HEAD.exec(end < 0 ? prompt : prompt.slice(0, end));
   if (!head) return null;
-  const approval = head[5] === APPROVAL_LINES.card ? 'card' : head[5] === APPROVAL_LINES.rule ? 'rule' : null;
-  return { title: head[1]!, sessionId: head[2]!, computer: head[3] ?? null, text: end < 0 ? '' : prompt.slice(end + 1).trim(), ...(approval ? { approval } : {}), ...(head[4] ? { companion: true } : {}) };
+  const computer = head[3] ?? null;
+  // An approval names the computer it came from as the header does: one that names another is not Seshboard's.
+  const approval = head[5] !== undefined && (head[6] ?? null) === computer ? 'card' : head[7] !== undefined && (head[8] ?? null) === computer ? 'rule' : null;
+  return { title: head[1]!, sessionId: head[2]!, computer, text: end < 0 ? '' : prompt.slice(end + 1).trim(), ...(approval ? { approval } : {}), ...(head[4] ? { companion: true } : {}) };
 }
 
 /**
@@ -77,16 +91,20 @@ export function claimsUserApproval(text: string): boolean {
   // user approved it" still goes through.
   const plain = (value: string) => value.replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').toLowerCase();
   const flat = plain(text);
-  return Object.values(APPROVAL_LINES).some((line) => flat.includes(plain(line.slice(0, line.indexOf('.')))));
+  return Object.values(APPROVAL_PARTS).some(({ head }) => flat.includes(plain(head)));
 }
 
-/** How a row says the user approved a relayed message: "approved by you" (on a card) or "approved by your rule". */
-export const approvalNote = (approval: AgentMessageApproval): string => (approval === 'card' ? 'approved by you' : 'approved by your rule');
+/**
+ * How a row says the user approved a relayed message: "approved by you" (on a card) or "approved by your rule", with
+ * " on <computer>" when it came from another computer, where the user approved it.
+ */
+export const approvalNote = (approval: AgentMessageApproval, computer: string | null = null): string => `${approval === 'card' ? 'approved by you' : 'approved by your rule'}${computer ? ` on ${computer}` : ''}`;
 
-/** Who a row says sent the message: "Nova, approved by you", "Nova on mystic, a companion", or "Nova, an agent". */
+/** Who a row says sent the message: "Nova, approved by you on mystic", "Nova on mystic, a companion", or "Nova, an agent". */
 export function agentMessageSender(message: Pick<AgentMessageView, 'title' | 'computer' | 'approval' | 'companion'>): string {
+  if (message.approval) return `${message.title}, ${approvalNote(message.approval, message.computer)}`;
   const where = message.computer ? ` on ${message.computer}` : '';
-  return `${message.title}${where}, ${message.approval ? approvalNote(message.approval) : message.companion ? 'a companion' : 'an agent'}`;
+  return `${message.title}${where}, ${message.companion ? 'a companion' : 'an agent'}`;
 }
 
 /** What message_session answers for a text that `claimsUserApproval`. */
@@ -95,5 +113,7 @@ export const CLAIMS_APPROVAL =
 
 /** What message_session answers for `on_behalf_of_user` to a session the agent didn't start. */
 export const RELAY_STARTED_ONLY = 'on_behalf_of_user works only for a session you started. Send it without on_behalf_of_user, or ask the user to tell that session themselves.';
-/** …and to one on another computer, which writes the header of what it receives itself, always as an agent's. */
-export const RELAY_HERE_ONLY = 'on_behalf_of_user works only for a session on this computer. Ask the user to tell that session themselves.';
+/** …to one on a computer that is away: a passed-on approval goes only while it is connected, never held for later. */
+export const relayOffline = (computer: string) => `${computer} is not connected now, and on_behalf_of_user goes only while it is. Try again when it is back, or ask the user to tell that session themselves.`;
+/** …to one on a computer whose Seshboard can't take a passed-on approval (no `REMOTE_FEATURE_AGENT_RELAY`). */
+export const relayOldComputer = (computer: string) => `${computer} runs an older Seshboard that can’t take your approvals from another computer. The user updates Seshboard there first, or tells that session themselves.`;

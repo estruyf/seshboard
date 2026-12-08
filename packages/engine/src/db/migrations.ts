@@ -1416,4 +1416,9 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companions ADD COLUMN reach TEXT NOT NULL DEFAULT 'projects';
   `,
+  // v93: sessions here take your approvals passed on by another computer's agents (on_behalf_of_user, #424), per
+  // paired device in `agent_access` (`in` rows; off by default). Your choice: kept with the rest of the row.
+  `
+  ALTER TABLE agent_access ADD COLUMN relay_approvals INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

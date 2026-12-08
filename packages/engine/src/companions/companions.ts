@@ -30,7 +30,6 @@ import {
   writeAgentMessage,
   claimsUserApproval,
   CLAIMS_APPROVAL,
-  RELAY_HERE_ONLY,
   RELAY_STARTED_ONLY,
   type AgentMessageApproval,
   writeSessionUpdate,
@@ -175,6 +174,11 @@ export interface CompanionsDeps {
     startedBy(parentId: string, sessionId: string, title: string, reportBack: boolean): void;
     /** `approval`: the user approved it as their own words (a relayed approval), after `relayGate`. */
     message(sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult>;
+    /**
+     * Whether a relayed approval can reach `session`, which it started, before its card: on another computer, that the
+     * computer is connected, new enough and takes your approvals from this one (`Orchestrator.relayTarget`).
+     */
+    relayTarget?(sessionId: string, session: string): Promise<{ id: string; title: string; computer: string | null } | { error: string }>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
   /** A session it started was stored: its summary goes out again, no longer unread (`startedByCompanion`). */
@@ -1050,7 +1054,8 @@ export class Companions {
     // A relayed approval: its own card (or rule) in place of the message's.
     let approval: AgentMessageApproval | undefined;
     if (args.on_behalf_of_user === true) {
-      if (parseRemoteKey(target.id)) return fail(RELAY_HERE_ONLY);
+      // Without #419's links there is no route to another computer, so nothing to pass it on through.
+      if (parseRemoteKey(target.id)) return fail('No other computers are reachable from here. Ask the user to tell that session themselves.');
       const relayed = await this.relayGate(companion, sessionId, target, projectRoot, body);
       if ('text' in relayed) return relayed;
       approval = relayed.approval;
@@ -1115,11 +1120,18 @@ export class Companions {
     if (args.on_behalf_of_user === true) {
       // Only to a session it started, here: never a linked one, another companion or a session on another computer.
       if (!started) return fail(RELAY_STARTED_ONLY);
-      if (parseRemoteKey(id)) return fail(RELAY_HERE_ONLY);
       const body = typeof args.text === 'string' ? args.text.trim() : '';
       if (!body) return fail('message_session needs a text.');
       if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
-      const relayed = await this.relayGate(companion, sessionId, { id, title: started.title }, started.projectRoot, body);
+      // On another computer: checked before the card, so the user isn't asked for what can't arrive. That computer
+      // checks again, from its own records and settings, and writes the header itself.
+      let computer: string | null = null;
+      if (parseRemoteKey(id)) {
+        const reach = links.relayTarget ? await links.relayTarget(sessionId, id) : { error: 'No other computers are reachable from here. Ask the user to tell that session themselves.' };
+        if ('error' in reach) return fail(reach.error);
+        computer = reach.computer;
+      }
+      const relayed = await this.relayGate(companion, sessionId, { id, title: started.title, computer }, started.projectRoot, body);
       if ('text' in relayed) return relayed;
       return links.message(sessionId, args, relayed.approval);
     }
@@ -1143,7 +1155,8 @@ export class Companions {
    * (Pass on your approvals) decides: Ask (the default) shows the exact text on a card each time, Allow sends it
    * without one, Block refuses. How the user approved it, for the header; or what to answer when nothing goes.
    */
-  private async relayGate(companion: StoredCompanion, sessionId: string, target: { id: string; title: string }, projectRoot: string | null, body: string): Promise<{ approval: AgentMessageApproval } | OrchestratorToolResult> {
+  private async relayGate(companion: StoredCompanion, sessionId: string, target: { id: string; title: string; computer?: string | null }, projectRoot: string | null, body: string): Promise<{ approval: AgentMessageApproval } | OrchestratorToolResult> {
+    const to = target.computer ? `${target.title} on ${target.computer}` : target.title;
     if (projectRoot && resolveRule(this.deps.store.rulesOf(companion.id), 'message_session', projectRoot).choice === 'block') return fail(blockedText(companion, 'message its sessions', 'this project'));
     let asked = false;
     const ask = async () => {
@@ -1152,10 +1165,10 @@ export class Companions {
       return (
         (await this.deps.askCard?.(sessionId, {
           tool: 'message_session',
-          title: `wants to pass on your words to "${target.title}"`,
-          description: 'Allow sends this exact text to the session as your own words, marked as approved by you. Deny sends nothing.',
+          title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
+          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.`,
           lines: [
-            ['To', target.title],
+            ['To', to],
             ['As', 'Your own words'],
           ],
           text: { label: 'Message', text: body },

@@ -11,7 +11,7 @@ import { CompanionReplyBox } from '../companions/CompanionReplies.tsx';
  */
 export function AgentMessageNote({ message, at = null }: { message: AgentMessageView; at?: number | null }) {
   const companion = useCompanions((s) => (message.computer ? null : (s.companions.find((c) => c.sessionId === message.sessionId) ?? null)));
-  // A relayed approval (`on_behalf_of_user`) says so in its sender: "Nova, approved by you".
+  // A relayed approval (`on_behalf_of_user`) says so in its sender: "Nova, approved by you" (on <computer>, from another).
   const approved = message.approval ? { 'data-agent-message-approved': message.approval } : ({} as Record<`data-${string}`, string>);
   if (companion) return <CompanionReplyBox companionId={companion.id} name={companion.name} note={message.approval ? approvalNote(message.approval) : null} face="done" at={at} text={message.text} line={null} data={{ 'data-agent-message': message.sessionId, 'data-companion-message': companion.name, ...approved }} />;
   return (
@@ -27,8 +27,8 @@ export function AgentMessageNote({ message, at = null }: { message: AgentMessage
               {message.title}
             </button>
           )}
-          {message.computer ? ` on ${message.computer}` : ''}
-          {`, ${message.approval ? approvalNote(message.approval) : message.companion ? 'a companion' : 'an agent'}`}
+          {message.computer && !message.approval ? ` on ${message.computer}` : ''}
+          {`, ${message.approval ? approvalNote(message.approval, message.computer) : message.companion ? 'a companion' : 'an agent'}`}
         </p>
         <p className="mt-1 text-ui whitespace-pre-wrap text-text [overflow-wrap:anywhere] select-text">{message.text}</p>
       </div>

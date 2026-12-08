@@ -145,9 +145,9 @@ export function companionProjectsLine(projects: string[] | null, nameOf: (root: 
 }
 
 /** message_session's `on_behalf_of_user`, as the companion's and every session's tool describe it. */
-export const RELAY_FLAG = 'Pass on a decision the user told you, as their own words: only what the user really said, for a session you started on this computer. The user allows the exact text on a card first; denied, nothing is sent.';
+export const RELAY_FLAG = 'Pass on a decision the user told you, as their own words: only what the user really said, for a session you started, here or on another computer. The user allows the exact text on a card first; denied, nothing is sent. On another computer, that computer must accept the user’s approvals from this one.';
 /** What message_session's description says of `on_behalf_of_user`. */
-export const RELAY_HELP = 'To pass on what the user decided (such as an approval to commit), set on_behalf_of_user: the session then takes the text as the user’s own words. Never use it for your own idea.';
+export const RELAY_HELP = 'To pass on what the user decided (such as an approval to commit), set on_behalf_of_user: the session then takes the text as the user’s own words, on this computer or another. Never use it for your own idea.';
 
 /** The id other agents' `message_session` takes for a companion, as find_sessions lists it. */
 export const companionTarget = (name: string): string => `companion:${name}`;

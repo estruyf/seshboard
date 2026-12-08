@@ -40,10 +40,17 @@ export interface AgentPolicy {
    * until the user turns it on for that computer, on the computer that does the work.
    */
   companionWork?: boolean;
+  /**
+   * Sessions here take your approvals passed on by that computer's agents (`message_session` with `on_behalf_of_user`):
+   * a text you allowed on a card there arrives as your own words, to a session that very agent started here. Needs the
+   * Message level too. Off (or left out, as an older Seshboard sends it) until the user turns it on for that computer,
+   * on the computer the session runs on: the other computer's card is a promise this one can only take on trust.
+   */
+  relayApprovals?: boolean;
 }
 
 /** A computer nobody set a policy for: what agents could do before #419 (start), in the mode the session would get there. */
-export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none', companionWork: false };
+export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none', companionWork: false, relayApprovals: false };
 
 const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 
@@ -62,6 +69,20 @@ export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: st
   if (need === 'companion' && policy.companionWork !== true) return side === 'in' ? `Companions on ${computer} don’t take work from this computer’s agents. The user allows it in Settings › Remote › Paired devices there (Companions take work).` : `Companions on ${computer} don’t take work from agents here.`;
   if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`;
   return null;
+}
+
+/**
+ * Why a relayed approval (`on_behalf_of_user`) from a paired computer's agents is refused on `computer`, by its policy
+ * for that computer: the Message level and `relayApprovals`. Null when it may go. `from`: that computer's name, as
+ * `computer` knows it; null when the sending computer checks ahead, by what `agents.policy` said. Whether the asking
+ * agent started the session is the receiving computer's own check, from its records.
+ */
+export function relayRefusal(policy: AgentPolicy, projectId: string | null, enabled: boolean, computer: string, from: string | null): string | null {
+  const refused = agentRefusal(policy, 'message', projectId, enabled, computer);
+  if (refused) return refused;
+  if (policy.relayApprovals === true) return null;
+  const setting = from ? `Accept your approvals passed on from ${from}` : 'Accept your approvals passed on from …, for this computer';
+  return `${computer} doesn’t take your approvals passed on from ${from ?? 'this computer'}. The user turns on ${setting} in Settings › Remote › Paired devices on ${computer}, or tells that session themselves.`;
 }
 
 /** The lower of two levels: what agents here may do there is what both computers allow. */

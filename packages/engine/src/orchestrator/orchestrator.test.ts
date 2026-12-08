@@ -225,7 +225,7 @@ describe('Orchestrator: its sessions', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('refuses on_behalf_of_user for a session it did not start: the one that started it, a linked one, one on another computer', async () => {
+  it('refuses on_behalf_of_user for a session it did not start: the one that started it, a linked one, one on another computer it did not start', async () => {
     const { orchestrator } = setup();
     await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
     orchestrator.link('plain', 'peer', 'Mac side', 'you');
@@ -720,6 +720,60 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(text).toContain('Its last reply:\n\nmyapp://auth/callback');
     // The wait stood in for the Session update report_back would send.
     expect(sent).toEqual([]);
+  });
+
+  it('passes on your approval to a session it started there only after the card here, where that computer takes it (#424)', async () => {
+    const RELAY = ['agents', 'agents.messages', 'agents.relay-approval'];
+    const run = async (opts: { features?: string[]; policy?: unknown; connected?: boolean; allow?: boolean }) => {
+      const fx = remote({ features: opts.features ?? RELAY, policy: opts.policy ?? { ...READ, level: 'message', relayApprovals: true } });
+      // Away only after the start, as a computer that went to sleep.
+      let online = true;
+      const computers = { ...fx.computers, list: () => fx.computers.list().map((c) => (c.id === 'c1' ? { ...c, connected: online } : c)) };
+      const { calls, localProject } = fx;
+      const { orchestrator, sent } = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+      await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+      online = opts.connected !== false;
+      const asked: Array<{ id: string; title: string; computer: string | null }> = [];
+      const result = await orchestrator.relayToChild('plain', { session: 'remote:c1:remote-1', text: 'Commit and push to dev.', on_behalf_of_user: true }, async (target) => (asked.push(target), opts.allow ?? true));
+      return { result, asked, messages: calls.filter((c) => c.method === 'session.message'), sent };
+    };
+    // Allowed on the card here: that computer gets the plain text and the approval, and writes the header itself.
+    const ok = await run({});
+    expect(ok.asked).toEqual([{ id: 'remote:c1:remote-1', title: 'Windows smoke', computer: 'mystic' }]);
+    expect(ok.result.text).toContain('Sent to "Windows smoke"');
+    expect(ok.messages).toEqual([{ computerId: 'c1', method: 'session.message', params: { sessionId: 'remote-1', text: 'Commit and push to dev.', agent: { sessionId: 'plain', title: 'A session' }, approval: 'card' } }]);
+    // Denied on the card: nothing goes there at all.
+    const denied = await run({ allow: false });
+    expect(denied.result.text).toContain('nothing was sent');
+    expect(denied.messages).toEqual([]);
+    // An older Seshboard there, a computer that is away, or one that doesn't take your approvals: refused before any card.
+    const refusals: Array<[Parameters<typeof run>[0], string]> = [
+      [{ features: ['agents', 'agents.messages'] }, 'mystic runs an older Seshboard that can’t take your approvals'],
+      [{ connected: false }, 'mystic is not connected now, and on_behalf_of_user goes only while it is'],
+      [{ policy: { ...READ, level: 'message' } }, 'mystic doesn’t take your approvals passed on from this computer'],
+      [{ policy: READ }, 'may not message sessions on mystic'],
+    ];
+    for (const [opts, says] of refusals) {
+      const refused = await run(opts);
+      expect(refused.result).toMatchObject({ error: true, text: expect.stringContaining(says) });
+      expect(refused.asked).toEqual([]);
+      expect(refused.messages).toEqual([]);
+    }
+    // The flag without the card that allowed it never goes there as your words.
+    const { computers, calls, localProject } = remote({ features: RELAY, policy: { ...READ, level: 'message', relayApprovals: true } });
+    const { orchestrator } = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Commit.', on_behalf_of_user: true })).toMatchObject({ error: true, text: expect.stringContaining('needs the user’s Allow on a card first') });
+    expect(calls.filter((c) => c.method === 'session.message')).toEqual([]);
+  });
+
+  it('refuses a relayed approval to an older Seshboard when it is sent, never sending it as an agent’s (#424)', async () => {
+    const { computers, calls, localProject } = remote({ features: ['agents', 'agents.messages'] });
+    const { orchestrator } = setup({ computers, localProject, agentsOut: () => ({ ...READ, level: 'message' }) });
+    await orchestrator.startChild('plain', { title: 'Windows smoke', prompt: 'Run it.', computer: 'mystic' });
+    // What a companion's own card (relayGate) hands on: the approval is set, so routing checks the feature itself.
+    expect(await orchestrator.messageChild('plain', { session: 'remote:c1:remote-1', text: 'Commit.', on_behalf_of_user: true }, 'card')).toMatchObject({ error: true, text: expect.stringContaining('older Seshboard') });
+    expect(calls.filter((c) => c.method === 'session.message')).toEqual([]);
   });
 
   /** The demo computer, which goes away and comes back as the test says. */

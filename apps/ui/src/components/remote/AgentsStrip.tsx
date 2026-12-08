@@ -60,6 +60,10 @@ export function AgentsStrip({ name, policy, projects, enabled, onChange, onClose
                 Companions here take work from {name}
               </Checkbox>
               <p className="pl-6 text-meta text-muted">Its companions can hand work to yours, who do it with their own projects and rules.</p>
+              <Checkbox checked={policy.relayApprovals === true} onChange={(relayApprovals) => onChange({ ...policy, relayApprovals })} dataAttrs={{ 'data-remote-agents-relay': true }}>
+                Accept your approvals passed on from {name}
+              </Checkbox>
+              <p className="pl-6 text-meta text-muted">A session its agent started here takes what you allowed on a card on {name} as your own words, such as a commit. Off by default: this computer trusts that card without seeing it.</p>
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">

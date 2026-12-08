@@ -6,6 +6,7 @@ import { CompanionStatus } from './companion.ts';
 import { ActivityDay, RemoteActivityEntry } from './activity.ts';
 import { CatchUp } from './catchUp.ts';
 import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
+import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
@@ -69,6 +70,8 @@ export const AgentPolicySchema = z.object({
   modeCap: z.enum(AGENT_MODE_CAPS),
   /** Companions here take work from that computer's agents (`AgentPolicy.companionWork`); left out by an older Seshboard: off. */
   companionWork: z.boolean().optional(),
+  /** Sessions here take your approvals passed on by that computer's agents (`AgentPolicy.relayApprovals`); left out by an older Seshboard: off. */
+  relayApprovals: z.boolean().optional(),
 });
 
 /** What agents on the calling computer may do on this one, with whether agents across computers are on here at all. */
@@ -889,6 +892,13 @@ export const remoteContract = {
         agent: RemoteAgentOrigin,
         /** The asking session waits for the reply: a wait back from the target is refused as a deadlock. */
         waits: z.boolean().optional(),
+        /**
+         * A relayed approval (`on_behalf_of_user`): the user allowed this exact text on a card on the calling computer
+         * (`card`), or its rule let it go without one (`rule`). Taken only for a session that asking agent started here,
+         * at the Message level, with the policy's `relayApprovals`; else refused, never sent as an agent's. This computer
+         * writes the header itself, naming the calling computer. With `REMOTE_FEATURE_AGENT_RELAY`.
+         */
+        approval: z.enum(AGENT_MESSAGE_APPROVALS).optional(),
       }),
       result: z.object({}),
     },

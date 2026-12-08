@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentRefusal, agentStarter, capMode, DEFAULT_AGENT_POLICY, lowerLevel, type AgentPolicy } from './agentPolicy.ts';
+import { agentRefusal, agentStarter, capMode, DEFAULT_AGENT_POLICY, lowerLevel, relayRefusal, type AgentPolicy } from './agentPolicy.ts';
 
 const policy = (over: Partial<AgentPolicy>): AgentPolicy => ({ ...DEFAULT_AGENT_POLICY, ...over });
 
@@ -82,5 +82,21 @@ describe('agentStarter', () => {
     expect(agentStarter('DESKTOP-1', 'Windows login fix')).toBe('“Windows login fix” on DESKTOP-1');
     expect(agentStarter('DESKTOP-1', null)).toBe('DESKTOP-1');
     expect(agentStarter('D', 'x'.repeat(100))).toHaveLength(87);
+  });
+});
+
+describe('relayRefusal', () => {
+  const policy = (over: Partial<AgentPolicy>): AgentPolicy => ({ ...DEFAULT_AGENT_POLICY, ...over });
+
+  it('needs the Message level and Accept your approvals passed on, off by default (#424)', () => {
+    expect(DEFAULT_AGENT_POLICY.relayApprovals).toBe(false);
+    expect(relayRefusal(policy({ level: 'read', relayApprovals: true }), null, true, 'mystic', 'Studio Mac')).toMatch(/may not message sessions on mystic/);
+    expect(relayRefusal(policy({ level: 'message' }), null, true, 'mystic', 'Studio Mac')).toBe('mystic doesn’t take your approvals passed on from Studio Mac. The user turns on Accept your approvals passed on from Studio Mac in Settings › Remote › Paired devices on mystic, or tells that session themselves.');
+    expect(relayRefusal(policy({ level: 'message', relayApprovals: true }), null, true, 'mystic', 'Studio Mac')).toBeNull();
+    // The switch over all computers and the projects still apply.
+    expect(relayRefusal(policy({ level: 'message', relayApprovals: true }), null, false, 'mystic', 'Studio Mac')).toMatch(/off on mystic/);
+    expect(relayRefusal(policy({ level: 'message', relayApprovals: true, projects: ['p1'] }), 'p2', true, 'mystic', 'Studio Mac')).toMatch(/may not use this project/);
+    // Checked ahead by the sending computer, which doesn't know its own name there.
+    expect(relayRefusal(policy({ level: 'message' }), null, true, 'mystic', null)).toMatch(/^mystic doesn’t take your approvals passed on from this computer\./);
   });
 });

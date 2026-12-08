@@ -2043,6 +2043,7 @@ export function createEngine(options: EngineOptions): Engine {
     links: {
       startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
       message: (sessionId, args, approval) => routeMessage(sessionId, args, approval),
+      relayTarget: (sessionId, session) => orchestrator.relayTarget(sessionId, session),
       wait: (sessionId, args) => routeWait(sessionId, args),
     },
     elsewhere: {
@@ -2093,9 +2094,9 @@ export function createEngine(options: EngineOptions): Engine {
         const { allowed } = await hosts.askApproval(sessionId, {
           tool: `${SESSION_TOOL_PREFIX}message_session`,
           input: { session: target.id, text, on_behalf_of_user: true },
-          title: `wants to pass on your words to "${target.title}"`,
-          description: 'Allow sends this exact text to the session as your own words, marked as approved by you. Deny sends nothing.',
-          card: simpleCard('message', 'Allow', [['To', target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+          title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
+          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.`,
+          card: simpleCard('message', 'Allow', [['To', target.computer ? `${target.title} on ${target.computer}` : target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
         });
         return allowed;
       });
