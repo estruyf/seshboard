@@ -2,6 +2,7 @@ export { createEngine, type ArchivedCleanup, type DemoUsage, type Engine, type E
 export type { RetentionPolicy } from './sessions/retention.ts';
 export { resolveShellEnv, type ShellEnv } from './system/shellEnv.ts';
 export { demoCopilot } from './providers/copilot/copilotDemo.ts';
+export { demoSimulatorOptions } from './simulator/demoSimulator.ts';
 export { demoCodex } from './providers/codex/codexDemo.ts';
 export { demoAntigravity } from './providers/antigravity/agyDemo.ts';
 export { demoVibe } from './providers/vibe/vibeDemo.ts';

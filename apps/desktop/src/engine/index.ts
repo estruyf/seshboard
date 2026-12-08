@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
+import { createEngine, demoAntigravity, demoCodex, demoCopilot, demoSimulatorOptions, demoVibe, type DemoUsage, type TrashScope } from '@seshboard/engine';
 import { ApiRetry, RemoteAppUpdate, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol';
 import { appIconKey, ARCHIVE_AFTER_DAYS, CANVAS_IDLE_MINUTES, clampDays, DEFAULT_AUTO_MODEL, DELETE_AFTER_DAYS, sanitizeAutoModel, sanitizeCanvasPrefs, type CanvasIdleMinutes } from '@seshboard/protocol/bridge';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -123,6 +123,9 @@ const engine = createEngine({
   stubSideQuestions: process.env.SESHBOARD_STUB_BTW === '1',
   stubCatchUp: process.env.SESHBOARD_STUB_CATCHUP === '1',
   stubFit: process.env.SESHBOARD_STUB_FIT === '1',
+  // The smoke test and the screenshots: a made-up Android emulator in the Simulator panel, never a real simulator,
+  // the user's adb or a SimDeck download. Each input it gets is written to SESHBOARD_SIMULATOR_LOG for the step.
+  ...(process.env.SESHBOARD_STUB_SIMULATOR === '1' ? { simulator: demoSimulatorOptions(process.platform, process.env.SESHBOARD_SIMULATOR_LOG) } : {}),
   // The smoke test: queued items that start by themselves leave the queue without starting Claude Code.
   stubQueueStarts: process.env.SESHBOARD_STUB_QUEUE === '1',
   // The smoke test and the screenshots: a made-up Copilot CLI, signed in, that never starts a session.

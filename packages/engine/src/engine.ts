@@ -321,7 +321,7 @@ export interface EngineOptions {
    * The Simulator panel's commands and SimDeck (docs/simulator.md): tests and the demo smoke pass a fake `simctl`,
    * `adb` and SimDeck, so nothing boots a real simulator or downloads anything. Never set in normal use.
    */
-  simulator?: Pick<SimulatorServiceDeps, 'system' | 'simdeck' | 'download' | 'platform' | 'arch' | 'home'>;
+  simulator?: Partial<Pick<SimulatorServiceDeps, 'system' | 'simdeck' | 'download' | 'platform' | 'arch' | 'home' | 'noHelper'>>;
   /** Where the built-in profile's sessions are read from. Defaults to the Claude Agent SDK (tests pass a fake). */
   sessionSource?: SessionSource;
   /** A fake Copilot SDK and `copilot` (tests, and the demo's `demoCopilot`). Defaults to the SDK and the user's own `copilot`. */
