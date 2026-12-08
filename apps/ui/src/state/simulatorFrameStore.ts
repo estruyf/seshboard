@@ -18,14 +18,15 @@ interface FrameStore {
   /** Clockwise quarter turns from the rotations done in the panel, by simulator id. Gone with the window. */
   turns: ReadonlyMap<string, number>;
   setChrome(id: string, chrome: SimulatorChrome): void;
-  rotated(id: string, direction: RotateDirection): void;
+  /** `wide`: the screen is on its side now (see `turnsAfter`). */
+  rotated(id: string, direction: RotateDirection, wide?: boolean): void;
 }
 
 export const useSimulatorFrame = create<FrameStore>()((set) => ({
   chromes: new Map(),
   turns: new Map(),
   setChrome: (id, chrome) => set((s) => ({ chromes: new Map(s.chromes).set(id, chrome) })),
-  rotated: (id, direction) => set((s) => ({ turns: new Map(s.turns).set(id, turnsAfter(s.turns.get(id), direction)) })),
+  rotated: (id, direction, wide) => set((s) => ({ turns: new Map(s.turns).set(id, turnsAfter(s.turns.get(id), direction, wide)) })),
 }));
 
 /** Asks that are on their way, so two panels showing one simulator ask once. */
@@ -55,11 +56,11 @@ export function useSimulatorChrome(simulator: Pick<Simulator, 'id' | 'platform'>
 }
 
 /** Turns a simulator a quarter. A failure (SimDeck is not running) is the caller's to report. */
-export async function rotateSimulatorBy(id: string, direction: RotateDirection): Promise<void> {
+export async function rotateSimulatorBy(id: string, direction: RotateDirection, wide = false): Promise<void> {
   const connection = engineConnection.getSnapshot();
   if (connection.status !== 'connected') return;
   await connection.client.call('simulator.rotate', { id, direction });
-  useSimulatorFrame.getState().rotated(id, direction);
+  useSimulatorFrame.getState().rotated(id, direction, wide);
   // The picture changed shape: a new one soon.
   useSimulators.getState().screenChanged(id);
 }

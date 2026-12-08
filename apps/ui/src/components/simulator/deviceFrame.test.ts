@@ -13,6 +13,13 @@ describe('turnsAfter', () => {
     expect(turnsAfter(3, 'right')).toBe(0);
     expect(turnsAfter(2, 'right')).toBe(3);
   });
+
+  it('starts an unknown device that is on its side as turned left, as the frame draws it', () => {
+    expect(turnsAfter(undefined, 'right', true)).toBe(0);
+    expect(turnsAfter(undefined, 'left', true)).toBe(2);
+    // Known turns ignore the picture.
+    expect(turnsAfter(1, 'right', true)).toBe(2);
+  });
 });
 
 describe('orientationOf', () => {
