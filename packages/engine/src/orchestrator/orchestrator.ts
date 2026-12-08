@@ -11,6 +11,11 @@ import {
   type RemoteAgentPolicy,
   type RemoteFoundSession,
   writeAgentMessage,
+  claimsUserApproval,
+  CLAIMS_APPROVAL,
+  RELAY_HERE_ONLY,
+  RELAY_STARTED_ONLY,
+  type AgentMessageApproval,
   inheritedDefault,
   inheritedPermissionMode,
   instructionsBlock,
@@ -449,15 +454,49 @@ export class Orchestrator {
    * or that it is linked with, as an agent message (`writeAgentMessage`), so it isn't read as yours. No card: its start
    * or link had one.
    */
-  async messageChild(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    const child = await this.peerOf(sessionId, args.session);
+  async messageChild(sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult> {
+    const child = approval ? this.startedChild(sessionId, args.session) : await this.peerOf(sessionId, args.session);
     if ('error' in child) return fail(child.error);
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) return fail('message_session needs a text.');
+    // Only Seshboard writes a relayed approval's header: a text that holds its words would pass for one.
+    if (claimsUserApproval(text)) return fail(CLAIMS_APPROVAL);
+    if (args.on_behalf_of_user === true && !approval) return fail('on_behalf_of_user needs the user’s Allow on a card first, and none was asked here.');
     // Here it goes as an agent message; another computer writes that itself, with this computer's name.
-    const route = this.routeTo(sessionId, child.id, child.title, parseRemoteKey(child.id) ? text : writeAgentMessage({ sessionId, title: this.agentOf(sessionId).title, computer: null, text }), args.wait === true);
+    const wrapped = writeAgentMessage({ sessionId, title: this.agentOf(sessionId).title, computer: null, text, ...(approval ? { approval } : {}) });
+    const route = this.routeTo(sessionId, child.id, child.title, parseRemoteKey(child.id) ? text : wrapped, args.wait === true);
     if ('error' in route) return fail(route.error);
     return this.deliver(sessionId, child.id, child.title, route, args);
+  }
+
+  /**
+   * message_session with `on_behalf_of_user` from a session: to a session it started here, after you allowed the
+   * exact text on a card (`ask`), as your own words. Denied, nothing is sent: the text says what you would have said,
+   * and you said no to that, so it doesn't go as an agent's either.
+   */
+  async relayToChild(sessionId: string, args: Record<string, unknown>, ask: (target: { id: string; title: string }, text: string) => Promise<boolean>): Promise<OrchestratorToolResult> {
+    const child = this.startedChild(sessionId, args.session);
+    if ('error' in child) return fail(child.error);
+    const text = typeof args.text === 'string' ? args.text.trim() : '';
+    if (!text) return fail('message_session needs a text.');
+    if (claimsUserApproval(text)) return fail(CLAIMS_APPROVAL);
+    if (!(await ask(child, text))) return { text: `The user did not allow it, so nothing was sent to "${child.title}". Do not send it again as their words; ask the user if it still matters.` };
+    return this.messageChild(sessionId, args, 'card');
+  }
+
+  /**
+   * The session `session` names, when `sessionId` started it on this computer: the only kind a relayed approval
+   * (`on_behalf_of_user`) may reach. Not one that started it, one it is linked with, or one on another computer (that
+   * computer writes the header of what it receives itself, always as an agent's).
+   */
+  startedChild(sessionId: string, session: unknown): { id: string; title: string } | { error: string } {
+    const id = typeof session === 'string' ? session.trim() : '';
+    if (!id) return { error: 'Give the session’s id, as start_session returned it.' };
+    const found = this.deps.links.allows(sessionId, id);
+    if (found && 'error' in found) return found;
+    if (!found || found.link.kind !== 'started' || found.reversed) return { error: RELAY_STARTED_ONLY };
+    if (found.link.peerComputerId || parseRemoteKey(found.link.peerSessionId)) return { error: RELAY_HERE_ONLY };
+    return { id: found.link.peerSessionId, title: found.link.peerTitle };
   }
 
   /** wait_for_session: waits until a session it may message ends its turn, then its brief; at once when it isn't working. */

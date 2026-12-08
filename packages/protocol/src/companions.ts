@@ -131,6 +131,11 @@ export function companionProjectsLine(projects: string[] | null, nameOf: (root: 
   return projects.map(nameOf).join(', ');
 }
 
+/** message_session's `on_behalf_of_user`, as the companion's and every session's tool describe it. */
+export const RELAY_FLAG = 'Pass on a decision the user told you, as their own words: only what the user really said, for a session you started on this computer. The user allows the exact text on a card first; denied, nothing is sent.';
+/** What message_session's description says of `on_behalf_of_user`. */
+export const RELAY_HELP = 'To pass on what the user decided (such as an approval to commit), set on_behalf_of_user: the session then takes the text as the user’s own words. Never use it for your own idea.';
+
 /** The id other agents' `message_session` takes for a companion, as find_sessions lists it. */
 export const companionTarget = (name: string): string => `companion:${name}`;
 
@@ -188,6 +193,7 @@ export function companionRoleText(c: Omit<CompanionSystemInput, 'notes'>): strin
     '- Your own folder is not a project. Read files in a project to plan or to answer, but do not edit files or run commands that change anything: start a session for that, with the start_session tool, in the right project. The user allows each start on a card.',
     '- A session you start knows nothing of this conversation: give it everything it needs in the prompt. Follow it with list_sessions, read_session, message_session and wait_for_session.',
     '- find_sessions and read_session read any session of your projects, to answer questions about past work.',
+    '- A session you started reads your messages as an agent’s, so it may refuse what needs the user’s say, such as a commit or a push. When the user told you a decision for it, such as "commit and push to dev", pass it on with message_session and on_behalf_of_user: the user allows that exact text on a card (unless their rule lets it go without one), and the session then reads it as the user’s own words. Use it only for what the user really said, in their meaning; never for your own idea or a guess at what they would want.',
     `- Keep your notes, so the next job starts from what you learnt: one topic file each in your notes folder (projects/acme-store.md, people/…, decisions/…), with write_notes, which keeps a one-line summary of each in your index (${c.notesPath}). Only the index comes with each start: read_notes reads a file by its path, find_notes searches them all. The user reads and edits them too.`,
     '- Keep replies short: what you started, what finished, what waits for the user.',
   ];
@@ -338,8 +344,8 @@ export const COMPANION_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
   {
     name: 'message_session',
     title: 'Message a session',
-    description: 'Sends a message to a session you started, to steer it or give it a follow-up. While it works, the message waits until its turn ends. With wait, the call returns its last reply once that turn ends.',
-    inputSchema: { type: 'object', properties: { session: text('The session’s id, from start_session or list_sessions'), text: text('The message'), wait: { type: 'boolean', description: 'Wait until its turn ends and get its last reply (10 minutes by default). Leave out to send and go on.' }, timeout_minutes: { type: 'integer', minimum: 1, maximum: 60, description: 'With wait, how long to wait at most (10 by default)' } }, required: ['session', 'text'], additionalProperties: false },
+    description: `Sends a message to a session you started, to steer it or give it a follow-up. It reads it as an agent's message, not the user's. While it works, the message waits until its turn ends. With wait, the call returns its last reply once that turn ends. ${RELAY_HELP}`,
+    inputSchema: { type: 'object', properties: { session: text('The session’s id, from start_session or list_sessions'), text: text('The message'), on_behalf_of_user: { type: 'boolean', description: RELAY_FLAG }, wait: { type: 'boolean', description: 'Wait until its turn ends and get its last reply (10 minutes by default). Leave out to send and go on.' }, timeout_minutes: { type: 'integer', minimum: 1, maximum: 60, description: 'With wait, how long to wait at most (10 by default)' } }, required: ['session', 'text'], additionalProperties: false },
     annotations: { title: 'Message a session' },
   },
   {
@@ -404,7 +410,7 @@ export type CompanionAutomationTool = (typeof COMPANION_AUTOMATION_WRITES)[numbe
  * on a card, Allow leaves it to its chat's mode (a command that reaches outside its projects still asks), Block refuses
  * every one.
  */
-export const RULE_TOOLS = ['start_session', 'start_orchestrator', 'message_session', 'run_commands', ...COMPANION_AUTOMATION_WRITES] as const;
+export const RULE_TOOLS = ['start_session', 'start_orchestrator', 'message_session', 'relay_approval', 'run_commands', ...COMPANION_AUTOMATION_WRITES] as const;
 export type RuleTool = (typeof RULE_TOOLS)[number];
 export const isRuleTool = (value: string): value is RuleTool => (RULE_TOOLS as readonly string[]).includes(value);
 
@@ -413,6 +419,7 @@ export const RULE_TOOL_LABELS: Record<RuleTool, string> = {
   start_session: 'Start sessions',
   start_orchestrator: 'Start orchestrators',
   message_session: 'Message its sessions',
+  relay_approval: 'Pass on your approvals',
   run_commands: 'Run shell commands',
   save_pipeline: 'Save pipelines',
   run_pipeline: 'Run pipelines',
@@ -434,6 +441,12 @@ export const RULE_TOOL_LABELS: Record<RuleTool, string> = {
 export const ALWAYS_ASK: readonly RuleTool[] = ['delete', 'clean_worktrees'];
 /** The choices a rule for `tool` may have: no Allow for the ones that always ask. */
 export const ruleChoicesFor = (tool: RuleTool): readonly RuleChoice[] => (ALWAYS_ASK.includes(tool) ? ['ask', 'block'] : RULE_CHOICES);
+
+/**
+ * Rules no preset sets: passing on your approval (`message_session` with `on_behalf_of_user`) reaches a session as your
+ * own words, so it asks on a card unless you allow it yourself, one rule at a time.
+ */
+export const NOT_IN_PRESETS: readonly RuleTool[] = ['relay_approval'];
 
 /** Tools whose rule is for all projects only: the companion's own shell runs in its own folder, not in a project. */
 export const ALL_PROJECTS_ONLY: readonly RuleTool[] = ['run_commands'];
@@ -487,7 +500,7 @@ export const AUTONOMY_PRESET_TEXT: Record<AutonomyPreset, { label: string; line:
 export function presetTools(preset: AutonomyPreset): RuleTool[] {
   if (preset === 'ask') return [];
   if (preset === 'sessions') return ['start_session', 'message_session', 'run_commands'];
-  return RULE_TOOLS.filter((tool) => ruleChoicesFor(tool).includes('allow'));
+  return RULE_TOOLS.filter((tool) => ruleChoicesFor(tool).includes('allow') && !NOT_IN_PRESETS.includes(tool));
 }
 
 /**
@@ -495,8 +508,9 @@ export function presetTools(preset: AutonomyPreset): RuleTool[] {
  * all projects is the same as no rule, and so is an Allow for a tool that always asks (it asks all the same).
  */
 export function autonomyPresetOf(rules: readonly Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>[]): AutonomyPreset | 'custom' {
-  if (rules.some((r) => r.projectRoot !== null || r.choice === 'block')) return 'custom';
-  const allowed = new Set(rules.filter((r) => r.choice === 'allow' && !ALWAYS_ASK.includes(r.tool)).map((r) => r.tool));
+  const counted = rules.filter((r) => !NOT_IN_PRESETS.includes(r.tool));
+  if (counted.some((r) => r.projectRoot !== null || r.choice === 'block')) return 'custom';
+  const allowed = new Set(counted.filter((r) => r.choice === 'allow' && !ALWAYS_ASK.includes(r.tool)).map((r) => r.tool));
   return AUTONOMY_PRESETS.find((preset) => {
     const tools = presetTools(preset);
     return tools.length === allowed.size && tools.every((t) => allowed.has(t));
@@ -517,7 +531,8 @@ export interface RuleChange {
 export function presetChanges(rules: readonly Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>[], preset: AutonomyPreset): RuleChange[] {
   const tools = presetTools(preset);
   const keeps = (r: Pick<CompanionRule, 'projectRoot' | 'tool' | 'choice'>) => r.projectRoot === null && r.choice === 'allow' && tools.includes(r.tool);
-  const removed = rules.filter((r) => !keeps(r)).map((r): RuleChange => ({ projectRoot: r.projectRoot, tool: r.tool, choice: null }));
+  // A rule no preset sets stays as you set it: a preset neither adds nor removes it.
+  const removed = rules.filter((r) => !keeps(r) && !NOT_IN_PRESETS.includes(r.tool)).map((r): RuleChange => ({ projectRoot: r.projectRoot, tool: r.tool, choice: null }));
   const added = tools.filter((tool) => !rules.some((r) => keeps(r) && r.tool === tool)).map((tool): RuleChange => ({ projectRoot: null, tool, choice: 'allow' }));
   return [...removed, ...added];
 }

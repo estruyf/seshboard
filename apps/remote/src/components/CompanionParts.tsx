@@ -410,7 +410,7 @@ export function CompanionAskRow({ ask, companion }: { ask: RemoteCompanionAsk; c
  * A companion's message box: its 24px face in the state of what it says, its name, the time and Open Nova's chat, in its
  * colour (an 8% tint on the card and a 35% border). `text` is what it said; without it, `line` says where it stands.
  */
-export function CompanionBox({ companion, name, face, at, text, line, onOpen, data }: { companion: BoxCompanion; name: string; face: AvatarState; at: number | null; text: string | null; line: string | null; onOpen: (() => void) | null; data?: Record<`data-${string}`, string | boolean> }) {
+export function CompanionBox({ companion, name, face, at, text, line, onOpen, note = null, data }: { companion: BoxCompanion; name: string; face: AvatarState; at: number | null; text: string | null; line: string | null; onOpen: (() => void) | null; /** After the name, such as "approved by you" on a relayed approval. */ note?: string | null; data?: Record<`data-${string}`, string | boolean> }) {
   const dark = useDark();
   const color = COMPANION_COLORS[isCompanionColor(companion.color) ? companion.color : 'violet'][dark ? 'dark' : 'light'];
   const [open, setOpen] = useState(false);
@@ -427,6 +427,7 @@ export function CompanionBox({ companion, name, face, at, text, line, onOpen, da
       <header className="mb-1 flex min-w-0 items-center gap-2">
         <BoxFace companion={companion} state={face} size={24} />
         <span className="min-w-0 truncate text-ui font-semibold">{name}</span>
+        {note && <span className="min-w-0 truncate text-meta text-muted" data-companion-box-note>{note}</span>}
         {at !== null && <span className="text-meta text-faint tabular-nums">{clock(at)}</span>}
         {onOpen && (
           <button type="button" onClick={onOpen} className="ml-auto min-h-8 shrink-0 rounded-md px-1.5 text-ui text-link hover:bg-border/45" data-companion-box-open>

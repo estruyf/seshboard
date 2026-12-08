@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Link2, TextQuote } from 'lucide-react';
-import { parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, type CompanionReply, type RemoteCompanionRelay, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
@@ -147,11 +147,13 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
   const fromAgent = parseAgentMessage(sent);
   // A companion's message (`message_session`, on this computer) comes in its own box; other agents keep the note.
   const companion = fromAgent && !fromAgent.computer ? (companionOf?.(fromAgent.sessionId) ?? null) : null;
+  // A relayed approval (`on_behalf_of_user`) says so in its sender: "Nova, approved by you".
+  const approved = fromAgent?.approval ? { 'data-agent-message-approved': fromAgent.approval } : ({} as Record<`data-${string}`, string>);
   if (fromAgent && companion) {
     const open = onOpenSession ? () => onOpenSession(fromAgent.sessionId) : null;
-    return <CompanionBox companion={companion} name={companion.name} face="done" at={message.timestamp} text={fromAgent.text} line={null} onOpen={open} data={{ 'data-agent-message': fromAgent.sessionId, 'data-companion-message': companion.name }} />;
+    return <CompanionBox companion={companion} name={companion.name} note={fromAgent.approval ? approvalNote(fromAgent.approval) : null} face="done" at={message.timestamp} text={fromAgent.text} line={null} onOpen={open} data={{ 'data-agent-message': fromAgent.sessionId, 'data-companion-message': companion.name, ...approved }} />;
   }
-  if (fromAgent) return <NoteMessage who={`Message from ${fromAgent.title}${fromAgent.computer ? ` on ${fromAgent.computer}` : ''}, an agent`} lines={[fromAgent.text]} data={{ 'data-agent-message': fromAgent.sessionId }} />;
+  if (fromAgent) return <NoteMessage who={`Message from ${agentMessageSender(fromAgent)}`} lines={[fromAgent.text]} data={{ 'data-agent-message': fromAgent.sessionId, ...approved }} />;
   // A linked session's brief and an attached issue are one line each here; what you typed shows as it is.
   const text = withoutContext(sent);
   const attached = parseGithubBlocks(sent);

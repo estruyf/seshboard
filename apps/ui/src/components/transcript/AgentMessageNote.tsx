@@ -1,5 +1,5 @@
 import { MessagesSquare } from 'lucide-react';
-import type { AgentMessageView } from '@seshboard/protocol/client';
+import { approvalNote, type AgentMessageView } from '@seshboard/protocol/client';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { CompanionReplyBox } from '../companions/CompanionReplies.tsx';
@@ -11,9 +11,11 @@ import { CompanionReplyBox } from '../companions/CompanionReplies.tsx';
  */
 export function AgentMessageNote({ message, at = null }: { message: AgentMessageView; at?: number | null }) {
   const companion = useCompanions((s) => (message.computer ? null : (s.companions.find((c) => c.sessionId === message.sessionId) ?? null)));
-  if (companion) return <CompanionReplyBox companionId={companion.id} name={companion.name} face="done" at={at} text={message.text} line={null} data={{ 'data-agent-message': message.sessionId, 'data-companion-message': companion.name }} />;
+  // A relayed approval (`on_behalf_of_user`) says so in its sender: "Nova, approved by you".
+  const approved = message.approval ? { 'data-agent-message-approved': message.approval } : ({} as Record<`data-${string}`, string>);
+  if (companion) return <CompanionReplyBox companionId={companion.id} name={companion.name} note={message.approval ? approvalNote(message.approval) : null} face="done" at={at} text={message.text} line={null} data={{ 'data-agent-message': message.sessionId, 'data-companion-message': companion.name, ...approved }} />;
   return (
-    <div className="flex min-w-0 items-start gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-meta text-muted" data-agent-message={message.sessionId}>
+    <div className="flex min-w-0 items-start gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-meta text-muted" data-agent-message={message.sessionId} {...approved}>
       <MessagesSquare size={13} aria-hidden className="mt-0.5 shrink-0 text-faint" />
       <div className="min-w-0 flex-1">
         <p className="[overflow-wrap:anywhere]">
@@ -26,7 +28,7 @@ export function AgentMessageNote({ message, at = null }: { message: AgentMessage
             </button>
           )}
           {message.computer ? ` on ${message.computer}` : ''}
-          {', an agent'}
+          {`, ${message.approval ? approvalNote(message.approval) : 'an agent'}`}
         </p>
         <p className="mt-1 text-ui whitespace-pre-wrap text-text [overflow-wrap:anywhere] select-text">{message.text}</p>
       </div>

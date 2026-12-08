@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **A companion passes on your approval.** Tell Nova "commit and push to dev" for a session it started, and it asks you on a card with the exact words. Allow it and the session takes them as yours, so you don't have to say it again there. The session shows the message as "Nova, approved by you". Deny it and nothing is sent. A rule, Pass on your approvals, can let it go without a card. Any session that started another can do the same.
 - **Browser history.** History… in the browser's ⋯ menu, or ⌘Y, lists the pages you opened by day, newest first, with a search on title and address. A click opens the page in the tab. In a session's browser it starts on that session's pages, with All for the rest; in the Browser view each page from a session names its project and session. Pages the agent opened are marked. Remove one page, clear a day, or clear all history. It stays on this computer and keeps 90 days.
 - **Back and Forward lists.** Hold or right-click Back or Forward in the browser to pick a page further back or ahead in the tab.
 - **Open the Finder folder from Quick start.** Press ⌃⌥Space over Finder and Quick start offers Open Finder folder first: ↩ opens New session in the folder you are looking at, or in the one folder you selected. macOS asks once to let Seshboard control Finder.

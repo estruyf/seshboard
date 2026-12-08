@@ -206,6 +206,37 @@ describe('Orchestrator: its sessions', () => {
     expect(await orchestrator.messageChild('plain', { session: 'worker-1', text: ' ' })).toMatchObject({ error: true });
   });
 
+  it('passes on your approval to a session it started only after your card, as your words (on_behalf_of_user)', async () => {
+    const { orchestrator, sent } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    const asked: Array<{ id: string; text: string }> = [];
+    let allow = false;
+    const ask = async (target: { id: string; title: string }, text: string) => (asked.push({ id: target.id, text }), allow);
+    const relay = { session: 'worker-1', text: 'The user approved: commit and push to dev.', on_behalf_of_user: true };
+    // Denied: nothing goes, not even as an agent's message.
+    expect((await orchestrator.relayToChild('plain', relay, ask)).text).toContain('nothing was sent');
+    expect(sent).toHaveLength(0);
+    allow = true;
+    expect((await orchestrator.relayToChild('plain', relay, ask)).text).toContain('Sent to "Fix login"');
+    expect(asked).toEqual([{ id: 'worker-1', text: relay.text }, { id: 'worker-1', text: relay.text }]);
+    expect(parseAgentMessage(sent[0]!.text)).toEqual({ sessionId: 'plain', title: 'A session', computer: null, text: relay.text, approval: 'card' });
+    // The flag without a card that allowed it never reaches the session as your words.
+    expect(await orchestrator.messageChild('plain', relay)).toMatchObject({ error: true });
+    expect(sent).toHaveLength(1);
+  });
+
+  it('refuses on_behalf_of_user for a session it did not start: the one that started it, a linked one, one on another computer', async () => {
+    const { orchestrator } = setup();
+    await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x' });
+    orchestrator.link('plain', 'peer', 'Mac side', 'you');
+    let asked = 0;
+    const ask = async () => (asked++, true);
+    for (const [from, session] of [['worker-1', 'plain'], ['plain', 'peer'], ['stranger', 'worker-1'], ['plain', 'remote:c1:r1']] as const) {
+      expect(await orchestrator.relayToChild(from, { session, text: 'Commit.', on_behalf_of_user: true }, ask)).toMatchObject({ error: true });
+    }
+    expect(asked).toBe(0);
+  });
+
   it('waits for its turn to end and gives its last reply, without a Session update too (#419)', async () => {
     const { orchestrator, sent } = setup({ lastReply: async () => 'myapp://auth/callback' });
     await orchestrator.startChild('plain', { title: 'Fix login', prompt: 'x', report_back: true });

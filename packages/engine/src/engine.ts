@@ -122,6 +122,8 @@ import {
   type PipelineNotice,
   type ProviderDetection,
   type RemoteAppUpdate,
+  type AgentMessageApproval,
+  RELAY_STARTED_ONLY,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -2039,7 +2041,7 @@ export function createEngine(options: EngineOptions): Engine {
     // What it starts is a link row of #419's, so its messages and waits go where any session's go.
     links: {
       startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
-      message: (sessionId, args) => routeMessage(sessionId, args),
+      message: (sessionId, args, approval) => routeMessage(sessionId, args, approval),
       wait: (sessionId, args) => routeWait(sessionId, args),
     },
     elsewhere: {
@@ -2076,7 +2078,22 @@ export function createEngine(options: EngineOptions): Engine {
   /** Sessions you allowed to message a companion on another computer: `<session>\n<key>`, until a restart. */
   const allowedThere = new Set<string>();
   /** message_session for any session: a companion here, one on another computer, else what #419 routes (started, linked). */
-  const routeMessage = async (sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> => {
+  const routeMessage = async (sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult> => {
+    // A companion's relayed approval had its card (or rule) already; a session's gets its card here.
+    if (approval) return orchestrator.messageChild(sessionId, args, approval);
+    if (args.on_behalf_of_user === true) {
+      if (companions.targetOf(args.session) || parseCompanionThere(args.session)) return { text: RELAY_STARTED_ONLY, error: true };
+      return orchestrator.relayToChild(sessionId, args, async (target, text) => {
+        const { allowed } = await hosts.askApproval(sessionId, {
+          tool: `${SESSION_TOOL_PREFIX}message_session`,
+          input: { session: target.id, text, on_behalf_of_user: true },
+          title: `wants to pass on your words to "${target.title}"`,
+          description: 'Allow sends this exact text to the session as your own words, marked as approved by you. Deny sends nothing.',
+          card: simpleCard('message', 'Allow', [['To', target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+        });
+        return allowed;
+      });
+    }
     if (companions.targetOf(args.session)) return companions.messageFrom(sessionId, args);
     const there = parseCompanionThere(args.session);
     if (!there) return orchestrator.messageChild(sessionId, args);

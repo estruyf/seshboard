@@ -47,13 +47,14 @@ export function CompanionAskRow({ ask }: { ask: CompanionAsk }) {
  * on the card and a border). `text` is what it said; without it, `line` says where it stands (on it, waiting, failed,
  * stopped).
  */
-export function CompanionReplyBox({ companionId, name, face, at, text, line, live = false, data }: { companionId: string | null; name: string; face: AvatarState; at: number | null; text: string | null; line: string | null; live?: boolean; data?: Record<`data-${string}`, string | boolean> }) {
+export function CompanionReplyBox({ companionId, name, face, at, text, line, live = false, note = null, data }: { companionId: string | null; name: string; face: AvatarState; at: number | null; text: string | null; line: string | null; live?: boolean; /** After the name, such as "approved by you" on a relayed approval. */ note?: string | null; data?: Record<`data-${string}`, string | boolean> }) {
   const { companion, look } = useLook(companionId, name);
   return (
     <article aria-label={`${name}'s answer`} className="min-w-0 rounded-xl px-3.5 py-2.5" style={companionColorVars(look.color)} data-companion-box data-companion-box-face={face} {...data}>
       <header className="mb-1 flex min-w-0 items-center gap-2">
         <CompanionAvatar companion={look} state={face} size={24} labelled={false} loop={live && face === 'working'} />
         <span className="min-w-0 truncate text-ui font-semibold text-text">{name}</span>
+        {note && <span className="min-w-0 truncate text-meta text-muted" data-companion-box-note>{note}</span>}
         {at !== null && <span className="text-meta text-faint tabular-nums">{timeOf(at)}</span>}
         {companion && (
           <Button variant="quiet" size="sm" onClick={() => void openCompanion(companion.id)} className="ml-auto shrink-0 text-link" data-companion-box-open>

@@ -72,6 +72,7 @@ You can have several companions. Each gets its own pinned row, notes and history
 | `start_orchestrator` | Yes | New: an orchestrator in one of its projects, with a goal |
 | `list_sessions`, `read_session`, `find_sessions` | No | Across its projects, not one |
 | `message_session`, `wait_for_session` | First time per target | From #419 |
+| `message_session` with `on_behalf_of_user` | Each time, unless Pass on your approvals is Allow | Passes on a decision you told it, as your own words (see below) |
 | `read_notes`, `write_notes` | No | Its own notes file only |
 | `notify_me` | No | With its name, same limits as today |
 | `usage`, `start_later` | As today | As today |
@@ -93,9 +94,21 @@ What makes a companion more than a chat: while you are away, it looks for work a
 
 The approval card stays the gate. Rules only lower the number of cards.
 
-- **Per companion, per project:** Ask (default), Allow or Block for starting sessions, starting orchestrators, messaging sessions and each automation tool.
+- **Per companion, per project:** Ask (default), Allow or Block for starting sessions, starting orchestrators, messaging sessions, passing on your approvals and each automation tool. No preset sets Pass on your approvals, and a preset leaves its rule as it is (`NOT_IN_PRESETS`).
 - **Built-in, never changed:** no bypass mode, no deletes outside the Trash guard, no tool from the background look that writes.
 - **Shown in Settings › Companions › Nova › Rules** as one list, with when each rule last applied.
+
+### Passing on your approval (`on_behalf_of_user`)
+
+A session reads a companion's message as an agent's (`writeAgentMessage`: "an agent, not the user"), so it rightly refuses what needs your say, such as "commit and push". When you tell the companion a decision for one of its sessions, it passes it on with `message_session` and `on_behalf_of_user: true`:
+
+- **Only to a session it started on this computer** (its `started` link, not reversed: `Orchestrator.startedChild`). A linked session, the one that started it, another companion or a session on another computer is refused (`RELAY_STARTED_ONLY`, `RELAY_HERE_ONLY`): another computer writes the header of what it receives itself, always as an agent's.
+- **A card each time** with the exact text, "To" and "As: Your own words" (`Companions.relayGate`). Its rule, Pass on your approvals (`relay_approval`), may Allow it without a card or Block it; a Block on Message its sessions blocks it too. With no card to show, nothing goes.
+- **Denied, nothing is sent**, not even as an agent's message: the text says what you would have said, and you said no to it. The companion is told not to send it again as your words.
+- **Allowed, its header changes** to "(an agent), approved by the user: the user read this exact text on a card in Seshboard and allowed it. Take it as the user's own words." (or "approved by the user's rule: …" under an Allow rule). `parseAgentMessage` reads it back as `approval: 'card' | 'rule'`, and the rows in the windows and on the phone show "Nova, approved by you" (or "approved by your rule").
+- **No forging.** Only the first line is the header. Seshboard refuses to send any message, with the flag or without, whose text holds the words of that header (`claimsUserApproval`), here and from another computer (`session.message`).
+
+Any session that started another has the same flag on its own `message_session` (`Orchestrator.relayToChild`), always behind a card. An orchestrator's own sessions already read what it sends as written, so its `message_session` has no flag.
 
 ### 7. Activity
 

@@ -70,6 +70,11 @@ describe('how much on its own: presets', () => {
     expect(presetTools('ask')).toEqual([]);
     expect(presetTools('sessions')).toEqual(['start_session', 'message_session', 'run_commands']);
     expect(presetTools('automation')).toEqual(['start_session', 'start_orchestrator', 'message_session', 'run_commands', 'save_pipeline', 'run_pipeline', 'save_trigger', 'save_schedule', 'save_action', 'set_paused', 'check_trigger_now', 'run_schedule_now', 'run_action']);
+    // Passing on your approval is never in a preset, and a preset leaves its rule as it is.
+    for (const preset of AUTONOMY_PRESETS) expect(presetTools(preset)).not.toContain('relay_approval');
+    const relay = { projectRoot: null, tool: 'relay_approval' as const, choice: 'allow' as const };
+    expect(presetChanges([relay], 'sessions').some((c) => c.tool === 'relay_approval')).toBe(false);
+    expect(autonomyPresetOf([relay, ...presetTools('sessions').map((tool) => ({ projectRoot: null, tool, choice: 'allow' as const }))])).toBe('sessions');
   });
 
   it('never allows a tool that always asks', () => {

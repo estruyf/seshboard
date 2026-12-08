@@ -27,6 +27,11 @@ import {
   readStartArgs,
   workerState,
   writeAgentMessage,
+  claimsUserApproval,
+  CLAIMS_APPROVAL,
+  RELAY_HERE_ONLY,
+  RELAY_STARTED_ONLY,
+  type AgentMessageApproval,
   writeSessionUpdate,
   type CatchUp,
   capMode,
@@ -166,7 +171,8 @@ export interface CompanionsDeps {
    */
   links?: {
     startedBy(parentId: string, sessionId: string, title: string, reportBack: boolean): void;
-    message(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+    /** `approval`: the user approved it as their own words (a relayed approval), after `relayGate`. */
+    message(sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
   /** A session it started was stored: its summary goes out again, no longer unread (`startedByCompanion`). */
@@ -1010,10 +1016,21 @@ export class Companions {
     if ('error' in target) return fail(target.error);
     const body = typeof args.text === 'string' ? args.text.trim() : '';
     if (!body) return fail('message_session needs a text.');
-    // Its rule: Ask means a card the first time per session (#424's table), Allow none, Block refuses.
+    if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
     const projectRoot = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === target.id)?.projectRoot ?? null;
+    // A relayed approval: its own card (or rule) in place of the message's.
+    let approval: AgentMessageApproval | undefined;
+    if (args.on_behalf_of_user === true) {
+      if (parseRemoteKey(target.id)) return fail(RELAY_HERE_ONLY);
+      const relayed = await this.relayGate(companion, sessionId, target, projectRoot, body);
+      if ('text' in relayed) return relayed;
+      approval = relayed.approval;
+    }
+    // Its rule: Ask means a card the first time per session (#424's table), Allow none, Block refuses.
     const asked = `${sessionId}\n${target.id}`;
-    const gate = projectRoot
+    const gate = approval
+      ? 'allowed'
+      : projectRoot
       ? await this.gate(companion, 'message_session', projectRoot, async () => {
           if (this.allowedTargets.has(asked)) return true;
           const ok = (await this.deps.askCard?.(sessionId, { tool: 'message_session', title: `wants to message "${target.title}"`, description: 'Allow lets it message this session from now on, until Seshboard restarts.', lines: [['To', target.title]], text: { label: 'Message', text: body } })) ?? true;
@@ -1030,7 +1047,7 @@ export class Companions {
     // Listening first: a session that is idle can start and end its turn before the send returns.
     const ended = wait ? this.waits.wait(sessionId, target.id, waitMs(args)) : null;
     try {
-      await this.deps.send(target.id, writeAgentMessage({ sessionId, title: companion.name, computer: null, text: body }));
+      await this.deps.send(target.id, writeAgentMessage({ sessionId, title: companion.name, computer: null, text: body, ...(approval ? { approval } : {}) }));
     } catch (error) {
       this.waits.ended(sessionId, 'stopped', null);
       return fail(`Could not message "${target.title}": ${(error as Error).message}`);
@@ -1048,6 +1065,17 @@ export class Companions {
     const id = typeof args.session === 'string' ? args.session.trim() : '';
     const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id && s.kind !== 'own');
     if (started && !this.inScope(companion, started.projectRoot)) return fail(`"${started.title}" is in a project you no longer reach. Tell the user instead.`);
+    if (args.on_behalf_of_user === true) {
+      // Only to a session it started, here: never a linked one, another companion or a session on another computer.
+      if (!started) return fail(RELAY_STARTED_ONLY);
+      if (parseRemoteKey(id)) return fail(RELAY_HERE_ONLY);
+      const body = typeof args.text === 'string' ? args.text.trim() : '';
+      if (!body) return fail('message_session needs a text.');
+      if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
+      const relayed = await this.relayGate(companion, sessionId, { id, title: started.title }, started.projectRoot, body);
+      if ('text' in relayed) return relayed;
+      return links.message(sessionId, args, relayed.approval);
+    }
     if (started) {
       const body = typeof args.text === 'string' ? args.text.trim() : '';
       const asked = `${sessionId}\n${id}`;
@@ -1061,6 +1089,36 @@ export class Companions {
       if (gate === 'denied') return { text: `The user did not send it to "${started.title}". Do not ask again for it; go on.` };
     }
     return links.message(sessionId, args);
+  }
+
+  /**
+   * Whether a relayed approval (`on_behalf_of_user`) may go: its message rule must not Block it, then its own rule
+   * (Pass on your approvals) decides: Ask (the default) shows the exact text on a card each time, Allow sends it
+   * without one, Block refuses. How the user approved it, for the header; or what to answer when nothing goes.
+   */
+  private async relayGate(companion: StoredCompanion, sessionId: string, target: { id: string; title: string }, projectRoot: string | null, body: string): Promise<{ approval: AgentMessageApproval } | OrchestratorToolResult> {
+    if (projectRoot && resolveRule(this.deps.store.rulesOf(companion.id), 'message_session', projectRoot).choice === 'block') return fail(blockedText(companion, 'message its sessions', 'this project'));
+    let asked = false;
+    const ask = async () => {
+      asked = true;
+      // No card to show (tests without one): nothing goes as the user's words.
+      return (
+        (await this.deps.askCard?.(sessionId, {
+          tool: 'message_session',
+          title: `wants to pass on your words to "${target.title}"`,
+          description: 'Allow sends this exact text to the session as your own words, marked as approved by you. Deny sends nothing.',
+          lines: [
+            ['To', target.title],
+            ['As', 'Your own words'],
+          ],
+          text: { label: 'Message', text: body },
+        })) ?? false
+      );
+    };
+    const gate = projectRoot ? await this.gate(companion, 'relay_approval', projectRoot, ask) : (await ask()) ? 'allowed' : 'denied';
+    if (gate === 'blocked') return fail(blockedText(companion, 'pass on your approvals', 'this project'));
+    if (gate === 'denied') return { text: `The user did not allow it, so nothing was sent to "${target.title}". Do not send it again as their words; ask the user if it still matters.` };
+    return { approval: asked ? 'card' : 'rule' };
   }
 
   private async waitFor(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
@@ -1181,6 +1239,8 @@ export class Companions {
     if (this.ofSession(fromSessionId)?.id === companion.id) return fail('That is you.');
     const body = typeof args.text === 'string' ? args.text.trim() : '';
     if (!body) return fail('message_session needs a text.');
+    if (args.on_behalf_of_user === true) return fail(RELAY_STARTED_ONLY);
+    if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
     const key = `${fromSessionId}\n${companion.id}`;
     if (!this.allowedSenders.has(key)) {
       const allowed = (await this.deps.askMessage?.(fromSessionId, companion.name, body)) ?? false;

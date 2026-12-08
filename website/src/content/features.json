@@ -6137,6 +6137,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-relay-approval",
+      "name": "A companion passes on your approval to a session it started: a card shows the exact words, and once you allow it the session takes them as yours, shown as \"Nova, approved by you\"; denied, nothing is sent; a rule, Pass on your approvals, can let it go without a card; any session that started another can do the same, always with a card",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-replies",
       "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; chips under the chat's header (All, then one per job with its state) filter the chat to one job; on your phone too",
       "page": "sessions/orchestrator"

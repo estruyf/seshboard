@@ -11,6 +11,8 @@ import {
   type RemoteAgentOrigin,
   type RemoteAgentPolicy,
   writeAgentMessage,
+  claimsUserApproval,
+  CLAIMS_APPROVAL,
   branchOfBase,
   isBranchBase,
   remoteBaseListed,
@@ -1664,6 +1666,8 @@ export class RemoteHub {
           throw new RpcError('FORBIDDEN', deadlock);
         }
         if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
+        // An agent elsewhere can't pass its words off as an approval you gave here.
+        if (claimsUserApproval(text)) throw new RpcError('FORBIDDEN', CLAIMS_APPROVAL);
         await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
         this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
         return {};
