@@ -1,10 +1,12 @@
 import type { SimulatorButton, SimulatorKey } from '@seshboard/protocol/client';
+import type { TouchPhase } from './liveInput.ts';
 import type { ScreenPoint } from './screenPoint.ts';
 
 /*
  * Everything the person does in the panel goes through one ordered queue: typed text, keys, taps, swipes and buttons
  * reach the simulator in the order they were made, one request at a time. Typed text waits a short while to go as one
- * piece, but never behind a later tap: anything else queued sends the text before it first. Pure, with tests.
+ * piece, but never behind a later tap: anything else queued sends the text before it first. The live view's touches
+ * (over SimDeck's data channel) join the same queue, so a touch never overtakes text still on its way. Pure, with tests.
  */
 
 /** The most one request carries (the contract's limit for `simulator.type`). */
@@ -25,6 +27,8 @@ export interface InputQueueIo {
   tap(at: ScreenPoint): Promise<unknown>;
   swipe(from: ScreenPoint, to: ScreenPoint, durationMs: number): Promise<unknown>;
   press(button: SimulatorButton): Promise<unknown>;
+  /** One phase of a touch in the live view. */
+  touch(at: ScreenPoint, phase: TouchPhase): Promise<unknown>;
 }
 
 export interface InputQueue {
@@ -35,6 +39,8 @@ export interface InputQueue {
   tap(at: ScreenPoint): void;
   swipe(from: ScreenPoint, to: ScreenPoint, durationMs: number): void;
   press(button: SimulatorButton): void;
+  /** A touch phase in the live view. A move that waits is replaced by the next move, so a drag doesn't pile up. */
+  touch(at: ScreenPoint, phase: TouchPhase): void;
   /** Sends the text that waits, without waiting for the quiet moment. */
   flush(): void;
   /**
@@ -44,7 +50,7 @@ export interface InputQueue {
   dispose(): void;
 }
 
-type Item = { kind: 'text'; text: string } | { kind: 'key'; key: SimulatorKey } | { kind: 'tap'; at: ScreenPoint } | { kind: 'swipe'; from: ScreenPoint; to: ScreenPoint; durationMs: number } | { kind: 'press'; button: SimulatorButton };
+type Item = { kind: 'text'; text: string } | { kind: 'key'; key: SimulatorKey } | { kind: 'tap'; at: ScreenPoint } | { kind: 'swipe'; from: ScreenPoint; to: ScreenPoint; durationMs: number } | { kind: 'press'; button: SimulatorButton } | { kind: 'touch'; at: ScreenPoint; phase: TouchPhase };
 
 /**
  * Collects the panel's input and hands it to `io` in order. Text goes after a quiet moment, or at most `maxWaitMs` after
@@ -79,7 +85,16 @@ export function createInputQueue(io: InputQueueIo, onError: (error: unknown) => 
       request = io.text(chunk);
     } else {
       items.shift();
-      request = head.kind === 'key' ? io.key(head.key) : head.kind === 'tap' ? io.tap(head.at) : head.kind === 'swipe' ? io.swipe(head.from, head.to, head.durationMs) : io.press(head.button);
+      request =
+        head.kind === 'key'
+          ? io.key(head.key)
+          : head.kind === 'tap'
+            ? io.tap(head.at)
+            : head.kind === 'swipe'
+              ? io.swipe(head.from, head.to, head.durationMs)
+              : head.kind === 'touch'
+                ? io.touch(head.at, head.phase)
+                : io.press(head.button);
     }
     sending = true;
     void request
@@ -122,6 +137,15 @@ export function createInputQueue(io: InputQueueIo, onError: (error: unknown) => 
     tap: (at) => add({ kind: 'tap', at }),
     swipe: (from, to, durationMs) => add({ kind: 'swipe', from, to, durationMs }),
     press: (button) => add({ kind: 'press', button }),
+    touch(at, phase) {
+      if (closed) return;
+      const last = items.at(-1);
+      if (phase === 'moved' && last?.kind === 'touch' && last.phase === 'moved') {
+        last.at = at;
+        return;
+      }
+      add({ kind: 'touch', at, phase });
+    },
     flush: run,
     dispose() {
       if (closed) return;
