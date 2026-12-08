@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Simulator, SimulatorHelperState } from '@seshboard/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { adbInputText, adbTextLines, parseWmSize, pngSize, SimulatorService, type RunResult, type SimulatorSystem } from './simulators.ts';
+import { adbInputText, adbTextLines, parseWmSize, pngSize, SimulatorService, transientBootError, type RunResult, type SimulatorSystem } from './simulators.ts';
 
 const FAKE_SIMDECK = fileURLToPath(new URL('./fakeSimdeck.mjs', import.meta.url));
 const SDK = '/home/me/Library/Android/sdk';
@@ -97,6 +97,7 @@ function make(options: { platform?: NodeJS.Platform; arch?: string; simdeck?: bo
     simdeck: options.simdeck === false ? undefined : { binary: process.execPath, prefixArgs: [FAKE_SIMDECK] },
     download: async () => Promise.reject(new Error('no network in tests')),
     bootTimeoutMs: 2000,
+    bootRetryMs: 10,
   });
   services.push(service);
   return { service, state, changes, helpers, dataDir, ...fake };
@@ -140,6 +141,29 @@ describe('SimulatorService.boot', () => {
     expect(calls).toContain('xcrun simctl bootstatus IOS-2 -b');
     expect(changes.some((c) => c.simulators.find((s) => s.id === 'IOS-2')?.busy === 'booting')).toBe(true);
     expect(changes.at(-1)!.simulators.find((s) => s.id === 'IOS-2')).toMatchObject({ booted: true, busy: null });
+  });
+
+  it('tries an iPhone boot again after CoreSimulator’s transient “Invalid argument”', async () => {
+    const { service, system, calls } = make();
+    const run = system.run;
+    let refusals = 1;
+    system.run = async (file, args, timeoutMs) => {
+      if (args[1] === 'boot' && refusals-- > 0) {
+        calls.push([file, ...args].join(' '));
+        return { code: 1, stdout: '', stderr: 'An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=22):\nInvalid argument' };
+      }
+      return run(file, args, timeoutMs);
+    };
+    expect((await service.boot('IOS-2')).booted).toBe(true);
+    expect(calls.filter((c) => c === 'xcrun simctl boot IOS-2')).toHaveLength(2);
+  });
+
+  it('says a failed boot is over, so the panel stops showing Booting…', async () => {
+    const { service, system, changes } = make();
+    const run = system.run;
+    system.run = async (file, args, timeoutMs) => (args[1] === 'boot' ? { code: 1, stdout: '', stderr: 'Unable to boot: the disk is full' } : run(file, args, timeoutMs));
+    await expect(service.boot('IOS-2')).rejects.toThrow(/disk is full/);
+    expect(changes.at(-1)!.simulators.find((s) => s.id === 'IOS-2')).toMatchObject({ booted: false, busy: null });
   });
 
   it('leaves a booted simulator alone', async () => {
@@ -296,6 +320,12 @@ describe('helpers', () => {
   it('reads a PNG’s size', () => {
     expect(pngSize(Buffer.from('89504e470d0a1a0a0000000d49484452000004380000096008060000', 'hex'))).toEqual({ width: 1080, height: 2400 });
     expect(pngSize(new Uint8Array(4))).toEqual({ width: 0, height: 0 });
+  });
+
+  it('knows which boot errors pass by themselves', () => {
+    expect(transientBootError('(domain=NSPOSIXErrorDomain, code=22):\nInvalid argument')).toBe(true);
+    expect(transientBootError('Unable to boot device in current state: Shutting Down')).toBe(true);
+    expect(transientBootError('Unable to boot: the disk is full')).toBe(false);
   });
 
   it('reads wm size, the override first', () => {
