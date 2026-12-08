@@ -1,4 +1,4 @@
-import { isMine, REMOTE_FEATURE_STARTED_BY, sessionPanelStatus, runOfParent, triggerOriginOf, type ClaudeProfile, type Computer, type ProfileColor, type RemoteArchivedSession, type RemoteRun, type RemoteRunState, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
+import { isMine, REMOTE_FEATURE_STARTED_BY, sessionPanelStatus, runOfParent, triggerOriginOf, type ClaudeProfile, type Computer, type ProfileColor, type RemoteArchivedSession, type RemoteCompanion, type RemoteRun, type RemoteRunState, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
 import { agoText } from '../lib/format.ts';
 import { remoteRowId } from './remoteSelection.ts';
 import type { SessionRowData } from './sessionsStore.ts';
@@ -99,8 +99,8 @@ export function remoteRowStatus(session: Pick<RemoteSession, 'status' | 'unread'
 }
 
 /** One remote session as a sidebar row; `runs`, that computer's, give the run whose tree it heads. */
-export function remoteRow(computer: RowComputer, session: RemoteSession, prompts: RemoteSessions['prompts'], runs: readonly RemoteRunState[] = [], companions: RemoteSessions['companions'] = []): SessionRowData {
-  const companion = companions?.find((c) => c.sessionId === session.id) ?? null;
+export function remoteRow(computer: RowComputer, session: RemoteSession, prompts: RemoteSessions['prompts'], runs: readonly RemoteRunState[] = [], companionOf: (session: Pick<RemoteSession, 'id' | 'projectId'>) => RemoteCompanion | null = () => null): SessionRowData {
+  const companion = companionOf(session);
   const asking = prompts.filter((p) => p.sessionId === session.id).sort((a, b) => a.createdAt - b.createdAt);
   const status = remoteRowStatus(session, asking.length > 0);
   const mine = isMine(session.id, session.parentId, { mineHere: computer.mineHere ?? [] });
@@ -310,8 +310,29 @@ export function remoteRows(computers: readonly RowComputer[], lists: ReadonlyMap
     // Done is read apart from the list: a session reopened a moment ago is in the new list before Done is read again.
     const listed = new Set(list.sessions.map((s) => s.id));
     const doneRows = (done.get(computer.id) ?? []).filter((s) => !listed.has(s.id)).map((s) => remoteDoneRow(computer, s));
-    return [...list.sessions.map((session) => remoteRow(computer, session, list.prompts, runs, list.companions)), ...runs.filter((state) => !state.run.parentSessionId).map((state) => remoteRunRow(computer, state)), ...doneRows];
+    const companionOf = companionChats(list);
+    return [...list.sessions.map((session) => remoteRow(computer, session, list.prompts, runs, companionOf)), ...runs.filter((state) => !state.run.parentSessionId).map((state) => remoteRunRow(computer, state)), ...doneRows];
   });
+}
+
+/**
+ * Which companion a session of that computer's list is the chat of (#424): its current chat (`sessionId`), or an earlier
+ * one in the same folder. A computer doesn't send its folders, but a session's `projectId` is its folder's, so a session
+ * with the same `projectId` as a companion's current chat sits in that companion's folder, as this computer's sidebar
+ * leaves out every session in a local companion's folder. A list without companions (a computer from before them,
+ * 1.6.0-beta.16) marks nothing.
+ */
+export function companionChats(list: Pick<RemoteSessions, 'sessions' | 'companions'>): (session: Pick<RemoteSession, 'id' | 'projectId'>) => RemoteCompanion | null {
+  const companions = list.companions ?? [];
+  if (!companions.length) return () => null;
+  const byChat = new Map<string, RemoteCompanion>();
+  for (const c of companions) if (c.sessionId) byChat.set(c.sessionId, c);
+  const byFolder = new Map<string, RemoteCompanion>();
+  for (const s of list.sessions) {
+    const c = byChat.get(s.id);
+    if (c && !byFolder.has(s.projectId)) byFolder.set(s.projectId, c);
+  }
+  return (session) => byChat.get(session.id) ?? byFolder.get(session.projectId) ?? null;
 }
 
 /** A companion's chat on another computer: the Companions section shows it, the session groups leave it out. */

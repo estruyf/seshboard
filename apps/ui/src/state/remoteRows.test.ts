@@ -386,7 +386,8 @@ describe('companions on another computer (#424)', () => {
     ...extra,
   });
   const list: RemoteSessions = {
-    sessions: [session('chat', 'idle', { unread: true }), session('work', 'working')],
+    // A companion's chat runs in its own folder (`~/.seshboard/companions/<id>`), so it has its own projectId.
+    sessions: [session('chat', 'idle', { unread: true, projectId: 'c0c0c0c0c0c0c0c0', projectName: 'Innie' }), session('work', 'working')],
     prompts: [],
     companions: [companion('c1', 'Innie', 'chat', { appearance: 'face', body: 'cup', color: 'teal', working: 2, needsYou: 1, state: 'needs-you' }), companion('c2', 'Later', null)],
   };
@@ -397,6 +398,20 @@ describe('companions on another computer (#424)', () => {
     expect(chat.remote?.companionChat).toEqual({ id: 'c1', name: 'Innie' });
     expect(isRemoteCompanionChat(chat)).toBe(true);
     expect(rows.filter((r) => !isRemoteCompanionChat(r)).map((r) => r.id)).toEqual(['remote:m1:work']);
+  });
+
+  it("marks the companion's earlier chats in its folder too, and nothing else", () => {
+    const withOld: RemoteSessions = { ...list, sessions: [...list.sessions, session('old-chat', 'idle', { projectId: 'c0c0c0c0c0c0c0c0', projectName: 'Innie' }), session('innie-project', 'idle', { projectName: 'Innie' })] };
+    const rows = remoteRows([mystic], new Map([['m1', withOld]]));
+    expect(rows.filter(isRemoteCompanionChat).map((r) => r.id)).toEqual(['remote:m1:chat', 'remote:m1:old-chat']);
+    // A project that happens to share the companion's name stays a session.
+    expect(rows.find((r) => r.id === 'remote:m1:innie-project')?.remote?.companionChat).toBeUndefined();
+  });
+
+  it('keeps the chat out of the groups on Mine and on All alike', () => {
+    const rows = remoteRows([{ ...mystic, mineHere: [] }], new Map([['m1', list]]));
+    const split = splitByScope(rows, new Map([['m1', 'mine' as const]]));
+    expect([...split.shown, ...split.hidden].filter((r) => !isRemoteCompanionChat(r)).map((r) => r.id)).toEqual(['remote:m1:work']);
   });
 
   it('marks nothing on a computer from before companions', () => {
