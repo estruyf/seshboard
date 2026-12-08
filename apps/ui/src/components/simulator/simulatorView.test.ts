@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Simulator, SimulatorHelperState, SimulatorSetup } from '@seshboard/protocol/client';
-import { chooseSimulator, heldByOther, noSimulatorsLine, panelBody, setupProblems, setupRows, simulatorLabel } from './simulatorView.ts';
+import { chooseSimulator, heldByOther, helperProgressLine, noSimulatorsLine, panelBody, setupProblems, setupRows, simulatorLabel } from './simulatorView.ts';
 
 const sim = (id: string, rest: Partial<Simulator> = {}): Simulator => ({ id, platform: 'ios', name: id, os: 'iOS 27.2', booted: false, busy: null, heldBy: null, ...rest });
 const helper = (rest: Partial<SimulatorHelperState> = {}): SimulatorHelperState => ({ status: 'running', version: '0.2.1', progress: null, error: null, ...rest });
@@ -68,6 +68,10 @@ describe('setupRows', () => {
     expect(setupProblems(rows)).toEqual([]);
   });
 
+  it('shows the version without repeating the name Xcode', () => {
+    expect(setupRows(setup({ xcode: 'Xcode 27.0' }), 'darwin')[0]!.state).toBe('27.0');
+  });
+
   it('says how to fix a missing Xcode and Android SDK', () => {
     const problems = setupProblems(setupRows(setup({ xcode: null, androidSdk: null }), 'darwin'));
     expect(problems.map((r) => [r.id, r.state])).toEqual([['xcode', 'Not installed'], ['android', 'Not found']]);
@@ -93,6 +97,17 @@ describe('setupRows', () => {
 
   it('says SimDeck is not available where it cannot run', () => {
     expect(setupRows(setup({ helper: helper({ status: 'unsupported', error: 'No build for this CPU.' }) }), 'linux').at(-1)).toMatchObject({ ok: false, state: 'Not available here', fix: 'No build for this CPU.', action: null });
+  });
+});
+
+describe('helperProgressLine', () => {
+  it('says what SimDeck is doing while it is the reason for the wait', () => {
+    expect(helperProgressLine(helper({ status: 'downloading', progress: 0.5 }))).toBe('Downloading SimDeck… 50%');
+    expect(helperProgressLine(helper({ status: 'downloading', progress: null }))).toBe('Downloading SimDeck…');
+    expect(helperProgressLine(helper({ status: 'starting' }))).toBe('Starting SimDeck…');
+    expect(helperProgressLine(helper({ status: 'running' }))).toBeNull();
+    expect(helperProgressLine(helper({ status: 'failed' }))).toBeNull();
+    expect(helperProgressLine(undefined)).toBeNull();
   });
 });
 

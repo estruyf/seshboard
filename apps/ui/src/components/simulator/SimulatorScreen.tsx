@@ -8,6 +8,7 @@ import { useWindowSeen } from '../../state/streamWatch.ts';
 import { toast } from '../../state/toastStore.ts';
 import { createRefresher, type Refresher } from './refreshPacing.ts';
 import { gestureOf } from './screenPoint.ts';
+import { helperProgressLine } from './simulatorView.ts';
 import { createTypeBuffer, typedText, type TypeBuffer } from './typeBuffer.ts';
 
 /** The last picture the engine sent, as the engine gave it: what Screenshot to message attaches. */
@@ -38,6 +39,7 @@ export function SimulatorScreen({ simulator, shotRef }: { simulator: Simulator; 
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const seen = useWindowSeen();
+  const helperLine = helperProgressLine(useSimulators((s) => s.setup?.helper));
   const id = simulator.id;
   const [picture, setPicture] = useState<{ src: string; width: number; height: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,7 +160,7 @@ export function SimulatorScreen({ simulator, shotRef }: { simulator: Simulator; 
         ) : (
           <div className="absolute inset-0 flex items-center justify-center gap-2 text-ui text-muted" role="status" data-simulator-waiting>
             <LoaderCircle size={14} className="animate-spin" aria-hidden />
-            Waiting for the screen…
+            {helperLine ?? 'Waiting for the screen…'}
           </div>
         )}
         {ripple && (

@@ -67,7 +67,8 @@ export function setupRows(setup: SimulatorSetup, platform: string): SetupRow[] {
       label: 'Xcode',
       ok: setup.xcode !== null,
       busy: false,
-      state: setup.xcode ?? 'Not installed',
+      // The engine reports it as "Xcode 27.0"; the row's label says Xcode already.
+      state: setup.xcode?.replace(/^Xcode\s+/, '') ?? 'Not installed',
       fix: setup.xcode ? null : 'Install Xcode from the App Store and open it once, so it can finish its setup. It brings the iOS Simulators.',
       action: null,
     });
@@ -104,6 +105,14 @@ export function setupRows(setup: SimulatorSetup, platform: string): SetupRow[] {
       break;
   }
   return rows;
+}
+
+/** What SimDeck is doing now when it is the reason the screen isn't there yet ("Downloading SimDeck… 42%"); null otherwise. */
+export function helperProgressLine(helper: SimulatorSetup['helper'] | undefined): string | null {
+  if (!helper) return null;
+  if (helper.status === 'downloading') return `Downloading SimDeck…${percent(helper.progress)}`;
+  if (helper.status === 'starting') return 'Starting SimDeck…';
+  return null;
 }
 
 /** The rows to show in the panel's empty state: what needs something from you, and what is being set up now. */
