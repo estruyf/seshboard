@@ -1,0 +1,183 @@
+# Companions
+
+A companion is an agent you name, that stays in Seshboard and works across your projects. You message it from the app, the phone or another session. It starts sessions for you, follows them, remembers what it learnt, and looks for work while you are away. Inspired by OpenAI's [Dots](https://openai.com/index/introducing-dots/) (an always-on agent in ChatGPT), built from parts Seshboard already has.
+
+```
+Sidebar
+  ★ Nova            XYZ, seshboard          2 working · 1 question
+  ★ Atlas           A                       idle
+  Projects
+    XYZ
+      Fix login on Windows   (started by Nova)
+      ...
+```
+
+Status: plan. Nothing here is built yet.
+
+## Why
+
+Today every piece of work starts with you: you open a session, write the prompt, watch it, and carry what one session learnt to the next. The orchestrator helps for one job in one project, and you close it when the job is done. Nothing stays between jobs, nothing spans projects, and nothing looks for work by itself.
+
+## A companion is not an orchestrator
+
+Both stay separate features. They share code (the bridge, `createSession`, the queue), not a concept.
+
+| | Orchestrator | Companion |
+|---|---|---|
+| Lifetime | One job, then you close it | Always there |
+| Who starts work | You, with one goal | You, or the companion after a background look |
+| Scope | One project | One or more projects |
+| Memory | The session's transcript | Its own notes, kept across jobs |
+| Name | A session title | A name you give it, used as an address |
+| Where | Run as › Orchestrator in New session | Its own section at the top of the sidebar, and Settings › Companions |
+
+A companion starts an orchestrator for a large job: Nova sees five related fixes in XYZ, starts an orchestrator there and follows it to the end.
+
+## The parts
+
+### 1. A companion
+
+| Field | What it is |
+|---|---|
+| Name | Given by you. Setup suggests one from a short built-in list (Nova, Atlas, Juno…). Unique per computer, up to 24 characters, no `@` or spaces. Rename in its menu. |
+| Projects | All, or the ones you pick. One project is a valid setup. Two companions may share a project. |
+| Profile | The Claude Code or provider profile it runs with. Work and personal stay apart this way. |
+| Model and effort | Its own defaults. Sessions it starts use each project's defaults. |
+| Notes | A Markdown file in `~/.seshboard/companions/<id>/notes.md`. It reads them at each start and updates them after each task. You read and edit them too. |
+| Instructions | Your own text for how it works (up to 16,000 characters), as Orchestrator instructions are per project. |
+| Background look | Off, or a schedule (see 5). |
+
+You can have several companions. Each gets its own pinned row, notes and history.
+
+### 2. Its session
+
+- **One long-lived session per companion**, in its own folder (`~/.seshboard/companions/<id>/`), not in a project. When the context fills, Seshboard compacts it or continues in a fresh session with the notes and a brief (as `hand_off` does). The row stays the same.
+- **Its role** is a `COMPANION_PROMPT` after the agent's system prompt: who it is (its name), which projects it reaches, that it delegates work to sessions and keeps its notes, then your instructions.
+- **Its tools** come from the same MCP script as the orchestrator's (`apps/desktop/src/orchestratorMcp/`), in a new `companion` role. See 4.
+- **Sessions it starts** sit under their project, with "Started by Nova" in their header and a link back. The companion's row lists them too.
+
+### 3. Its name is an address
+
+- **In the app:** `@Nova` at the start of a message in any session's composer sends the message to Nova, with that session as context. The session's own agent gets nothing.
+- **From other agents:** `find_sessions` and `list_computers` return companions as targets for `message_session` (from #419). Any session asks Nova for help by name, behind the same card as a first message.
+- **On the phone:** each companion is a chat at the top of the remote app.
+- **In notifications:** "Nova: the Windows build passes." `notify_me` from a companion carries its name.
+- **Later:** Slack or Teams, through the same channel as the remote app.
+
+### 4. Tools in the `companion` role
+
+| Tool | Card | Change |
+|---|---|---|
+| `start_session` | Yes, until you allow it per project | Takes `project` (one of its projects), and `computer` as today |
+| `start_orchestrator` | Yes | New: an orchestrator in one of its projects, with a goal |
+| `list_sessions`, `read_session`, `find_sessions` | No | Across its projects, not one |
+| `message_session`, `wait_for_session` | First time per target | From #419 |
+| `read_notes`, `write_notes` | No | Its own notes file only |
+| `notify_me` | No | With its name, same limits as today |
+| `usage`, `start_later` | As today | As today |
+| The automation tools (pipelines, triggers, schedules, actions) | As today | Take `project` |
+
+Every start goes through `createSession`, behind the focus and usage limits. A session it starts uses that project's mode, model, worktree base and instructions. A companion never picks a mode that skips permission prompts.
+
+### 5. Background look (opt-in)
+
+What makes a companion more than a chat: while you are away, it looks for work and suggests it.
+
+- **When:** on a schedule you set (every hour, at 8:00 on weekdays), never by itself.
+- **What it reads:** its projects' recent sessions, git state, open pull requests and their checks, triggers' recent events, failing project actions. Through the read-only tools only.
+- **What it may do:** write suggestions to its Activity feed and its notes, and `notify_me` for something urgent. A read-only PreToolUse hook (a check that runs before each tool call) refuses anything else: no starts, no edits, no messages.
+- **What you do:** each suggestion has Start, Not now and Never for this. Start sends it to the companion as a task. Your choices go into its notes, so it learns what you want.
+- **Cost:** each look is one turn. The Activity feed shows its tokens, and Usage counts them under the companion.
+
+### 6. Rules
+
+The approval card stays the gate. Rules only lower the number of cards.
+
+- **Per companion, per project:** Ask (default), Allow or Block for starting sessions, starting orchestrators, messaging sessions and each automation tool.
+- **Built-in, never changed:** no bypass mode, no deletes outside the Trash guard, no tool from the background look that writes.
+- **Shown in Settings › Companions › Nova › Rules** as one list, with when each rule last applied.
+
+### 7. Activity
+
+One feed per companion, above its conversation:
+
+- What it started, and each session's state (working, waiting for you, done, failed).
+- Questions waiting for you, from it or from a session it started.
+- Suggestions from the background look.
+- Its tokens today and this week.
+
+The phone shows the same feed in the companion's chat.
+
+### 8. The mobile app
+
+Companions are the first thing on the phone, because a companion is what you talk to when you are away from the computer.
+
+- **Home:** a Companions strip above the sessions (`Home.tsx`), one chip per companion with its state (idle, working, a question waiting). A badge counts its questions and new suggestions.
+- **The companion's chat:** tapping a chip opens its conversation, as a session opens today (`SessionView.tsx`), with the Activity feed above it in a bar that opens a sheet (as the orchestrator's overview does in `OrchestratorParts.tsx`).
+- **Voice and photos:** the message box takes dictation, photos and files, as `session.send` already does.
+- **Suggestions:** each one is a card with Start, Not now and Never for this. Swipe right starts it, swipe left is Not now (`SwipeRow.tsx`).
+- **Questions:** a question from the companion or a session it started shows in Needs you (`NeedsYouCard.tsx`), with the companion's name.
+- **Sessions drawer:** a Companions group at its top (`SessionsDrawer.tsx`). Sessions a companion started show "Started by Nova".
+- **Notifications:** pushes carry the companion's name and open its chat. Settings on the phone gets a switch per companion.
+- **New companion:** not on the phone in the first phases. Rename, Pause and Notes (read only) are in the chat's menu.
+- **Palette:** *Message Nova* and *Go to Nova* in the phone's palette (`Palette.tsx`).
+- **Contract:** `sessions.list` sends the companions (`RemoteSessions.companions`: id, name, state, counts, its session id), a new list goes out on `companions.changed`, and `companion.suggestion` answers a card. All behind `REMOTE_FEATURE_COMPANIONS` in `hello`, so an older computer shows no strip. The pure parts (the strip's order, the badge count) live in `apps/remote/src/lib` with tests next to them.
+
+### 9. Across computers (#419)
+
+Dmi's #419 gives a companion its reach on paired computers. Phase 1 (read and follow) and Phase 2 (messages) are what a companion needs.
+
+- **Home computer:** a companion lives on one computer. Other computers see it as a target there, by name.
+- **Agent origin:** "Started by Nova on mystic" uses #419's origin, so the companion's name must travel with each call.
+- **Policy:** #419's Incoming and Outgoing levels apply to companions as to any session. A companion gets no higher level.
+- **Same-computer links:** #419's open question 5. A companion needs it on one computer too, so the answer here is yes: one code path everywhere.
+- **Home computer asleep:** messages wait in #419's outbox. Moving a companion to another computer is a later step.
+
+## Data
+
+New tables, user data that must survive a cache rebuild (add them to the list in `AGENTS.md`):
+
+| Table | What it holds |
+|---|---|
+| `companions` | id, name, profile, model, effort, instructions, background schedule, home session id, created |
+| `companion_projects` | companion id, project id (none means all) |
+| `companion_sessions` | companion id, session id, kind (worker, orchestrator, its own session), started at |
+| `companion_rules` | companion id, project id, tool, Ask, Allow or Block |
+| `companion_suggestions` | companion id, text, project, state (new, started, not now, never), created |
+
+The notes stay a file in `~/.seshboard/companions/<id>/`, through `seshboardHome()`, so device sync and you can read them.
+
+## UI
+
+- **Sidebar:** a Companions section above Projects, one row per companion with its state (idle, working, a question). New companion… at its end.
+- **New companion:** a short dialog: name (with a suggestion), projects, profile. The rest has defaults.
+- **The companion's page:** its conversation, the Activity feed above it, and its menu (Rename, Notes, Rules, Pause, Delete).
+- **Settings › Companions:** each companion's fields, Rules and background look.
+- **Command palette:** *Message Nova*, *Go to Nova*, *New companion*.
+- **Session header:** "Started by Nova", which opens the companion.
+
+## Phases
+
+1. **Core:** `companions`, `companion_projects`, `companion_sessions`. New companion, the sidebar row, its long-lived session and role, its notes, the `companion` role with `start_session` and the read tools across projects, "Started by", the palette commands. This computer only.
+2. **Address and phone:** `@Nova` in the composer, a companion as a `message_session` target, `notify_me` with its name. On the phone: the Companions strip on Home, the companion's chat, the drawer group, Needs you with its name, pushes that open its chat, `REMOTE_FEATURE_COMPANIONS`. Suggestion cards follow in phase 4, the Activity sheet in phase 3.
+3. **Activity and rules:** the Activity feed, `companion_rules`, `start_orchestrator`.
+4. **Background look:** the schedule, the read-only hook, `companion_suggestions`, Start, Not now and Never.
+5. **Across computers:** after #419 Phases 1 and 2. Companions as targets on paired computers, origin with the name.
+
+## Testing
+
+- Pure modules for the role prompt, the rules, the `@name` parse and the suggestion states, with tests next to them.
+- Engine tests with real SQLite and a fake SDK: a companion starts a session in one of its projects and is refused in another, a rule set to Block refuses without a card, the background look's hook refuses a write, the long-lived session continues after a fresh start with its notes.
+- `scripts/remote-demo.ts` sends companions, so the phone shows the strip and a chat without a computer.
+- A smoke step: create a companion in the demo home folder, send it a task, see "Started by" on the new session.
+- Live, opt-in, in a throwaway repository only: a companion starts a Haiku session and reads its brief.
+
+## Open questions
+
+1. **Context limit:** compact the companion's session, or always continue in a fresh one with notes and a brief?
+2. **Default projects for a new companion:** all, or none until you pick?
+3. **Notes:** one file, or a folder the companion organises (people, projects, decisions)?
+4. **Does a companion appear inside each project** as a row too, or only at the top? Leaning to only at the top.
+5. **Background look without a schedule:** after a trigger fires, or when you return to the computer?
+6. **Device sync:** sync companions and their notes between your computers, or keep one home computer?
+7. **Providers:** run a companion with Copilot or Codex from the start, or Claude Code first?
