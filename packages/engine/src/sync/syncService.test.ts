@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 /** Tests that push and pull through real Git repositories: 1-2s here, past the 5s default on a busy CI runner. */
 const GIT = { timeout: 30_000 };
-import { ProjectAction, TriggerSettings, type SyncApplied } from '@seshboard/protocol';
+import { ProjectAction, TriggerSettings, type SyncApplied, type SyncStatus } from '@seshboard/protocol';
 import { ActionStore } from '../actions/actionStore.ts';
 import { createAppStateStore } from '../db/appState.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
@@ -106,6 +106,8 @@ interface DeviceOptions {
   partsOff?: string[];
   /** Your canvases, in `canvases` in the device's home folder. */
   canvases?: boolean;
+  /** Each status the service sends out (`sync.changed`). */
+  changed?: (status: SyncStatus) => void;
 }
 
 /** One device: its own config folders, data folder, SQLite file and keychain, against a shared sync location. */
@@ -181,7 +183,7 @@ function device(name: string, options: DeviceOptions = {}) {
     platform: options.platform ?? 'darwin',
     defaultDeviceName: name,
     log: () => {},
-    changed: () => {},
+    changed: options.changed ?? (() => {}),
     applied: (summary) => applied.push(summary),
     manual: true,
     scryptCost: CHEAP,
@@ -508,6 +510,40 @@ describe('projects in sync', () => {
     expect(c.service.projects().find((p) => p.path === loose)).toMatchObject({ state: 'noRemote', projectId: '' });
     const made = c.linker.syncWithoutRemote(loose);
     expect(made).toMatch(/^local:/);
+  });
+
+  it('takes each ignored project out of the issues at once, several in a row, while a sync runs', async () => {
+    const shared = join(tempDir('cloud'), 'sync');
+    const a = device('A');
+    const ids = ['one', 'two', 'three'].map((name) => {
+      const root = repo({ origin: `git@github.com:acme/${name}.git` });
+      a.folders.push(root);
+      write(join(memoryDirFor(a.claude, root), 'arch.md'), memory('arch', 'How it is built', name));
+      return `github.com/acme/${name}`;
+    });
+    await a.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+
+    const sent: SyncStatus[] = [];
+    const b = device('B', { changed: (status) => sent.push(status) });
+    await b.service.setUp({ backend: { kind: 'folder', path: shared }, mode: 'merge' });
+    const missing = () => b.service.status().issues.filter((i) => i.kind === 'projectNotHere').map((i) => i.projectId);
+    expect(missing().sort()).toEqual([...ids].sort());
+
+    // A sync is under way when the first Ignore comes in, as after a click a moment ago.
+    const running = b.service.syncNow('busy');
+    for (const [n, id] of ids.entries()) {
+      sent.length = 0;
+      b.linker.unlink(id);
+      b.service.projectsChanged();
+      // Sent before any sync finishes: the issue is gone from the status the windows get.
+      expect(sent.length).toBeGreaterThan(0);
+      expect(sent.at(-1)!.issues.map((i) => i.projectId)).not.toContain(id);
+      expect(missing()).toHaveLength(ids.length - n - 1);
+    }
+    await running;
+    await b.service.syncNow();
+    expect(missing()).toEqual([]);
+    expect(b.service.projects().filter((p) => ids.includes(p.projectId)).every((p) => p.state === 'notHere' && p.how === 'manual')).toBe(true);
   });
 
   it('counts project memory in What to sync before sync is set up', async () => {

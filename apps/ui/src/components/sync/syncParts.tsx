@@ -87,20 +87,34 @@ export function RecoveryKeyBox({ recoveryKey }: { recoveryKey: string }) {
 }
 
 /**
+ * How the Overview hides a project once a fix for it goes out (`IssueSettling` in syncView.ts): Ignore hides it before
+ * the engine answers and brings it back with the error if the engine refuses; Locate… and Clone here hide it once done.
+ */
+export interface IssueSettle {
+  hide(projectId: string): void;
+  restore(projectId: string, error: string): void;
+  error(projectId: string): string | null;
+}
+
+/**
  * Clone here, Locate… and Ignore for a synced project that isn't on this device (or has moved): Clone here for a GitHub
  * repository while Clone from GitHub is on; Locate… refuses a folder whose remote is another repository's, and says why.
+ * Busy shows on this row only: the other rows' actions stay on.
  */
-export function ProjectFixActions({ project, client, onChanged, ignore = true }: { project: SyncProject; client: SyncClient | null; onChanged(): void; ignore?: boolean }) {
+export function ProjectFixActions({ project, client, onChanged, ignore = true, settle }: { project: SyncProject; client: SyncClient | null; onChanged(): void; ignore?: boolean; settle?: IssueSettle }) {
   const cloneEnabled = useCloneEnabled();
   const [busy, setBusy] = useState<'clone' | 'locate' | 'ignore' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [ownError, setError] = useState<string | null>(null);
+  const error = ownError ?? settle?.error(project.projectId) ?? null;
   const repo = githubRepoOf(project.projectId);
-  const run = async (kind: 'clone' | 'locate' | 'ignore', work: () => Promise<unknown>) => {
+  const id = project.projectId;
+  /** Runs one fix; `work` answers false when nothing was done (the folder picker cancelled). */
+  const run = async (kind: 'clone' | 'locate', work: () => Promise<boolean>) => {
     if (!client || busy) return;
     setBusy(kind);
     setError(null);
     try {
-      await work();
+      if (await work()) settle?.hide(id);
       onChanged();
     } catch (e) {
       setError(message(e));
@@ -108,15 +122,34 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true }:
       setBusy(null);
     }
   };
+  // Ignore is quick and rarely fails: the row goes at once when the Overview can hide it, and comes back if it fails.
+  const ignoreIt = async () => {
+    if (!client || busy) return;
+    setError(null);
+    if (settle) settle.hide(id);
+    else setBusy('ignore');
+    try {
+      await client.call('sync.unlinkProject', { projectId: id });
+      onChanged();
+    } catch (e) {
+      if (settle) settle.restore(id, message(e));
+      else setError(message(e));
+    } finally {
+      setBusy(null);
+    }
+  };
   const locate = () =>
     run('locate', async () => {
       const path = await window.seshboard?.pickFolder();
-      if (path) await client!.call('sync.linkProject', { projectId: project.projectId, path });
+      if (!path) return false;
+      await client!.call('sync.linkProject', { projectId: id, path });
+      return true;
     });
   const clone = () =>
     run('clone', async () => {
       const root = await cloneRepo(client!, repo!);
-      await client!.call('sync.linkProject', { projectId: project.projectId, path: root });
+      await client!.call('sync.linkProject', { projectId: id, path: root });
+      return true;
     });
   return (
     <div className="grid justify-items-end gap-1">
@@ -130,8 +163,8 @@ export function ProjectFixActions({ project, client, onChanged, ignore = true }:
           Locate…
         </Button>
         {ignore && (
-          <Button size="sm" variant="quiet" disabled={busy !== null} onClick={() => void run('ignore', () => client!.call('sync.unlinkProject', { projectId: project.projectId }))} data-sync-project-ignore={project.projectId}>
-            Ignore
+          <Button size="sm" variant="quiet" disabled={busy !== null} aria-busy={busy === 'ignore'} onClick={() => void ignoreIt()} data-sync-project-ignore={project.projectId}>
+            {busy === 'ignore' ? 'Ignoring…' : 'Ignore'}
           </Button>
         )}
       </div>

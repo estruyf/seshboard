@@ -346,22 +346,22 @@ export function createSync(deps: SyncDeps) {
     'sync.projects': async ({ scan }) => ({ projects: scan ? await service.scanProjects() : service.projects() }),
     'sync.linkProject': async ({ projectId, path }) => {
       linker.link(projectId, await folderForProject(projectId, path));
-      service.queue('link', 0);
+      service.projectsChanged();
       return {};
     },
     'sync.unlinkProject': ({ projectId }) => {
       linker.unlink(projectId);
-      service.queue('link', 0);
+      service.projectsChanged();
       return {};
     },
     'sync.keepProjectHere': ({ projectId, path }) => {
       linker.keepHere(projectId, path);
-      service.queue('link', 0);
+      service.projectsChanged();
       return {};
     },
     'sync.syncWithoutRemote': ({ path }) => {
       const projectId = linker.syncWithoutRemote(path);
-      service.queue('link', 0);
+      service.projectsChanged();
       return { projectId };
     },
     'sync.prepareEncryption': ({ passphrase }) => service.prepareEncryption(passphrase),

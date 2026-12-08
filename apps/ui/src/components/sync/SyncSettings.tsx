@@ -3,16 +3,16 @@ import { Brain, FolderGit2, FolderSearch, KeyRound, Laptop, MoreHorizontal, Penc
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
 import { Menu } from '../Menu.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SyncActivityEntry, SyncDevice, SyncIssue, SyncProject, SyncStatus } from '@seshboard/protocol/client';
 import { useMinute } from '../focus/useMinute.ts';
 import { restartIdleForSync, useSync } from '../../state/syncStore.ts';
-import { deviceDetail, isProjectIgnored, isProjectToFix, projectStateText, statusLine, syncedAgo } from '../../state/syncView.ts';
+import { deviceDetail, isProjectIgnored, isProjectToFix, NO_SETTLING, projectStateText, settleHide, settlePrune, settleRestore, statusLine, syncedAgo, visibleIssues, type IssueSettling } from '../../state/syncView.ts';
 import { Button } from '../ui/Button.tsx';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { SyncDialogs } from './SyncDialogs.tsx';
-import { ChooseClone, message, ProjectFixActions, SyncBlock, SyncRow, useSyncClient, usePathText, type SyncClient } from './syncParts.tsx';
+import { ChooseClone, message, ProjectFixActions, SyncBlock, SyncRow, useSyncClient, usePathText, type IssueSettle, type SyncClient } from './syncParts.tsx';
 
 /** What sync covers, for the page while it is off (the design's four points). */
 const POINTS = [
@@ -79,6 +79,24 @@ function useSyncLists(client: SyncClient | null, status: SyncStatus) {
   return { devices, projects, activity, reload };
 }
 
+/**
+ * The engine's issues without the projects a fix just went out for, so each Ignore takes effect at once: the engine's
+ * status follows a moment later, and a failed fix brings its row back with the error.
+ */
+function useSettledIssues(issues: SyncIssue[]): { issues: SyncIssue[]; settle: IssueSettle } {
+  const [settling, setSettling] = useState<IssueSettling>(NO_SETTLING);
+  useEffect(() => setSettling((s) => settlePrune(s, issues)), [issues]);
+  const settle = useMemo<IssueSettle>(
+    () => ({
+      hide: (projectId) => setSettling((s) => settleHide(s, projectId)),
+      restore: (projectId, error) => setSettling((s) => settleRestore(s, projectId, error)),
+      error: (projectId) => settling.errors.get(projectId) ?? null,
+    }),
+    [settling.errors],
+  );
+  return { issues: useMemo(() => visibleIssues(issues, settling), [issues, settling]), settle };
+}
+
 /** The parts of Settings › Sync, in the list on the left. */
 type SyncTab = 'overview' | 'projects' | 'devices' | 'activity';
 
@@ -91,6 +109,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
   const client = useSyncClient();
   const now = useMinute();
   const { devices, projects, activity, reload } = useSyncLists(client, status);
+  const { issues, settle } = useSettledIssues(status.issues);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<SyncTab>('overview');
@@ -112,7 +131,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
   const busy = syncing || status.state === 'syncing';
   const toFix = projects.filter(isProjectToFix);
   const tabs: Array<{ id: SyncTab; label: string; detail: string; tone?: string }> = [
-    { id: 'overview', label: 'Overview', detail: status.issues.length ? `${status.issues.length} to fix` : 'Nothing to fix', tone: status.issues.length ? 'text-caution' : undefined },
+    { id: 'overview', label: 'Overview', detail: issues.length ? `${issues.length} to fix` : 'Nothing to fix', tone: issues.length ? 'text-caution' : undefined },
     { id: 'projects', label: 'Projects', detail: toFix.length ? `${toFix.length} not linked here` : `${projects.filter((p) => p.state === 'linked').length} matched`, tone: toFix.length ? 'text-caution' : undefined },
     { id: 'devices', label: 'Devices', detail: `${devices.length} ${devices.length === 1 ? 'device' : 'devices'}` },
     { id: 'activity', label: 'Activity', detail: activity[0] ? `Last ${syncedAgo(activity[0].at, now)}` : 'Nothing yet' },
@@ -172,7 +191,7 @@ function SyncOn({ status }: { status: SyncStatus }) {
             })}
           </nav>
           <div className="min-w-0" data-sync-panel={tab}>
-            {tab === 'overview' && <SyncOverview status={status} projects={projects} client={client} onChanged={reload} onShowProjects={() => setTab('projects')} />}
+            {tab === 'overview' && <SyncOverview status={status} issues={issues} settle={settle} projects={projects} client={client} onChanged={reload} onShowProjects={() => setTab('projects')} />}
             {tab === 'projects' && <SyncProjects projects={projects} toFix={toFix} client={client} onChanged={reload} />}
             {tab === 'devices' && (
               <SyncBlock title="Devices" attr="data-sync-devices">
@@ -204,13 +223,13 @@ function SyncOn({ status }: { status: SyncStatus }) {
 }
 
 /** What needs you, the notices, and the settings of the sync: what to sync, profiles, encryption, turning it off. */
-function SyncOverview({ status, projects, client, onChanged, onShowProjects }: { status: SyncStatus; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
+function SyncOverview({ status, issues, settle, projects, client, onChanged, onShowProjects }: { status: SyncStatus; issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
   const open = useSync((s) => s.open);
   const notices = useSync((s) => s.notices);
   const [restarting, setRestarting] = useState(false);
   return (
     <>
-      {(status.state === 'paused' && status.lastError) || status.state === 'locked' || notices.size > 0 || status.issues.length > 0 ? (
+      {(status.state === 'paused' && status.lastError) || status.state === 'locked' || notices.size > 0 || issues.length > 0 ? (
         <section className="grid gap-3 pb-5">
           {status.state === 'paused' && status.lastError && <Notice tone="error">{status.lastError}</Notice>}
           {status.state === 'locked' && (
@@ -240,7 +259,7 @@ function SyncOverview({ status, projects, client, onChanged, onShowProjects }: {
               New settings reached {notices.size} running {notices.size === 1 ? 'session' : 'sessions'}. {notices.size === 1 ? 'It uses' : 'They use'} them after a restart.
             </Notice>
           )}
-          {status.issues.length > 0 && <IssueList issues={status.issues} projects={projects} client={client} onChanged={onChanged} onShowProjects={onShowProjects} />}
+          {issues.length > 0 && <IssueList issues={issues} settle={settle} projects={projects} client={client} onChanged={onChanged} onShowProjects={onShowProjects} />}
         </section>
       ) : (
         <p className="pb-5 text-ui text-muted" data-sync-all-good>
@@ -483,7 +502,7 @@ function IncludeHeld({ itemId, label, client, onChanged }: { itemId: string; lab
  * Sync needs you, in Settings › Sync: every issue with what fixes it. Projects not on this device show the first few;
  * the rest are one row that opens Projects, so a long list never pushes the rest of the page away.
  */
-function IssueList({ issues, projects, client, onChanged, onShowProjects }: { issues: SyncIssue[]; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
+function IssueList({ issues, settle, projects, client, onChanged, onShowProjects }: { issues: SyncIssue[]; settle: IssueSettle; projects: SyncProject[]; client: SyncClient | null; onChanged(): void; onShowProjects(): void }) {
   const projectIssues = issues.filter((i) => PROJECT_ISSUE_KINDS.has(i.kind));
   const shown = [...issues.filter((i) => !PROJECT_ISSUE_KINDS.has(i.kind)), ...projectIssues.slice(0, PROJECT_ISSUES_SHOWN)];
   const more = projectIssues.length - PROJECT_ISSUES_SHOWN;
@@ -506,7 +525,7 @@ function IssueList({ issues, projects, client, onChanged, onShowProjects }: { is
                 issue.kind === 'heldItem' && issue.itemId ? (
                   <IncludeHeld itemId={issue.itemId} label={issue.label.replace(/ stays on this device$/, '')} client={client} onChanged={onChanged} />
                 ) : project && (issue.kind === 'projectNotHere' || issue.kind === 'projectMoved') ? (
-                  <ProjectFixActions project={project} client={client} onChanged={onChanged} />
+                  <ProjectFixActions project={project} client={client} onChanged={onChanged} settle={settle} />
                 ) : project && issue.kind === 'chooseClone' ? (
                   <ChooseClone project={project} client={client} onChanged={onChanged} />
                 ) : issue.kind === 'canvasConflict' ? (

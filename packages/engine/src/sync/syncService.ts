@@ -216,6 +216,15 @@ export class SyncService {
     void this.syncNow('session').catch(() => {});
   }
 
+  /**
+   * A project linked, ignored or kept here by hand: the status goes out at once, so the issue it fixes leaves Settings ›
+   * Sync now, not after the sync it queues (a Git pull and push take seconds, and a second change waits for both runs).
+   */
+  projectsChanged(): void {
+    this.emit();
+    this.queue('link', 0);
+  }
+
   /** Runs a sync now; one already running gets one more after it. */
   /**
    * Syncs a held item as it is now: you looked and it holds no secret. Kept by the hash of its files, so a later change

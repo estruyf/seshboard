@@ -249,6 +249,48 @@ export function isProjectToFix(project: Pick<SyncProject, 'state' | 'how'>): boo
   return (project.state === 'notHere' && project.how === null) || project.state === 'moved' || project.state === 'choose';
 }
 
+/**
+ * The projects in Settings › Sync's Overview that a fix just went out for (Ignore, Locate…, Clone here), and why one
+ * came back. They leave the list at once, before the engine's next status, so several Ignores in a row each take effect
+ * without waiting for the sync each one starts.
+ */
+export interface IssueSettling {
+  hidden: ReadonlySet<string>;
+  /** What went wrong, by project: the fix failed and its row is back. */
+  errors: ReadonlyMap<string, string>;
+}
+
+export const NO_SETTLING: IssueSettling = { hidden: new Set(), errors: new Map() };
+
+/** A fix went out for a project: its issues leave the list, and an earlier error for it goes. */
+export function settleHide(settling: IssueSettling, projectId: string): IssueSettling {
+  const errors = new Map(settling.errors);
+  errors.delete(projectId);
+  return { hidden: new Set(settling.hidden).add(projectId), errors };
+}
+
+/** The fix failed: the project's issues come back, with why. */
+export function settleRestore(settling: IssueSettling, projectId: string, error: string): IssueSettling {
+  const hidden = new Set(settling.hidden);
+  hidden.delete(projectId);
+  return { hidden, errors: new Map(settling.errors).set(projectId, error) };
+}
+
+/**
+ * Forgets the hidden projects the engine's status no longer lists (the fix is in), so a project that needs fixing again
+ * later shows up again. The same object when nothing changed, so a React state setter skips the render.
+ */
+export function settlePrune(settling: IssueSettling, issues: readonly SyncIssue[]): IssueSettling {
+  const listed = new Set(issues.flatMap((i) => (i.projectId ? [i.projectId] : [])));
+  const hidden = [...settling.hidden].filter((id) => listed.has(id));
+  return hidden.length === settling.hidden.size ? settling : { ...settling, hidden: new Set(hidden) };
+}
+
+/** The issues to show: the engine's, without the projects a fix just went out for. */
+export function visibleIssues<T extends Pick<SyncIssue, 'projectId'>>(issues: readonly T[], settling: IssueSettling): T[] {
+  return issues.filter((i) => !(i.projectId && settling.hidden.has(i.projectId)));
+}
+
 const PROJECT_STATE: Record<SyncProject['state'], string | null> = {
   linked: null,
   choose: 'two clones here: pick one',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionHostInfo, SyncIssue, SyncStatus } from '@seshboard/protocol/client';
-import { changesText, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, preferencesFromSync, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections, withLocalCompanionSlots } from './syncView.ts';
+import { changesText, NO_SETTLING, settleHide, settlePrune, settleRestore, visibleIssues, deviceDetail, displayIssues, footerView, githubRepoOf, isProjectIgnored, isProjectToFix, namesText, passphraseStrength, preferencesFromSync, projectStateText, restartText, statusLine, syncedAgo, syncedPreferences, themesToApply, touchedSessions, whatSections, withLocalCompanionSlots } from './syncView.ts';
 
 const NOW = 1_800_000_000_000;
 const status = (over: Partial<SyncStatus> = {}): SyncStatus => ({
@@ -152,5 +152,38 @@ describe('synced projects on this device', () => {
     expect(isProjectToFix({ state: 'moved', how: 'manual' })).toBe(true);
     expect(isProjectToFix({ state: 'choose', how: null })).toBe(true);
     expect(isProjectToFix({ state: 'localOnly', how: 'local-only' })).toBe(false);
+  });
+});
+
+describe('ignoring projects in the Overview', () => {
+  const notHere = (id: string): SyncIssue => ({ ...issue('projectNotHere', `missing:${id}`, `${id} isn’t on this device`), projectId: id });
+  const engine = [issue('heldItem', 'held:x'), notHere('a'), notHere('b'), notHere('c'), notHere('d')];
+  const ids = (list: SyncIssue[]) => list.map((i) => i.projectId ?? i.key);
+
+  it('takes each one out at once, several in a row, before the engine says so', () => {
+    let settling = NO_SETTLING;
+    settling = settleHide(settling, 'a');
+    expect(ids(visibleIssues(engine, settling))).toEqual(['held:x', 'b', 'c', 'd']);
+    settling = settleHide(settling, 'b');
+    settling = settleHide(settling, 'c');
+    expect(ids(visibleIssues(engine, settling))).toEqual(['held:x', 'd']);
+    // A status from before the Ignores keeps them hidden.
+    expect(settlePrune(settling, engine)).toBe(settling);
+    // The engine's status catches up: forgotten, so a project that needs fixing again comes back.
+    const later = [issue('heldItem', 'held:x'), notHere('c'), notHere('d')];
+    settling = settlePrune(settling, later);
+    expect([...settling.hidden]).toEqual(['c']);
+    expect(ids(visibleIssues([...later, notHere('a')], settling))).toEqual(['held:x', 'd', 'a']);
+  });
+
+  it('brings one back with why when the engine refuses, and leaves the others hidden', () => {
+    let settling = settleHide(settleHide(NO_SETTLING, 'a'), 'b');
+    settling = settleRestore(settling, 'a', 'The sync is off.');
+    expect(ids(visibleIssues(engine, settling))).toEqual(['held:x', 'a', 'c', 'd']);
+    expect(settling.errors.get('a')).toBe('The sync is off.');
+    // Trying again clears the error.
+    settling = settleHide(settling, 'a');
+    expect(settling.errors.has('a')).toBe(false);
+    expect(ids(visibleIssues(engine, settling))).toEqual(['held:x', 'c', 'd']);
   });
 });
