@@ -11856,26 +11856,37 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     key('Return');
     if (!(await waitInPage(win, `!document.querySelector('[data-add-context-dialog]') && ${chips} === 3`, 3_000))) return 'Enter did not add the picked file as a chip';
 
-    // A long paste goes in a Pasted card, not in the box; a click opens it to read or edit, Esc closes it.
+    // A long paste goes in the box as a Pasted text tag, drawn as a pill; a click on it opens the text to read or edit,
+    // Esc closes it, and Remove takes the tag and the text out.
+    const box = "document.querySelector('[data-new-session-view] [data-composer]')";
+    const pill = "document.querySelector('[data-new-session-view] [data-tag-kind=\"paste\"]')";
     await js(`(() => {
-      const box = document.querySelector('[data-new-session-view] [data-composer]');
+      const box = ${box};
       box.focus();
       const data = new DataTransfer();
       data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'pasted line ' + (i + 1)).join('\\n'));
       box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     })()`);
-    if (!(await waitInPage(win, `${tray}?.querySelector('[data-context-chip="paste"]') && ${chips} === 4 && document.querySelector('[data-new-session-view] [data-composer]').value === ''`, 3_000))) {
-      return `a long paste did not become a Pasted card (${String(await js(chips))} chips, ${String(await js("document.querySelector('[data-new-session-view] [data-composer]').value.length"))} characters in the box)`;
+    if (!(await waitInPage(win, `!!${pill} && ${chips} === 3 && ${box}.value.replace(/[\\u2004\\u2005]/g, '').trim() === '@Pasted text'`, 3_000))) {
+      return `a long paste did not become a Pasted text tag (${String(await js(chips))} chips in the tray, box: ${JSON.stringify(await js(`${box}.value.slice(0, 80)`))})`;
     }
-    await js(`${tray}.querySelector('[data-context-chip="paste"] [data-context-chip-open]').click()`);
-    if (!(await waitInPage(win, "document.querySelector('[data-pasted-text-editor]')?.value.startsWith('pasted line 1')", 3_000))) return 'clicking the Pasted card did not open its text';
+    const clickPill = `(() => {
+      const r = ${pill}.getBoundingClientRect();
+      ${box}.dispatchEvent(new MouseEvent('click', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true }));
+    })()`;
+    await js(clickPill);
+    if (!(await waitInPage(win, "document.querySelector('[data-pasted-text-editor]')?.value.startsWith('pasted line 1')", 3_000))) return 'clicking the Pasted text tag did not open its text';
     await shot(win, 'pasted-text.png');
     key('Escape');
-    if (!(await waitInPage(win, `!document.querySelector('[data-pasted-text-dialog]') && ${chips} === 4`, 2_000))) return 'Esc did not close the pasted text, or took the card with it';
+    if (!(await waitInPage(win, `!document.querySelector('[data-pasted-text-dialog]') && !!${pill}`, 2_000))) return 'Esc did not close the pasted text, or took the tag with it';
+    await js(clickPill);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-pasted-text-remove]')", 3_000))) return 'the Pasted text tag did not open a second time';
+    await js("document.querySelector('[data-pasted-text-remove]').click()");
+    if (!(await waitInPage(win, `!document.querySelector('[data-pasted-text-dialog]') && !${pill} && ${box}.value === '' && ${chips} === 3`, 2_000))) return 'Remove did not take the Pasted text tag out of the box';
 
     // Removing every chip empties the box: no unsent prompt is left behind.
     // One at a time: a second click before the first removal renders would land on the same chip.
-    for (let left = 4; left > 0; left--) {
+    for (let left = 3; left > 0; left--) {
       await js(`${tray}?.querySelector('[data-context-chip-remove]')?.click()`);
       if (!(await waitInPage(win, `${chips} === ${left - 1}`, 2_000))) return `removing a chip did not take it away (${String(await js(chips))} left of ${left})`;
     }
@@ -11895,7 +11906,7 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     const status = (await js("document.querySelector('[data-companion-status]')?.innerText.trim() ?? 'no status'")) as string;
     await js("document.querySelector('[data-close-settings]').click()");
     if (!connected) return `Settings › VS Code did not show the connected editor (${status})`;
-    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted card that opens, all removed again; Settings › VS Code says "${status}"`;
+    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted text tag that opens, all removed again; Settings › VS Code says "${status}"`;
   } finally {
     client.dispose();
     socket.destroy();

@@ -92,6 +92,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Pasted text stays where you paste it.** A long paste now shows in the message as a Pasted text tag, like a linked session's, instead of a card under the box. Claude gets the text in that spot. Click the tag to read or edit it, and Backspace or its × removes it.
 - The permission card's Always allow button is one short line, such as "Always allow npm test commands here". A long command is named by its programs. Every rule it saves, and where, is in its tooltip and under Show details.
 - **A companion can run shell commands on its own.** Its Rules have Run shell commands: Ask (the default), Allow or Block. Once allowed, its commands follow its chat's mode, Auto or Ask first, set in its composer, so in Auto it no longer asks you for each one. A command that reaches outside its projects still asks. Start and steer sessions on its own and Also run automation allow it; companions you already have keep asking until you change it.
 - **See what a companion is doing at a glance.** On the rail and in the sidebar, a ring turns around a companion's face while it or a session it started works, with a count from two sessions. It turns pink when it needs you, and a blue dot shows a new reply. With Animations Off or Reduce motion the rings stay, only still. Hover a face on the rail for its state, such as "Nova · working · 2 sessions running".
