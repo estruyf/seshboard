@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Simulator, SimulatorHelperState } from '@seshboard/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { adbInputText, adbTextLines, parseWmSize, pngSize, SimulatorService, transientBootError, type RunResult, type SimulatorSystem } from './simulators.ts';
+import { adbInputText, adbTextLines, parseWmSize, pngSize, shellQuote, SimulatorService, transientBootError, type RunResult, type SimulatorSystem } from './simulators.ts';
 
 const FAKE_SIMDECK = fileURLToPath(new URL('./fakeSimdeck.mjs', import.meta.url));
 const SDK = '/home/me/Library/Android/sdk';
@@ -64,7 +64,7 @@ function fakeSystem(state: { booted: Set<string>; running: Map<string, string> }
       const avd = args[args.indexOf('-avd') + 1]!;
       state.running.set(avd, `emulator-${args[args.indexOf('-ports') + 1]!.split(',')[0]}`);
     },
-    exists: (path) => path === SDK,
+    exists: (path) => path === SDK || path.startsWith('/work/'),
     readText: (path) => (path.endsWith(join('Pixel_8.avd', 'config.ini')) ? 'image.sysdir.1=system-images/android-36/google_apis/arm64-v8a/\n' : null),
   };
   return { system, calls, spawned };
@@ -244,6 +244,55 @@ describe('SimulatorService with SimDeck', () => {
   });
 });
 
+describe('SimulatorService apps and logs', () => {
+  it('installs, launches and opens a link through SimDeck, and reads the logs', async () => {
+    const { service, dataDir, changes } = make();
+    await service.list();
+    await service.install('IOS-1', '/work/build/App.app');
+    await service.launch('IOS-1', 'com.example.app');
+    await service.openUrl('IOS-1', 'myapp://item/3');
+    expect(simdeckActions(dataDir)).toEqual([
+      { id: 'IOS-1', action: 'install', appPath: '/work/build/App.app' },
+      { id: 'IOS-1', action: 'launch', bundleId: 'com.example.app' },
+      { id: 'IOS-1', action: 'openUrl', url: 'myapp://item/3' },
+    ]);
+    expect(changes.at(-1)!.screen).toBe('IOS-1');
+    expect(await service.logs('IOS-1', 2)).toEqual(['12:00:01 Info App: two', '12:00:02 Info App: three']);
+  });
+
+  it('refuses an install from a path that is not there', async () => {
+    const { service } = make();
+    await expect(service.install('IOS-1', '/nowhere/App.app')).rejects.toThrow('There is nothing at /nowhere/App.app.');
+  });
+
+  it('uses simctl for iOS without SimDeck, and refuses an .ipa there', async () => {
+    const { service, calls } = make({ simdeck: false });
+    await service.list();
+    await service.install('IOS-1', '/work/App.app');
+    await service.launch('IOS-1', 'com.example.app');
+    await service.openUrl('IOS-1', 'https://example.com');
+    await service.logs('IOS-1', 50);
+    expect(calls).toContain('xcrun simctl install IOS-1 /work/App.app');
+    expect(calls).toContain('xcrun simctl launch IOS-1 com.example.app');
+    expect(calls).toContain('xcrun simctl openurl IOS-1 https://example.com');
+    expect(calls).toContain('xcrun simctl spawn IOS-1 log show --last 2m --style compact');
+    await expect(service.install('IOS-1', '/work/App.ipa')).rejects.toThrow(/needs SimDeck/);
+  });
+
+  it('uses adb for Android without SimDeck', async () => {
+    const { service, calls } = make({ platform: 'linux', arch: 'arm64', simdeck: false });
+    await service.list();
+    await service.install('android:Pixel_8', '/work/app.apk');
+    await service.launch('android:Pixel_8', 'com.example.app');
+    await service.openUrl('android:Pixel_8', 'myapp://item/3');
+    await service.logs('android:Pixel_8', 200);
+    expect(calls).toContain(`${ADB} -s emulator-5554 install -r /work/app.apk`);
+    expect(calls).toContain(`${ADB} -s emulator-5554 shell monkey -p com.example.app -c android.intent.category.LAUNCHER 1`);
+    expect(calls).toContain(`${ADB} -s emulator-5554 shell am start -W -a android.intent.action.VIEW -d 'myapp://item/3'`);
+    expect(calls).toContain(`${ADB} -s emulator-5554 logcat -d -t 200`);
+  });
+});
+
 describe('SimulatorService without SimDeck', () => {
   it('has none where SimDeck has no build, and drives Android through adb', async () => {
     const { service, calls, helpers } = make({ platform: 'linux', arch: 'arm64', simdeck: false });
@@ -332,6 +381,16 @@ describe('helpers', () => {
     expect(parseWmSize('Physical size: 1080x2400\nOverride size: 720x1600\n')).toEqual({ width: 720, height: 1600 });
     expect(parseWmSize('Physical size: 1080x2400\n')).toEqual({ width: 1080, height: 2400 });
     expect(parseWmSize('error')).toBeNull();
+  });
+
+  it('quotes an address for the device’s shell', () => {
+    expect(shellQuote('https://x.com/?a=1&b=2;reboot')).toBe("'https://x.com/?a=1&b=2;reboot'");
+    expect(shellQuote("it's")).toBe("'it'\\''s'");
+  });
+
+  it('launches only what an app id is made of', async () => {
+    const { service } = make();
+    await expect(service.launch('IOS-1', 'com.x; reboot')).rejects.toThrow('is not a bundle id or package name');
   });
 
   it('escapes text for adb, and drops control characters', () => {
