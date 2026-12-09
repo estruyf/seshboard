@@ -7190,10 +7190,9 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
 }
 
 /**
- * The Computers strip with two paired computers (smoke.ts starts them: Studio Mac and Render workstation): one line,
- * neutral chips with the colour on the name only, All with nothing after the name and Mine as a person without words,
- * the menu from a right-click, and the chips that don't fit the nav rail's Computers popover folded into "+N" instead
- * of a second line. Pairs both and removes them again.
+ * The Computers list with two paired computers (smoke.ts starts them: Studio Mac and Render workstation): one row per
+ * computer in the nav rail's Computers popover, This Mac first; a hidden computer in the summary and as a mark on the
+ * rail; Mine on a row; Show all; ↓ between rows, the menu from a right-click, Esc. Pairs both and removes them again.
  */
 async function runComputersStripStep(win: BrowserWindow): Promise<string> {
   const links = JSON.parse(process.env.SESHBOARD_SMOKE_STRIP_LINKS ?? '[]') as string[];
@@ -7218,54 +7217,48 @@ async function runComputersStripStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) return 'Settings did not close';
   const result = await (async () => {
     if (ids.length !== 2) return `the strip’s two computers are not both in Settings › Remote (${ids.length})`;
-    // The strip is in the nav rail's Computers popover, 320px wide.
+    // The list is in the nav rail's Computers popover, 320px wide.
     if (!(await openComputers(win))) return 'the nav rail has no Computers popover';
-    const row = "document.querySelector('[data-computers-strip] [role=group]')";
-    // Every chip on the first line's top, and nothing wider than the row.
-    const oneLine = `(() => { const row = ${row}; const tops = [...row.children].map((c) => c.offsetTop); return tops.every((t) => t === tops[0]) && row.scrollWidth <= row.clientWidth + 1; })()`;
     const chipOf = (id: string) => `document.querySelector('[data-computers-strip] [data-computer-chip-of=${JSON.stringify(id)}]')`;
+    const boxOf = (id: string) => `document.querySelector('[data-computers-strip] [data-computer-filter=${JSON.stringify(id)}]')`;
+    const summary = "(document.querySelector('[data-computers-summary]')?.innerText ?? '')";
+    const marked = "!!document.querySelector('[data-nav-rail] [data-nav-computers-filter]')";
     const [studio, render] = ids as [string, string];
 
-    // 1. One line: This Mac and the computers that fit, the rest in "+N"; every chip on This Mac's neutral tint.
-    const shown = `${chipOf(studio)} && (${chipOf(render)} || document.querySelector('[data-computers-more]'))`;
-    if (!(await waitInPage(win, `${shown} && ${oneLine}`, 5_000))) {
+    // 1. One row per computer, This Mac first, stacked, every name in full and no "+N".
+    const stacked = `(() => { const rows = [...document.querySelectorAll('[data-computers-strip] [data-computer-chip-of]')]; const tops = rows.map((r) => r.getBoundingClientRect().top); return rows[0]?.dataset.computerChipOf === 'local' && tops.every((t, i) => i === 0 || t > tops[i - 1]) && !document.querySelector('[data-computers-more]') && [...document.querySelectorAll('[data-computers-strip] [data-strip-name]')].every((n) => n.scrollWidth <= n.clientWidth + 1); })()`;
+    if (!(await waitInPage(win, `${chipOf(studio)} && ${chipOf(render)} && ${stacked}`, 5_000))) {
       await shot(win, 'computers-strip-failed.png');
-      return `the strip is not one line with its computers (${await js(`${row}?.innerText.replace(/\\s+/g, ' ')`)})`;
+      return `the list is not one row per computer, This Mac first, names in full (${await js("document.querySelector('[data-computers-strip]')?.innerText.replace(/\\s+/g, ' ')")})`;
     }
-    const neutral = (await js(`(() => { const bg = (el) => getComputedStyle(el).backgroundColor; const here = bg(document.querySelector('[data-computers-strip] [data-computer-filter="local"]')); return [${chipOf(studio)}, ${chipOf(render)}].filter(Boolean).every((c) => bg(c) === here); })()`)) as boolean;
-    if (!neutral) return 'a computer’s chip has a background of its own, not This Mac’s neutral one';
+    if (!(await js(`/online/.test(${chipOf(studio)}.querySelector('[data-computer-state-line]')?.innerText ?? '')`))) return 'a connected computer’s row does not say online';
+    if ((await js(`${boxOf(studio)}?.getAttribute('role')`)) !== 'checkbox' || !(await js(`${boxOf(studio)}.innerText.includes('Studio Mac')`))) return 'a row’s box is not a checkbox named for its computer';
 
-    // 2. All: nothing after the name. Mine (from the menu a right-click opens): the person, and no words.
-    const rightClick = async (id: string) => {
-      await openComputers(win);
-      await js(`(() => { const el = document.querySelector('[data-computers-strip] [data-computer-filter=${JSON.stringify(id)}]'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 })); })()`);
-      return waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-scope-option]')", 3_000);
-    };
-    if (!(await rightClick(studio))) return 'a right-click on the computer’s chip did not open its menu';
-    await click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
-    await waitInPage(win, `${chipOf(studio)}?.dataset.computerScope === 'all'`, 3_000);
-    await settle(win);
-    pressKey(win, 'Escape');
-    await openComputers(win);
-    if (!(await waitInPage(win, `${chipOf(studio)}?.dataset.computerScope === 'all' && !${chipOf(studio)}.querySelector('[data-computer-scope-icon]') && !document.querySelector('[data-computer-scope-menu]')`, 3_000))) return `All on the chip still shows a filter icon, or its menu stayed open (${String(await js(`JSON.stringify({ scope: ${chipOf(studio)}?.dataset.computerScope, icon: !!${chipOf(studio)}?.querySelector('[data-computer-scope-icon]'), menu: !!document.querySelector('[data-computer-scope-menu]'), popover: !!document.querySelector('[data-nav-computers-popover]'), popovers: document.querySelectorAll('[data-popover]').length })`))})`;
-    if (!(await rightClick(studio))) return 'a second right-click did not open the chip’s menu';
-    await click('[data-computer-scope-menu] [data-computer-scope-option="mine"]');
-    await waitInPage(win, `${chipOf(studio)}?.dataset.computerScope === 'mine'`, 3_000);
-    await settle(win);
-    pressKey(win, 'Escape');
-    await openComputers(win);
-    if (!(await waitInPage(win, `${chipOf(studio)}?.dataset.computerScope === 'mine' && ${chipOf(studio)}.querySelector('[data-computer-scope-icon]') && !/\\b(Mine|All)\\b/.test(${chipOf(studio)}.innerText)`, 3_000))) return 'Mine on the chip is not the person alone';
-    // The ▾ is the chip's second button, after it in the tab order, labelled for the computer.
-    if ((await js(`${chipOf(studio)}.querySelector('[data-computer-menu-button]')?.getAttribute('aria-label')`)) !== 'Options for Studio Mac') return 'the chip has no ▾ labelled Options for Studio Mac';
-    await shot(win, 'computers-strip.png');
+    // 2. Start from nothing filtered (the computers' Mine may hide others' sessions).
+    if (await js("!!document.querySelector('[data-computers-show-all]')")) await click('[data-computers-show-all]');
+    if (!(await waitInPage(win, `${summary} === 'Showing all computers' && !${marked}`, 3_000))) return `Show all did not clear the filter (${await js(summary)})`;
 
-    // 3. Folded: "+N" lists the computers that did not fit.
-    if (!(await js("!!document.querySelector('[data-computers-more]')"))) return 'ok: one line with both computers and neutral chips, All without and Mine with the person alone, right-click opens the menu (nothing folded at 320px)';
-    const folded = (await js("document.querySelector('[data-computers-more]').dataset.computersMore")) as string;
-    await click('[data-computers-more]');
-    if (!(await waitInPage(win, `document.querySelectorAll('[role=menu] [data-computers-more-item]').length === ${Number(folded)}`, 3_000))) return `"+${folded}" did not list the folded computers`;
+    // 3. Hiding one: the summary counts it, Show all and the rail's mark show; Show all brings it back, each on All.
+    await click(`[data-computers-strip] [data-computer-filter=${JSON.stringify(render)}]`);
+    if (!(await waitInPage(win, `${summary} === 'Showing 2 of 3 computers' && ${marked} && ${boxOf(render)}.getAttribute('aria-checked') === 'false' && !!document.querySelector('[data-computers-show-all]')`, 3_000))) return `hiding a computer did not show in the summary, the rail or Show all (${await js(summary)})`;
+    await shot(win, 'computers-strip-filtered.png');
+    await click(`[data-computers-strip] [data-computer-chip-of=${JSON.stringify(studio)}] [data-computer-row-scope="mine"]`);
+    if (!(await waitInPage(win, `${chipOf(studio)}?.dataset.computerScope === 'mine'`, 3_000))) return 'Mine on the row did not take';
+    await click('[data-computers-show-all]');
+    if (!(await waitInPage(win, `${summary} === 'Showing all computers' && !${marked} && ${boxOf(render)}.getAttribute('aria-checked') === 'true' && ${chipOf(studio)}.dataset.computerScope === 'all' && ${chipOf(render)}.dataset.computerScope === 'all' && !document.querySelector('[data-computers-show-all]')`, 3_000))) return `Show all did not list every computer on All (${await js(summary)})`;
+
+    // 4. Keys: ↓ moves to the next row's box, a right-click opens the computer's menu, Esc closes it and then the popover.
+    await js(`${boxOf('local')}.focus()`);
+    pressKey(win, 'Down');
+    if (!(await waitInPage(win, `document.activeElement === ${boxOf(studio)}`, 2_000))) return '↓ did not move to the next computer';
+    await js(`(() => { const el = ${chipOf(studio)}; const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 8, clientY: r.top + 8 })); })()`);
+    if (!(await waitInPage(win, "document.querySelector('[data-computer-scope-menu] [data-computer-open-page]')", 3_000))) return 'a right-click on a computer’s row did not open its menu';
+    if ((await js(`${chipOf(studio)}.querySelector('[data-computer-menu-button]')?.getAttribute('aria-label')`)) !== 'Options for Studio Mac') return 'the row has no ⋯ labelled Options for Studio Mac';
     pressKey(win, 'Escape');
-    return `ok: one line with neutral chips, All without and Mine with the person alone, right-click opens the menu, +${folded} lists the rest`;
+    if (!(await waitInPage(win, "!document.querySelector('[data-computer-scope-menu]') && !!document.querySelector('[data-nav-computers-popover]')", 3_000))) return 'Esc did not close the computer’s menu alone';
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-nav-computers-popover]')", 3_000))) return 'Esc did not close the Computers popover';
+    return 'ok: one row per computer with This Mac first, hiding one shows in the summary and the rail, Mine on a row, Show all lists every computer on All, ↓ between rows, the menu from a right-click, Esc';
   })();
 
   // Clean up: both computers removed.
@@ -19721,7 +19714,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
-  await step('computers strip: one line, neutral chips, Mine as a person, the menu from a right-click, "+N" lists the rest', () => runComputersStripStep(win), { timeoutMs: 75_000 });
+  await step('computers list: a row per computer, the summary, Show all and the rail’s mark, keys', () => runComputersStripStep(win), { timeoutMs: 75_000 });
   // The remote app on a phone, in a window of its own (remotePhoneSmoke.ts). The first of these to run pairs it, which
   // waits for Vite's first build of the app on a fresh runner.
   await step('remote app on a phone: the menu button opens the drawer, no app icon, Settings and the computer at the bottom', runPhoneDrawerStep, { timeoutMs: 75_000 });

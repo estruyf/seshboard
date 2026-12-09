@@ -2328,7 +2328,7 @@
     },
     {
       "id": "feature:computers-filter",
-      "name": "Computers strip and Show sessions from: filter the sidebar by computer",
+      "name": "Computers list in the rail's Computers menu and Show sessions from: filter the sidebar by computer, Mine or All per computer, Show all",
       "page": "other-computers"
     },
     {

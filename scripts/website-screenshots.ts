@@ -507,14 +507,10 @@ async function withComputer(t: Tour, take: (computerId: string) => Promise<void>
     await t.need('[data-computer][data-computer-state="connected"]', 'the demo computer did not connect', 20_000);
     const computerId = (await t.page.getAttribute('[data-computer]', 'data-computer'))!;
     await t.click('[data-close-settings]');
-    // A paired computer starts on Mine, and nothing there is mine yet: its chip's menu, in the rail's Computers menu,
-    // switches to All.
+    // A paired computer starts on Mine, and nothing there is mine yet: its row, in the rail's Computers menu, switches
+    // to All.
     await t.click('[data-nav-rail] [data-nav-computers]', 'no Computers on the rail with a paired computer');
-    await t.page.locator(`[data-computers-strip] [data-computer-filter=${JSON.stringify(computerId)}]`).hover();
-    await t.click('[data-computers-strip] [data-computer-menu-button]');
-    await t.click('[data-computer-scope-menu] [data-computer-scope-option="all"]');
-    await t.page.keyboard.press('Escape');
-    await t.gone('[data-computer-scope-menu]', "the chip's menu did not close");
+    await t.click(`[data-computers-strip] [data-computer-chip-of=${JSON.stringify(computerId)}] [data-computer-row-scope="all"]`);
     await t.page.keyboard.press('Escape');
     await t.gone('[data-nav-computers-popover]', 'the Computers menu did not close');
     await t.showSessions();
@@ -533,6 +529,64 @@ async function withComputer(t: Tour, take: (computerId: string) => Promise<void>
     await t.click('[data-close-settings]').catch(() => {});
     hub.kill();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+/**
+ * Three more computers for the Computers list's picture, each a Remote hub over scripts/remote-demo.ts's made-up
+ * sessions, paired through Settings › Remote. `take` gets their ids and a way to stop one (it goes offline); then all
+ * are removed and their hubs stopped.
+ */
+async function withComputers(t: Tour, names: readonly string[], take: (ids: string[], stop: (index: number) => void) => Promise<void>): Promise<void> {
+  const hubs = await Promise.all(
+    names.map(async (name) => {
+      const port = await new Promise<number>((resolve) => {
+        const server = createServer().listen(0, '127.0.0.1', () => {
+          const { port } = server.address() as { port: number };
+          server.close(() => resolve(port));
+        });
+      });
+      const dir = mkdtempSync(join(tmpdir(), 'seshboard-shots-computer-'));
+      const linkFile = join(dir, 'link.txt');
+      const proc = spawn(process.execPath, ['--experimental-transform-types', '--no-warnings', join(root, 'scripts', 'remote-demo.ts')], {
+        env: { ...process.env, SESHBOARD_DEMO_DIR: dir, SESHBOARD_DEMO_NAME: name, SESHBOARD_DEMO_LINK_FILE: linkFile, PORT: String(port) },
+        stdio: 'ignore',
+      });
+      return { dir, linkFile, proc };
+    }),
+  );
+  try {
+    await t.click('[data-open-settings]');
+    await t.click('[data-settings-section="remote"]');
+    const ids: string[] = [];
+    for (const [i, hub] of hubs.entries()) {
+      const started = Date.now();
+      while (!existsSync(hub.linkFile)) {
+        if (Date.now() - started > 20_000) throw new Error('a demo computer wrote no pairing link');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await t.page.fill('[data-computers-link]', readFileSync(hub.linkFile, 'utf8').trim());
+      await t.click('[data-computers-add]');
+      await t.until(`document.querySelectorAll('[data-computer][data-computer-state="connected"]').length >= ${i + 1}`, `demo computer ${i + 1} did not connect`, 20_000);
+    }
+    ids.push(...((await t.page.evaluate("[...document.querySelectorAll('[data-computer]')].map((el) => el.dataset.computer)")) as string[]));
+    await t.click('[data-close-settings]');
+    await take(ids, (index) => hubs[index]?.proc.kill());
+  } finally {
+    await t.home().catch(() => {});
+    await t.click('[data-open-settings]').catch(() => {});
+    await t.click('[data-settings-section="remote"]').catch(() => {});
+    for (let i = 0; i < names.length && (await t.page.locator('[data-computer-more]').count()); i++) {
+      await t.click('[data-computer-more]').catch(() => {});
+      await t.click('[role=menu] [data-computer-forget]').catch(() => {});
+      await t.click('[data-confirm-strip] [data-confirm]').catch(() => {});
+      await t.page.waitForTimeout(300);
+    }
+    await t.click('[data-close-settings]').catch(() => {});
+    for (const hub of hubs) {
+      hub.proc.kill();
+      rmSync(hub.dir, { recursive: true, force: true, maxRetries: 5 });
+    }
   }
 }
 
@@ -1885,6 +1939,30 @@ const screens: Screen[] = [
         await t.click('[data-remote-enabled]').catch(() => {});
         await t.click('[data-close-settings]').catch(() => {});
       }
+    },
+  },
+  {
+    // The Computers list in the rail's Computers menu: four computers, one offline (studio), one hidden (involv), one
+    // on Mine (mystic), with the summary, Show all and the filter's mark on the rail.
+    name: 'computers-list',
+    async take(t) {
+      await withComputers(t, ['mystic', 'involv', 'studio'], async (ids, stop) => {
+        const row = (id: string | undefined) => `[data-computers-strip] [data-computer-chip-of=${JSON.stringify(id)}]`;
+        stop(2);
+        await t.click('[data-nav-rail] [data-nav-computers]', 'no Computers on the rail with a paired computer');
+        await t.until(`/offline/.test(document.querySelector(${JSON.stringify(`${row(ids[2])} [data-computer-state-line]`)})?.textContent ?? '')`, 'studio did not go offline', 30_000);
+        if (await t.page.locator('[data-computers-show-all]').count()) await t.click('[data-computers-show-all]');
+        await t.click(`${row(ids[1])} [data-computer-filter]`);
+        await t.click(`${row(ids[0])} [data-computer-row-scope="mine"]`);
+        await t.need('[data-computers-summary]:text("Showing 3 of 4 computers")', 'the summary did not count the hidden computer');
+        await t.need('[data-nav-rail] [data-nav-computers-filter]', 'the rail has no filter mark');
+        // The pointer rests on the summary: leaving the popover would close it.
+        await t.page.hover('[data-computers-summary]');
+        await t.shot('computers-list', { clip: '[data-nav-computers-popover]', pad: 56, keepPointer: true });
+        await t.click('[data-computers-show-all]');
+        await t.escape();
+        await t.gone('[data-nav-computers-popover]', 'Esc did not close the Computers menu');
+      });
     },
   },
   {
