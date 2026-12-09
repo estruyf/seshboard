@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { COMPANION_GREETING, isSessionUpdate, parseAgentMessage, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
@@ -1107,8 +1107,12 @@ describe('Companions: passing on your approval (on_behalf_of_user)', () => {
   });
 });
 
+// The reach folders as this platform stores them: `/srv/tools` is `D:\\srv\\tools` on Windows (resolved on the current drive).
+const HOME = resolve('/Users/me');
+const TOOLS = resolve('/srv/tools');
+const NOTES = join(HOME, 'notes');
+
 describe('Companions: reach (its projects and chosen folders)', () => {
-  const HOME = '/Users/me';
   // A made-up disk: ~/notes, /srv/tools (a git repository with a GitHub remote) and its src folder.
   const folderDisk = {
     kind: (p: string) => (['/', '/Users', HOME, `${HOME}/notes`, `${HOME}/.ssh`, '/srv', '/srv/tools', '/srv/tools/src', '/work', '/work/other'].includes(p) ? ('folder' as const) : [`${HOME}/notes/todo.md`, '/srv/tools/src/a.ts', `${HOME}/.ssh/config`].includes(p) ? ('file' as const) : null),
@@ -1121,11 +1125,12 @@ describe('Companions: reach (its projects and chosen folders)', () => {
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: [] });
     companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'folders', folders: ['/srv/tools/', '/srv/tools/src/..', '/Users/me/notes'] });
-    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: ['/srv/tools', '/Users/me/notes'] });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: [TOOLS, NOTES] });
     companions.update(id, { ...DRAFT, projects: [APP.root] });
-    expect(store.get(id)).toMatchObject({ reach: 'folders', folders: ['/srv/tools', '/Users/me/notes'] });
-    expect(readCompanionDraft({ ...DRAFT, folders: ['/Users/me'] }, [], HOME, 'darwin')).toEqual({ error: '/Users/me is too broad for a folder. Pick one inside it, or choose Anywhere on this computer.' });
-    expect(readCompanionDraft({ ...DRAFT, folders: ['/'] }, [], HOME, 'darwin')).toMatchObject({ error: expect.stringContaining('too broad') });
+    expect(store.get(id)).toMatchObject({ reach: 'folders', folders: [TOOLS, NOTES] });
+    // The platform is given here, so these keep macOS paths everywhere.
+    expect(readCompanionDraft({ ...DRAFT, folders: ['/Users/me'] }, [], '/Users/me', 'darwin')).toEqual({ error: '/Users/me is too broad for a folder. Pick one inside it, or choose Anywhere on this computer.' });
+    expect(readCompanionDraft({ ...DRAFT, folders: ['/'] }, [], '/Users/me', 'darwin')).toMatchObject({ error: expect.stringContaining('too broad') });
   });
 
   it.skipIf(process.platform === 'win32')('lets file tools and allowed commands use its folders, and gh its folders’ repositories, only under that reach', async () => {
@@ -1166,13 +1171,13 @@ describe('Companions: reach (its projects and chosen folders)', () => {
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     const startedWith = own[0]!.appendSystem;
     expect(companions.allowFolder('own-1', '/srv/tools/')).toBe(true);
-    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: ['/srv/tools'] });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: [TOOLS] });
     expect(companions.allowFolder('own-1', '/srv/tools')).toBe(true);
     expect(companions.allowFolder('own-1', `${HOME}/notes`)).toBe(true);
-    expect(companions.infos()[0]!.folders).toEqual(['/srv/tools', `${HOME}/notes`]);
+    expect(companions.infos()[0]!.folders).toEqual([TOOLS, NOTES]);
     expect(companions.systemOutdated('own-1', startedWith)).toBe(true);
     const text = companions.systemTextFor('own-1')!;
-    expect(text).toContain('Folders you also reach (the user chose them; they are no Seshboard projects):\n- /srv/tools\n- /Users/me/notes');
+    expect(text).toContain(`Folders you also reach (the user chose them; they are no Seshboard projects):\n- ${TOOLS}\n- ${NOTES}`);
     expect(text).toContain('Your Seshboard tools (start_session, start_orchestrator, find_sessions, read_session and the automation tools) never take them');
     // The folder is no project for its tools.
     expect(await companions.run(id, 'own-1', 'start_session', { project: '/srv/tools', title: 'X', prompt: 'Go.' })).toMatchObject({ error: true });
@@ -1181,18 +1186,18 @@ describe('Companions: reach (its projects and chosen folders)', () => {
     expect(companions.allowFolder('someone-else', '/srv/x')).toBe(false);
     companions.update(id, { ...DRAFT, projects: [APP.root], reach: 'anywhere' });
     expect(companions.allowFolder('own-1', '/srv/other')).toBe(true);
-    expect(companions.infos()[0]).toMatchObject({ reach: 'anywhere', folders: ['/srv/tools', `${HOME}/notes`] });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'anywhere', folders: [TOOLS, NOTES] });
   });
 });
 
 describe('Companions: setReach (Settings › Companions › Reach, applied at once)', () => {
   it('sets reach and folders alone, normalised, and refuses the home folder', async () => {
-    const { companions } = setup({ home: '/Users/me' });
+    const { companions } = setup({ home: HOME });
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     companions.setReach(id, 'folders', ['/srv/tools/']);
-    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: ['/srv/tools'], projects: [APP.root], instructions: 'Branch from dev.' });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'folders', folders: [TOOLS], projects: [APP.root], instructions: 'Branch from dev.' });
     expect(() => companions.setReach(id, 'folders', ['/Users/me'])).toThrow('too broad');
     companions.setReach(id, 'projects', ['/srv/tools']);
-    expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: ['/srv/tools'] });
+    expect(companions.infos()[0]).toMatchObject({ reach: 'projects', folders: [TOOLS] });
   });
 });
