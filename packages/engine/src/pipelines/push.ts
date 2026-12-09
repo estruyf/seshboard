@@ -26,7 +26,7 @@ export async function previewPush(cwd: string, write: (input: NonNullable<Awaite
   const draft = refusal ? null : await readPrDraft(status, { projectBase: deps.projectBase }).catch(() => null);
   const base = draft?.base ?? status.baseBranch;
   const context = await commitContext(cwd).catch(() => null);
-  if (!context && (draft ? pushIsEmpty(draft) : status.ahead === 0)) return { message: '', files: 0, branch: status.branch, base, problem: 'There is nothing to commit or push.' };
+  if (!context && (draft ? pushIsEmpty({ ...draft, onRemote: await onRemote(cwd, draft) }) : status.ahead === 0)) return { message: '', files: 0, branch: status.branch, base, problem: 'There is nothing to commit or push.' };
   const message = context ? ((await write(context).catch(() => null)) ?? '') : '';
   return { message, files: context ? status.uncommitted : 0, branch: status.branch, base, problem: refusal?.message ?? null };
 }
@@ -45,11 +45,18 @@ export async function checkoutStamp(cwd: string): Promise<string> {
 }
 
 /**
- * Whether a branch has nothing for a pull request: no commits against its base, or no upstream and no commit the
- * remote doesn't have (a run's worktree branch that nothing was committed on: the work was done somewhere else).
+ * Whether a branch has nothing for a pull request: no commits against its base, or no commit the remote doesn't have
+ * while the remote has no branch of that name (a run's worktree branch that nothing was committed on: the work was
+ * done somewhere else). A branch pushed by hand, with or without an upstream, still gets its pull request.
  */
-export function pushIsEmpty(draft: { commits: readonly string[]; hasUpstream: boolean; ahead: number }): boolean {
-  return draft.commits.length === 0 || (!draft.hasUpstream && draft.ahead === 0);
+export function pushIsEmpty(draft: { commits: readonly string[]; hasUpstream: boolean; ahead: number; onRemote: boolean }): boolean {
+  return draft.commits.length === 0 || (!draft.hasUpstream && !draft.onRemote && draft.ahead === 0);
+}
+
+/** Whether the remote, as the last fetch or push saw it, has a branch of this name. */
+async function onRemote(cwd: string, draft: { remote: string; branch: string }): Promise<boolean> {
+  const out = await git(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/${draft.remote}/${draft.branch}^{commit}`], { allowExitCodes: [1, 128] }).catch(() => '');
+  return out.trim() !== '';
 }
 
 /** Whether Push would have nothing to do in `cwd`: no files to commit and nothing to push. */
@@ -57,7 +64,7 @@ export async function nothingToPush(cwd: string, deps: Pick<PushDeps, 'projectBa
   const status = await worktreeStatus(cwd).catch(() => null);
   if (!status || status.uncommitted > 0 || draftRefusal(status)) return false;
   const draft = await readPrDraft(status, { projectBase: deps.projectBase }).catch(() => null);
-  return draft !== null && pushIsEmpty(draft);
+  return draft !== null && pushIsEmpty({ ...draft, onRemote: await onRemote(cwd, draft) });
 }
 
 const CONVENTIONAL_TYPE = /^(feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(\([^)]*\))?!?:/i;
@@ -97,7 +104,7 @@ export async function commitAndOpen(cwd: string, request: { message: string; tit
   const refusal = draftRefusal(status);
   if (refusal) throw new Error(refusal.message);
   const draft = await readPrDraft(status, { projectBase: deps.projectBase });
-  if (pushIsEmpty(draft)) return { kind: 'nothing' };
+  if (pushIsEmpty({ ...draft, onRemote: await onRemote(cwd, draft) })) return { kind: 'nothing' };
   const open = async (at: WorktreeStatus) => {
     const result = await createPullRequest(at, { title: request.title, body: request.body, base: draft.base, draft: request.draft, web: false }, { env: deps.env, gh: deps.gh, onStep: () => {} });
     return 'pr' in result ? { number: result.pr.number, url: result.pr.url } : null;
@@ -120,7 +127,9 @@ export async function commitAndOpen(cwd: string, request: { message: string; tit
       // Pushed, but no pull request (gh failed): the remote has the new name, so it stays.
       const pushed = (await worktreeStatus(cwd).catch(() => null))?.upstream;
       if (!pushed) await git(cwd, ['branch', '-m', to, from]).catch(() => '');
-      throw plain(retryError);
+      const reason = plain(retryError);
+      if (pushed && reason instanceof Error) throw new Error(`The remote's rules refused ${from}, so it was pushed as ${to}. ${reason.message}`);
+      throw reason;
     }
   }
 }

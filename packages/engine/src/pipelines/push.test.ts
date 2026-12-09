@@ -16,11 +16,12 @@ describe('Push helpers', () => {
   });
 
   it('counts a branch as empty with no commits against its base, or with nothing the remote lacks and no upstream', () => {
-    expect(pushIsEmpty({ commits: [], hasUpstream: true, ahead: 0 })).toBe(true);
-    expect(pushIsEmpty({ commits: ['dev’s own'], hasUpstream: false, ahead: 0 })).toBe(true);
-    expect(pushIsEmpty({ commits: ['mine'], hasUpstream: false, ahead: 1 })).toBe(false);
-    // Pushed by hand without a pull request: Push still opens one.
-    expect(pushIsEmpty({ commits: ['mine'], hasUpstream: true, ahead: 0 })).toBe(false);
+    expect(pushIsEmpty({ commits: [], hasUpstream: true, ahead: 0, onRemote: true })).toBe(true);
+    expect(pushIsEmpty({ commits: ['dev’s own'], hasUpstream: false, ahead: 0, onRemote: false })).toBe(true);
+    expect(pushIsEmpty({ commits: ['mine'], hasUpstream: false, ahead: 1, onRemote: false })).toBe(false);
+    // Pushed by hand without a pull request, with or without -u: Push still opens one.
+    expect(pushIsEmpty({ commits: ['mine'], hasUpstream: true, ahead: 0, onRemote: true })).toBe(false);
+    expect(pushIsEmpty({ commits: ['mine'], hasUpstream: false, ahead: 0, onRemote: true })).toBe(false);
   });
 
   it('tells a ruleset refusal from other rejections', () => {
@@ -106,6 +107,23 @@ done
     // dev is ahead of main, but nothing here is new to the remote.
     expect(await commitAndOpen(repo, request, deps())).toEqual({ kind: 'nothing' });
     expect(await remoteBranches()).toEqual(['dev', 'main']);
+  });
+
+  it('opens the pull request for a branch the agent pushed itself without -u', async () => {
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+    await run('commit', '-qam', 'feat: add two');
+    await run('push', '-q', 'origin', 'HEAD');
+    expect(await nothingToPush(repo, deps())).toBe(false);
+    expect(await commitAndOpen(repo, request, deps())).toMatchObject({ kind: 'pushed', pr: { number: 7 } });
+  });
+
+  it('keeps the new name and says so when it was pushed but gh then failed', async () => {
+    addRuleset();
+    writeFileSync(join(scratch, 'gh.mjs'), "process.stderr.write('something broke\\n'); process.exit(1);\n");
+    writeFileSync(join(repo, 'a.txt'), 'one\ntwo\n');
+    await expect(commitAndOpen(repo, request, deps())).rejects.toThrow("The remote's rules refused worktree-curious-maple, so it was pushed as feat/curious-maple.");
+    expect(await branch()).toBe('feat/curious-maple');
+    expect(await remoteBranches()).toEqual(['feat/curious-maple', 'main']);
   });
 
   it('pushes worktree-* as it is when the remote takes it', async () => {
