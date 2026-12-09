@@ -161,7 +161,7 @@ export function serveRpc<C extends ContractShape>(
 // ---------------------------------------------------------------------------
 
 export interface RpcClient<C extends ContractShape> {
-  call<M extends MethodName<C>>(method: M, params: ParamsOf<C, M>): Promise<ResultOf<C, M>>;
+  call<M extends MethodName<C>>(method: M, params: ParamsOf<C, M>, options?: CallOptions): Promise<ResultOf<C, M>>;
   on<E extends EventName<C>>(name: E, listener: (payload: EventPayload<C, E>) => void): () => void;
   /** Rejects every pending call with DISCONNECTED and stops listening. */
   dispose(): void;
@@ -171,10 +171,16 @@ export interface ClientOptions {
   timeoutMs?: number;
 }
 
+/** One call's own settings. */
+export interface CallOptions {
+  /** How long to wait for this call's answer, in place of the client's. `Infinity` waits as long as it takes. */
+  timeoutMs?: number;
+}
+
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: RpcError) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /**
@@ -205,14 +211,18 @@ export function createRpcClient<C extends ContractShape>(
   });
 
   return {
-    call(method, params) {
+    call(method, params, callOptions) {
       if (disposed) return Promise.reject(new RpcError('DISCONNECTED', 'Client is disposed'));
       const id = nextId++;
+      const limit = callOptions?.timeoutMs ?? timeoutMs;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new RpcError('TIMEOUT', `${method} timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
+        // A call that may take minutes (removing a worktree of gigabytes) waits without a limit: the engine still answers.
+        const timer = Number.isFinite(limit)
+          ? setTimeout(() => {
+              pending.delete(id);
+              reject(new RpcError('TIMEOUT', `${method} timed out after ${limit}ms`));
+            }, limit)
+          : undefined;
         pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
         try {
           transport.send({ kind: 'request', id, method, params });

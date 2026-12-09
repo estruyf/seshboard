@@ -249,6 +249,13 @@ describe('removeWorktrees', () => {
     expect((await listWorktrees(repo)).worktrees.map((w) => w.path)).toEqual([repo]);
   });
 
+  it('counts a worktree that is already gone, folder and all, as removed', async () => {
+    const gone = await addWorktree('elsewhere');
+    await run(repo, 'worktree', 'remove', gone);
+    const [result] = await removeWorktrees(repo, [{ path: gone, deleteBranch: false, recoveryRef: false }], idle);
+    expect(result).toMatchObject({ ok: true, removed: true, code: null });
+  });
+
   it('saves a recovery ref before deleting a branch with unpushed commits', async () => {
     const path = await addWorktree('work');
     await commit(path, 'w.txt', 'w\n');

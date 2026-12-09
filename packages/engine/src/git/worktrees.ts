@@ -418,6 +418,13 @@ export async function saveRecoveryRef(root: string, branch: string, sha: string,
 }
 
 /**
+ * A removal runs without a time limit. Git deletes the folder file by file, which takes minutes for gigabytes of
+ * `node_modules`, and stopping it halfway leaves a folder with its tracked files gone: git then counts those as
+ * uncommitted changes and refuses to remove it again.
+ */
+const NO_LIMIT = 0;
+
+/**
  * Removes one worktree: `git worktree remove` (which refuses changes git can see), or `git worktree prune` when its
  * folder is gone. Never deletes a folder any other way. Saves a recovery ref first when asked, and deletes the branch
  * last, only once the worktree is gone. Throws a `WorktreeRefusal` for the main checkout, a locked one or uncommitted changes.
@@ -431,8 +438,8 @@ export async function removeWorktreeEntry(
   if (refusal) throw refusal;
   const recoveryRef = options.recoveryRef && entry.branch && entry.head ? await saveRecoveryRef(root, entry.branch, entry.head, options.now ?? new Date()) : null;
   // One git change at a time in a repository (`withRepoLock`): a worktree being made meanwhile must not race this.
-  if (entry.missing) await withRepoLock(root, () => git(root, ['worktree', 'prune']));
-  else await withRepoLock(root, () => git(root, ['worktree', 'remove', entry.path]));
+  if (entry.missing) await withRepoLock(root, () => git(root, ['worktree', 'prune'], { timeout: NO_LIMIT }));
+  else await withRepoLock(root, () => git(root, ['worktree', 'remove', entry.path], { timeout: NO_LIMIT }));
   let branchDeleted = false;
   if (options.deleteBranch && entry.branch) {
     // Never let a branch name be read as an option.
@@ -496,6 +503,11 @@ export async function removeWorktrees(
     results.push(result);
     try {
       const listed = worktrees.find((w) => w.path === item.path);
+      // Gone already (removed elsewhere since the list was shown): that is what was asked for.
+      if (!listed && !existsSync(item.path)) {
+        Object.assign(result, { ok: true, removed: true });
+        continue;
+      }
       if (!listed) throw new WorktreeRefusal('NOT_FOUND', 'Git no longer lists this worktree.');
       // Files may have changed since the list was read (an earlier removal took a while): count again.
       const entry = { ...listed, uncommitted: listed.missing ? 0 : await countUncommitted(listed.path), factsPending: undefined };

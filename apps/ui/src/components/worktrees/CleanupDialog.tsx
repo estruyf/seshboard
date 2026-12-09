@@ -103,11 +103,15 @@ export function CleanupDialog({
       if (stopRef.current) break;
       mark(e.path, 'removing');
       try {
-        // One call per worktree: each is short, and its result shows as soon as it is done.
-        const { results: one } = await client.call('worktrees.remove', {
-          root,
-          items: [{ path: e.path, deleteBranch: deleteBranches && e.branch !== null && !keepBranch.has(e.path), recoveryRef: recoveryRef && e.branch !== null }],
-        });
+        // One call per worktree, so its result shows as soon as it is done. A big one takes minutes: wait for it.
+        const { results: one } = await client.call(
+          'worktrees.remove',
+          {
+            root,
+            items: [{ path: e.path, deleteBranch: deleteBranches && e.branch !== null && !keepBranch.has(e.path), recoveryRef: recoveryRef && e.branch !== null }],
+          },
+          { timeoutMs: Infinity },
+        );
         const result = one[0]!;
         results.push(result);
         mark(e.path, result.ok ? 'removed' : { error: result.error ?? 'Failed' });

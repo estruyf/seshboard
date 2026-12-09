@@ -131,7 +131,8 @@ export function WorktreeMenu({ sessionId, cwd, branch, openRequest = 0 }: { sess
             )
           }
           onConfirm={async () => {
-            await client.call('worktree.finish', { sessionId, cwd, action: confirm, deleteBranch: confirm === 'remove' && deleteBranch });
+            // Removing a big worktree takes minutes: wait for the engine's answer.
+            await client.call('worktree.finish', { sessionId, cwd, action: confirm, deleteBranch: confirm === 'remove' && deleteBranch }, { timeoutMs: Infinity });
           }}
           onClose={() => setConfirm(null)}
         />
