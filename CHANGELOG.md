@@ -111,6 +111,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A dialog keeps the page behind it out of reach.** If an update toast opened Settings while a dialog was open, you could click Settings through the grey behind the dialog.
 - **Removing a big worktree no longer stops after 20 seconds.** Clean up worktrees and Remove worktree now wait as long as git needs, so a worktree with gigabytes of `node_modules` is removed in full. Each row in the cleanup dialog shows how long its removal has run so far. Before, git was stopped halfway, which left a half-deleted folder that showed as uncommitted changes and could not be removed again. A worktree that is already gone now counts as removed, not as an error.
 - **A companion's question peek sits in the window's bottom right corner over Settings, and shows the whole companion.** Before, it floated over the middle of the settings, above the message box of the session behind them, and cut off the companion's lower third.
 - **Sync works with a repository that only takes signed commits.** Sync's commits now follow your Git signing setup (gpg, SSH or 1Password), so they are signed whenever you sign your commits. If the repository refuses unsigned commits, Settings › Sync says so and what to set up, instead of saying other devices kept pushing. Once signing is on, the commits still waiting are signed on the next sync, with nothing lost.
