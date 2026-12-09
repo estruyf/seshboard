@@ -133,7 +133,7 @@ import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
-import { findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
 import { ChecksWatcher, readCheckLogs, readChecks } from './git/prChecks.ts';
 import { createPullRequest, defaultGh, draftRefusal, firstUsefulLine, ghStatus, parseRemoteUrl, PrFailure, prOf, readPrDraft, runGh } from './git/pullRequest.ts';
 import { githubStarStatus, StarFailure, starSeshboard } from './git/githubStar.ts';
@@ -1756,6 +1756,8 @@ export function createEngine(options: EngineOptions): Engine {
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
     agentCompanion: (id) => companions.ofSession(id) !== null,
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
+    // A checkout made before its repository was renamed on GitHub still finds it on another computer.
+    currentRepoName: (repo) => currentGithubName(repo),
   });
   let orchestratorBase: McpStdioServer | null = null;
   /** Terminals a tool waits on (run_action): told when the run ends, with its output. */

@@ -56,7 +56,7 @@ import { RemoteTurns } from './remoteTurns.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, type WaitEnd } from './agentWaits.ts';
 import type { AgentOutbox } from './agentOutbox.ts';
 import type { AgentLink, AgentLinks } from './agentLinks.ts';
-import { bringsLines, findComputer, matchProject, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
+import { bringsLines, findComputer, matchProjectFollowingRenames, NO_COMPUTERS, parseRemoteKey, readProfiles, readProjects, remoteSessionKey, writeComputerList, type ComputerLine, type LocalProject, type PairedComputer } from './remoteStart.ts';
 
 /** A profile a started session can run with: Claude Code's or another provider's (Copilot, Codex). */
 export interface OrchestratorAgent {
@@ -119,6 +119,8 @@ export interface OrchestratorDeps {
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
   localProject?(projectRoot: string): Promise<LocalProject>;
+  /** A GitHub repository's name now (`owner/name`, lowercased), following a rename; null when it can't tell. Left out: renames aren't followed. */
+  currentRepoName?(repo: string): Promise<string | null>;
   /** Messages for a computer that isn't connected, sent when it connects. Left out: such a message is refused. */
   outbox?: AgentOutbox;
   /** How many messages one session sends another (Settings › Remote). Left out: the defaults. */
@@ -991,7 +993,7 @@ export class Orchestrator {
 
   /** This project on another computer, from its `projects.list`. */
   private async projectOn(computer: PairedComputer, local: LocalProject) {
-    return matchProject(readProjects(await this.deps.computers!.call(computer.id, 'projects.list', {})), local);
+    return matchProjectFollowingRenames(readProjects(await this.deps.computers!.call(computer.id, 'projects.list', {})), local, this.deps.currentRepoName ?? (async () => null));
   }
 
   /**
