@@ -85,6 +85,7 @@ import { PANE_HEADER } from '../ui/paneHeader.ts';
 import { sentLine } from '../transcript/turnFormat.ts';
 import { LiveTurnParts, TurnMetaContext, TurnMetaLine, type LiveTurnInfo, type TurnMetaValue } from '../transcript/TurnMeta.tsx';
 import { MessageToolbar, REVEAL_IN_REPLY_ROW } from '../transcript/messageActions.tsx';
+import { unquoteMarkdown } from '../transcript/unquote.ts';
 import { readableTurns, readReply } from '../transcript/readReply.ts';
 import { ReadMode } from '../readMode/ReadMode.tsx';
 import { RemoteFileContext, type RemoteFileSession } from '../filePreview/remotePreview.ts';
@@ -280,7 +281,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         // Done takes the run's tree with it, as from the sidebar.
         ...remoteSessionEntries(client, computer, { ...session, treeRunId: ownRun?.run.id ?? null }, { open: false }),
         ...pipelineEntries,
-        { label: 'Copy last reply', disabled: !lastReply, onSelect: () => void navigator.clipboard.writeText(lastReply ?? '').then(() => toast('Copied the last reply'), () => toast("Couldn't copy")), data: { 'data-remote-copy-last-reply': true } },
+        { label: 'Copy last reply', disabled: !lastReply, onSelect: () => void navigator.clipboard.writeText(unquoteMarkdown(lastReply ?? '')).then(() => toast('Copied the last reply'), () => toast("Couldn't copy")), data: { 'data-remote-copy-last-reply': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
         { label: 'Create pull request…', disabled: true, onSelect: () => {} },
