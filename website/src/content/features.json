@@ -4528,7 +4528,7 @@
     },
     {
       "id": "feature:mark-read-after",
-      "name": "Mark as read after a few seconds of looking at a session (Settings › Sessions)",
+      "name": "Mark as read after a few seconds of looking at a session, with its row kept in place until you leave it (Settings › Sessions)",
       "page": "settings/sessions"
     },
     {
