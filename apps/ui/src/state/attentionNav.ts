@@ -80,6 +80,7 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
   // `ask` puts a question in one, as its agent would.
   let summaries: string[] = [];
   let asked: string[] = [];
+  let waitingHosts: string[] = [];
   smoke.summaries = {
     seed: (list: Array<{ id: string; title: string; cwd: string; unread: boolean; startedByCompanion: string | null }>) => {
       const model = [...useSessions.getState().sessions.values()][0];
@@ -90,12 +91,26 @@ if (RENDER_COUNTS && typeof window !== 'undefined') {
       summaries = [...new Set([...summaries, ...list.map((s) => s.id)])];
       return true;
     },
-    ask: (sessionId: string, question: string) => {
+    ask: (sessionId: string, question: string, waiting = false) => {
+      // `waiting`: a stand-in with no host of its own waits as a real session would, so the rail's Sessions counts it.
+      if (waiting && !useHosts.getState().hosts.has(sessionId)) {
+        useHosts.getState().upsertHost(host(sessionId, 'needs-you'));
+        waitingHosts.push(sessionId);
+      }
       useHosts.getState().addPermission(request(sessionId, 'AskUserQuestion', 1, { questions: [{ question, header: 'Question', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }));
       asked.push(`smoke-attention-${sessionId}`);
     },
     clear: () => {
       for (const id of asked) useHosts.getState().removePermission(id);
+      if (waitingHosts.length) {
+        const gone = waitingHosts;
+        useHosts.setState((state) => {
+          const map = new Map(state.hosts);
+          for (const id of gone) map.delete(id);
+          return { hosts: map };
+        });
+      }
+      waitingHosts = [];
       if (summaries.length) useSessions.getState().applyChanged([{ upserted: [], removed: summaries, complete: true }]);
       summaries = [];
       asked = [];

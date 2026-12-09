@@ -451,7 +451,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
 
 /**
  * A companion's view (#424, boards 8 to 10), entered by the click on its face on the rail just before: its panel and
- * its chat's header, the rail's counts hidden. Its question Allowed on the inline card folds to one line. A session
+ * its chat's header, the rail's counts still shown. Its question Allowed on the inline card folds to one line. A session
  * outside its world that asks shows on the title bar's chip, whose item leaves the view and opens it. Back in the view,
  * Esc puts back what was there before.
  */
@@ -461,7 +461,7 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   const panel = `document.querySelector('[data-companion-panel="${name}"]')`;
   if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-companion-panel-chat][data-selected]') && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header="${name}"]')`, 5_000))) return 'a click on its face did not open its view (its panel and its chat header)';
   if (!(await js(win, `!!${nav}.dataset.companionView && !!${panel}.querySelector('[data-companion-panel-group="needs-you"]') && !!${panel}.querySelector('[data-companion-view-leave]')`))) return 'its panel has no Needs you or no Leave';
-  if (!(await js(win, `!${nav}.querySelector('[data-needs-you-pill], [data-nav-upcoming-count]') && !document.querySelector('[data-current-session="${ownId}"] [data-tool-rail]')`))) return 'the rail kept its counts, or its chat kept the tools rail';
+  if (!(await js(win, `!document.querySelector('[data-current-session="${ownId}"] [data-tool-rail]')`))) return 'its chat kept the tools rail';
   // Its question, inline in its chat: Allow folds it to one line.
   const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(ctx.beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_orchestrator').length;
   deps.tool(ownId, 'start_orchestrator', { project, goal: 'A second smoke run' });
@@ -476,10 +476,12 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   // A session outside its world asks (seeded in the window): the chip says so, and its item leaves the view and opens it.
   const otherId = randomUUID();
   if (!(await js(win, `window.__smoke.summaries.seed(${JSON.stringify([{ id: otherId, title: 'Waiting elsewhere', cwd: project, unread: false, startedByCompanion: null }])})`))) return 'no listed session to copy a summary from';
-  await js(win, `window.__smoke.summaries.ask(${JSON.stringify(otherId)}, 'Which redirect?')`);
+  await js(win, `window.__smoke.summaries.ask(${JSON.stringify(otherId)}, 'Which redirect?', true)`);
   try {
   const chip = `document.querySelector('[data-title-bar] [data-companion-elsewhere]')`;
   if (!(await waitInPage(win, `!!${chip}`, 8_000))) return 'no chip for a session waiting outside the view';
+  // The rail keeps its counts in the view: Sessions counts that session on its badge, next to the chip.
+  if (!(await waitInPage(win, `Number(${nav}.querySelector('[data-needs-you-pill]')?.dataset.needsYouPill ?? 0) >= 1`, 3_000))) return `the rail hid its Sessions count in the view (${String(await js(win, `${nav}.querySelector('[data-nav-item="sessions"]')?.getAttribute('aria-label')`))})`;
   await js(win, `${chip}.click()`);
   const item = `document.querySelector('[data-companion-elsewhere-list] [data-companion-elsewhere-item="${otherId}"]')`;
   if (!(await waitInPage(win, `${item}?.dataset.elsewhereState === 'question' && !!document.querySelector('[data-companion-elsewhere-list] [data-companion-view-hold="questions"][aria-checked="true"]')`, 3_000))) return 'the chip did not list the waiting session as a question, with Hold everything but questions';

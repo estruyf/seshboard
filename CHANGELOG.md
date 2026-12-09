@@ -112,6 +112,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The rail keeps its counts in a companion's view.** Sessions, Upcoming, Triggers and your canvases now show their badges there too, so a planned session or one that needs you no longer disappears from the rail. The title bar's waiting elsewhere chip stays, and its tooltip says it counts only sessions and companions outside the view.
 - **A companion's question peek sits in the window's bottom right corner over Settings, and shows the whole companion.** Before, it floated over the middle of the settings, above the message box of the session behind them, and cut off the companion's lower third.
 - **Sync works with a repository that only takes signed commits.** Sync's commits now follow your Git signing setup (gpg, SSH or 1Password), so they are signed whenever you sign your commits. If the repository refuses unsigned commits, Settings › Sync says so and what to set up, instead of saying other devices kept pushing. Once signing is on, the commits still waiting are signed on the next sync, with nothing lost.
 - **Ignore in Settings › Sync works several times in a row.** Each Ignore on a project that isn't on this device takes it off the list at once, and the next one comes up. Before, a second Ignore seemed to do nothing until the sync run behind the first one ended. Locate… and Clone here also clear their row as soon as they are done.
