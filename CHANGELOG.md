@@ -116,6 +116,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Words with a space find their command.** Typing "new session" in the command palette puts New session… first again, above Go to the next waiting session.
 - **Permission and question cards fit a narrow chat pane.** In the chat beside a canvas, a card was wider than the pane and its right edge was cut off. Titles, details and instructions wrap instead of running off the right edge, and a canvas's own settings show one per row.
 - **Text fields show the text cursor.** The browser's address bar, the command palette and other search fields showed the hand on hover. They now show the text cursor, like any field. The buttons inside them keep the hand.
 - **A dialog keeps the page behind it out of reach.** If an update toast opened Settings while a dialog was open, you could click Settings through the grey behind the dialog.
