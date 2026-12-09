@@ -390,6 +390,20 @@ describe('SimulatorService without SimDeck', () => {
     expect(service.helperState()).toMatchObject({ status: 'failed' });
   });
 
+  it('never downloads or starts SimDeck while it is switched off, and says why', async () => {
+    let downloads = 0;
+    const { service, helpers } = make({ platform: 'darwin', simdeck: false });
+    const deps = (service as unknown as { deps: { download: () => Promise<never>; noHelper?: string } }).deps;
+    // A service made switched off, as the engine makes it without SESHBOARD_SIMDECK.
+    const off = new SimulatorService({ ...deps, noHelper: 'SimDeck is off in this version of Seshboard.', download: async () => (downloads++, Promise.reject(new Error('no'))) } as never);
+    services.push(off);
+    expect(off.helperState()).toMatchObject({ status: 'unsupported', error: 'SimDeck is off in this version of Seshboard.' });
+    expect(await off.ensureHelper()).toBeNull();
+    await expect(off.tap('IOS-1', { x: 0.5, y: 0.5 })).rejects.toThrow(/off in this version/);
+    expect(downloads).toBe(0);
+    expect(helpers).toEqual([]);
+  });
+
   it('has no live view, bezel or rotation without SimDeck, so the panel keeps to pictures', async () => {
     const { service } = make({ platform: 'linux', arch: 'arm64', simdeck: false });
     await expect(service.streamOffer('android:Pixel_8', 'v=0', { width: 400, height: 700 }, 'screen-1')).rejects.toThrow(/needs SimDeck/);

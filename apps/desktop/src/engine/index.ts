@@ -125,7 +125,13 @@ const engine = createEngine({
   stubFit: process.env.SESHBOARD_STUB_FIT === '1',
   // The smoke test and the screenshots: a made-up Android emulator in the Simulator panel, never a real simulator,
   // the user's adb or a SimDeck download. Each input it gets is written to SESHBOARD_SIMULATOR_LOG for the step.
-  ...(process.env.SESHBOARD_STUB_SIMULATOR === '1' ? { simulator: demoSimulatorOptions(process.platform, process.env.SESHBOARD_SIMULATOR_LOG) } : {}),
+  ...(process.env.SESHBOARD_STUB_SIMULATOR === '1'
+    ? { simulator: demoSimulatorOptions(process.platform, process.env.SESHBOARD_SIMULATOR_LOG) }
+    : // SimDeck stays off, never downloaded, until its next release (docs/simulator.md); SESHBOARD_SIMDECK=1 turns it on
+      // to test. shortcut: an environment variable, drop it once that release is out.
+      process.env.SESHBOARD_SIMDECK === '1'
+      ? {}
+      : { simulator: { noHelper: 'SimDeck is off in this version of Seshboard.' } }),
   // The smoke test: queued items that start by themselves leave the queue without starting Claude Code.
   stubQueueStarts: process.env.SESHBOARD_STUB_QUEUE === '1',
   // The smoke test and the screenshots: a made-up Copilot CLI, signed in, that never starts a session.
