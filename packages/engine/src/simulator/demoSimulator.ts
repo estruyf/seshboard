@@ -51,8 +51,12 @@ const COLOURS: Array<[number, number, number]> = [
   [110, 66, 140],
 ];
 
-/** The engine's `simulator` option for a scripted run: the made-up emulator, and no SimDeck. */
-export function demoSimulatorOptions(platform: NodeJS.Platform, log: string | undefined): Pick<SimulatorServiceDeps, 'system' | 'home' | 'noHelper'> {
+/**
+ * The engine's `simulator` option for a scripted run: the made-up emulator, and no SimDeck. It brings its own empty
+ * environment: the real one's `ANDROID_HOME`, `ANDROID_SDK_ROOT` or `LOCALAPPDATA` (always set on Windows) would point
+ * the SDK lookup at a real folder instead of the made-up one, and the emulator would never be listed.
+ */
+export function demoSimulatorOptions(platform: NodeJS.Platform, log: string | undefined): Pick<SimulatorServiceDeps, 'system' | 'home' | 'noHelper' | 'env'> {
   const path = platform === 'win32' ? win32 : posix;
   const home = platform === 'win32' ? 'C:\\seshboard-demo-simulator-home' : DEMO_HOME;
   const sdk = platform === 'darwin' ? path.join(home, 'Library', 'Android', 'sdk') : platform === 'win32' ? path.join(home, 'AppData', 'Local', 'Android', 'Sdk') : path.join(home, 'Android', 'Sdk');
@@ -93,5 +97,5 @@ export function demoSimulatorOptions(platform: NodeJS.Platform, log: string | un
     exists: (candidate) => candidate === sdk,
     readText: (file) => (file === join(home, '.android', 'avd', `${DEMO_AVD}.avd`, 'config.ini') ? 'image.sysdir.1=system-images/android-36/google_apis/x86_64/\n' : null),
   };
-  return { system, home, noHelper: true };
+  return { system, home, noHelper: true, env: async () => ({}) };
 }
