@@ -85,8 +85,11 @@ export interface SimulatorServiceDeps {
   download?: InstallDeps['download'];
   /** Tests: run this as SimDeck instead of downloading one. */
   simdeck?: { binary: string; prefixArgs?: string[] };
-  /** Never SimDeck (the smoke test's made-up emulator, `demoSimulator.ts`): Android goes through `adb` only. */
-  noHelper?: boolean;
+  /**
+   * Never SimDeck, and why, in a sentence for the panel and Settings: the smoke test's made-up emulator
+   * (`demoSimulator.ts`), or SimDeck switched off. Android goes through `adb` only, iOS gives screenshots only.
+   */
+  noHelper?: string;
   /** How long a boot may take before it is given up (tests shorten it). */
   bootTimeoutMs?: number;
   /** How long to wait before trying an iOS boot again after a transient error (tests shorten it). */
@@ -173,7 +176,7 @@ export class SimulatorService {
       status: supported ? 'missing' : 'unsupported',
       version: SIMDECK_VERSION,
       progress: null,
-      error: supported ? null : deps.noHelper ? 'SimDeck is off in scripted runs.' : unsupportedReason(deps.platform, deps.arch),
+      error: supported ? null : (deps.noHelper ?? unsupportedReason(deps.platform, deps.arch)),
     };
   }
 
