@@ -21,6 +21,11 @@ import {
   startProblem,
   tokenLabel,
   whereLabel,
+  companionReach,
+  companionStateLine,
+  orderCompanions,
+  COMPANIONS_SHOWN,
+  type QuickCompanion,
   type QuickOptions,
   type QuickRow,
 } from './quickStartModel.ts';
@@ -298,5 +303,66 @@ describe('after a start', () => {
     expect(startProblem({ ...ok, folderExists: false })).toEqual({ message: 'seshboard’s folder is gone.', fix: 'pick-project' });
     expect(startProblem({ ...ok, signedIn: false })).toEqual({ message: 'Personal isn’t signed in to Claude Code.', fix: 'sign-in' });
     expect(startProblem({ ...ok, error: 'boom' })).toEqual({ message: 'Couldn’t start: boom', fix: null });
+  });
+});
+
+describe('companions', () => {
+  const companion = (name: string, over: Partial<QuickCompanion> = {}): QuickCompanion => ({ key: name, id: name, name, computerId: null, computerName: null, offline: false, reach: 'Seshboard', tone: 'idle', state: 'Idle', lastUsed: 0, ...over });
+  const nova = companion('Nova', { tone: 'working', state: 'Working · 2 running', lastUsed: 5 });
+  const innie = companion('Innie', { key: 'm1:Innie', computerId: 'm1', computerName: 'involv-elio', reach: null });
+  const away = companion('Away', { key: 'm2:Away', computerId: 'm2', computerName: 'old-mac', reach: null, offline: true, state: 'Offline' });
+  const waiting = { id: 's1', section: 'needs-you', title: 'Fix scroll', detail: 'Wants to run npm test' } as MenuBarRow;
+  const projects = list('recent');
+  const actions = quickActions({ canShoot: false, attached: 0 });
+
+  it('lists Actions first, then Companions, then the sessions that need you, then Projects', () => {
+    const sections = quickStartSections({ actions, companions: [innie, nova, away], needsYou: [waiting], showNeedsYou: true, projects, filter: '', questions: true });
+    expect(sections.map((s) => s.id)).toEqual(['actions', 'companions', 'needs-you', 'projects', 'more']);
+    // Working before idle, an offline computer's last; another computer's keeps its computer.
+    const rows = sections[1]!.rows.map((r) => (r.kind === 'companion' ? r.companion : null));
+    expect(rows.map((c) => c?.name)).toEqual(['Nova', 'Innie', 'Away']);
+    expect(rows[1]).toMatchObject({ computerName: 'involv-elio', offline: false });
+    expect(rows[2]).toMatchObject({ offline: true, state: 'Offline' });
+  });
+
+  it('keeps ⌘1–⌘9 on the projects', () => {
+    const rows = quickStartSections({ companions: [nova, innie], needsYou: [], showNeedsYou: true, projects, filter: '', questions: false }).flatMap((s) => s.rows);
+    expect(rows.filter((r) => r.kind === 'project').map((r) => (r.kind === 'project' ? r.number : null))).toEqual([1, 2, 3]);
+  });
+
+  it('orders needs you, then working, then the most recently used, and shows a few', () => {
+    const list = [companion('A', { lastUsed: 1 }), companion('B', { lastUsed: 9 }), companion('C', { tone: 'needs-you' }), companion('D', { tone: 'working' })];
+    expect(orderCompanions(list).map((c) => c.name)).toEqual(['C', 'D', 'B', 'A']);
+    const many = Array.from({ length: 8 }, (_, i) => companion(`C${i}`));
+    expect(quickStartSections({ companions: many, needsYou: [], showNeedsYou: true, projects: [], filter: '', questions: false })[0]!.rows).toHaveLength(COMPANIONS_SHOWN);
+  });
+
+  it('finds companions by name while typing, the ones past the cap too', () => {
+    const many = [...Array.from({ length: 6 }, (_, i) => companion(`Helper${i}`)), companion('Nova')];
+    const results = quickStartSections({ actions, companions: [...many, innie], needsYou: [], showNeedsYou: true, projects, filter: 'nova', questions: true });
+    expect(results.map((s) => s.id)).toEqual(['results']);
+    expect(results[0]!.rows[0]).toMatchObject({ kind: 'companion', companion: { name: 'Nova' } });
+    expect(results[0]!.rows.filter((r) => r.kind === 'companion')).toHaveLength(1);
+    const remote = quickStartSections({ companions: [nova, innie], needsYou: [], showNeedsYou: true, projects: [], filter: 'inn', questions: false });
+    expect(remote[0]!.rows.map((r) => r.id)).toEqual(['companion:m1:Innie']);
+  });
+
+  it('says what it reaches, short', () => {
+    const nameOf = (root: string) => root.split('/').pop()!;
+    expect(companionReach(['/dev/seshboard'], nameOf)).toBe('seshboard');
+    expect(companionReach(['/a', '/b', '/c'], nameOf)).toBe('3 projects');
+    expect(companionReach(null, nameOf)).toBe('All projects');
+    expect(companionReach([], nameOf)).toBe('No projects');
+  });
+
+  it('says how it is', () => {
+    expect(companionStateLine({ own: 'running', hasSession: true, started: ['running', 'background', null], paused: false })).toEqual({ tone: 'working', state: 'Working · 2 running' });
+    expect(companionStateLine({ own: null, hasSession: true, started: ['running'], paused: false })).toEqual({ tone: 'working', state: '1 running' });
+    expect(companionStateLine({ own: null, hasSession: true, started: ['running', 'needs-you'], paused: false })).toEqual({ tone: 'needs-you', state: 'Needs you' });
+    expect(companionStateLine({ own: 'needs-you', hasSession: true, started: [], paused: true })).toEqual({ tone: 'needs-you', state: 'Paused · Needs you' });
+    expect(companionStateLine({ own: null, hasSession: true, started: [], paused: false })).toEqual({ tone: 'idle', state: 'Idle' });
+    expect(companionStateLine({ own: 'unread', hasSession: true, started: [], paused: false })).toEqual({ tone: 'idle', state: 'New reply' });
+    expect(companionStateLine({ own: undefined, hasSession: false, started: [], paused: false })).toEqual({ tone: 'idle', state: 'Not started' });
+    expect(companionStateLine({ own: 'running', hasSession: true, started: [], paused: false, offline: true })).toEqual({ tone: 'idle', state: 'Offline' });
   });
 });

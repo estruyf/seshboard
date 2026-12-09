@@ -35,6 +35,13 @@ export interface CompanionsSmoke {
   reducedMotion(on: boolean): Promise<void>;
   /** A line for the run's log (what a step had to work around). */
   note?(text: string): void;
+  /** Opens a `seshboard://` link as macOS hands one over (main's `openDeepLink`). */
+  openLink(url: string): void;
+  /**
+   * Opens Quick start, checks that `name` is under Companions (after Actions), and picks it: 'ok: …' once it did, or
+   * what went wrong.
+   */
+  quickStartCompanion(name: string): Promise<string>;
   /** A Mistral Vibe profile on a throwaway folder (the demo's made-up Vibe), or null where there is none. */
   vibeProfile(): { remove(): void } | null;
 }
@@ -470,6 +477,10 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const quiet = await runCompanionAttention(win, deps, { name, row, workerId, ownId, ownFolder, projectPath: project.path });
     if (!quiet.startsWith('ok')) return quiet;
 
+    // A seshboard://companion link and Quick start open it as its rail face does.
+    const linked = await companionLinkChecks(win, deps, { name, ownId });
+    if (linked) return linked;
+
     // Delete… from its menu, after a confirmation.
     await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
     if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-delete]')`, 2_000))) return 'its row has no Delete… in its menu';
@@ -489,6 +500,35 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     project.remove();
     await deps.home();
   }
+}
+
+/**
+ * `seshboard://companion?name=…&message=…` (its name in other case) opens its view with the message in its box, never
+ * sent; an unknown name says why. Quick start lists it under Companions, after Actions, and picking it opens its view
+ * in the main window. Leaves the view and empties the box after.
+ */
+async function companionLinkChecks(win: BrowserWindow, deps: CompanionsSmoke, ctx: { name: string; ownId: string }): Promise<string | null> {
+  const { name, ownId } = ctx;
+  const panel = `document.querySelector('[data-companion-panel="${name}"]')`;
+  const box = `document.querySelector('[data-current-session="${ownId}"] textarea[data-composer]')`;
+  const leave = async () => {
+    await js(win, `${panel}?.querySelector('[data-companion-view-leave]')?.click()`);
+    return waitInPage(win, `!${panel}`, 3_000);
+  };
+  await deps.home();
+  const message = 'Hello from a link';
+  deps.openLink(`seshboard://companion?name=${name.toLowerCase()}&message=${encodeURIComponent(message)}`);
+  if (!(await waitInPage(win, `!!${panel} && ${box}?.value === ${JSON.stringify(message)}`, 8_000))) return `the companion link did not open its view with the message in its box (${String(await js(win, `${box}?.value`))})`;
+  await setFieldValue(win, `[data-current-session="${ownId}"] textarea[data-composer]`, '');
+  if (!(await leave())) return 'Leave did not close the view a link opened';
+  deps.openLink('seshboard://companion?name=NoSuchSmokeCompanion');
+  if (!(await waitInPage(win, "document.querySelector('[data-link-error]')?.innerText.includes('NoSuchSmokeCompanion')", 5_000))) return 'a link to an unknown companion showed no error';
+  await js(win, "document.querySelector('[data-link-error] button')?.click()");
+  const picked = await deps.quickStartCompanion(name);
+  if (!picked.startsWith('ok')) return picked;
+  if (!(await waitInPage(win, `!!${panel}`, 8_000))) return 'picking the companion in Quick start did not open its view';
+  if (!(await leave())) return 'Leave did not close the view Quick start opened';
+  return null;
 }
 
 /**

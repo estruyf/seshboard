@@ -42,6 +42,8 @@ function githubRef(value: string, word: string): { ref: string } | { error: stri
   return { error: `The ${word} in the link must be a number, #123, or its link on GitHub.` };
 }
 const SESSION_ID = /^[A-Za-z0-9-]{1,100}$/;
+/** A companion's id (a UUID today); the same characters as a session's. */
+const COMPANION_ID = SESSION_ID;
 
 export type ParsedLink = { ok: true; link: DeepLink } | { ok: false; error: string };
 
@@ -80,6 +82,8 @@ function checkFolder(cwd: string, platform: string): string | ParsedLink {
  * - `seshboard://session/<sessionId>`
  * - `seshboard://open?url=<http(s) address>`: the page in the Browser view, or with `session=<id>` in that session's
  *   Browser panel. Browser pickers such as LinkLane send links here.
+ * - `seshboard://companion?name=<name>` (or `id=<id>`), with `computer=<name or id>` for one on a paired computer and
+ *   `message=<text>` to fill its message box (never sent). The window finds the companion (`companionLinks.ts`).
  *
  * `platform` decides what an absolute folder looks like (a drive path on Windows); tests pass it.
  */
@@ -195,7 +199,29 @@ export function parseDeepLink(raw: string, platform: string = process.platform):
     return { ok: true, link: { action: 'open', url: page.href, sessionId: session || null } };
   }
 
-  return fail(action ? `Seshboard links can't do "${action.slice(0, 40)}". Use new-session, session or open.` : 'The link has no action. Use new-session, session or open.');
+  if (action === 'companion') {
+    if (parts.length > 1) return fail('Unexpected path after companion in the link.');
+    const params = url.searchParams;
+    const id = params.get('id')?.trim() ?? '';
+    if (id && !COMPANION_ID.test(id)) return fail('The link does not name a valid companion id.');
+    const fields: Record<'name' | 'computer', string | null> = { name: null, computer: null };
+    for (const key of ['name', 'computer'] as const) {
+      const value = params.get(key)?.trim() ?? '';
+      if (!value) continue;
+      if (CONTROL.test(value) || INVISIBLE.test(value)) return fail(`The ${key} in the link contains hidden or control characters.`);
+      if (value.length > 200) return fail(`The ${key} in the link is too long.`);
+      fields[key] = value;
+    }
+    if (!id && !fields.name) return fail('The link needs the companion\'s name or id.');
+    const message = params.get('message');
+    if (message !== null) {
+      if (message.length > MAX_LINK_PROMPT) return fail(`The message in the link is longer than ${MAX_LINK_PROMPT.toLocaleString('en-US')} characters.`);
+      if (PROMPT_CONTROL.test(message) || PROMPT_INVISIBLE.test(message)) return fail('The message in the link contains hidden or control characters.');
+    }
+    return { ok: true, link: { action: 'companion', id: id || null, name: fields.name, computer: fields.computer, message: message?.replace(/\r\n?/g, '\n').trim() || null } };
+  }
+
+  return fail(action ? `Seshboard links can't do "${action.slice(0, 40)}". Use new-session, session, open or companion.` : 'The link has no action. Use new-session, session, open or companion.');
 }
 
 /**

@@ -355,7 +355,9 @@ export type MainWindowRequest =
   | { kind: "upcoming"; filter: "all" | "queue" | "schedules" | "triggers" | "reminders" | null; scheduleId: string | null }
   | { kind: "triggers" }
   | { kind: "activity"; day: string | null }
-  | { kind: "browser" };
+  | { kind: "browser" }
+  /** A companion, as its rail face opens it (Quick start): its view here, or its chat on `computerId`. */
+  | { kind: "companion"; id: string; computerId: string | null };
 
 /** Appearance: follow macOS, or always light or dark. */
 export type ColorScheme = "system" | "light" | "dark";
@@ -1449,6 +1451,17 @@ export type DeepLink =
       url: string;
       /** Open it in this session's Browser panel; null for the Browser view. */
       sessionId: string | null;
+    }
+  | {
+      action: "companion";
+      /** The companion's id (a stable link); `name` is then only a fallback. */
+      id: string | null;
+      /** Its name, matched ignoring case. A local companion wins over another computer's of the same name. */
+      name: string | null;
+      /** A paired computer, by name (ignoring case) or id: the companion on that computer. */
+      computer: string | null;
+      /** Text for the companion's message box. It is never sent: you press Enter. */
+      message: string | null;
     };
 
 /** The browser's Start session, from the window to main: which site action, on which page. */

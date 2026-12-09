@@ -2207,6 +2207,11 @@
       "page": "new-session/form"
     },
     {
+      "id": "feature:quick-start-companions",
+      "name": "Quick start: Companions after Actions, with each one's face, reach and state, a paired computer's marked \"on <computer>\" and dimmed while offline; needs you first, then working, then the most recently used; typing finds them by name; picking one opens its view, or its chat on the other computer",
+      "page": "new-session/form"
+    },
+    {
       "id": "feature:quick-start-finder",
       "name": "Quick start: pressed over Finder (macOS), Actions starts with Open Finder folder, which opens New session in the folder Finder shows (a single selected folder wins), as seshboard . does in a terminal",
       "page": "new-session/form"
@@ -3344,6 +3349,11 @@
     {
       "id": "feature:deep-link-new-session",
       "name": "seshboard://new-session",
+      "page": "links"
+    },
+    {
+      "id": "feature:deep-link-companion",
+      "name": "seshboard://companion: open a companion by name or id, here or on a paired computer (computer=), with a message in its box (message=, never sent)",
       "page": "links"
     },
     {

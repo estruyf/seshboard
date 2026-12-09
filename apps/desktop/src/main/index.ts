@@ -2168,7 +2168,7 @@ ipcMain.on(IpcChannel.forwardKeys, (_event, keys: unknown) => {
   sendToWindow(showWindow(), IpcChannel.keysForwarded, keys);
 });
 // A view a pop-out doesn't have (Settings, Usage, a project, New session, Go to, Search) opens in the main window, which comes to the front.
-const MAIN_REQUESTS = new Set(['settings', 'usage', 'project', 'new-session', 'go-to', 'search', 'navigate', 'upcoming', 'activity', 'browser']);
+const MAIN_REQUESTS = new Set(['settings', 'usage', 'project', 'new-session', 'go-to', 'search', 'navigate', 'upcoming', 'activity', 'browser', 'companion']);
 ipcMain.on(IpcChannel.showInMain, (_event, request: unknown) => {
   if (!request || typeof request !== 'object' || !MAIN_REQUESTS.has((request as { kind?: unknown }).kind as string)) return;
   sendToWindow(showWindow(), IpcChannel.mainRequested, request);
@@ -13396,6 +13396,25 @@ async function runQuickStartPanelStep(): Promise<string> {
 }
 
 /**
+ * Quick start lists a companion under Companions, after Actions and before the sessions and projects, and a click on
+ * its row opens it in the main window (the companions step checks the view). Part of the companions step.
+ */
+function runQuickStartCompanionCheck(name: string): Promise<string> {
+  return withQuickStart(async (panel, js) => {
+    const row = `document.querySelector('[data-quick-start-section="companions"] [data-quick-start-companion="${name}"]')`;
+    if (!(await waitInPage(panel, `!!${row}`, 8_000))) return `failed: ${name} is not under Companions (${await js("JSON.stringify([...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection))")})`;
+    const order = (await js("[...document.querySelectorAll('[data-quick-start-section]')].map((s) => s.dataset.quickStartSection)")) as string[];
+    const at = (id: string) => order.indexOf(id);
+    if (at('actions') > at('companions') || ['needs-you', 'projects'].some((id) => at(id) >= 0 && at(id) < at('companions'))) return `failed: the sections are in the order ${order.join(', ')}`;
+    const text = (await js(`${row}.innerText`)) as string;
+    if (!/Idle|Working|Needs you|New reply|running/.test(text)) return `failed: its row says ${JSON.stringify(text)}`;
+    await shot(panel, 'quick-start-companions.png');
+    await js(`${row}.click()`);
+    return `ok: ${name} under Companions after Actions (${order.join(', ')}), picked`;
+  });
+}
+
+/**
  * A panel made by the press, as for someone who never used Quick start (the smoke run says it was used yesterday, so the
  * others get a panel made at launch): the window shows once the page says its field is ready, with the focus in it.
  */
@@ -19450,6 +19469,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
       paletteCommand: (title, id) => runPaletteCommand(win, title, id),
       tool: (sessionId, tool, args) => engine.send({ type: 'smokeSessionTool', sessionId, tool, args }),
       logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
+      openLink: (url) => openDeepLink(url),
+      quickStartCompanion: (name) => runQuickStartCompanionCheck(name),
       project: () => {
         const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
         execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
