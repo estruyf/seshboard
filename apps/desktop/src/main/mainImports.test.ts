@@ -131,6 +131,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'providerConstants.ts',
   'pullRequestConstants.ts',
   'queueStates.ts',
+  'railRemoteCompanions.ts',
   'remoteConstants.ts',
   'remoteOnlyBranches.ts',
   'remoteOrchestrator.ts',

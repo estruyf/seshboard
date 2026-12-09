@@ -6187,6 +6187,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companions-rail-remote",
+      "name": "Another computer's companions on the rail: Pin to rail in its sidebar row's menu (on involv-elio), with a small monitor on its face and its state from that computer; a click opens its chat there; while that computer is offline it stays in its place, dimmed, and says so; it counts toward the three pins",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-state-ring",
       "name": "A companion's state at a glance, on the rail and its sidebar row: a turning ring in the working colour while it or a session it started works (with a count from two sessions), the pink attention ring when it needs you, the blue dot for a new reply; with Animations Off or Reduce motion the rings stay, still, and the tooltip says the state (Nova · working · 2 sessions running)",
       "page": "sessions/orchestrator"

@@ -18,6 +18,7 @@ import { DEFAULT_APP_ICON, isAppIconKey, type AppIconKey } from "./appIcons.ts";
 import type { McpAppCsp } from "./visuals.ts";
 import { DEFAULT_SITE_ACTIONS, sanitizeSiteActions, type SiteAction } from "./sitePages.ts";
 import { BROWSER_SEARCH_ENGINES, SEARCH_URL_MAX, type BrowserSearchEngine } from "./browserSearch.ts";
+import { sanitizeRemoteRailPins, type RemoteRailPin } from "./railRemoteCompanions.ts";
 import { CANVAS_ID, CANVAS_IDLE_MINUTES, isMyCanvas, sanitizeCanvasPrefs, sanitizeCanvasSessions, sanitizeNavCanvases, sanitizeRailHiddenCanvases, type CanvasIdleMinutes, type CanvasPref } from "./canvasPrefs.ts";
 
 export * from "./retention.ts";
@@ -27,6 +28,7 @@ export * from "./browserSites.ts";
 export * from "./orchestrator.ts";
 export * from "./companions.ts";
 export * from "./companionFaces.ts";
+export * from "./railRemoteCompanions.ts";
 export * from "./companionLook.ts";
 export * from "./companionNotes.ts";
 export { channelOf } from "./appUpdate.ts";
@@ -430,8 +432,8 @@ export const NAV_RAIL_ITEMS = ["home", "sessions", "upcoming", "triggers", "acti
 export type NavRailItem = (typeof NAV_RAIL_ITEMS)[number];
 /** A place on the nav rail: one of its items, one of your canvases on it by its id (`~name`), or a companion pinned to it (`@id`). */
 export type NavRailSlot = NavRailItem | `~${string}` | `@${string}`;
-/** A companion's place on the nav rail: `@` and its id. */
-export const RAIL_COMPANION_SLOT = /^@[A-Za-z0-9-]{1,64}$/;
+/** A companion's place on the nav rail: `@` and its id, or `@computerId:companionId` for another computer's. */
+export const RAIL_COMPANION_SLOT = /^@(?:[A-Za-z0-9-]{1,64}:)?[A-Za-z0-9-]{1,64}$/;
 /** An editor id as `editors.list` gives it, for `railApps`. */
 const RAIL_APP_ID = /^[a-z0-9-]{1,40}$/;
 const RAIL_APPS_MAX = 20;
@@ -843,6 +845,8 @@ export interface Preferences {
   navRailOrder: NavRailSlot[];
   /** Items left off the nav rail (its right-click menu, or More › Customize the rail). They keep their shortcuts and palette commands. */
   navRailHidden: NavRailItem[];
+  /** Other computers' companions pinned to the nav rail (`railRemoteCompanions.ts`): this device's, never synced. Their places are `@computerId:companionId` in `navRailOrder`. */
+  navRailRemoteCompanions: RemoteRailPin[];
   /** Apps pinned to the rail (its right-click menu), by editor id (`editors.list`), top to bottom. A click opens the session's folder in one. */
   railApps: string[];
   /** Settings › Canvases: your canvases folder; empty is `~/.seshboard/canvases` (docs/canvases.md). */
@@ -975,6 +979,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   railOrder: [...RAIL_ORDER],
   navRailOrder: [...NAV_RAIL_ITEMS],
   navRailHidden: [],
+  navRailRemoteCompanions: [],
   railApps: [],
   canvasesFolder: "",
   canvasIdleMinutes: 5,
@@ -1270,6 +1275,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
   if (typeof raw.canvasesFolder === "string" && raw.canvasesFolder.length <= 1024) out.canvasesFolder = raw.canvasesFolder;
   if ((CANVAS_IDLE_MINUTES as readonly unknown[]).includes(raw.canvasIdleMinutes)) out.canvasIdleMinutes = raw.canvasIdleMinutes as CanvasIdleMinutes;
   if (raw.canvasPrefs !== undefined) out.canvasPrefs = sanitizeCanvasPrefs(raw.canvasPrefs);
+  if (raw.navRailRemoteCompanions !== undefined) out.navRailRemoteCompanions = sanitizeRemoteRailPins(raw.navRailRemoteCompanions);
   if (raw.navCanvases !== undefined) out.navCanvases = sanitizeNavCanvases(raw.navCanvases);
   if (raw.railHiddenCanvases !== undefined) out.railHiddenCanvases = sanitizeRailHiddenCanvases(raw.railHiddenCanvases);
   if (raw.canvasSessions !== undefined) out.canvasSessions = sanitizeCanvasSessions(raw.canvasSessions);

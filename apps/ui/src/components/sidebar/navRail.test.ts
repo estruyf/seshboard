@@ -156,3 +156,21 @@ describe('companions pinned to the rail', () => {
     expect(rows(navRailEntries(ALL, [], ['home', '@a', 'sessions', 'projects'], [], ['@a']))).toEqual(['home', '|', '@a', 'sessions', '~', 'projects']);
   });
 });
+
+describe('other computers’ companions on the rail', () => {
+  const ALL = { browser: true, computers: true, running: true, canvases: true };
+  const rows = (entries: NavRailEntry[]) => entries.map((e) => (e.kind === 'divider' ? '|' : e.kind === 'spacer' ? '~' : e.id));
+  it('puts a new remote pin under Sessions after the local ones, and keeps each where it was dragged', () => {
+    const order = withCompanions(NAV_RAIL_ITEMS, ['@a', '@pc-1:c-1']);
+    expect(order.slice(0, 4)).toEqual(['home', 'sessions', '@a', '@pc-1:c-1']);
+    // Dragged above the local one, it stays there.
+    const moved = moveNavItem(order, '@pc-1:c-1', 1);
+    expect(moved.slice(0, 4)).toEqual(['home', '@pc-1:c-1', 'sessions', '@a']);
+    expect(rows(navRailEntries(ALL, [], moved, [], ['@a', '@pc-1:c-1'])).slice(0, 5)).toEqual(['home', '|', '@pc-1:c-1', 'sessions', '@a']);
+  });
+  it('drops a remote pin’s place once it is unpinned or gone, the others keeping theirs', () => {
+    const order = ['home', '@pc-1:c-1', 'sessions', '@a', '@pc-2:c-1', 'projects'] as const;
+    expect(withCompanions([...order], ['@a', '@pc-2:c-1'])).toEqual(['home', 'sessions', '@a', '@pc-2:c-1', 'projects']);
+    expect(rows(navRailEntries(ALL, [], [...order], [], ['@pc-1:c-1']))).toContain('@pc-1:c-1');
+  });
+});

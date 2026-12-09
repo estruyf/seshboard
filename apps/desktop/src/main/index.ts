@@ -6792,6 +6792,40 @@ async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promi
   if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 2_000))) await click('[data-close-settings]');
 }
 
+/**
+ * Another computer's companion on this rail (#424): Pin to rail in its sidebar row's menu puts its face on the rail,
+ * under Sessions, with the computer's monitor badge and "Nova · on Smoke Mac · …" as its tooltip, its ring the row's;
+ * ⌥↑ moves it among the items; a click opens its chat (its row selected); Unpin from rail in its own menu takes it
+ * off. Null when it all worked, else what went wrong.
+ */
+async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string): Promise<string | null> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const row = `document.querySelector('[data-companion-remote-row="Nova"][data-companion-computer=${JSON.stringify(computerId)}]')`;
+  if (!(await waitInPage(win, `!!${row}`, 10_000))) return 'the other computer’s companion Nova has no row in the sidebar';
+  await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 120 }))`);
+  if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-rail-pin="pin"]')`, 2_000))) return 'the remote companion’s row has no Pin to rail';
+  await js(`document.querySelector('[role=menu] [data-companion-rail-pin="pin"]').click()`);
+  const slot = `@${computerId}:demo-nova`;
+  const face = `document.querySelector('[data-nav-rail] [data-nav-companion-slot=${JSON.stringify(slot)}]')`;
+  if (!(await waitInPage(win, `!!${face}?.querySelector('[data-companion-avatar]') && !!${face}.querySelector('[data-nav-companion-computer-badge]')`, 3_000))) return 'Pin to rail did not put the remote companion’s face, with its computer’s badge, on the rail';
+  const tip = (await js(`${face}.dataset.tooltip`)) as string;
+  if (!tip.startsWith('Nova · on Smoke Mac · ')) return `its tooltip on the rail does not say where it runs: "${tip}"`;
+  const rings = (await js(`[${face}.querySelector('[data-companion-indicator]')?.dataset.companionIndicator, ${row}.querySelector('[data-companion-indicator]')?.dataset.companionIndicator]`)) as [string, string];
+  if (!rings[0] || rings[0] !== rings[1]) return `its ring on the rail is not its row’s (${JSON.stringify(rings)})`;
+  const railOrder = `[...document.querySelectorAll('[data-nav-rail] [data-nav-item], [data-nav-rail] [data-nav-companion-slot]')].map((b) => b.dataset.navItem ?? b.dataset.navCompanionSlot)`;
+  const sessionsAt = `${railOrder}.indexOf('sessions')`;
+  if (!(await js(`${railOrder}.indexOf(${JSON.stringify(slot)}) > ${sessionsAt}`))) return `its face is not under Sessions on the rail: ${String(await js(`JSON.stringify(${railOrder})`))}`;
+  await js(`${face}.focus(); ${face}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', code: 'ArrowUp', altKey: true, bubbles: true }))`);
+  if (!(await waitInPage(win, `${railOrder}.indexOf(${JSON.stringify(slot)}) === ${sessionsAt} - 1`, 3_000))) return `⌥↑ did not move its face above Sessions: ${String(await js(`JSON.stringify(${railOrder})`))}`;
+  await js(`${face}.click()`);
+  if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true' && ${face}?.dataset.selected === 'true' && !!document.querySelector('[data-remote-header]')`, 5_000))) return 'a click on its face did not open its chat on Smoke Mac';
+  await js(`${face}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 160 }))`);
+  if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-nav-companion-unpin]')`, 2_000))) return 'its face on the rail has no Unpin from rail';
+  await js(`document.querySelector('[role=menu] [data-nav-companion-unpin]').click()`);
+  if (!(await waitInPage(win, `!${face}`, 3_000))) return 'Unpin from rail did not take the remote companion’s face off the rail';
+  return null;
+}
+
 async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const linkFile = process.env.SESHBOARD_SMOKE_COMPUTER_LINK;
   if (!linkFile) return 'ok: skipped, no second computer (run through npm run smoke)';
@@ -6922,6 +6956,9 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   if (!(await openComputers(win)) || !(await js(`Boolean(document.querySelector(${JSON.stringify(stripChip)}))`))) return 'the Computers strip has no chip for the other computer';
   if (!rowTinted || !(await green(stripChip))) return 'the computer’s rows or strip chip are not in the colour picked for it';
   await showSessionsList(win);
+  // 1a. Its companion Nova pins to this rail from its row's menu, with the computer's badge, and opens its chat there.
+  const pinned = await remoteCompanionRailChecks(win, computerId);
+  if (pinned) return pinned;
 
   // 2. One opens in the session view, with the violet line and "on Smoke Mac".
   await js(`document.querySelector(${JSON.stringify(row)}).click()`);
@@ -7120,7 +7157,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const removed = await waitInPage(win, "!document.querySelector('[data-computer]') && !document.querySelector('[data-remote-row]')", 5_000);
   pressKey(win, 'Escape');
   if (!removed) return 'the other computer and its rows did not go after Remove';
-  return `ok: paired, ${rows} remote rows with their chip, one opened with the line and "on Smoke Mac", its rail with Changes and Ask, a web link opened in its browser, a file Claude wrote there previewed, its run row opened and a pipeline run there, + on this computer with nothing typed and on Smoke Mac with a saved prompt picked with /, "${label}" started it there, removed again`;
+  return `ok: paired, ${rows} remote rows with their chip, its companion Nova pinned to the rail with its badge, moved, opened and unpinned, one opened with the line and "on Smoke Mac", its rail with Changes and Ask, a web link opened in its browser, a file Claude wrote there previewed, its run row opened and a pipeline run there, + on this computer with nothing typed and on Smoke Mac with a saved prompt picked with /, "${label}" started it there, removed again`;
 }
 
 /**

@@ -44,7 +44,9 @@ import { railPinned } from '@seshboard/protocol/client';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
 import { leaveCompanionView } from '../../state/companionViewActions.ts';
-import { RailCompanion } from '../companions/RailCompanions.tsx';
+import { RailCompanion, RailRemoteCompanion } from '../companions/RailCompanions.tsx';
+import { railRemoteCompanions } from '../../state/remoteCompanions.ts';
+import { useShownRowId } from '../../state/useRemoteRows.ts';
 import { useCompanionFaces } from '../companions/useCompanionFace.ts';
 
 const ICONS: Record<NavRailItem, ReactNode> = {
@@ -154,12 +156,17 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const companions = useCompanions((s) => s.companions);
   const faces = useCompanionFaces();
   const pinned = railPinned(companions);
-  const pinnedSlots = pinned.map((c) => `@${c.id}` as const);
+  // Other computers' companions pinned here (`@computerId:companionId`), drawn from their computers' lists.
+  const computerList = useComputers((s) => s.status?.computers);
+  const computerLists = useComputers((s) => s.lists);
+  const remotePinned = useMemo(() => railRemoteCompanions(prefs.navRailRemoteCompanions, computerList ?? [], computerLists), [prefs.navRailRemoteCompanions, computerList, computerLists]);
+  const pinnedSlots = [...pinned.map((c) => `@${c.id}` as const), ...remotePinned.map((r) => r.slot)];
+  const shownRow = useShownRowId();
   // A companion's view (#424, board 10): the rail goes quiet. Its counts hide (the title bar's chip carries what waits
   // elsewhere), and the other pinned companions keep their faces without looping.
   const viewOn = useCompanionView((s) => s.id);
   // A pinned companion's chat is open: its face is the selected place, not Sessions (as `RailCompanion` marks it).
-  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId));
+  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId)) || (shownRow !== null && remotePinned.some((r) => !r.offline && r.entry?.rowId === shownRow));
   const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
   // The canvases you picked get a button of their own: below the Canvases item, or wherever you dragged them.
   const canvasView = useCanvasView((s) => s.id);
@@ -416,6 +423,9 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     index++;
     if (entry.kind === 'canvas') return canvasButton(shownCanvases.find((c) => c.id === entry.id)!, index);
     if (entry.kind === 'companion') {
+      const slot = { slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id };
+      const remote = remotePinned.find((r) => r.slot === entry.id);
+      if (remote) return <RailRemoteCompanion key={entry.id} remote={remote} slot={slot} />;
       const c = pinned.find((p) => `@${p.id}` === entry.id)!;
       return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} quiet={viewOn !== null && viewOn !== c.id} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
     }
