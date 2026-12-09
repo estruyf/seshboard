@@ -4,7 +4,8 @@ const isWordStart = (t: string, at: number) => at === 0 || /[\s\-_/.:·]/.test(t
  * Matches `query` against `text` as a subsequence (case-insensitive): null when it doesn't, otherwise
  * a score (higher when letters land at word starts or run together) and the positions of the matched
  * letters, so a list can highlight them. The query found whole, as one run of letters, scores more than
- * the same letters spread out: "int" ranks "intranet" above "moth-in-the-machine".
+ * the same letters spread out: "int" ranks "intranet" above "moth-in-the-machine". A query of several words found
+ * whole with its spaces counts as one run too: "new session" ranks "New session…" above "Go to the next waiting session".
  */
 export function fuzzyMatch(query: string, text: string): { score: number; indices: number[] } | null {
   const q = query.toLowerCase().replace(/\s+/g, '');
@@ -22,7 +23,8 @@ export function fuzzyMatch(query: string, text: string): { score: number; indice
     previous = at;
     from = at + 1;
   }
-  const run = substringMatch(q, t);
+  const spaced = query.toLowerCase().trim().replace(/\s+/g, ' ');
+  const run = [substringMatch(q, t), spaced === q ? null : substringMatch(spaced, t)].reduce((best, next) => (next && (!best || next.score > best.score) ? next : best), null);
   if (run && run.score > score) {
     score = run.score;
     indices = run.indices;
@@ -34,6 +36,7 @@ export function fuzzyMatch(query: string, text: string): { score: number; indice
 /**
  * The query as one run of letters in the text, at a word start when it occurs at one: the letters' points
  * as `fuzzyMatch` gives them, plus 3 for being whole and 2 more at the start of the text. Null when it isn't there.
+ * Spaces in `q` must be in the text too, and earn nothing themselves.
  */
 function substringMatch(q: string, t: string): { score: number; indices: number[] } | null {
   let at = t.indexOf(q);
@@ -44,8 +47,9 @@ function substringMatch(q: string, t: string): { score: number; indices: number[
       break;
     }
   }
-  const score = q.length * 3 - 2 + (isWordStart(t, at) ? 3 : 0) + 3 + (at === 0 ? 2 : 0);
-  return { score, indices: Array.from(q, (_, i) => at + i) };
+  const letters = q.replace(/ /g, '').length;
+  const score = letters * 3 - 2 + (isWordStart(t, at) ? 3 : 0) + 3 + (at === 0 ? 2 : 0);
+  return { score, indices: Array.from(q, (ch, i) => (ch === ' ' ? -1 : at + i)).filter((i) => i !== -1) };
 }
 
 /**
