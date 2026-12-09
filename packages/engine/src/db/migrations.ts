@@ -1427,4 +1427,10 @@ export const migrations: readonly string[] = [
   ALTER TABLE companion_asks ADD COLUMN computer_id TEXT;
   ALTER TABLE companion_asks ADD COLUMN computer_name TEXT;
   `,
+  // v95: the folders a companion reaches besides its projects, under its reach 'folders' (Its projects and these
+  // folders), as a JSON array of full paths. Its reach column takes the new value; existing rows keep theirs and get
+  // no folders. Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN folders_json TEXT NOT NULL DEFAULT '[]';
+  `,
 ];

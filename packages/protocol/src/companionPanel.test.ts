@@ -67,6 +67,11 @@ describe('the header', () => {
     expect(reachLine(['/a'], 'anywhere')).toBe('1 project, Anywhere');
     expect(reachLine(null, 'anywhere')).toBe('All projects, Anywhere');
     expect(reachLine(['/a'], 'projects')).toBe('1 project');
+    expect(reachLine(['/a'], 'folders', ['/x', '/y'])).toBe('1 project, 2 folders');
+    expect(reachLine(null, 'folders', ['/x'])).toBe('All projects, 1 folder');
+    // Folders kept under another reach are not reached, so not said.
+    expect(reachLine(['/a'], 'projects', ['/x'])).toBe('1 project');
+    expect(reachLine(['/a'], 'folders', [])).toBe('1 project');
   });
 
   it('takes a request to one line', () => {

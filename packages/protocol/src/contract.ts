@@ -62,7 +62,7 @@ import { AutomationSwitch, Trigger, TriggerEvent, TriggerFitProfile, TriggerFitP
 import { Pipeline, PipelineNotice, PipelineRunState, PipelineSave, PushPreview } from './pipelineSchema.ts';
 import { PROJECT_NAME_MAX } from './projectConstants.ts';
 import { MAX_WORKER_TITLE } from './orchestrator.ts';
-import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
+import { COMPANION_ASK_STATES, COMPANION_REACHES, MAX_COMPANION_FOLDERS, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, MAX_COMPANION_PERSONA, RAIL_PIN_LIMIT, RULE_TOOLS, type CompanionAskState } from './companions.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_VOICES, type CompanionColor } from './companionFaces.ts';
 import { MAX_SUGGESTION } from './companionLook.ts';
 import { ScheduleRuleSchema } from './scheduleSchema.ts';
@@ -221,6 +221,7 @@ const NamedCompanionSchema = z.object({
   voice: z.enum(COMPANION_VOICES),
   persona: z.string().max(MAX_COMPANION_PERSONA),
   reach: z.enum(COMPANION_REACHES),
+  folders: z.array(z.string()),
   pinnedToRail: z.boolean(),
   railOrder: z.number().int().nullable(),
 });
@@ -256,6 +257,7 @@ const CompanionDraftSchema = z.object({
   name: z.string().trim().min(1).max(MAX_COMPANION_NAME),
   projects: z.array(AbsolutePath).max(500).nullable(),
   reach: z.enum(COMPANION_REACHES).optional(),
+  folders: z.array(AbsolutePath).max(MAX_COMPANION_FOLDERS).optional(),
   profileId: z.string().min(1).max(100).nullable(),
   model: z.string().max(200).nullable(),
   effort: Effort.nullable(),
@@ -1832,6 +1834,11 @@ export const contract = {
     'companions.setRule': { params: z.object({ id: z.string().min(1).max(100), projectRoot: AbsolutePath.nullable(), tool: z.enum(RULE_TOOLS), choice: z.enum(['ask', 'allow', 'block']).nullable() }), result: z.object({}) },
     /** Its Activity's numbers: the tokens of its own sessions and of those it started, today and over the last 7 days. */
     'companions.activity': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ own: z.object({ today: z.number(), week: z.number() }), started: z.object({ today: z.number(), week: z.number() }) }) },
+    /**
+     * Sets its reach and its folders at once (Settings › Companions › Reach), leaving the rest as it is. Folders are
+     * normalised; a disk's root or the home folder is refused.
+     */
+    'companions.setReach': { params: z.object({ id: z.string().min(1).max(100), reach: z.enum(COMPANION_REACHES), folders: z.array(AbsolutePath).max(MAX_COMPANION_FOLDERS) }), result: z.object({}) },
     /** Sets when it looks for work in the background; off by default. */
     'companions.setLook': { params: z.object({ id: z.string().min(1).max(100), look: LookScheduleSchema }), result: z.object({}) },
     /** Runs a look now: null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */

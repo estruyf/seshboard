@@ -2243,6 +2243,7 @@ export function createEngine(options: EngineOptions): Engine {
     systemOutdated: (id, startedWith) => companions.systemOutdated(id, startedWith),
     // A companion's own session keeps to its projects as they are at each call (#424): the hook reads them then.
     scopeGuardFor: (cwd) => (companions.ofFolder(cwd) ? (name, input) => companions.scopeCheck(cwd, name, input) : undefined),
+    allowFolder: (id, folder) => companions.allowFolder(id, folder),
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     planModeInstructionsFor: (cwd) => projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).planModeInstructions?.trim() || null,
     models: appState.get('models') as ModelOption[] | null,
@@ -2919,25 +2920,33 @@ export function createEngine(options: EngineOptions): Engine {
     autoStarter?.onHost(info);
   };
   /** A stand-in's made-up permission prompt, as a host sends one. */
-  const smokePermission = (sessionId: string): PermissionRequest => ({
-    requestId: `smoke-permission-${sessionId}`,
-    sessionId,
-    toolName: 'Bash',
-    toolUseId: null,
-    input: { command: 'echo smoke' },
-    title: 'Claude wants to run echo smoke',
-    description: null,
-    decisionReason: null,
-    blockedPath: null,
-    alwaysLabel: null,
-    agentId: null,
-    createdAt: Date.now(),
-  });
+  /** The folder outside its projects a companion's stand-in chat reaches for, so its card offers Always allow (#424). */
+  const smokeOutsideFolder = join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), 'smoke-shared');
+  const smokePermission = (sessionId: string): PermissionRequest => {
+    const companion = companions.ofSession(sessionId) !== null;
+    return {
+      requestId: `smoke-permission-${sessionId}`,
+      sessionId,
+      toolName: 'Bash',
+      toolUseId: null,
+      input: { command: companion ? `cat ${join(smokeOutsideFolder, 'notes.md')}` : 'echo smoke' },
+      title: companion ? 'Claude wants to read a file outside its projects' : 'Claude wants to run echo smoke',
+      description: null,
+      decisionReason: null,
+      blockedPath: null,
+      alwaysLabel: null,
+      ...(companion ? { alwaysFolder: smokeOutsideFolder } : {}),
+      agentId: null,
+      createdAt: Date.now(),
+    };
+  };
   /** Allow or Deny on a stand-in's prompt (the menu bar's Allow): the session works again, or stops on Deny. */
   const respondStandIn = (requestId: string, decision: PermissionDecision): boolean => {
     const sessionId = requestId.startsWith('smoke-permission-') ? requestId.slice('smoke-permission-'.length) : null;
     const host = sessionId && smokePermissions.has(sessionId) ? smokeHosts.get(sessionId) : undefined;
     if (!host) return false;
+    // Always allow on a companion's card adds the folder, as a real card's does (`HostManager.respond`).
+    if (decision.behavior === 'allow' && decision.folder && companions.ofSession(host.sessionId)) companions.allowFolder(host.sessionId, smokeOutsideFolder);
     standInHost({ sessionId: host.sessionId, cwd: host.cwd, state: decision.behavior === 'allow' ? 'running' : 'idle' });
     return true;
   };
@@ -5810,6 +5819,14 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         throw new RpcError('NOT_FOUND', (error as Error).message);
       }
+    },
+    'companions.setReach': ({ id, reach, folders }) => {
+      try {
+        companions.setReach(id, reach, folders);
+      } catch (error) {
+        throw new RpcError('INVALID', (error as Error).message);
+      }
+      return {};
     },
     'companions.setLook': ({ id, look }) => {
       try {

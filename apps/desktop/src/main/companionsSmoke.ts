@@ -24,7 +24,7 @@ export interface CompanionsSmoke {
   /** Ends a stand-in's turn with a reply, as its agent would (the engine's `smokePipelineTurn`). */
   endTurn(sessionId: string, reply: string): Promise<void>;
   /** A stand-in session's state (the engine's `smokeQueueHost`). */
-  host(sessionId: string, cwd: string, state: 'running' | 'idle' | 'closed'): void;
+  host(sessionId: string, cwd: string, state: 'running' | 'needs-you' | 'idle' | 'closed'): void;
   /** The session the next steps work in, opened again at the end. */
   home(): Promise<void>;
   /** Sets preferences (the companions card in the sidebar, Do not disturb). */
@@ -124,6 +124,10 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await js(win, `${dialogReach} === 'projects' && !document.querySelector('[data-companion-dialog] [data-companion-reach-warning]')`))) return 'New companion’s Reach is not Its projects by default';
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-reach-choice="anywhere"]').click()`);
     if (!(await waitInPage(win, `${dialogReach} === 'anywhere' && !!document.querySelector('[data-companion-dialog] [data-companion-reach-warning]')`, 3_000))) return 'Anywhere on this computer in New companion shows no warning';
+    // Its projects and these folders: the list of folders, empty, with Add folder….
+    await js(win, `document.querySelector('[data-companion-dialog] [data-companion-reach-choice="folders"]').click()`);
+    if (!(await waitInPage(win, `${dialogReach} === 'folders' && document.querySelector('[data-companion-dialog] [data-companion-reach-folders]')?.dataset.companionReachFolders === '0' && !!document.querySelector('[data-companion-dialog] [data-companion-reach-add-folder]')`, 3_000))) return 'Its projects and these folders in New companion shows no list of folders with Add folder…';
+    await deps.shotBoth('companion-new-reach-folders');
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-reach-choice="projects"]').click()`);
     if (!(await waitInPage(win, `${dialogReach} === 'projects'`, 3_000))) return 'New companion’s Reach did not go back to Its projects';
     await deps.shotBoth('companion-new-where');
@@ -408,13 +412,51 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     // (the same role text as before, so its chat does not restart for the steps after this one).
     const reachOf = `${settingsCard}.querySelector('[data-companion-settings-reach]')?.dataset.companionSettingsReach`;
     if (!(await js(win, `${reachOf} === 'projects' && !${settingsCard}.querySelector('[data-companion-settings-reach-badge]')`))) return 'a new companion’s reach is not Its projects';
+    // Reach applies at once, above Rules; Anywhere asks first in a dialog. No unsaved bar for it.
+    if (!(await js(win, `(() => { const sections = [...${settingsCard}.querySelectorAll('[data-companion-section], [data-companion-look], [data-companion-rules]')]; const reach = sections.findIndex((e) => e.dataset.companionSection === 'reach'); const rules = sections.findIndex((e) => e.hasAttribute('data-companion-rules')); return reach !== -1 && reach < rules; })()`))) return 'Reach is not its own section above Rules';
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="anywhere"]').click()`);
-    if (!(await waitInPage(win, `${reachOf} === 'anywhere' && !!${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 3_000))) return 'Anywhere on this computer shows no warning';
-    await js(win, `${settingsCard}.querySelector('[data-companion-settings-save]').click()`);
-    if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && ${settingsCard}.querySelector('[data-companion-rules] p')?.innerText.includes('Its reach is Anywhere')`, 5_000))) return 'Save did not show the Anywhere badge, or the Rules text still says commands outside ask';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-reach-confirm]')`, 3_000))) return 'Anywhere on this computer did not ask first';
+    await deps.shotBoth('companion-settings-reach-confirm');
+    await js(win, `document.querySelector('[data-companion-reach-confirm] [data-confirm]').click()`);
+    if (!(await waitInPage(win, `${reachOf} === 'anywhere' && !!${settingsCard}.querySelector('[data-companion-settings-reach-warning]') && !!${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && ${settingsCard}.querySelector('[data-companion-rules] p')?.innerText.includes('Its reach is Anywhere') && !${settingsCard}.querySelector('[data-companion-settings-unsaved]')`, 5_000))) return 'Reach anywhere did not apply at once with its warning, badge and Rules text';
     await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="projects"]').click()`);
-    await js(win, `${settingsCard}.querySelector('[data-companion-settings-save]').click()`);
-    if (!(await waitInPage(win, `!${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && !${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 5_000))) return 'back to Its projects, the Anywhere badge or warning stayed';
+    if (!(await waitInPage(win, `${reachOf} === 'projects' && !${settingsCard}.querySelector('[data-companion-settings-reach-badge]') && !${settingsCard}.querySelector('[data-companion-settings-reach-warning]')`, 5_000))) return 'back to Its projects, the Anywhere badge or warning stayed';
+    // A General change shows the unsaved bar with Save, in view at the bottom; Discard puts it back.
+    if (await js(win, `!!${settingsCard}.querySelector('[data-companion-settings-unsaved]')`)) return 'the unsaved bar shows with nothing changed';
+    await setFieldValue(win, `[data-companion-settings="${String(await js(win, `${settingsCard}.dataset.companionSettings`))}"] [data-companion-settings-instructions]`, 'Keep pull requests small. Changed.');
+    const unsavedBar = `${settingsCard}.querySelector('[data-companion-settings-unsaved]')`;
+    if (!(await waitInPage(win, `!!${unsavedBar}?.querySelector('[data-companion-settings-save]:not([disabled])') && (() => { const r = ${unsavedBar}.getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; })()`, 3_000))) return 'a changed field shows no unsaved bar with Save in view';
+    await deps.shotBoth('companion-settings-unsaved');
+    await js(win, `${unsavedBar}.querySelector('[data-companion-settings-discard]').click()`);
+    if (!(await waitInPage(win, `!${unsavedBar} && ${settingsCard}.querySelector('[data-companion-settings-instructions]').value === 'Keep pull requests small.'`, 3_000))) return 'Discard did not put the field back and hide the bar';
+    await js(win, `document.querySelector('[data-close-settings]')?.click()`);
+    await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
+
+    // Always allow a folder: its chat's card for a call outside its projects offers the folder (the engine's stand-in
+    // card), and the click adds it to its folders, its reach becoming Its projects and these folders. Then back to Its
+    // projects with no folders, so the role text is as before for the steps after this one.
+    await js(win, `${row}.click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${ownId}"]')`, 5_000))) return 'its row did not open its chat again';
+    deps.host(ownId, ownFolder, 'needs-you');
+    const folderButton = `document.querySelector('[data-current-session="${ownId}"] [data-permission-always-folder]')`;
+    if (!(await waitInPage(win, `!!${folderButton}`, 5_000))) return 'a call outside its projects shows no Always allow folder on its card';
+    const offered = (await js(win, `${folderButton}.dataset.permissionAlwaysFolder`)) as string;
+    if (!(await js(win, `${folderButton}.innerText.startsWith('Always allow ')`))) return `the folder button says ${JSON.stringify(await js(win, `${folderButton}.innerText`))}`;
+    await deps.shotBoth('companion-always-folder');
+    await js(win, `${folderButton}.click()`);
+    if (!(await waitInPage(win, `!${folderButton}`, 5_000))) return 'Always allow the folder did not answer its card';
+    // Its stand-in card is answered; the stand-in idles, as its chat would after the call.
+    deps.host(ownId, ownFolder, 'idle');
+    await js(win, `${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('[role=menu] [data-companion-edit]')`, 2_000))) return 'its row has no Edit… in its menu, after Always allow';
+    await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
+    if (!(await waitInPage(win, `${reachOf} === 'folders' && !!${settingsCard}.querySelector('[data-companion-settings-reach-folder="' + CSS.escape(${JSON.stringify(offered)}) + '"]')`, 5_000))) return `Always allow did not add ${offered} with the reach Its projects and these folders (${String(await js(win, `${reachOf}`))})`;
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach]').scrollIntoView({ block: 'center' })`);
+    await deps.shotBoth('companion-settings-folders');
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-folder] button').click()`);
+    if (!(await waitInPage(win, `${reachOf} === 'folders' && !${settingsCard}.querySelector('[data-companion-settings-reach-folder]') && !${settingsCard}.querySelector('[data-companion-settings-reach-add-folder]').disabled`, 5_000))) return 'removing its folder did not apply';
+    await js(win, `${settingsCard}.querySelector('[data-companion-settings-reach-choice="projects"]').click()`);
+    if (!(await waitInPage(win, `${reachOf} === 'projects'`, 5_000))) return 'going back to Its projects did not apply';
     await js(win, `document.querySelector('[data-close-settings]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-settings]')`, 3_000);
 

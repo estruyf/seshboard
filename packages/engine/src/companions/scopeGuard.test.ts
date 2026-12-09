@@ -21,14 +21,14 @@ describe('companionScopeCheck', () => {
 
   it('refuses any path outside them, also through .., ~ or a glob', () => {
     const deny = { decision: 'deny', reason: OUT_OF_SCOPE_REASON };
-    expect(check('Read', { file_path: '/work/other/a.ts' })).toEqual(deny);
-    expect(check('Read', { file_path: '/work/app/../other/a.ts' })).toEqual(deny);
-    expect(check('Read', { file_path: '../../../../work/other/a.ts' })).toEqual(deny);
-    expect(check('Read', { file_path: '~/.ssh/config' })).toEqual(deny);
-    expect(check('Grep', { pattern: 'x', path: '/work' })).toEqual(deny);
-    expect(check('Glob', { pattern: '/work/**/*.ts' })).toEqual(deny);
-    expect(check('LS', { path: '/work/application' })).toEqual(deny);
-    expect(check('Write', { file_path: '/tmp/x' })).toEqual(deny);
+    expect(check('Read', { file_path: '/work/other/a.ts' })).toMatchObject(deny);
+    expect(check('Read', { file_path: '/work/app/../other/a.ts' })).toMatchObject(deny);
+    expect(check('Read', { file_path: '../../../../work/other/a.ts' })).toMatchObject(deny);
+    expect(check('Read', { file_path: '~/.ssh/config' })).toMatchObject(deny);
+    expect(check('Grep', { pattern: 'x', path: '/work' })).toMatchObject(deny);
+    expect(check('Glob', { pattern: '/work/**/*.ts' })).toMatchObject(deny);
+    expect(check('LS', { path: '/work/application' })).toMatchObject(deny);
+    expect(check('Write', { file_path: '/tmp/x' })).toMatchObject(deny);
   });
 
   it('asks on a card for every shell command while Run shell commands is Ask (the default), also read-only ones', () => {
@@ -58,7 +58,7 @@ describe('companionScopeCheck', () => {
   });
 
   it('keeps refusing path tools outside its projects, whatever the shell rule says', () => {
-    expect(companionScopeCheck('Read', { file_path: '/work/other/a.ts' }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'allow', repos: REPOS })).toEqual({ decision: 'deny', reason: OUT_OF_SCOPE_REASON });
+    expect(companionScopeCheck('Read', { file_path: '/work/other/a.ts' }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'allow', repos: REPOS })).toMatchObject({ decision: 'deny', reason: OUT_OF_SCOPE_REASON });
   });
 
   it('lets path tools use any folder with its reach set to Anywhere, also through ~ or ..', () => {
@@ -69,7 +69,7 @@ describe('companionScopeCheck', () => {
     expect(anywhere('Glob', { pattern: '/work/**/*.ts' })).toBeNull();
     expect(anywhere('Read', { file_path: '../../../../work/other/a.ts' })).toBeNull();
     // Its projects (the default, and said out loud) still refuse them.
-    expect(companionScopeCheck('Read', { file_path: '/work/other/a.ts' }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'ask', repos: REPOS }, 'projects')).toEqual({ decision: 'deny', reason: OUT_OF_SCOPE_REASON });
+    expect(companionScopeCheck('Read', { file_path: '/work/other/a.ts' }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'ask', repos: REPOS }, 'projects')).toMatchObject({ decision: 'deny', reason: OUT_OF_SCOPE_REASON });
   });
 
   it('follows the shell rule alone with Anywhere: Allow never asks for reaching outside, Ask and Block stay', () => {
@@ -93,6 +93,52 @@ describe('companionScopeCheck', () => {
     expect(companionScopeCheck('Read', { file_path: 'C:\\work\\app\\a.ts' }, roots[0]!, roots, 'win32')).toBeNull();
     expect(companionScopeCheck('Read', { file_path: 'c:\\WORK\\app\\a.ts' }, roots[0]!, roots, 'win32')).toBeNull();
     expect(companionScopeCheck('Read', { file_path: 'C:\\work\\other\\a.ts' }, roots[0]!, roots, 'win32')).toMatchObject({ decision: 'deny' });
+  });
+});
+
+describe('companionScopeCheck: its projects and chosen folders', () => {
+  // Under the reach `folders`, the companion passes its folders as roots, next to its projects.
+  const FOLDERS = [...ROOTS, '/home/me/notes', '/srv/tools'];
+  const files = (name: string, input: Record<string, unknown>) => companionScopeCheck(name, input, OWN, FOLDERS, 'darwin', '/home/me', { rule: 'ask', repos: REPOS }, 'folders');
+  const allowed = (command: string, repos = REPOS) => companionScopeCheck('Bash', { command }, OWN, FOLDERS, 'darwin', '/home/me', { rule: 'allow', repos }, 'folders');
+
+  it('lets file tools use a chosen folder as they use a project, also through ~', () => {
+    expect(files('Read', { file_path: '/home/me/notes/todo.md' })).toBeNull();
+    expect(files('Read', { file_path: '~/notes/2026/dec.md' })).toBeNull();
+    expect(files('Edit', { file_path: '/srv/tools/bin/run.sh' })).toBeNull();
+    expect(files('Grep', { pattern: 'x', path: '/srv/tools' })).toBeNull();
+    expect(files('Glob', { pattern: '/home/me/notes/**/*.md' })).toBeNull();
+  });
+
+  it('refuses a .. that climbs out of a chosen folder, a sibling folder, and a name that only starts the same, saying which path', () => {
+    expect(files('Read', { file_path: '/home/me/notes/../.ssh/id_ed25519' })).toEqual({ decision: 'deny', reason: OUT_OF_SCOPE_REASON, outside: '/home/me/.ssh/id_ed25519' });
+    expect(files('Read', { file_path: '/home/me/notes-old/a.md' })).toMatchObject({ decision: 'deny', outside: '/home/me/notes-old/a.md' });
+    expect(files('LS', { path: '/srv/other' })).toMatchObject({ decision: 'deny', outside: '/srv/other' });
+    expect(files('Grep', { pattern: 'x', path: '/srv' })).toMatchObject({ decision: 'deny' });
+  });
+
+  it('leaves an allowed command that stays in its projects and folders to the chat’s mode, also after a cd into a folder', () => {
+    expect(allowed('cat /home/me/notes/todo.md')).toBeNull();
+    expect(allowed('cd /srv/tools && ./bin/run.sh && cat ../tools/README.md')).toBeNull();
+    expect(allowed('cd ~/notes && ls -la')).toBeNull();
+    expect(allowed('git -C /srv/tools log --oneline -3')).toBeNull();
+  });
+
+  it('still asks for a command that reaches past them, with the path it reached for', () => {
+    expect(allowed('cat /srv/other/a.txt')).toMatchObject({ decision: 'ask', outside: '/srv/other/a.txt' });
+    expect(allowed('cd /srv/tools && cat ../../etc/hosts')).toMatchObject({ decision: 'ask', outside: '/etc/hosts' });
+    expect(allowed('cd /home/me/notes/.. && ls')).toMatchObject({ decision: 'ask', reason: expect.stringContaining('cd to'), outside: '/home/me' });
+    // `gh` on another repository names no folder: it asks, with nothing to offer.
+    const gh = allowed('gh pr list -R octo/tools');
+    expect(gh).toMatchObject({ decision: 'ask' });
+    expect(gh).not.toHaveProperty('outside');
+  });
+
+  it('counts the GitHub repository of a chosen folder as its own for gh, once the companion passes it', () => {
+    expect(allowed('gh pr list -R octo/tools')).toMatchObject({ decision: 'ask' });
+    expect(allowed('gh pr list -R octo/tools', [...REPOS, 'octo/tools'])).toBeNull();
+    expect(allowed('gh api repos/octo/tools/issues', [...REPOS, 'octo/tools'])).toBeNull();
+    expect(allowed('gh pr list -R octo/other', [...REPOS, 'octo/tools'])).toMatchObject({ decision: 'ask' });
   });
 });
 

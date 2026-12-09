@@ -6518,7 +6518,7 @@
     },
     {
       "id": "feature:companion-reach",
-      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default) or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
+      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default), Its projects and these folders (a list you add to with a folder picker, or from Always allow on its card), or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
       "page": "settings"
     }
   ]

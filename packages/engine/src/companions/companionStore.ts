@@ -19,8 +19,10 @@ export interface StoredCompanion {
   createdAt: number;
   /** The projects it reaches, by folder; null for all of them (no rows). */
   projects: string[] | null;
-  /** Its projects only (the default), or anywhere on this computer. */
+  /** Its projects only (the default), its projects and `folders`, or anywhere on this computer. */
   reach: CompanionReach;
+  /** The folders its reach `folders` adds, normalised (`normaliseFolder`); kept under the other reaches, unused there. */
+  folders: string[];
   /** How it looks and writes (`companionFaces.ts`). */
   appearance: CompanionAppearance;
   body: CompanionBody;
@@ -33,10 +35,12 @@ export interface StoredCompanion {
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'look' | 'lookSince' | 'lastLookAt' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'reach' | 'folders'> & {
   persona?: string;
   /** Left out: as it is (Its projects for a new one). */
   reach?: CompanionReach;
+  /** Left out: as they are (none for a new one). */
+  folders?: string[];
   appearance?: CompanionAppearance;
   body?: CompanionBody | null;
   color?: CompanionColor | null;
@@ -49,6 +53,16 @@ export interface StoredCompanionAsk extends CompanionAsk {
   companionSessionId: string | null;
   /** Its entry in that session's Up next while it waits there. */
   queueId: string | null;
+}
+
+/** Its folders as stored (a JSON array of paths); none when the column holds anything else. */
+function readFolders(json: string | null): string[] {
+  try {
+    const value: unknown = JSON.parse(json ?? '[]');
+    return Array.isArray(value) ? value.filter((f): f is string => typeof f === 'string' && f !== '') : [];
+  } catch {
+    return [];
+  }
 }
 
 const ASK_COLUMNS = 'id, companion_id AS companionId, companion_name AS companionName, companion_session_id AS companionSessionId, from_session_id AS fromSessionId, text, attachments, at, state, queue_id AS queueId, answer, error, done_at AS doneAt, computer_id AS computerId, computer_name AS computerName';
@@ -92,7 +106,7 @@ export class CompanionStore {
     private readonly now: () => number = Date.now,
   ) {
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, created_at AS createdAt, appearance, body, color, voice, persona, reach, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, session_id AS sessionId, paused, look_json AS lookJson, look_since AS lookSince, last_look_at AS lastLookAt, created_at AS createdAt, appearance, body, color, voice, persona, reach, folders_json AS foldersJson, rail_pin AS railPin FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setRailPin: db.prepare('UPDATE companions SET rail_pin = ? WHERE id = ?'),
       projects: db.prepare('SELECT companion_id AS companionId, project_root AS projectRoot FROM companion_projects ORDER BY rowid'),
@@ -102,8 +116,9 @@ export class CompanionStore {
       removeRule: db.prepare('DELETE FROM companion_rules WHERE companion_id = ? AND project_root = ? AND tool = ?'),
       removeRules: db.prepare('DELETE FROM companion_rules WHERE companion_id = ?'),
       ruleApplied: db.prepare('UPDATE companion_rules SET last_applied_at = ? WHERE companion_id = ? AND project_root = ? AND tool = ?'),
-      add: db.prepare('INSERT INTO companions (id, name, profile_id, model, effort, instructions, session_id, created_at, appearance, body, color, voice, persona, reach) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)'),
-      update: db.prepare('UPDATE companions SET name = ?, profile_id = ?, model = ?, effort = ?, instructions = ?, appearance = ?, body = ?, color = ?, voice = ?, persona = ?, reach = ? WHERE id = ?'),
+      add: db.prepare('INSERT INTO companions (id, name, profile_id, model, effort, instructions, session_id, created_at, appearance, body, color, voice, persona, reach, folders_json) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      update: db.prepare('UPDATE companions SET name = ?, profile_id = ?, model = ?, effort = ?, instructions = ?, appearance = ?, body = ?, color = ?, voice = ?, persona = ?, reach = ?, folders_json = ? WHERE id = ?'),
+      setReach: db.prepare('UPDATE companions SET reach = ?, folders_json = ? WHERE id = ?'),
       setLooks: db.prepare('UPDATE companions SET body = ?, color = ? WHERE id = ?'),
       setSession: db.prepare('UPDATE companions SET session_id = ? WHERE id = ?'),
       setPaused: db.prepare('UPDATE companions SET paused = ? WHERE id = ?'),
@@ -139,7 +154,7 @@ export class CompanionStore {
   private read() {
     if (this.cache) return this.cache;
     const projects = this.statements.projects.all() as unknown as Array<{ companionId: string; projectRoot: string }>;
-    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach'> & { paused: number; lookJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null };
+    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders'> & { paused: number; lookJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
     const rows = this.statements.companions.all() as unknown as Row[];
     // One stored before faces (or with a body or colour this version doesn't know) gets the first free ones, in the
     // order they were made, and keeps them.
@@ -155,7 +170,7 @@ export class CompanionStore {
       row.body = body;
       row.color = color;
     }
-    const companions = rows.map(({ lookJson, appearance, body, color, voice, persona, reach, ...c }) => {
+    const companions = rows.map(({ lookJson, appearance, body, color, voice, persona, reach, foldersJson, ...c }) => {
       const own = projects.filter((p) => p.companionId === c.id).map((p) => p.projectRoot);
       let look: LookSchedule = { kind: 'off' };
       try {
@@ -163,7 +178,7 @@ export class CompanionStore {
       } catch {
         // A schedule this version can't read is off.
       }
-      return { ...c, paused: c.paused === 1, look, projects: own.length ? own : null, appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects' };
+      return { ...c, paused: c.paused === 1, look, projects: own.length ? own : null, appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
     });
     const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
       .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
@@ -191,7 +206,7 @@ export class CompanionStore {
     const color = fields.color ?? firstUnusedColor(others.map((c) => c.color));
     this.db.exec('BEGIN');
     try {
-      this.statements.add.run(id, fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, this.now(), fields.appearance ?? 'face', body, color, fields.voice ?? 'calm', fields.persona ?? '', fields.reach ?? 'projects');
+      this.statements.add.run(id, fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, this.now(), fields.appearance ?? 'face', body, color, fields.voice ?? 'calm', fields.persona ?? '', fields.reach ?? 'projects', JSON.stringify(fields.folders ?? []));
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
       this.db.exec('COMMIT');
     } catch (error) {
@@ -206,7 +221,7 @@ export class CompanionStore {
     const current = this.get(id);
     this.db.exec('BEGIN');
     try {
-      this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, fields.appearance ?? current?.appearance ?? 'face', fields.body ?? current?.body ?? 'blob', fields.color ?? current?.color ?? 'violet', fields.voice ?? current?.voice ?? 'calm', fields.persona ?? current?.persona ?? '', fields.reach ?? current?.reach ?? 'projects', id);
+      this.statements.update.run(fields.name, fields.profileId, fields.model, fields.effort, fields.instructions, fields.appearance ?? current?.appearance ?? 'face', fields.body ?? current?.body ?? 'blob', fields.color ?? current?.color ?? 'violet', fields.voice ?? current?.voice ?? 'calm', fields.persona ?? current?.persona ?? '', fields.reach ?? current?.reach ?? 'projects', JSON.stringify(fields.folders ?? current?.folders ?? []), id);
       this.statements.clearProjects.run(id);
       for (const root of fields.projects ?? []) this.statements.addProject.run(id, root);
       this.db.exec('COMMIT');
@@ -233,6 +248,12 @@ export class CompanionStore {
 
   setPaused(id: string, paused: boolean): void {
     this.statements.setPaused.run(paused ? 1 : 0, id);
+    this.cache = null;
+  }
+
+  /** Sets its reach and its folders only (a card's "Always allow" folder), leaving the rest as it is. */
+  setReach(id: string, reach: CompanionReach, folders: readonly string[]): void {
+    this.statements.setReach.run(reach, JSON.stringify(folders), id);
     this.cache = null;
   }
 

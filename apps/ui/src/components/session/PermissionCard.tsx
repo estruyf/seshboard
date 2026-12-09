@@ -15,6 +15,8 @@ import { Notice } from '../ui/Notice.tsx';
 import { CheckMark } from '../ui/Checkbox.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
 import { toolSummary } from '../transcript/toolSummary.ts';
+import { tildify } from '../../lib/format.ts';
+import { useHomeFolder } from '../../state/homeStore.ts';
 import { cardKeyAction, OVERLAY_SELECTOR, waitingLabel, type CardKind, type KeyTarget } from './permissionKeys.ts';
 import { nextOpenQuestion, toggleAnswer } from './questionFlow.ts';
 import { EMPTY_QUESTION_DRAFT, usePermissionDrafts } from '../../state/permissionDraftsStore.ts';
@@ -273,6 +275,7 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
   const [feedback, setFeedback] = useFeedbackDraft(request.requestId);
   const allowRef = useFocusIfIdle();
   const inputId = useId();
+  const home = useHomeFolder();
   // Seshboard's own cards say what the call does (a browser click names its element, not its ref).
   const detail = request.detail ?? toolSummary(request.toolName, request.input, cwd).detail;
   const command = request.toolName === 'Bash' ? (request.input as { command?: string }).command : undefined;
@@ -349,6 +352,18 @@ function ToolPermission({ request, cwd, titleId, cardRef }: CardProps & { cwd: s
             className="max-w-[min(20rem,100%)] min-w-0"
           >
             <span className="truncate">{alwaysText(request.alwaysLabel)}</span>
+          </Button>
+        )}
+        {request.alwaysFolder && (
+          <Button
+            size="lg"
+            disabled={busy}
+            data-permission-always-folder={request.alwaysFolder}
+            data-tooltip={`Add ${request.alwaysFolder} to its folders, so it reaches it without asking`}
+            onClick={() => void respond({ behavior: 'allow', folder: true })}
+            className="max-w-[min(20rem,100%)] min-w-0"
+          >
+            <span className="truncate">Always allow {tildify(request.alwaysFolder, home)}</span>
           </Button>
         )}
         <DenyButton label="Deny" busy={busy} onClick={deny} />
