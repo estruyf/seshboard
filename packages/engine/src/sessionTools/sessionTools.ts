@@ -39,7 +39,7 @@ import { CANVAS_GUIDE,
   type StartSessionArgs,
 } from '@seshboard/protocol';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
-import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
+import { actionCard, afterResumeWords, applyPipelineOptions, applyTriggerOptions, pipelineCard, runCard, scheduleCard, settingsLines, simpleCard, sourceWords, stepDetail, triggerCard } from './cards.ts';
 
 /*
  * The `seshboard` server's tools (docs/seshboard-tools.md, #374), for any session: read and set up Seshboard's automation,
@@ -470,7 +470,7 @@ export class SessionTools {
     const parsed = CanvasSettings.safeParse(next);
     if (!parsed.success) return fail(`Those settings are not valid: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
     const s = parsed.data.session;
-    const lines: Array<[string, string | null]> = [
+    const lines: Array<[string, string | null] | [string, string | null, number]> = [
       ['Canvas', `${canvas.name} (${id})`],
       ['Projects', scope === 'none' ? 'None: it runs in its own folder' : named.join(', ')],
       ['Agent', profileId ? (profiles.find((p) => p.id === profileId)?.name ?? profileId) : 'The project\u2019s default'],
@@ -478,7 +478,8 @@ export class SessionTools {
       ...(s.effort ? ([['Effort', s.effort]] as Array<[string, string]>) : []),
       ...(s.workspace ? ([['Works in', s.workspace === 'worktree' ? 'A new worktree per session' : 'The project\u2019s folder']] as Array<[string, string]>) : []),
       ...(s.permissionMode ? ([['Mode', s.permissionMode]] as Array<[string, string]>) : []),
-      ...(Object.keys(parsed.data.values).length ? ([['Its own settings', JSON.stringify(parsed.data.values).slice(0, 280)]] as Array<[string, string]>) : []),
+      // One row a setting, not one long line of JSON: the card is often in a narrow pane beside the canvas.
+      ...settingsLines(parsed.data.values),
     ];
     const answer = await this.ask(sessionId, 'save_canvas', args, {
       title: `wants to save the settings of your canvas "${canvas.name}"`,

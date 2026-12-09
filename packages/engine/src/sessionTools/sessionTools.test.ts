@@ -703,7 +703,8 @@ describe('save_canvas', () => {
       ['Canvas', 'Pull requests (~prs)'],
       ['Projects', 'app'],
       ['Agent', 'Work'],
-      ['Its own settings', '{"tag":"ai"}'],
+      ['Its own settings', '1 setting'],
+      ['tag', 'ai'],
     ]);
     expect(card.blocks).toEqual([{ label: 'Instructions for its sessions', text: 'Review it.' }]);
     // No icon of its own: none on the card until one is asked for.

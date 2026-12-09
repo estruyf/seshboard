@@ -2803,7 +2803,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 {/* Long questions scroll inside here, so the window itself never scrolls. */}
                 {/* Padding (cancelled by the negative margin) so the cards' pink ring isn't clipped by the scroll box. */}
                 {composerPermissions.length > 0 && (
-                  <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
+                  <div className="-m-1 grid max-h-[55vh] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto p-1" data-permissions>
                     {composerPermissions.map((request) => (
                       <PermissionCard key={request.requestId} request={request} cwd={cwd} />
                     ))}

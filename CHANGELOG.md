@@ -114,6 +114,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Permission and question cards fit a narrow chat pane.** In the chat beside a canvas, a card was wider than the pane and its right edge was cut off. Titles, details and instructions wrap instead of running off the right edge, and a canvas's own settings show one per row.
 - **Text fields show the text cursor.** The browser's address bar, the command palette and other search fields showed the hand on hover. They now show the text cursor, like any field. The buttons inside them keep the hand.
 - **A dialog keeps the page behind it out of reach.** If an update toast opened Settings while a dialog was open, you could click Settings through the grey behind the dialog.
 - **Removing a big worktree no longer stops after 20 seconds.** Clean up worktrees and Remove worktree now wait as long as git needs, so a worktree with gigabytes of `node_modules` is removed in full. Each row in the cleanup dialog shows how long its removal has run so far. Before, git was stopped halfway, which left a half-deleted folder that showed as uncommitted changes and could not be removed again. A worktree that is already gone now counts as removed, not as an error.
