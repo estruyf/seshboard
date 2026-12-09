@@ -114,6 +114,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A pipeline's Push with nothing to push no longer fails.** When a run's worktree has nothing to commit or push, for example because the agent did the work in another clone, Push now ends as done with "Nothing to push." and the run finishes. It no longer waits for you or keeps a trigger's issue on needs input.
+- **Push works in a repository with a branch-name ruleset.** If the remote's rules refuse a run's `worktree-…` branch, Push renames it to a conventional name, such as `feat/curious-climbing-maple` (the type comes from the first commit, else `chore/`), and pushes again. Repositories that accept the branch push it as before.
 - **A dialog keeps the page behind it out of reach.** If an update toast opened Settings while a dialog was open, you could click Settings through the grey behind the dialog.
 - **Removing a big worktree no longer stops after 20 seconds.** Clean up worktrees and Remove worktree now wait as long as git needs, so a worktree with gigabytes of `node_modules` is removed in full. Each row in the cleanup dialog shows how long its removal has run so far. Before, git was stopped halfway, which left a half-deleted folder that showed as uncommitted changes and could not be removed again. A worktree that is already gone now counts as removed, not as an error.
 - **The rail keeps its counts in a companion's view.** Sessions, Upcoming, Triggers and your canvases now show their badges there too, so a planned session or one that needs you no longer disappears from the rail. The title bar's waiting elsewhere chip stays, and its tooltip says it counts only sessions and companions outside the view.

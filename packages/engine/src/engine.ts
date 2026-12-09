@@ -283,7 +283,7 @@ import { PipelineStore } from './pipelines/pipelineStore.ts';
 import { isRunId, RunStore } from './pipelines/runStore.ts';
 import { PipelineRunner, type StepHold } from './pipelines/runner.ts';
 import { findNamed, runActionsFirst, runCommand } from './pipelines/actionsFirst.ts';
-import { checkoutStamp, commitAndOpen, previewPush } from './pipelines/push.ts';
+import { checkoutStamp, commitAndOpen, nothingToPush, previewPush } from './pipelines/push.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { createSync, SYNC_AFTER_EVENTS, SYNC_AFTER_REQUESTS } from './sync/syncWiring.ts';
 import type { SyncSecretBridge } from './sync/secretVault.ts';
@@ -3474,11 +3474,15 @@ export function createEngine(options: EngineOptions): Engine {
     },
     push: async (run, request) => {
       // The smoke test never commits or pushes.
-      if (options.stubQueueStarts) return null;
+      if (options.stubQueueStarts) return { kind: 'pushed', pr: null, renamed: null };
       await assertCheckoutIdle(run.cwd);
-      const pr = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
-      void pullRequestsFor(run.projectRoot, true);
-      return pr;
+      const outcome = await commitAndOpen(run.cwd, request, { env: (await shell.ready).env, gh: defaultGh(), projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
+      if (outcome.kind === 'pushed') void pullRequestsFor(run.projectRoot, true);
+      return outcome;
+    },
+    nothingToPush: async (run) => {
+      if (options.stubQueueStarts) return false;
+      return nothingToPush(run.cwd, { projectBase: projectPrBase(listProjects().find((p) => p.root === run.projectRoot)?.defaults ?? {}) });
     },
     changed: (state) => {
       broadcast('runs.changed', { state });
