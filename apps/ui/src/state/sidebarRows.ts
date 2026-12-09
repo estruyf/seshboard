@@ -189,7 +189,7 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
 const GROUP_ORDER: readonly SessionGroup[] = ['needs-you', 'working', 'pinned', 'reminders', 'review', 'open'];
 
 /** The status a row is listed by: a session read while you look at it (`heldRead.ts`) stays listed as unread until you leave it. */
-function listStatus(row: SessionRowData): RowStatus {
+export function listStatus(row: SessionRowData): RowStatus {
   const status = rowStatus(row);
   return isHeldRead(row.id) && (status === null || status === 'idle' || status === 'background') ? 'unread' : status;
 }
