@@ -1,32 +1,9 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
-import { ChecksumError, fetchBytes, fileFromTarball, helperAsset, helperPath, installedHelper, installHelper, sha256, type HelperAsset } from './helper.ts';
-
-/** A ustar archive, as npm packs, with these files. */
-function tarball(files: Record<string, string>): Uint8Array {
-  const blocks: Buffer[] = [];
-  for (const [name, content] of Object.entries(files)) {
-    const header = Buffer.alloc(512);
-    const long = name.length > 100;
-    header.write(long ? name.slice(name.lastIndexOf('/') + 1) : name, 0);
-    header.write('0000644\0', 100);
-    header.write(content.length.toString(8).padStart(11, '0') + '\0', 124);
-    header.write('0', 156);
-    header.write('ustar\0', 257);
-    if (long) header.write(name.slice(0, name.lastIndexOf('/')), 345);
-    header.write('        ', 148);
-    let sum = 0;
-    for (const byte of header) sum += byte;
-    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
-    blocks.push(header, Buffer.from(content), Buffer.alloc((512 - (content.length % 512)) % 512));
-  }
-  blocks.push(Buffer.alloc(1024));
-  return gzipSync(Buffer.concat(blocks));
-}
+import { ChecksumError, fetchBytes, helperAsset, helperPath, installedHelper, installHelper, sha256, type HelperAsset } from './helper.ts';
 
 const dirs: string[] = [];
 const tempDir = () => {
@@ -39,14 +16,18 @@ afterEach(() => {
 });
 
 describe('helperAsset', () => {
-  it('takes the signed release binary on macOS, for both processors', () => {
-    expect(helperAsset('darwin', 'arm64')).toMatchObject({ kind: 'file', name: 'simdeck-bin' });
-    expect(helperAsset('darwin', 'x64')).toMatchObject({ kind: 'file' });
+  it('takes the fork release’s universal binary on macOS, for both processors', () => {
+    expect(helperAsset('darwin', 'arm64')).toMatchObject({ url: expect.stringMatching(/DmitriyVdE\/SimDeck\/releases\/download\/.+\/simdeck-bin$/), name: 'simdeck-bin' });
+    expect(helperAsset('darwin', 'x64')).toEqual(helperAsset('darwin', 'arm64'));
   });
 
-  it('takes the npm package’s binary on Windows and Linux', () => {
-    expect(helperAsset('win32', 'x64')).toMatchObject({ kind: 'tarball', entry: 'package/build/simdeck-bin-win32-x64.exe', name: 'simdeck-bin.exe' });
-    expect(helperAsset('linux', 'x64')).toMatchObject({ kind: 'tarball', entry: 'package/build/simdeck-bin-linux-x64' });
+  it('takes its own binary on Windows and Linux', () => {
+    expect(helperAsset('win32', 'x64')).toMatchObject({ url: expect.stringMatching(/simdeck-bin-win32-x64\.exe$/), name: 'simdeck-bin.exe' });
+    expect(helperAsset('linux', 'x64')).toMatchObject({ url: expect.stringMatching(/simdeck-bin-linux-x64$/), name: 'simdeck-bin' });
+  });
+
+  it('pins a checksum for each', () => {
+    for (const [platform, arch] of [['darwin', 'arm64'], ['linux', 'x64'], ['win32', 'x64']] as const) expect(helperAsset(platform, arch)!.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('has none where SimDeck has no build', () => {
@@ -55,19 +36,9 @@ describe('helperAsset', () => {
   });
 });
 
-describe('fileFromTarball', () => {
-  it('finds a file by its path, also one longer than 100 characters', () => {
-    const long = `package/${'deep/'.repeat(22)}simdeck-bin`;
-    const tgz = tarball({ 'package/package.json': '{}', 'package/build/simdeck-bin-linux-x64': 'linux binary', [long]: 'long one' });
-    expect(Buffer.from(fileFromTarball(tgz, 'package/build/simdeck-bin-linux-x64')!).toString()).toBe('linux binary');
-    expect(Buffer.from(fileFromTarball(tgz, long)!).toString()).toBe('long one');
-    expect(fileFromTarball(tgz, 'package/build/missing')).toBeNull();
-  });
-});
-
 describe('installHelper', () => {
   const content = 'a simdeck binary';
-  const fileAsset: HelperAsset = { kind: 'file', url: 'https://example.test/simdeck-bin', sha256: sha256(Buffer.from(content)), name: 'simdeck-bin' };
+  const fileAsset: HelperAsset = { url: 'https://example.test/simdeck-bin', sha256: sha256(Buffer.from(content)), name: 'simdeck-bin' };
 
   it('downloads, checks and installs it, runnable, then uses the installed one', async () => {
     const dataDir = tempDir();
@@ -79,20 +50,6 @@ describe('installHelper', () => {
     if (process.platform !== 'win32') expect(statSync(path).mode & 0o111).not.toBe(0);
     await installHelper(dataDir, fileAsset, deps);
     expect(downloads).toBe(1);
-  });
-
-  it('takes the file out of a tarball whose own checksum matches', async () => {
-    const dataDir = tempDir();
-    const tgz = tarball({ 'package/build/simdeck-bin-linux-x64': content });
-    const asset: HelperAsset = { kind: 'tarball', url: 'https://example.test/simdeck.tgz', tarballSha256: sha256(tgz), entry: 'package/build/simdeck-bin-linux-x64', sha256: sha256(Buffer.from(content)), name: 'simdeck-bin' };
-    const path = await installHelper(dataDir, asset, { download: async () => tgz });
-    expect(readFileSync(path, 'utf8')).toBe(content);
-  });
-
-  it('checks the tarball before unpacking anything', async () => {
-    const asset: HelperAsset = { kind: 'tarball', url: 'https://example.test/simdeck.tgz', tarballSha256: '0'.repeat(64), entry: 'x', sha256: '0'.repeat(64), name: 'simdeck-bin' };
-    // Not even gzip: unpacking it would throw something else than the checksum error.
-    await expect(installHelper(tempDir(), asset, { download: async () => Buffer.from('not a tarball') })).rejects.toBeInstanceOf(ChecksumError);
   });
 
   it('refuses a download that doesn’t match the checksum, and leaves nothing behind', async () => {

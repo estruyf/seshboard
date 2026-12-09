@@ -105,7 +105,10 @@ export function SimulatorScreen({
   // screenshots turn: so the panel turns the live view by the turns it made, and never a picture. A picture on its side
   // shows without the upright bezel.
   const panelTurns = useSimulatorFrame((s) => s.turns.get(id)) ?? 0;
-  const turns = live ? panelTurns : 0;
+  // SimDeck's Android Rotate right turns the screen the other way round from iOS's, and Android takes input on the
+  // screen as it is turned now, iOS on the upright one.
+  const turns = live ? (simulator.platform === 'android' ? (4 - panelTurns) % 4 : panelTurns) : 0;
+  const inputTurns = simulator.platform === 'android' ? 0 : turns;
   const sideways = !live && !!picture && picture.width > picture.height;
   const liveRef = useRef(false);
   liveRef.current = live;
@@ -247,7 +250,7 @@ export function SimulatorScreen({
   const livePoint = (event: PointerEvent, phase: TouchPhase) => {
     const { rect, x, y } = place(event);
     const point = videoSize ? touchPoint({ width: rect.width, height: rect.height }, turnedSize(videoSize, turns), { x, y }, phase) : null;
-    return point && uprightPoint(point, turns);
+    return point && uprightPoint(point, inputTurns);
   };
   /** Where a press shows its ripple: 0 to 1 of the box's own sides, which turn with the device. */
   const rippleAt = (at: { x: number; y: number }, rect: DOMRect) => uprightPoint({ x: at.x / rect.width, y: at.y / rect.height }, turns);
@@ -296,9 +299,9 @@ export function SimulatorScreen({
     if (!gesture) return;
     if (gesture.kind === 'tap') {
       setRipple((r) => ({ ...rippleAt(start, end.rect), n: (r?.n ?? 0) + 1 }));
-      parts.current?.input.tap(uprightPoint(gesture.at, turns));
+      parts.current?.input.tap(uprightPoint(gesture.at, inputTurns));
     } else {
-      parts.current?.input.swipe(uprightPoint(gesture.from, turns), uprightPoint(gesture.to, turns), gesture.durationMs);
+      parts.current?.input.swipe(uprightPoint(gesture.from, inputTurns), uprightPoint(gesture.to, inputTurns), gesture.durationMs);
     }
   };
 
