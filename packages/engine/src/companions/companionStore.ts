@@ -51,8 +51,13 @@ export interface StoredCompanionAsk extends CompanionAsk {
   queueId: string | null;
 }
 
-const ASK_COLUMNS = 'id, companion_id AS companionId, companion_name AS companionName, companion_session_id AS companionSessionId, from_session_id AS fromSessionId, text, attachments, at, state, queue_id AS queueId, answer, error, done_at AS doneAt';
-const readAsk = (row: Record<string, unknown>): StoredCompanionAsk => ({ ...(row as unknown as StoredCompanionAsk), state: COMPANION_ASK_STATES.includes(row.state as CompanionAskState) ? (row.state as CompanionAskState) : 'failed' });
+const ASK_COLUMNS = 'id, companion_id AS companionId, companion_name AS companionName, companion_session_id AS companionSessionId, from_session_id AS fromSessionId, text, attachments, at, state, queue_id AS queueId, answer, error, done_at AS doneAt, computer_id AS computerId, computer_name AS computerName';
+const readAsk = ({ computerId, computerName, ...row }: Record<string, unknown>): StoredCompanionAsk => ({
+  ...(row as unknown as StoredCompanionAsk),
+  state: COMPANION_ASK_STATES.includes(row.state as CompanionAskState) ? (row.state as CompanionAskState) : 'failed',
+  // One to a companion on another computer names it; one here has no `computer` at all, as before.
+  ...(typeof computerId === 'string' ? { computer: { id: computerId, name: typeof computerName === 'string' ? computerName : computerId } } : {}),
+});
 
 /** A session a companion started. */
 export interface StoredCompanionSession {
@@ -117,7 +122,8 @@ export class CompanionStore {
       openAsksOf: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE companion_session_id = ? AND state IN ('waiting', 'working') ORDER BY at, rowid`),
       openAsksOfCompanion: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE companion_id = ? AND state IN ('waiting', 'working') ORDER BY at, rowid`),
       getAsk: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE id = ?`),
-      addAsk: db.prepare('INSERT INTO companion_asks (id, companion_id, companion_name, companion_session_id, from_session_id, text, attachments, at, state, queue_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      addAsk: db.prepare('INSERT INTO companion_asks (id, companion_id, companion_name, companion_session_id, from_session_id, text, attachments, at, state, queue_id, computer_id, computer_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      openAsksThere: db.prepare(`SELECT ${ASK_COLUMNS} FROM companion_asks WHERE computer_id IS NOT NULL AND state IN ('waiting', 'working') ORDER BY at, rowid`),
       setAsk: db.prepare('UPDATE companion_asks SET state = ?, answer = ?, error = ?, done_at = ?, queue_id = ?, companion_session_id = ? WHERE id = ?'),
       removeAsksFrom: db.prepare('DELETE FROM companion_asks WHERE from_session_id = ?'),
       relaysIn: db.prepare('SELECT id, companion_id AS companionId, chat_session_id AS chatSessionId, session_id AS sessionId, title, text, quote_key AS quoteKey, excerpt, at FROM companion_relays WHERE chat_session_id = ? ORDER BY at, rowid'),
@@ -335,13 +341,18 @@ export class CompanionStore {
     return (this.statements.openAsksOfCompanion.all(companionId) as Array<Record<string, unknown>>).map(readAsk);
   }
 
+  /** The asks to companions on other computers that still wait for their answer. */
+  openAsksThere(): StoredCompanionAsk[] {
+    return (this.statements.openAsksThere.all() as Array<Record<string, unknown>>).map(readAsk);
+  }
+
   getAsk(id: string): StoredCompanionAsk | null {
     const row = this.statements.getAsk.get(id) as Record<string, unknown> | undefined;
     return row ? readAsk(row) : null;
   }
 
   addAsk(ask: Omit<StoredCompanionAsk, 'answer' | 'error' | 'doneAt'>): void {
-    this.statements.addAsk.run(ask.id, ask.companionId, ask.companionName, ask.companionSessionId, ask.fromSessionId, ask.text, ask.attachments, ask.at, ask.state, ask.queueId);
+    this.statements.addAsk.run(ask.id, ask.companionId, ask.companionName, ask.companionSessionId, ask.fromSessionId, ask.text, ask.attachments, ask.at, ask.state, ask.queueId, ask.computer?.id ?? null, ask.computer?.name ?? null);
   }
 
   /** Moves an ask on: its state, its answer or why it failed (when it is done, `doneAt` is now). */

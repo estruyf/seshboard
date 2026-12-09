@@ -153,24 +153,45 @@ export const RELAY_HELP = 'To pass on what the user decided (such as an approval
 export const companionTarget = (name: string): string => `companion:${name}`;
 
 /**
- * A message that starts with a companion's name (`@Nova check the build`): that companion and the rest of the text;
- * null when it names none, or nothing follows the name. Names match without regard to case.
+ * A computer's name as a mention writes it after a companion's (`@Nova@involv-elio`): its spaces, commas, colons and
+ * `@` become `-`, so the mention stays one word.
  */
-export function parseCompanionAddress<C extends { name: string }>(text: string, companions: readonly C[]): { companion: C; text: string } | null {
-  const match = /^@([^\s,:]+)(?:[\s,:]+)([\s\S]*)$/.exec(text.trimStart());
+export const computerSlug = (name: string): string => name.trim().replace(/[\s,:@]+/g, '-');
+
+/** How a companion is addressed in a session's box: `@Nova` here, `@Nova@involv-elio` on another computer. */
+export const companionMention = (name: string, computer?: string | null): string => (computer ? `@${name}@${computerSlug(computer)}` : `@${name}`);
+
+/**
+ * A message that starts with a companion's name (`@Nova check the build`): that companion and the rest of the text;
+ * null when it names none, or nothing follows the name. Names match without regard to case. A companion on another
+ * computer has `computer` (its name) and is named `@Nova@involv-elio` (`companionMention`). A plain `@Nova` is the one
+ * here; with none here, it is the one other computer's companion of that name, never a guess between two.
+ */
+export function parseCompanionAddress<C extends { name: string; computer?: string | null }>(text: string, companions: readonly C[]): { companion: C; text: string } | null {
+  const match = /^@([^\s,:@]+)(?:@([^\s,:]+))?(?:[\s,:]+)([\s\S]*)$/.exec(text.trimStart());
   if (!match) return null;
-  const companion = companions.find((c) => c.name.toLowerCase() === match[1]!.toLowerCase());
-  const rest = match[2]!.trim();
+  const name = match[1]!.toLowerCase();
+  const where = match[2]?.toLowerCase() ?? null;
+  const named = companions.filter((c) => c.name.toLowerCase() === name);
+  const elsewhere = named.filter((c) => c.computer);
+  const companion = where ? elsewhere.find((c) => computerSlug(c.computer!).toLowerCase() === where) : (named.find((c) => !c.computer) ?? (elsewhere.length === 1 ? elsewhere[0] : undefined));
+  const rest = match[3]!.trim();
   return companion && rest ? { companion, text: rest } : null;
 }
 
 /**
  * What a companion gets when you address it from a session (`@Nova …`): your words, then a note for it on where they
  * came from, then that session as a link it reads. The note is for the companion only: `parseBriefs` takes it off
- * the message you see, where the Linked row already says it.
+ * the message you see, where the Linked row already says it. To a companion on another computer, `elsewhere` names
+ * this computer, and whether that computer's agents may read sessions here (`read_session` with `computer`).
  */
-export function companionMessageFrom(text: string, session: { title: string } | null): string {
-  return session ? `${text.trim()}\n\n(Sent from the session "${session.title.replace(/\s+/g, ' ').trim()}". Its brief is below. To read more of it, use read_session.)` : text.trim();
+export function companionMessageFrom(text: string, session: { title: string; sessionId?: string } | null, elsewhere?: { computer: string; readable: boolean }): string {
+  if (!session) return text.trim();
+  const title = session.title.replace(/\s+/g, ' ').trim();
+  if (!elsewhere) return `${text.trim()}\n\n(Sent from the session "${title}". Its brief is below. To read more of it, use read_session.)`;
+  const computer = elsewhere.computer.replace(/\s+/g, ' ').trim();
+  const more = elsewhere.readable && session.sessionId ? `To read more of it, use read_session with session "${session.sessionId}" and computer "${computer}".` : `Seshboard on ${computer} doesn’t let agents on your computer read its sessions, so the brief is all you have of it.`;
+  return `${text.trim()}\n\n(Sent from the session "${title}" on ${computer}. Its brief is below. ${more})`;
 }
 
 /** The first message a new companion gets, so its session exists and it says hello. */
@@ -660,6 +681,11 @@ export interface CompanionAsk {
   error: string | null;
   /** When it was answered, failed or stopped. */
   doneAt: number | null;
+  /**
+   * The companion is on another computer (`@Nova@involv-elio`): that computer, by its id and name. `companionId` is then
+   * the companion's id there. Left out (or null) for one here.
+   */
+  computer?: { id: string; name: string } | null;
 }
 
 /**

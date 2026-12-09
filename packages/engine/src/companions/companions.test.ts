@@ -90,6 +90,47 @@ function setup(overrides: Partial<CompanionsDeps> = {}) {
   return { companions, elsewhere, looks, block: (b: typeof blocked) => (blocked = b), messageAsks, toolCalls, cards, orchestrators, store, dir, own, started, asks, sent, queued, sessions, status, answer: (v: boolean) => (answer = v), hold: (h: typeof hold) => (hold = h), changes: () => changes };
 }
 
+describe('Companions: an @ message to a companion on another computer', () => {
+  const target = { computerId: 'c1', computerName: 'involv-elio', companionId: 'r-innie', name: 'Innie' };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('keeps the ask once it went, with its computer, and takes the answer when that turn ends', async () => {
+    const { companions } = setup();
+    let finish: (end: { end: 'finished'; reply: string }) => void = () => {};
+    const bodies: string[] = [];
+    const { askId } = await companions.messageThere(target, ' check the build ', 's-1', 'the body', async (body) => (bodies.push(body), { ended: new Promise((resolve) => (finish = resolve)) }));
+    expect(bodies).toEqual(['the body']);
+    expect(companions.asks('s-1')).toEqual([expect.objectContaining({ id: askId, companionId: 'r-innie', companionName: 'Innie', text: 'check the build', state: 'working', computer: { id: 'c1', name: 'involv-elio' } })]);
+    finish({ end: 'finished', reply: 'Green on main.' });
+    await settle();
+    expect(companions.asks('s-1')).toMatchObject([{ state: 'answered', answer: 'Green on main.' }]);
+  });
+
+  it('keeps nothing when it could not go, and says when no answer came or its turn failed', async () => {
+    const { companions } = setup();
+    await expect(companions.messageThere(target, 'go', 's-1', 'b', async () => Promise.reject(new Error('Companions on involv-elio don’t take work')))).rejects.toThrow('don’t take work');
+    expect(companions.asks('s-1')).toEqual([]);
+    await companions.messageThere(target, 'one', 's-1', 'b', async () => ({ ended: Promise.resolve({ end: 'timeout' as const, reply: null }) }));
+    await companions.messageThere(target, 'two', 's-1', 'b', async () => ({ ended: Promise.resolve({ end: 'failed' as const, reply: null }) }));
+    await settle();
+    expect(companions.asks('s-1')).toMatchObject([
+      { state: 'failed', error: "no answer came back in time. Open Innie's chat on involv-elio to read it." },
+      { state: 'failed', error: 'its turn ended with an error.' },
+    ]);
+  });
+
+  it('fails an ask still open there after a restart, and leaves the ones here alone', async () => {
+    const { companions, store } = setup();
+    await companions.messageThere(target, 'go', 's-1', 'b', async () => ({ ended: new Promise(() => {}) }));
+    store.addAsk({ id: 'local', companionId: 'c-here', companionName: 'Nova', companionSessionId: 'own-1', fromSessionId: 's-1', text: 'hi', attachments: 0, at: 1, state: 'working', queueId: null });
+    const again = new Companions({ ...({} as CompanionsDeps), store });
+    const asks = again.asks('s-1');
+    expect(asks.find((a) => a.companionName === 'Innie')).toMatchObject({ state: 'failed', error: "Seshboard restarted before the answer came back. Open Innie's chat on involv-elio to read it." });
+    expect(asks.find((a) => a.id === 'local')).toMatchObject({ state: 'working' });
+    expect(asks.find((a) => a.id === 'local')).not.toHaveProperty('computer');
+  });
+});
+
 describe('readCompanionDraft', () => {
   it('checks the name against the others and trims it', () => {
     expect(readCompanionDraft({ ...DRAFT, name: '  Atlas ' }, ['Nova'])).toMatchObject({ name: 'Atlas' });

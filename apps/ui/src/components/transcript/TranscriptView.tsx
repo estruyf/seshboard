@@ -29,6 +29,8 @@ import { realBranch, useSessions } from '../../state/sessionsStore.ts';
 import { companionAddressIn, companionOfFolder } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
+import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
+import { useComputers } from '../../state/computersStore.ts';
 import { CompanionActivity } from '../companions/CompanionActivity.tsx';
 import { CompanionBackButton, CompanionChatHeader, CompanionCrumb, StartedByMeta } from '../companions/CompanionViewHeader.tsx';
 import { viewHeaderMode } from '../../state/companionView.ts';
@@ -1711,7 +1713,33 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       text = out.prompt;
     }
     // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
-    const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId);
+    const { status: computerStatus, lists: computerLists } = useComputers.getState();
+    const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId, remoteCompanionEntries(computerStatus?.computers ?? [], computerLists));
+    // `@Innie@involv-elio …`: to a companion on another computer, in its chat there, with this session's brief.
+    if (addressed?.companion.computer) {
+      const { companion } = addressed;
+      const computer = companion.computer!;
+      if (companion.unavailable) {
+        setActionError(`${companion.name} on ${computer.name} can't get this now. ${companion.unavailable}`);
+        return false;
+      }
+      if (attachments.length) {
+        setActionError(`Pictures can't go to a companion on another computer. Send the text alone to ${companion.name}.`);
+        return false;
+      }
+      const local = optimisticAsk({ id: `local-${crypto.randomUUID()}`, companionId: companion.id, companionName: companion.name, fromSessionId: sessionId, text: addressed.text.trim(), attachments: 0, at: Date.now(), computer });
+      useCompanionAsks.getState().optimistic(local);
+      try {
+        await client.call('companions.messageThere', { computerId: computer.id, companionId: companion.id, name: companion.name, text: addressed.text, fromSessionId: sessionId });
+      } catch (e) {
+        // Refused (a setting on this computer or that one) or not delivered: your words stay in the box, with why.
+        setActionError((e as Error).message);
+        return false;
+      } finally {
+        useCompanionAsks.getState().settle(sessionId, local.id);
+      }
+      return;
+    }
     if (addressed) {
       const { companion } = addressed;
       // Your question shows here at once, then its answer under it (`CompanionAskView`); none of it reaches this session's agent.

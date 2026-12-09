@@ -237,6 +237,7 @@ const CompanionAskSchema = z.object({
   answer: z.string().nullable(),
   error: z.string().nullable(),
   doneAt: z.number().nullable(),
+  computer: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
 });
 /** A reply sent from a companion's chat straight to one of its sessions (`CompanionRelay`). */
 const CompanionRelaySchema = z.object({
@@ -1808,6 +1809,12 @@ export const contract = {
      * linked (`fromSessionId`). Its session's id (one starts when it has none).
      */
     'companions.message': { params: z.object({ id: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId.nullable(), attachments: z.array(ImageAttachment).max(20).default([]) }), result: z.object({ sessionId: z.string(), askId: z.string().nullable() }) },
+    /**
+     * You address a companion on another paired computer (`@Innie@involv-elio …` in a session's box): your words go to its
+     * chat there, with the session's brief, through the agents' channel (#419), and its reply comes back as the ask's
+     * answer. Refused with the setting to turn on, on which computer, when either computer's settings don't allow it.
+     */
+    'companions.messageThere': { params: z.object({ computerId: z.string().min(1).max(200), companionId: z.string().min(1).max(100), name: z.string().min(1).max(100), text: Prompt, fromSessionId: SessionId }), result: z.object({ askId: z.string() }) },
     /** The questions you sent companions from a session (`@Nova …`) and their answers, oldest first. */
     'companions.asks': { params: z.object({ sessionId: SessionId }), result: z.object({ asks: z.array(CompanionAskSchema) }) },
     /**

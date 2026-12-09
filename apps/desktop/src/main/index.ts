@@ -6793,6 +6793,32 @@ async function forgetSmokeComputers(win: BrowserWindow, savedRow: string): Promi
 }
 
 /**
+ * Another computer's companion in a session's `@` list (#424): in the smoke session's box, `@` lists Nova on Smoke Mac
+ * with the computer's chip, and picking it puts `@Nova@Smoke-Mac ` in the box. Read-only: nothing is sent, and the box
+ * is emptied again. Null when it worked (or there is no smoke session to type in), else what went wrong.
+ */
+async function remoteCompanionAtListCheck(win: BrowserWindow): Promise<string | null> {
+  if (!smokeSessionId) return null;
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  await js(`document.querySelector('[data-session-id=${JSON.stringify(smokeSessionId)}]')?.click()`);
+  const box = "document.querySelector('[data-current-session] [data-composer]')";
+  if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)} && ${box} && !${box}.disabled`, 5_000))) return 'the smoke session did not open to type @ in';
+  await setFieldValue(win, '[data-current-session] [data-composer]', '');
+  await js(`${box}.focus()`);
+  await win.webContents.insertText('@');
+  const option = `document.querySelector('[data-palette] [data-companion-option="Nova"][data-companion-option-computer="Smoke Mac"]')`;
+  if (!(await waitInPage(win, `!!${option}?.querySelector('[data-computer-chip]')`, 4_000))) {
+    await setFieldValue(win, '[data-current-session] [data-composer]', '');
+    return `the @ list has no Nova on Smoke Mac with its computer's chip (${await js("document.querySelector('[data-palette]')?.innerText.replace(/\\s+/g, ' ') ?? 'no list'")})`;
+  }
+  await js(`${option}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+  const picked = await waitInPage(win, `${box}.value === '@Nova@Smoke-Mac '`, 3_000);
+  const value = (await js(`${box}.value`)) as string;
+  await setFieldValue(win, '[data-current-session] [data-composer]', '');
+  return picked ? null : `picking Nova on Smoke Mac put ${JSON.stringify(value)} in the box, not "@Nova@Smoke-Mac "`;
+}
+
+/**
  * Another computer's companion on this rail (#424): Pin to rail in its sidebar row's menu puts its face on the rail,
  * under Sessions, with the computer's monitor badge and "Nova · on Smoke Mac · …" as its tooltip, its ring the row's;
  * ⌥↑ moves it among the items; a click opens its chat (its row selected); Unpin from rail in its own menu takes it
@@ -6959,6 +6985,9 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   // 1a. Its companion Nova pins to this rail from its row's menu, with the computer's badge, and opens its chat there.
   const pinned = await remoteCompanionRailChecks(win, computerId);
   if (pinned) return pinned;
+  // 1b. It is in a session's @ list too, after this computer's companions, and picking it names its computer.
+  const atList = await remoteCompanionAtListCheck(win);
+  if (atList) return atList;
 
   // 2. One opens in the session view, with the violet line and "on Smoke Mac".
   await js(`document.querySelector(${JSON.stringify(row)}).click()`);
@@ -7157,7 +7186,7 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
   const removed = await waitInPage(win, "!document.querySelector('[data-computer]') && !document.querySelector('[data-remote-row]')", 5_000);
   pressKey(win, 'Escape');
   if (!removed) return 'the other computer and its rows did not go after Remove';
-  return `ok: paired, ${rows} remote rows with their chip, its companion Nova pinned to the rail with its badge, moved, opened and unpinned, one opened with the line and "on Smoke Mac", its rail with Changes and Ask, a web link opened in its browser, a file Claude wrote there previewed, its run row opened and a pipeline run there, + on this computer with nothing typed and on Smoke Mac with a saved prompt picked with /, "${label}" started it there, removed again`;
+  return `ok: paired, ${rows} remote rows with their chip, its companion Nova pinned to the rail with its badge, moved, opened and unpinned, and in a session's @ list as @Nova@Smoke-Mac, one opened with the line and "on Smoke Mac", its rail with Changes and Ask, a web link opened in its browser, a file Claude wrote there previewed, its run row opened and a pipeline run there, + on this computer with nothing typed and on Smoke Mac with a saved prompt picked with /, "${label}" started it there, removed again`;
 }
 
 /**

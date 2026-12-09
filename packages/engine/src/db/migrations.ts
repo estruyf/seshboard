@@ -1421,4 +1421,10 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE agent_access ADD COLUMN relay_approvals INTEGER NOT NULL DEFAULT 0;
   `,
+  // v94: an ask to a companion on another paired computer (#424, `@Innie@involv-elio …` in a session): that computer's
+  // id and name, null for one here. Kept with the rest of `companion_asks`.
+  `
+  ALTER TABLE companion_asks ADD COLUMN computer_id TEXT;
+  ALTER TABLE companion_asks ADD COLUMN computer_name TEXT;
+  `,
 ];

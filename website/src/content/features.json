@@ -6142,6 +6142,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-address-remote",
+      "name": "@Innie@involv-elio in a session sends your message to a companion on another paired computer, in its chat there, with the session's brief; the @ list shows other computers' companions after yours, with their face and \"on involv-elio\", an offline computer's dimmed; two of the same name insert different mentions; your question shows under \"To Innie on involv-elio\" with Open Innie's chat, and its answer comes back under it; a setting that blocks it says which, on which computer",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companion-relay-approval",
       "name": "A companion passes on your approval to a session it started: a card shows the exact words, and once you allow it the session takes them as yours, shown as \"Nova, approved by you\"; denied, nothing is sent; a rule, Pass on your approvals, can let it go without a card; any session that started another can do the same, always with a card",
       "page": "sessions/orchestrator"

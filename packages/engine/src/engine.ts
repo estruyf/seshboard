@@ -7,6 +7,8 @@ import {
   capMode,
   ORCHESTRATOR_TOKEN_ENV,
   COMPANION_GREETING,
+  companionMessageFrom,
+  type AgentLevel,
   COMPANIONS_FOLDER,
   writeStub,
   agentName,
@@ -195,7 +197,8 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
-import { companionsOn, CompanionsSeen, handOffRefusal, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThere, readsHere, userHandOffRefusal, writeCompanionsThere, type CompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { computerName } from './remote/computerName.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
@@ -258,7 +261,7 @@ import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
 import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
-import { NO_GLOBAL_MODEL, type GlobalModel } from './remote/remoteView.ts';
+import { NO_GLOBAL_MODEL, projectIdOf, type GlobalModel } from './remote/remoteView.ts';
 import { CloneService, trustNeededError } from './projects/cloneService.ts';
 import { ComputerHub } from './remote/computerHub.ts';
 import { SessionTools } from './sessionTools/sessionTools.ts';
@@ -614,6 +617,9 @@ export interface Engine {
 
 /** The built-in profile keeps the key used before profiles existed. */
 /** The smoke test's stand-in model that has fast mode (`smokeQueueHost`). */
+/** How long an ask to a companion on another computer waits for its answer before it says none came (`companions.messageThere`). */
+const REMOTE_ASK_WAIT_MS = 60 * 60_000;
+
 const SMOKE_FAST_MODEL: ModelOption = { value: 'smoke-fast', displayName: 'Smoke Fast', description: 'Stand-in', supportsEffort: true, supportsFastMode: true };
 
 const commandCacheKey = ({ profileId, cwd }: { profileId: string; cwd: string }) =>
@@ -5756,6 +5762,38 @@ export function createEngine(options: EngineOptions): Engine {
       } catch (error) {
         if (error instanceof RpcError) throw error;
         throw new RpcError('INVALID', (error as Error).message);
+      }
+    },
+    'companions.messageThere': async ({ computerId, companionId, name, text, fromSessionId }) => {
+      const session = sessions.get(fromSessionId);
+      const title = session?.title || 'A session';
+      const paired = (computers?.status().computers ?? []).find((c) => c.id === computerId);
+      if (!paired || !computers) throw new RpcError('NOT_FOUND', 'That computer is no longer paired with this one.');
+      const computer = { id: paired.id, name: paired.name, connected: paired.state === 'connected', features: paired.features ?? [] };
+      const here = computerName();
+      const agentsOn = remote?.status().settings.agents !== false;
+      const outgoing = agentAccess.get('out', computer.id);
+      // Both computers' settings, checked before anything goes: a refusal says which setting to turn on, and where.
+      const base = { computer, here, name, agentsOn, outgoing };
+      const ownSide = userHandOffRefusal(base);
+      if (ownSide) throw new RpcError('FORBIDDEN', ownSide);
+      const row = (await askCompanionsThere([computer], { sessionId: fromSessionId, title: title.slice(0, 200) })).find((r) => r.computerId === computer.id);
+      const companion = row && 'companions' in row ? (row.companions.find((c) => c.name.toLowerCase() === name.toLowerCase()) ?? null) : null;
+      const refused = userHandOffRefusal({ ...base, listed: row && 'refused' in row ? { refused: row.refused } : { companion } });
+      if (refused || !companion?.sessionId) throw new RpcError('FORBIDDEN', refused ?? `${name} on ${computer.name} has no chat yet.`);
+      // Whether its agents may read this session here, so the note says how to read more of it.
+      const policy = (await computers.call(computer.id, 'agents.policy', { engineKey: remote?.engineKey() ?? undefined }).catch(() => null)) as { out?: AgentLevel; deviceId?: string } | null;
+      const projectId = session?.projectRoot ? projectIdOf(session.projectRoot) : null;
+      const readable = readsHere(policy?.out, policy?.deviceId ? agentAccess.get('in', policy.deviceId) : null, agentsOn, projectId);
+      await links.warm(fromSessionId).catch(() => {});
+      const brief = await links.briefElsewhere(title, fromSessionId).catch(() => '');
+      const body = [companionMessageFrom(text, { title, sessionId: fromSessionId }, { computer: here, readable }), brief].filter(Boolean).join('\n\n');
+      const key = remoteSessionKey(computer.id, companion.sessionId);
+      try {
+        return await companions.messageThere({ computerId: computer.id, computerName: computer.name, companionId, name: companion.name }, text, fromSessionId, body, (message) => orchestrator.askThere(fromSessionId, key, message, REMOTE_ASK_WAIT_MS));
+      } catch (error) {
+        if (error instanceof RpcError) throw error;
+        throw new RpcError('FORBIDDEN', forYou((error as Error).message));
       }
     },
     'companions.setRule': ({ id, projectRoot, tool, choice }) => {

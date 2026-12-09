@@ -31,7 +31,11 @@ import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { companionOptions } from '../../state/companions.ts';
+import { companionOptions, type CompanionPick } from '../../state/companions.ts';
+import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
+import { useComputers } from '../../state/computersStore.ts';
+import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
+import { ComputerChip } from '../computers/ComputerChip.tsx';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
@@ -68,7 +72,7 @@ const LARGE_BOX = 'max-h-80 min-h-24 @min-[860px]/new-session:max-h-none @min-[8
  * the box with a prompt Seshboard ships (`/create-canvas`), `session` a session to link, `github` an issue or pull
  * request to attach.
  */
-type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject; companion?: { id: string; name: string } };
+type PaletteItem = { value: string; label: string; detail: string; prompt?: SavedPrompt; builtIn?: SavedPrompt; session?: SessionSummary; github?: GithubListItem; project?: TagProject; companion?: CompanionPick };
 
 /** A project the `@` list offers on New session (`ComposerProps.projectTags`). */
 export interface TagProject {
@@ -791,11 +795,19 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }
     // Projects (New session with project tags on), then sessions to link, come first, at once; files follow when the search answers.
     const projectItems: PaletteItem[] = (props.projectTags?.list(token.query) ?? []).map((project) => ({ value: `project:${project.root}`, label: project.name, detail: project.detail, project }));
-    // A companion at the start of a session's box (#424): the message goes to it, with this session linked.
-    const companionItems: PaletteItem[] =
-      token.start === 0 && props.links?.sessionId
-        ? companionOptions(useCompanions.getState().companions, token.query, props.links.sessionId).map((companion) => ({ value: `companion:${companion.id}`, label: `@${companion.name}`, detail: `Send to ${companion.name}, with this session linked`, companion }))
-        : [];
+    // A companion at the start of a session's box (#424): the message goes to it, with this session linked. Other
+    // computers' companions follow this one's, marked with their computer; an offline one shows, and can't be picked.
+    const companionItems: PaletteItem[] = (() => {
+      if (token.start !== 0 || !props.links?.sessionId) return [];
+      const { status, lists } = useComputers.getState();
+      const remote = remoteCompanionEntries(status?.computers ?? [], lists);
+      return companionOptions(useCompanions.getState().companions, token.query, props.links.sessionId, remote).map((companion) => ({
+        value: `companion:${companion.key}`,
+        label: companion.mention,
+        detail: companion.unavailable ?? `Send to ${companion.name}${companion.computer ? ` on ${companion.computer.name}` : ''}, with this session linked`,
+        companion,
+      }));
+    })();
     const linked = new Set(chips.flatMap((c) => (c.kind === 'session' ? [c.sessionId] : [])));
     const sessionItems: PaletteItem[] = [
       ...companionItems,
@@ -956,7 +968,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     };
     // A companion: its name opens the message, which then goes to it (`parseCompanionAddress`).
     if (item.companion) {
-      putTag(`@${item.companion.name} `, '@');
+      // Offline, or no chat yet: the row says why, and stays.
+      if (item.companion.unavailable) return;
+      putTag(`${item.companion.mention} `, '@');
       return;
     }
     // An issue or pull request from the # list: its #148 stays in the text, as a pill, with its chip.
@@ -1476,8 +1490,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
                   data-link-option={item.session ? item.session.id : undefined}
                   data-project-tag-option={item.project ? item.project.root : undefined}
                   data-companion-option={item.companion ? item.companion.name : undefined}
+                  data-companion-option-computer={item.companion?.computer ? item.companion.computer.name : undefined}
+                  data-companion-option-offline={item.companion?.offline || undefined}
+                  aria-disabled={item.companion?.unavailable ? true : undefined}
                 >
-                  {item.project ? (
+                  {item.companion ? (
+                    <CompanionOption pick={item.companion} detail={item.detail} />
+                  ) : item.project ? (
                     <ProjectTagOption project={item.project} />
                   ) : item.session ? (
                     <LinkOption session={item.session} />
@@ -1799,6 +1818,28 @@ export const Composer = memo(function Composer(props: ComposerProps) {
 
 /** The heading of an `@` list row's group: projects, then sessions, then files. */
 const atGroup = (item: PaletteItem) => (item.companion ? 'Companions' : item.project ? 'Projects' : item.session ? 'Sessions' : 'Files');
+
+/**
+ * A companion in the `@` list: its face and name, then for one on another computer its computer ("on involv-elio",
+ * the monitor chip), dimmed with "offline" while that computer is away. Twins say where each is.
+ */
+function CompanionOption({ pick, detail }: { pick: CompanionPick; detail: string }) {
+  const look = pick.look ?? { name: pick.name, appearance: 'initial' as const, body: 'blob' as const, color: 'violet' as const };
+  return (
+    <span className={`flex min-w-0 flex-1 items-center gap-2 ${pick.offline ? 'opacity-60' : ''}`}>
+      <CompanionAvatar companion={look} state="default" size={16} labelled={false} />
+      <span className="shrink-0 text-ui font-semibold text-text">{pick.name}</span>
+      {pick.computer ? (
+        <ComputerChip name={pick.computer.name} computerId={pick.computer.id} offline={pick.offline} size="row">
+          {pick.offline ? `on ${pick.computer.name}, offline` : `on ${pick.computer.name}`}
+        </ComputerChip>
+      ) : (
+        pick.twin && <span className="shrink-0 text-meta text-muted">on this computer</span>
+      )}
+      <span className="min-w-0 truncate text-meta text-muted">{detail}</span>
+    </span>
+  );
+}
 
 /** A project in New session's `@` list: its icon, name and branch (or folder). */
 function ProjectTagOption({ project }: { project: TagProject }) {

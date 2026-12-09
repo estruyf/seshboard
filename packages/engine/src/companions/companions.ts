@@ -226,6 +226,12 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
   return { ...draft, name: name.slice(0, MAX_COMPANION_NAME), projects, instructions: draft.instructions.trim(), ...(draft.persona !== undefined ? { persona: draft.persona.trim() } : {}) };
 }
 
+/** How a turn of a companion's chat on another computer ended, and its last reply then (`Companions.messageThere`). */
+export interface RemoteAskEnd {
+  end: 'finished' | 'failed' | 'waiting' | 'timeout' | 'cancelled';
+  reply: string | null;
+}
+
 /**
  * Companions (#424): named agents with one long-lived session each, in their own folder, that start and follow
  * sessions in their projects. Each start asks you on a card in the companion's session; it goes through the same holds
@@ -243,7 +249,13 @@ export class Companions {
   /** `<session>\n<companion>`: sessions you allowed to message a companion, until a restart. */
   private readonly allowedSenders = new Set<string>();
 
-  constructor(private readonly deps: CompanionsDeps) {}
+  constructor(private readonly deps: CompanionsDeps) {
+    // An ask to a companion on another computer waits for its answer in memory: after a restart none comes back here.
+    for (const ask of deps.store.openAsksThere()) {
+      const where = ask.computer ? ` on ${ask.computer.name}` : '';
+      deps.store.updateAsk(ask.id, { state: 'failed', error: `Seshboard restarted before the answer came back. Open ${ask.companionName}'s chat${where} to read it.` });
+    }
+  }
 
   // --- The companions ------------------------------------------------------------------------------------------------
 
@@ -424,6 +436,38 @@ export class Companions {
       if (askId) this.setAsk(askId, { state: 'failed', error: (error as Error).message });
       throw error;
     }
+  }
+
+  /**
+   * You address a companion on another computer (`@Innie@involv-elio …` in a session's box): `deliver` sends `body`
+   * (your words, the note and the session's brief) to its chat there and gives back how that turn ends. The ask is
+   * kept only once it went, so a refusal leaves nothing behind and your words stay in the box. Its answer comes back
+   * when the turn there ends.
+   */
+  async messageThere(
+    target: { computerId: string; computerName: string; companionId: string; name: string },
+    text: string,
+    fromSessionId: string,
+    body: string,
+    deliver: (body: string) => Promise<{ ended: Promise<RemoteAskEnd> }>,
+  ): Promise<{ askId: string }> {
+    const { ended } = await deliver(body);
+    const askId = randomUUID();
+    this.deps.store.addAsk({ id: askId, companionId: target.companionId, companionName: target.name, companionSessionId: null, fromSessionId, text: text.trim(), attachments: 0, at: Date.now(), state: 'working', queueId: null, computer: { id: target.computerId, name: target.computerName } });
+    this.asksChanged(fromSessionId);
+    void ended.then(
+      (end) => this.settleThere(askId, target, end),
+      (error: Error) => this.setAsk(askId, { state: 'failed', error: error.message }),
+    );
+    return { askId };
+  }
+
+  private settleThere(askId: string, target: { computerName: string; name: string }, end: RemoteAskEnd): void {
+    if (this.deps.store.getAsk(askId)?.state !== 'working') return;
+    if (end.end === 'finished' || end.end === 'waiting') this.setAsk(askId, { state: 'answered', answer: end.reply ?? '' });
+    else if (end.end === 'failed') this.setAsk(askId, { state: 'failed', error: 'its turn ended with an error.' });
+    else if (end.end === 'timeout') this.setAsk(askId, { state: 'failed', error: `no answer came back in time. Open ${target.name}'s chat on ${target.computerName} to read it.` });
+    else this.setAsk(askId, { state: 'stopped' });
   }
 
   // --- To the session: a reply from the chat that goes to one of its sessions ------------------------------------------
