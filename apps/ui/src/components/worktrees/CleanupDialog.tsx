@@ -7,6 +7,8 @@ import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { useNow } from '../pipelines/StepTree.tsx';
+import { elapsedLabel } from '../terminal/terminalStatus.ts';
 import { branchChoice, formatBytes, freedBytes, ignoredLine, isMerged, mayHoldWork, mergeLabel, removedMessage } from './worktreeGroups.ts';
 
 /** A worktree's branch and where it stands, for the confirmation: "worktree-x · merged", "folder missing · git worktree prune". */
@@ -50,6 +52,9 @@ export function CleanupDialog({
   const [busy, setBusy] = useState(false);
   /** How far a removal got, per worktree: they go one by one, so a slow or failed one doesn't hide the rest. */
   const [progress, setProgress] = useState<Map<string, 'removing' | 'removed' | { error: string }>>(new Map());
+  /** When each removal started and ended: git prints no progress, so the time is what shows it is still going. */
+  const [times, setTimes] = useState<Map<string, { start: number; end?: number }>>(new Map());
+  const now = useNow(busy, 1000);
   const stopRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const freed = freedBytes(
@@ -97,7 +102,10 @@ export function CleanupDialog({
     setError(null);
     stopRef.current = false;
     const results: WorktreeRemoveResult[] = [];
-    const mark = (path: string, state: 'removing' | 'removed' | { error: string }) => setProgress((m) => new Map(m).set(path, state));
+    const mark = (path: string, state: 'removing' | 'removed' | { error: string }) => {
+      setProgress((m) => new Map(m).set(path, state));
+      setTimes((m) => new Map(m).set(path, state === 'removing' ? { start: Date.now() } : { start: m.get(path)?.start ?? Date.now(), end: Date.now() }));
+    };
     let interrupted = false;
     for (const e of entries) {
       if (stopRef.current) break;
@@ -172,6 +180,8 @@ export function CleanupDialog({
           const files = ignored.get(entry.path);
           const size = sizes.get(entry.path);
           const state = progress.get(entry.path);
+          const time = times.get(entry.path);
+          const elapsed = time ? elapsedLabel((time.end ?? now) - time.start) : null;
           return (
             <li key={entry.path} className="grid gap-0.5 rounded-lg border border-edge bg-card px-3 py-2" data-cleanup-item={entry.path}>
               <div className="flex min-w-0 items-baseline gap-3">
@@ -181,7 +191,7 @@ export function CleanupDialog({
               <span className="truncate font-mono text-meta text-muted">{describe(entry)}</span>
               {state && (
                 <span className={typeof state === 'object' ? 'text-meta text-error' : 'text-meta text-muted'} data-cleanup-state={typeof state === 'object' ? 'failed' : state}>
-                  {state === 'removing' ? 'Removing…' : state === 'removed' ? 'Removed' : state.error}
+                  {state === 'removing' ? `Removing… ${elapsed}` : state === 'removed' ? `Removed in ${elapsed}` : state.error}
                 </span>
               )}
               {files && files.total > 0 && !state && (
