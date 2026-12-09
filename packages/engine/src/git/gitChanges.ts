@@ -564,6 +564,7 @@ export async function commitAll(cwd: string, message: string, env: Record<string
 /** Removes a worktree (refuses with uncommitted changes) and optionally its branch. */
 export async function removeWorktree(status: WorktreeStatus, deleteBranch: boolean): Promise<void> {
   if (!status.isWorktree) throw new GitError('This folder is not a worktree');
-  await withRepoLock(status.root, () => git(status.root, ['worktree', 'remove', status.path]));
+  // No time limit, as in `removeWorktreeEntry`: a removal stopped halfway leaves a broken worktree behind.
+  await withRepoLock(status.root, () => git(status.root, ['worktree', 'remove', status.path], { timeout: 0 }));
   if (deleteBranch && status.branch) await git(status.root, ['branch', '-D', status.branch]);
 }

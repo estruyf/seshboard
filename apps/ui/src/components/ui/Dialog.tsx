@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from './Button.tsx';
 import { dialogKeyAction } from './dialogKeys.ts';
 import { isTopModal, useModalFocus } from './useModalFocus.ts';
@@ -96,7 +97,9 @@ export function Dialog({
   // A confirmation reads as one card; larger dialogs separate the header and footer from what scrolls.
   const divided = width !== 'sm';
   const hasBody = children !== undefined && children !== null && children !== false;
-  return (
+  // On the body, not where it was opened: Settings (opened from a toast over the dialog) makes the view behind it
+  // inert, and an inert scrim lets clicks through to the grey page under it.
+  return createPortal(
     <div
       className={`no-drag fixed inset-0 z-[60] flex justify-center bg-scrim ${placement === 'top' ? 'items-start pt-[12vh]' : 'items-center'}`}
       onMouseDown={(e) => dismissable && e.target === e.currentTarget && onClose()}
@@ -140,6 +143,7 @@ export function Dialog({
           </footer>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
