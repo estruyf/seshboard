@@ -24,7 +24,8 @@ describe('the made-up emulator', () => {
       const log = join(dir, 'inputs.log');
       // The real environment, as the engine gives it: the demo's own empty one must win over its SDK variables.
       const real = { ANDROID_HOME: '/real/sdk', ANDROID_SDK_ROOT: '/real/sdk', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' };
-      const service = new SimulatorService({ dataDir: dir, platform, arch: 'x64', env: async () => real, log: () => {}, onChange: () => {}, onHelper: () => {}, ...demoSimulatorOptions(platform, log), home: demoSimulatorOptions(platform, log).home! });
+      const demo = demoSimulatorOptions(platform, log);
+      const service = new SimulatorService({ dataDir: dir, platform, arch: 'x64', log: () => {}, onChange: () => {}, onHelper: () => {}, ...{ env: async () => real }, ...demo, home: demo.home! });
       expect(service.helperState()).toMatchObject({ status: 'unsupported', error: 'SimDeck is off in scripted runs.' });
       expect(await service.list()).toEqual([{ id: `android:${DEMO_AVD}`, platform: 'android', name: 'Demo Pixel', os: 'Android API 36', booted: false, busy: null, heldBy: null }]);
       expect((await service.boot(`android:${DEMO_AVD}`)).booted).toBe(true);
