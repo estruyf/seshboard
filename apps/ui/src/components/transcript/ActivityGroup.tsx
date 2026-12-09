@@ -7,6 +7,8 @@ import { isFoldedMessage, type ActivityGroup, type DisplayItem } from './display
 import { Markdown } from './Markdown.tsx';
 import { MessageText } from './MessageText.tsx';
 import { foldedLabel } from './skim.ts';
+import { StartedSessionLine } from './StartedSessionLine.tsx';
+import { isStartTool } from './startedSession.ts';
 import { ToolDetails, ToolImages } from './ToolDetails.tsx';
 import { useOpenKey } from './useOpenKey.ts';
 import { activitySummary, stepLabel } from './toolSummary.ts';
@@ -132,6 +134,8 @@ export function ActivityGroupView({
         <ChevronRight size={13} className={`shrink-0 text-faint opacity-0 transition group-hover:opacity-100 ${open ? 'rotate-90 opacity-100' : ''}`} aria-hidden />
       </button>
 
+      {/* The sessions it started stay in view too, as links that open them. */}
+      {!open && items.map((item) => item.kind === 'tool' && isStartTool(item.name) && <StartedSessionLine key={`started-${item.key}`} item={item} />)}
       {/* Images stay in view, like the attachments they often are (screenshots Claude took or read). */}
       {!open && images.length > 0 && (
         <div className="ml-6">

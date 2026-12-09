@@ -98,6 +98,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **Go to a session from the call that started it.** In a chat, a start_session or start_orchestrator call now shows the session it started as a link, such as Started “Browser history” ›. A click opens it, also on another computer. A start that waits in the queue, or that you did not allow, says so.
 - **A better job filter in a companion's chat.** Under its Activity card, the chips now wrap onto at most two lines instead of scrolling sideways. Only jobs that are working or waiting for you get a chip, and "+N" counts the rest. **Jobs ▾** (⌥⌘J) lists every job with its project, state and age, newest first, and finds one as you type. A done job you pick joins the row as a chip with ×. A long title is cut short, and its tooltip shows it whole. On your phone too.
 - **Agents read the sessions they start on another computer.** At the Start level, an agent that started a session on a paired computer can now read it and wait for it to finish. Finding or reading any other session there still needs Read. A computer on an older version still needs Read for this, and says so.
 - **Pasted text stays where you paste it.** A long paste now shows in the message as a Pasted text tag, like a linked session's, instead of a card under the box. Claude gets the text in that spot. Click the tag to read or edit it, and Backspace or its × removes it.

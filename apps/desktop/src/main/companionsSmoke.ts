@@ -581,6 +581,9 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
       return waitInPage(win, `!!${chat}?.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]')`, 8_000);
     };
     if (!(await openChat()) && !(await openChat())) return `the companion’s chat did not show the two session updates (${String(await js(win, `${chat}?.querySelector('[data-transcript]')?.innerText.slice(0, 300) ?? 'no chat'`))})`;
+    // Each start_session call links to the session it started, by its title.
+    const startLinks = `[...${chat}.querySelectorAll('[data-started-session-open]')]`;
+    if (!(await waitInPage(win, `${startLinks}.some((b) => b.dataset.startedSessionOpen === '${first}' && b.innerText.includes('Fix the smoke redirect')) && ${startLinks}.some((b) => b.dataset.startedSessionOpen === '${second}')`, 3_000))) return `the start_session calls do not link to their sessions (${String(await js(win, `JSON.stringify(${startLinks}.map((b) => b.innerText))`))})`;
     // The job row: All, chips only for live jobs (its two finished ones have none), Jobs ▾ with every job, and no
     // sideways scroll.
     const liveOnly = `[...${chat}.querySelectorAll('[data-job-chips] [data-job-chip]:not([data-job-chip="all"])')].every((c) => ['needs-you', 'running', 'background', 'unread', 'error'].includes(c.dataset.jobChipStatus))`;
@@ -662,7 +665,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     // × goes back to All, and the picked chip leaves the row.
     await js(win, `${chat}.querySelector('[data-job-chip-picked="${first}"] [data-job-chip-clear]').click()`);
     if (!(await waitInPage(win, `!!${chat}.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-reply-filter-line]') && !${chat}.querySelector('[data-job-chip-picked]') && ${chat}.querySelector('[data-job-chip="all"]')?.getAttribute('aria-selected') === 'true'`, 3_000))) return '× did not bring All back';
-    return `ok: two session updates arrived; Reply showed the strip with Replying to ${name}, the job and "Reply about Fix the smoke redirect", Esc cancelled it; the sent prompt read back as a reply with the first job; your reply showed its quote (not its head), ${name}'s answer quoted it with the job, and the quote flashed the update; To the session sent the text to the second session only and left a row; the job row showed only live chips without scrolling sideways, Jobs ▾ found each job by typing, a picked done job joined the row with × and filtered to it with its starting message, and × brought everything back`;
+    return `ok: two session updates arrived; Reply showed the strip with Replying to ${name}, the job and "Reply about Fix the smoke redirect", Esc cancelled it; the sent prompt read back as a reply with the first job; your reply showed its quote (not its head), ${name}'s answer quoted it with the job, and the quote flashed the update; To the session sent the text to the second session only and left a row; each start_session call linked to its session by title; the job row showed only live chips without scrolling sideways, Jobs ▾ found each job by typing, a picked done job joined the row with × and filtered to it with its starting message, and × brought everything back`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
   }

@@ -30,6 +30,7 @@ import { MessageText, Speaker } from './MessageText.tsx';
 import { sentLine } from './turnFormat.ts';
 import type { LiveTurnInfo } from './TurnMeta.tsx';
 import { useRemote } from '../../state/remoteStore.ts';
+import { StartedSessionLine } from './StartedSessionLine.tsx';
 import { ToolDetails, ToolImages, type ToolItem } from './ToolDetails.tsx';
 import { messageImageSlots } from './imageLayout.ts';
 import { TranscriptImage } from './TranscriptImage.tsx';
@@ -138,6 +139,8 @@ function ToolCard({ item, cwd, sessionId }: { item: ToolItem; cwd: string | null
         <span className="shrink-0 text-ui font-medium">{label}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-meta text-muted">{detail}</span>
       </Disclosure>
+      {/* A session it started: a link that opens it. */}
+      <StartedSessionLine item={item} />
 
       {/* File changes show their diff without expanding, like the CLI. */}
       {hunks && !failed && (
