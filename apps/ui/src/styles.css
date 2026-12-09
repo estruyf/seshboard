@@ -717,6 +717,13 @@ body {
     cursor: default;
   }
   /*
+   * A text field is typed in, even with a role above (the address bar, the palette and the other search fields are
+   * `combobox` inputs): the I-beam over the whole field, as anywhere else on the system.
+   */
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='button'], [type='submit'], [type='reset'], [type='color'], [type='file']), textarea):not(:disabled, [readonly]) {
+    cursor: text;
+  }
+  /*
    * Text people can select (messages, code, diffs) gets the browser's own cursor back: the I-beam over
    * the text and the arrow over the space around it, instead of the body's arrow everywhere.
    */
