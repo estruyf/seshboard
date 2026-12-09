@@ -87,7 +87,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; spawnPty?: EngineOptions['spawnPty'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -105,6 +105,7 @@ function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; tr
     sessionSource: (typeof extra.source === 'function' ? extra.source(dataDir) : extra.source) ?? fakeSource,
     ...(extra.sdk ? { sdk: async () => extra.sdk! } : {}),
     ...(extra.onKeepAwake ? { onKeepAwake: extra.onKeepAwake } : {}),
+    ...(extra.spawnPty ? { spawnPty: extra.spawnPty } : {}),
     // Never the machine's own `copilot`: without a fake, Copilot CLI isn't installed.
     copilot: extra.copilot ?? { binary: async () => null },
     // Never the machine's own `codex`, nor its `~/.codex`.
@@ -1023,7 +1024,11 @@ describe('engine over a MessagePort', () => {
 
   it('answers a question about the session and keeps it in a thread, with nothing added to the transcript or the session file', async () => {
     const created: Array<{ cwd?: string }> = [];
-    const { client, projectDir } = connect({ sdk: fakeSdk(created) });
+    // A folder that is there: a session whose folder is gone would move first (and say so in its transcript).
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-ask-')));
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: 42, cwd: folder }] };
+    const { client, projectDir } = connect({ sdk: fakeSdk(created), source });
     await new Promise((resolve) => client.on('sessions.changed', resolve));
     const file = join(projectDir, `${SESSION_ID}.jsonl`);
     const before = readFileSync(file, 'utf8');
@@ -1039,7 +1044,7 @@ describe('engine over a MessagePort', () => {
       { sessionId: SESSION_ID, threadId, id, done: true, answer: 'It was --cleanStart (Which flag?)' },
     ]);
     // Answered by a short-lived fork in the session's folder; the session itself wasn't started.
-    expect(created).toEqual([{ cwd: PARSER, model: undefined, permissionMode: 'default' }]);
+    expect(created).toEqual([{ cwd: folder, model: undefined, permissionMode: 'default' }]);
     expect((await client.call('hosts.list', {})).hosts).toEqual([]);
     const { threads } = await client.call('session.askThreads', { sessionId: SESSION_ID });
     expect(threads).toMatchObject([{ id: threadId, title: 'Which flag?', items: [{ id, question: 'Which flag?', answer: 'It was --cleanStart (Which flag?)' }] }]);
@@ -2240,5 +2245,135 @@ describe('a companion on another agent (#424), end to end', () => {
     // On the phone: Nova with its chat, paused, and what it started.
     const phone = remoteCompanions((await rpc.call('companions.list', {})).companions, [], new Map());
     expect(phone).toEqual([expect.objectContaining({ id, name: 'Nova', sessionId, paused: true, started: expect.arrayContaining([expect.any(String), expect.any(String)]) })]);
+  });
+});
+
+describe('a session whose folder was removed', () => {
+  /** A repository and a worktree under .claude/worktrees that a session runs in, until its agent removes it. */
+  async function worktreeSession() {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-moved-')));
+    cleanups.push(() => rmSync(repo, { recursive: true, force: true }));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    await git(repo, ['add', '.']);
+    await git(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'one']);
+    const worktree = join(repo, '.claude', 'worktrees', 'keen-falcon');
+    await git(repo, ['worktree', 'add', '-q', '-b', 'keen-falcon', worktree]);
+    const source: SessionSource = { ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Clean up', lastModified: 42, cwd: worktree }] };
+    return { repo, worktree, source, remove: () => git(repo, ['worktree', 'remove', worktree]) };
+  }
+  /** Terminals that only record where they would start. */
+  const recordingPty = (cwds: string[]): EngineOptions['spawnPty'] => async () => (_file, _args, options) => {
+    cwds.push(options.cwd);
+    return { pid: 999_997_000 + cwds.length, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} };
+  };
+  const indexed = (client: RpcClient<Contract>) => until(async () => (await client.call('sessions.list', {})).sessions.some((s) => s.id === SESSION_ID));
+  const notices = async (client: RpcClient<Contract>) => (await client.call('transcript.get', { sessionId: SESSION_ID })).messages.filter((m) => m.role === 'system').map((m) => JSON.stringify(m));
+
+  it('runs the run button in the main checkout, says so in the session, and never makes the folder again', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const cwds: string[] = [];
+    const { client } = connect({ source, spawnPty: recordingPty(cwds) });
+    await indexed(client);
+    await remove();
+    // The window still has the old folder: the session's, as Claude Code recorded it.
+    const run = await client.call('terminal.run', { sessionId: SESSION_ID, cwd: worktree, command: 'ls' });
+    expect(run.cwd).toBe(repo);
+    expect(cwds).toEqual([repo]);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await notices(client)).toEqual([expect.stringContaining(`Folder ${worktree} was removed, now running in ${repo}`)]);
+    // The shell tab (⌘J) of the session goes there too, and the move is said once.
+    const shellTab = await client.call('terminal.open', { sessionId: SESSION_ID, cwd: worktree, kind: 'shell', cols: 80, rows: 24 });
+    expect(shellTab.cwd).toBe(repo);
+    expect(await notices(client)).toHaveLength(1);
+  });
+
+  it('starts Claude Code in the main checkout for the next message, and keeps it there after a restart of the app', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const created: Array<{ cwd?: string }> = [];
+    const { client, dataDir } = connect({ source, sdk: fakeSdk(created) });
+    await indexed(client);
+    await remove();
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'What is left?', attachments: [], fork: false });
+    expect(created.map((c) => c.cwd)).toEqual([repo]);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await notices(client)).toEqual([expect.stringContaining(`Folder ${worktree} was removed, now running in ${repo}`)]);
+    // Kept in the database: Claude Code records only the folder it started in.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'), { readOnly: true });
+    try {
+      expect(db.prepare('SELECT cwd, moved_from FROM session_folders WHERE session_id = ?').get(SESSION_ID)).toEqual({ cwd: repo, moved_from: worktree });
+    } finally {
+      db.close();
+    }
+  });
+
+  /** A Claude Code that reports its folder and works on each message until the test ends the turn, then goes idle. */
+  function turnSdk() {
+    const started: string[] = [];
+    const prompts: Array<{ cwd: string; text: string }> = [];
+    const turns: Array<() => void> = [];
+    const sdk: SdkRuntime = {
+      query: ({ prompt, options }) => {
+        // Only the session's own process: catch-up asks its one question in a process of its own.
+        if (options.resume === SESSION_ID) started.push(options.cwd!);
+        return {
+          async *[Symbol.asyncIterator]() {
+            for await (const message of prompt as AsyncIterable<SDKUserMessage>) {
+              prompts.push({ cwd: options.cwd!, text: (message.message.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('') });
+              yield { type: 'system', subtype: 'init', session_id: SESSION_ID, cwd: options.cwd, model: 'claude-opus-5-5', permissionMode: 'default' };
+              yield { type: 'system', subtype: 'session_state_changed', state: 'running', session_id: SESSION_ID };
+              await new Promise<void>((resolve) => turns.push(resolve));
+              yield { type: 'result', subtype: 'success', is_error: false, result: 'Done.', total_cost_usd: 0 };
+              yield { type: 'system', subtype: 'session_state_changed', state: 'idle', session_id: SESSION_ID };
+            }
+          },
+          interrupt: async () => {},
+          close: () => {},
+          initializationResult: async () => ({}),
+          setPermissionMode: async () => {},
+          setModel: async () => {},
+          supportedCommands: async () => [],
+          supportedModels: async () => [],
+        } as never;
+      },
+      startup: async () => ({ query: () => ({}) as never, close: () => {} }) as never,
+    };
+    return { sdk, started, prompts, endTurn: () => turns.shift()?.() };
+  }
+  const hostIs = (client: RpcClient<Contract>, check: (host: { state: string; cwd: string }) => boolean) => until(async () => (await client.call('hosts.list', {})).hosts.some((h) => h.sessionId === SESSION_ID && check(h)));
+
+  it('starts the running process again in the main checkout once the turn that removed its folder is over', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const { sdk, started, endTurn } = turnSdk();
+    const { client } = connect({ source, sdk });
+    await indexed(client);
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'Clean up the worktree', attachments: [], fork: false });
+    await hostIs(client, (h) => h.state === 'running');
+    // The agent removes its own worktree during the turn: nothing moves until the turn is over.
+    await remove();
+    endTurn();
+    await until(async () => started.length === 2);
+    expect(started).toEqual([worktree, repo]);
+    await hostIs(client, (h) => h.cwd === repo);
+    expect(existsSync(worktree)).toBe(false);
+    expect(await notices(client)).toEqual([expect.stringContaining(`Folder ${worktree} was removed, now running in ${repo}`)]);
+  });
+
+  it('moves an idle session whose folder was removed between turns before the next message reaches it', async () => {
+    const { repo, worktree, source, remove } = await worktreeSession();
+    const { sdk, started, prompts, endTurn } = turnSdk();
+    const { client } = connect({ source, sdk });
+    await indexed(client);
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'Make the change', attachments: [], fork: false });
+    await hostIs(client, (h) => h.state === 'running');
+    endTurn();
+    await hostIs(client, (h) => h.state === 'idle');
+    // Removed from outside, while the session waits for you: no turn ends to notice it.
+    await remove();
+    await client.call('session.send', { sessionId: SESSION_ID, text: 'Now push it', attachments: [], fork: false });
+    expect(started).toEqual([worktree, repo]);
+    await until(async () => prompts.some((p) => p.text.includes('Now push it')));
+    expect(prompts.find((p) => p.text.includes('Now push it'))?.cwd).toBe(repo);
+    expect(existsSync(worktree)).toBe(false);
   });
 });

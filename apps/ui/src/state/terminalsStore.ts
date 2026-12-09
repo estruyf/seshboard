@@ -156,8 +156,12 @@ export async function openInProviderCli(client: EngineClient, sessionId: string)
   state.setActive(sessionId, info.id);
 }
 
-/** The shell tab each session's code blocks run in, so runs share one tab instead of opening a new one every time. */
-const runTabs = new Map<string, string>();
+/**
+ * The shell tab each session's code blocks run in, so runs share one tab instead of opening a new one every time, with
+ * the folder it was opened for: a session that moved to another folder (its own was removed, or its agent switched)
+ * gets a new tab there, so runs and the agent's shell work in the same folder.
+ */
+const runTabs = new Map<string, { id: string; cwd: string }>();
 
 /**
  * Runs a command from the conversation (a code block's Run button) in the session's terminal: in the
@@ -167,7 +171,7 @@ const runTabs = new Map<string, string>();
 export async function runInTerminal(client: EngineClient, sessionId: string, cwd: string, command: string): Promise<void> {
   const state = useTerminals.getState();
   const reused = runTabs.get(sessionId);
-  let id = reused && state.terminals.get(reused)?.exitCode === null ? reused : null;
+  let id = reused && reused.cwd === cwd && state.terminals.get(reused.id)?.exitCode === null ? reused.id : null;
   const fresh = !id;
   if (id) {
     state.setNotice(sessionId, null);
@@ -176,7 +180,7 @@ export async function runInTerminal(client: EngineClient, sessionId: string, cwd
   } else {
     id = await openTerminal(client, sessionId, cwd, 'shell');
     if (!id) return;
-    runTabs.set(sessionId, id);
+    runTabs.set(sessionId, { id, cwd });
   }
   // A new shell gets the command once it has started: typed while its config still loads (zsh plugins, prompt
   // themes), it shows up but can be thrown away before the prompt reads it.

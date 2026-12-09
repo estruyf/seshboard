@@ -77,6 +77,11 @@ export interface HostManagerDeps {
   refreshLive?: () => void;
   /** The folder a session ran in (resumes must start there, or tools act in the wrong place). */
   sessionCwd: (sessionId: string) => string | null;
+  /**
+   * Before a message: a session whose folder is gone (its agent removed its worktree) moves to one that is there and
+   * waits for its process to start again there (`move`), so the message never goes to a shell in a removed folder.
+   */
+  ensureFolder?: (sessionId: string) => Promise<void>;
   /** The profile a session was created with (resumes and forks must use the same login). */
   sessionProfile: (sessionId: string) => string;
   onInfo: (info: SessionHostInfo) => void;
@@ -212,6 +217,12 @@ export interface CommandKey {
   cwd: string;
 }
 const keyOf = ({ profileId, cwd }: CommandKey) => `${profileId}\0${cwd}`;
+
+/**
+ * Whether a session's process may start again in a new folder now (`HostManager.move`): it is idle and Up next has
+ * nothing it is about to send (the next message goes as the session goes idle; a held queue waits for you).
+ */
+export const settledForMove = (info: Pick<SessionHostInfo, 'state' | 'queue' | 'queueHold'>): boolean => info.state === 'idle' && (info.queue.length === 0 || info.queueHold !== null);
 
 /** Commands that only work in the terminal UI; Claude Code reports more at init. */
 const TERMINAL_ONLY = new Set(['doctor', 'color', 'focus', 'reload-plugins']);
@@ -466,6 +477,7 @@ export class HostManager {
    * A fork, or an idle session, just sends.
    */
   async send(params: { sessionId: string; text: string; attachments: ImageAttachment[]; fork: boolean; mode?: SendMode }): Promise<{ sessionId: string; messageUuid: string; queued: boolean }> {
+    if (!params.fork) await this.deps.ensureFolder?.(params.sessionId);
     if (!params.fork) await this.refreshSystem(params.sessionId);
     const [host] = await Promise.all([this.ensureHost(params.sessionId, params.fork, 'This session is open in another Claude Code window. Fork it to continue here.'), this.deps.links?.warm(params.text)]);
     const mode = params.mode ?? 'queue';
@@ -776,6 +788,27 @@ export class HostManager {
     const host = await this.ensureHost(sessionId, false, 'This session is open in another Claude Code window. Close it there to restart it here.');
     // Nothing is sent, so no turn's init marks it idle.
     void host.idleWhenReady();
+  }
+
+  /** Sessions that start again in their new folder once their turn is over (`move`). */
+  private readonly moveWhenIdle = new Set<string>();
+
+  /**
+   * Moves a session to another folder (its own was removed, or the agent asked to). Its header, terminal and run button
+   * use it at once. Claude Code's folder is fixed for the life of its process, so the process starts again there: now
+   * when the session is idle, else once its turn is over, so a turn is never cut short. A session not running here
+   * starts there with its next message (`HostManagerDeps.sessionCwd` says where).
+   */
+  async move(sessionId: string, cwd: string): Promise<'now' | 'after-turn' | 'not-running'> {
+    const host = this.hosts.get(sessionId);
+    host?.moveTo(cwd);
+    if (!host?.active) return 'not-running';
+    if (!settledForMove(host.info) || this.starting.has(sessionId)) {
+      this.moveWhenIdle.add(sessionId);
+      return 'after-turn';
+    }
+    await this.restart(sessionId);
+    return 'now';
   }
 
   /** Stops a session this app runs (if it does) and waits for its process to leave the registry. */
@@ -1516,6 +1549,16 @@ export class HostManager {
       this.settings.set(info.sessionId, { permissionMode: info.permissionMode });
     }
     this.deps.onInfo(this.withPick(info));
+    // A move that waited for the turn: the process starts again in the new folder once the session is idle and Up next
+    // has nothing it is about to send (it sends the next message as the session goes idle; a held queue waits for you).
+    // A process that ended meanwhile starts there anyway with the next message.
+    if (this.moveWhenIdle.has(info.sessionId) && (settledForMove(info) || !host.active)) {
+      this.moveWhenIdle.delete(info.sessionId);
+      if (host.active) {
+        this.deps.log('info', `Restarting ${info.sessionId} in ${info.cwd}: its folder moved`);
+        void this.restart(info.sessionId).catch((error: Error) => this.deps.log('warn', `Restarting ${info.sessionId} in its new folder failed: ${error.message}`));
+      }
+    }
   }
 
   private ask(sessionId: string, toolName: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
