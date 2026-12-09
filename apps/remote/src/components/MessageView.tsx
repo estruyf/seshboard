@@ -160,8 +160,7 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
   const linked = parseBriefs(attached.text).briefs;
   return (
     <div className="flex flex-col gap-1">
-      {/* In a companion's chat your messages are bubbles (board 11). */}
-      <div className={`ml-8 px-3 py-2 sm:ml-16 ${reply ? 'rounded-2xl rounded-br-md bg-text/6' : 'rounded-xl border border-border bg-card'}`} data-quote-source data-companion-reply-to={replied?.to.key ?? undefined}>
+      <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply?.companion ?? null} onJump={reply?.onJump ?? null} className="mb-2" />}
         {text && <p className="text-body break-words whitespace-pre-wrap">{text}</p>}
         {linked.map((brief) => (

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, writeSessionUpdate, type CompanionRelay } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { promptParts } from '../transcript/promptParts.ts';
-import { answerQuotes, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage, type ReplyDraft } from './companionReplyState.ts';
-import { jobTags } from './companionJobs.ts';
+import type { RowStatus } from '../../state/sidebarRows.ts';
+import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
 
 const job = { sessionId: 'job-a', title: 'Fix login redirect' };
 const user = (key: string, text: string): DisplayItem => ({ kind: 'user', key, at: null, text, images: [], subagent: false });
@@ -113,30 +113,35 @@ describe('stepHighlight', () => {
   });
 });
 
+describe('chatJobs', () => {
+  const started = [
+    { sessionId: 'needs', title: 'Needs', projectRoot: '/p/seshboard', startedAt: 1 },
+    { sessionId: 'failed', title: 'Failed', projectRoot: '/p/seshboard', startedAt: 2 },
+    { sessionId: 'unread', title: 'Unread', projectRoot: '/p/seshboard', startedAt: 3 },
+    { sessionId: 'running', title: 'Running', projectRoot: '/p/web', startedAt: 4 },
+    { sessionId: 'background', title: 'Background', projectRoot: '/p/web', startedAt: 5 },
+    { sessionId: 'idle', title: 'Idle', projectRoot: '/p/web', startedAt: 6 },
+  ];
+  it('reads each row status as waiting for you, working or done, with its project and last activity', () => {
+    const status: Record<string, RowStatus> = { needs: 'needs-you', failed: 'error', unread: 'unread', running: 'running', background: 'background', idle: 'idle' };
+    const jobs = chatJobs(started, (id) => status[id], (id) => (id === 'running' ? 99 : null), (root) => root.split('/').at(-1)!);
+    expect(jobs.map((j) => [j.id, j.state])).toEqual([
+      ['needs', 'needs-you'],
+      ['failed', 'needs-you'],
+      ['unread', 'needs-you'],
+      ['running', 'running'],
+      ['background', 'running'],
+      ['idle', 'done'],
+    ]);
+    expect(jobs[3]).toMatchObject({ project: 'web', root: '/p/web', status: 'running', at: 99 })
+    expect(jobs[1]!.status).toBe('error');;
+    expect(jobs[0]!.at).toBe(1);
+  });
+});
+
 describe('relayItem', () => {
   it('is a row of its own, at the time it was sent', () => {
     const relay: CompanionRelay = { id: 'r1', companionId: 'c', chatSessionId: 'chat', sessionId: 'job-a', title: 'Fix', text: 'Go', quoteKey: 'u1', excerpt: 'Done', at: 5 };
     expect(relayItem(relay)).toEqual({ kind: 'companion-relay', key: 'companion-relay:r1', at: 5, relay });
-  });
-});
-
-describe("sending from a job's thread", () => {
-  it('sends your words about the job, quoting nothing', () => {
-    const sent = threadMessage('Can it also cover the expired-token case?', job);
-    expect(sent).toBe('About the job "Fix login redirect" (session job-a): <!-- reply-to job=job-a -->\n\nCan it also cover the expired-token case?');
-    expect(parseCompanionReply(sent)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Can it also cover the expired-token case?' });
-  });
-
-  it('tags it, and the answer after it, with the job', () => {
-    const items = [user('m1', threadMessage('Ship it?', job)), text('a1', 'Shipping.')];
-    expect(jobTags(items, [{ sessionId: job.sessionId }])).toEqual(['job-a', 'job-a']);
-  });
-
-  it('shows your words in the chat, never its head', () => {
-    expect(promptParts(threadMessage('Ship it?', job), false).text).toBe('Ship it?');
-  });
-
-  it('sends a slash command as it is', () => {
-    expect(threadMessage('/compact', job)).toBe('/compact');
   });
 });

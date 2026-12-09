@@ -1,21 +1,5 @@
-import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, stepJob } from '@seshboard/protocol/client';
+import { parseAgentMessage, parseCompanionReply, parseSessionUpdate } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
-
-/**
- * The job filter's row and Jobs ▾ (#424, board 13), where no panel lists the jobs: live chips, and every job searched
- * and grouped. In the protocol, so the phone sorts and folds the same way.
- */
-export { fitChips, jobChips, jobGroups, liveJobs, shownJobs, stepJob, type JobChipRow, type JobGroup, type JobItem } from '@seshboard/protocol/client';
-
-/**
- * What a key in Jobs ▾'s search does: ↑ and ↓ move the highlight through the rows shown (`ids`), Enter picks the
- * highlighted one, and anything else is typing (null). Esc is the popover's: it closes and gives focus back.
- */
-export function pickerKey(key: string, ids: readonly string[], current: string | null): { highlight: string | null } | { pick: string } | null {
-  if (key === 'ArrowDown' || key === 'ArrowUp') return { highlight: stepJob(ids, current, key === 'ArrowDown' ? 1 : -1) };
-  if (key === 'Enter' && current) return { pick: current };
-  return null;
-}
 
 /*
  * Which job each item of a companion's chat is about (#424, board 10). The jobs are the sessions the companion

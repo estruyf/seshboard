@@ -29,15 +29,6 @@ function JobLabel({ title }: { title: string }) {
 /** The quote at the top of a reply: the bar, whose message and its job, then one line of it. A tap jumps to it. */
 export function PhoneQuote({ to, companion, onJump, className = '' }: { to: ReplyTarget; companion: BoxCompanion | null; onJump: ((key: string) => void) | null; className?: string }) {
   const color = useBarColor(companion);
-  // A message about a job that quotes nothing (sent from its thread): only which job.
-  if (to.key === null) {
-    return to.job ? (
-      <span className={`flex min-w-0 items-center gap-1.5 text-meta text-muted ${className}`} data-reply-about={to.job.sessionId}>
-        About <JobLabel title={to.job.title} />
-      </span>
-    ) : null;
-  }
-  const key = to.key;
   const theirs = to.who === 'companion';
   const name = theirs ? (companion?.name ?? 'The companion') : 'You';
   const body = (
@@ -61,7 +52,7 @@ export function PhoneQuote({ to, companion, onJump, className = '' }: { to: Repl
       </span>
     );
   return (
-    <button type="button" onClick={() => onJump(key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key}>
+    <button type="button" onClick={() => onJump(to.key)} className={`${look} active:bg-selected pointer-fine:hover:bg-text/10`} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-reply-quote={to.key}>
       {body}
     </button>
   );

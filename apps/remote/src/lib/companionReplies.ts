@@ -1,9 +1,10 @@
 import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
 
 /*
  * Replies in a companion's chat on the phone (#424, board 10), as on the computer: which job each item is about, what
- * a reply quotes and sends, the companion's answer to a reply, what a job's thread sends, and the swipe that
+ * a reply quotes and sends, the companion's answer to a reply, the job chips and their filter, and the swipe that
  * starts a reply. Pure, with tests.
  */
 
@@ -104,7 +105,7 @@ export interface PhoneReplyDraft {
 
 /** What sending it does: a prompt to the companion with its quote, or your words straight to the session. */
 export function phoneReplySend(draft: PhoneReplyDraft, text: string): { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } } {
-  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
+  if (draft.route === 'session' && draft.update && draft.to.job) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
 
@@ -124,14 +125,25 @@ export function phoneAnswerQuotes(items: readonly TranscriptItem[]): Map<string,
   return out;
 }
 
-/**
- * What you send from a job's thread on the phone (board 12): about that job, quoting nothing, as on the computer. A
- * slash command goes as it is.
- */
-export function phoneThreadMessage(text: string, job: { sessionId: string; title: string }): string {
-  if (text.trimStart().startsWith('/')) return text;
-  return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text });
+/** A job in the filter on the phone: what the shared filter needs, plus the session's status for its dot. */
+export interface PhoneJob extends JobFilterItem {
+  status: string;
 }
+
+/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
+export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'working' || status === 'background' ? 'running' : 'done');
+
+/** Every job the companion started that the phone's list has (it names them), for the filter. */
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>): PhoneJob[] {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  return started.flatMap((id) => {
+    const s = byId.get(id);
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt }] : [];
+  });
+}
+
+/** A chip's state dot, in the state colours. */
+export const PHONE_CHIP_DOT: Record<string, string> = { 'needs-you': 'bg-warn', working: 'bg-accent-ink', background: 'bg-ok', unread: 'bg-unread', error: 'bg-error' };
 
 /** How far right a finger goes before letting go starts a reply (and the most a message follows it). */
 export const REPLY_SWIPE = 64;

@@ -91,7 +91,7 @@ export function WaitingElsewhereChip() {
         aria-haspopup="dialog"
         aria-expanded={open !== null}
         className="no-drag ml-2 flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-2 text-ui text-muted hover:bg-border/50 hover:text-text"
-        data-tooltip="What waits outside this view"
+        data-tooltip="Sessions and companions outside this view that need you"
         data-companion-elsewhere={items.length}
       >
         <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />

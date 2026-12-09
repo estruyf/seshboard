@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { ChevronDown, Search, X } from 'lucide-react';
-import { jobStateWord, type JobGroupId } from '@seshboard/protocol/client';
+import { fitFilterChips, jobFilterRow, jobListKey, jobListSections, jobStatusWord, liveFilterJobs } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
 import { matches } from '../../lib/shortcuts.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -9,64 +9,66 @@ import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Kbd } from '../ui/Kbd.tsx';
 import { Popover } from '../ui/Popover.tsx';
-import { fitChips, jobChips, jobGroups, liveJobs, pickerKey, shownJobs, type JobItem } from './companionJobs.ts';
-import { CHIP_DOT } from './companionReplyState.ts';
+import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
 
 /*
- * The job filter over a companion's chat where no panel lists its jobs (#424, board 13): All, chips for the live jobs
- * that fit, and Jobs ▾ for every job. The row never scrolls sideways: live chips that don't fit fold into Jobs ▾. A job
- * picked from Jobs ▾ that has no chip joins the row as a selected chip with ×, with "Showing … · Show all" under it.
+ * The job filter over a companion's chat (#424), under its Activity card. It never scrolls sideways: All, chips for the
+ * live jobs (waiting for you, then working) wrapping onto at most two lines, "+N" for the live jobs that don't fit, and
+ * Jobs ▾ (⌥⌘J), a searchable list of every job. A job picked there without a chip (a done one) joins the row as a
+ * selected chip with ×. Which chips show is `jobFilterRow` (protocol, shared with the phone).
  */
 
-/** The gap between the row's chips (`gap-1`). */
+/** The gap between the chips (`gap-1`). */
 const GAP = 4;
-
-const dot = (job: JobItem) => CHIP_DOT[job.status ?? 'none'];
+const CHIP = 'flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-ui';
+/** A chip's longest title before it is cut short (its tooltip has the whole title). */
+const CHIP_MAX = 'max-w-[14rem]';
+const chipLook = (selected: boolean) => (selected ? 'bg-selected font-medium text-text' : 'text-muted hover:bg-border/45 hover:text-text');
+const tooltipOf = (job: ChatJob) => `${job.title} · ${jobStatusWord(job)}`;
 
 /** A chip's face: the project's icon, the title (cut short) and the state dot. */
-function ChipFace({ job }: { job: JobItem }) {
-  const project = useProjects((s) => s.projects.get(job.project));
+function ChipFace({ job }: { job: ChatJob }) {
+  const project = useProjects((s) => s.projects.get(job.root));
   return (
     <>
-      <ProjectIcon project={project} root={job.project} size={12} />
+      <ProjectIcon project={project} root={job.root} size={12} />
       <span className="min-w-0 truncate">{job.title}</span>
-      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot(job)}`} />
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${CHIP_DOT[job.status ?? 'none']}`} />
     </>
   );
 }
 
-const CHIP = 'flex h-6 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-ui';
-const chipLook = (selected: boolean) => (selected ? 'bg-selected font-medium text-text' : 'text-muted hover:bg-border/45 hover:text-text');
-
 /**
- * The row: a tablist labelled "Show messages about" (All, the live chips, a picked chip with ×), then Jobs ▾ with the
- * count of every job. `active`: its pane is the active one, so ⌥⌘J opens Jobs ▾.
+ * The row: a tablist labelled "Show messages about" (All, the live chips, a picked chip with ×, and "+N"), then Jobs ▾
+ * with the count of every job. `active`: its pane is the active one, so ⌥⌘J opens Jobs ▾.
  */
-export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly JobItem[]; picked: string | null; onPick(job: string | null): void; active: boolean }) {
-  const live = useMemo(() => liveJobs(jobs), [jobs]);
-  const [fits, setFits] = useState(live.length + 1);
+export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly ChatJob[]; picked: string | null; onPick(job: string | null): void; active: boolean }) {
+  const live = useMemo(() => liveFilterJobs(jobs), [jobs]);
+  const [fits, setFits] = useState(live.length);
   const [open, setOpen] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
-  const allRef = useRef<HTMLButtonElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const jobsRef = useRef<HTMLButtonElement>(null);
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pickedJob = picked ? (jobs.find((j) => j.id === picked) ?? null) : null;
+  // A done job picked always has a chip of its own, so the room for it is kept while counting the live ones.
+  const pickedDone = pickedJob?.state === 'done' ? pickedJob : null;
 
-  // How many live chips fit beside All, from their own widths (a copy of them, out of sight, measures them).
+  // How many live chips fit in two lines, from their own widths: a copy of the row, out of sight, measures them.
   useLayoutEffect(() => {
     const row = rowRef.current;
     const measure = measureRef.current;
     if (!row || !measure) return;
     const count = () => {
-      const widths = [...measure.children].map((el) => (el as HTMLElement).getBoundingClientRect().width);
-      const available = row.clientWidth - (allRef.current?.getBoundingClientRect().width ?? 0) - GAP;
-      setFits(fitChips(widths, available, GAP));
+      const width = (selector: string) => (measure.querySelector(selector) as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
+      const widths = [...measure.querySelectorAll('[data-measure-live]')].map((el) => el.getBoundingClientRect().width);
+      setFits(fitFilterChips(widths, { width: row.clientWidth, gap: GAP, all: width('[data-measure-all]'), more: width('[data-measure-more]'), picked: pickedDone ? width('[data-measure-picked]') : undefined }));
     };
     count();
     const observer = new ResizeObserver(count);
     observer.observe(row);
     return () => observer.disconnect();
-  }, [live]);
+  }, [live, pickedDone]);
 
   // ⌥⌘J opens Jobs ▾ with its search, while this chat's pane is the active one.
   useEffect(() => {
@@ -80,22 +82,22 @@ export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly 
     return () => window.removeEventListener('keydown', onKey);
   }, [active]);
 
-  const row = jobChips(jobs, picked, fits);
-  const chips = [null, ...row.chips, ...(row.picked ? [row.picked] : [])];
+  if (!jobs.length) return null;
+  const row = jobFilterRow(jobs, picked, fits);
+  const tabJobs: Array<ChatJob | null> = [null, ...row.chips, ...(row.picked ? [row.picked] : [])];
   const move = (from: number, e: KeyboardEvent<HTMLButtonElement>) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'Home' ? -from : e.key === 'End' ? chips.length - 1 - from : 0;
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'Home' ? -from : e.key === 'End' ? tabJobs.length - 1 - from : 0;
     if (!step) return;
     e.preventDefault();
-    const to = (from + step + chips.length) % chips.length;
-    onPick(chips[to]?.id ?? null);
+    const to = (from + step + tabJobs.length) % tabJobs.length;
+    onPick(tabJobs[to]?.id ?? null);
     tabs.current[to]?.focus();
   };
-  const tab = (job: JobItem | null, i: number) => {
+  const tab = (job: ChatJob | null, i: number) => {
     const selected = (job?.id ?? null) === picked;
     return {
       ref: (el: HTMLButtonElement | null) => {
         tabs.current[i] = el;
-        if (!job) allRef.current = el;
       },
       type: 'button' as const,
       role: 'tab',
@@ -103,32 +105,32 @@ export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly 
       tabIndex: selected ? 0 : -1,
       onClick: () => onPick(job?.id ?? null),
       onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => move(i, e),
+      'data-tooltip': job ? tooltipOf(job) : undefined,
       'data-job-chip': job?.id ?? 'all',
       'data-job-chip-status': job?.status ?? undefined,
     };
   };
-  const closePicker = () => {
+  const closeList = () => {
     setOpen(false);
     jobsRef.current?.focus();
   };
 
-  if (!jobs.length) return null;
   return (
     <div className="mx-auto w-full max-w-3xl shrink-0 px-6 pt-1 pb-1.5" data-job-filter>
-      <div className="relative flex min-w-0 items-center gap-2">
-        <div ref={rowRef} role="tablist" aria-label="Show messages about" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden" data-job-chips>
+      <div className="relative flex min-w-0 items-start gap-2">
+        <div ref={rowRef} role="tablist" aria-label="Show messages about" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-hidden" data-job-chips>
           <button {...tab(null, 0)} className={`${CHIP} shrink-0 ${chipLook(picked === null)}`}>
             All
           </button>
           {row.chips.map((job, i) => (
-            <button key={job.id} {...tab(job, i + 1)} className={`${CHIP} max-w-[14rem] shrink ${chipLook(job.id === picked)}`}>
+            <button key={job.id} {...tab(job, i + 1)} className={`${CHIP} ${CHIP_MAX} ${chipLook(job.id === picked)}`}>
               <ChipFace job={job} />
             </button>
           ))}
           {row.picked && (
             // A job picked from Jobs ▾ without a chip of its own: selected, with × to go back to All.
-            <span role="presentation" className="flex h-6 max-w-[16rem] min-w-0 shrink items-center rounded-full bg-selected pr-0.5" data-job-chip-picked={row.picked.id}>
-              <button {...tab(row.picked, chips.length - 1)} className={`${CHIP} pr-1 font-medium text-text`}>
+            <span role="presentation" className="flex h-6 max-w-[16rem] min-w-0 items-center rounded-full bg-selected pr-0.5" data-job-chip-picked={row.picked.id}>
+              <button {...tab(row.picked, tabJobs.length - 1)} className={`${CHIP} pr-1 font-medium text-text`}>
                 <ChipFace job={row.picked} />
               </button>
               <button type="button" aria-label="Clear the filter" data-tooltip="Clear the filter" onClick={() => onPick(null)} className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted hover:bg-border/60 hover:text-text" data-job-chip-clear>
@@ -136,47 +138,62 @@ export function JobFilterRow({ jobs, picked, onPick, active }: { jobs: readonly 
               </button>
             </span>
           )}
+          {row.more > 0 && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`${row.more} more live ${row.more === 1 ? 'job' : 'jobs'}`}
+              data-tooltip={`${row.more} more live ${row.more === 1 ? 'job' : 'jobs'}`}
+              onClick={() => setOpen(true)}
+              className={`${CHIP} shrink-0 text-muted tabular-nums hover:bg-border/45 hover:text-text`}
+              data-job-chip-more={row.more}
+            >
+              +{row.more}
+            </button>
+          )}
         </div>
         <Button ref={jobsRef} variant="quiet" size="sm" selected={open} aria-haspopup="listbox" aria-expanded={open} shortcut="companion.find-job" data-tooltip="Find a job" onClick={() => setOpen((o) => !o)} className="shrink-0" data-job-picker-open>
           Jobs <span className="text-faint tabular-nums">{row.total}</span>
           <ChevronDown size={12} aria-hidden />
         </Button>
-        {/* Out of sight: the live chips at their own width, to count how many fit. */}
+        {/* Out of sight: All, the live chips, "+N" and a picked done job at their own widths, to count how many fit. */}
         <div aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
           <div ref={measureRef} className="flex w-max gap-1">
+            <span className={CHIP} data-measure-all>
+              All
+            </span>
             {live.map((job) => (
-              <span key={job.id} className={`${CHIP} max-w-[14rem]`}>
+              <span key={job.id} className={`${CHIP} ${CHIP_MAX}`} data-measure-live>
                 <ChipFace job={job} />
               </span>
             ))}
+            <span className={`${CHIP} tabular-nums`} data-measure-more>
+              +{live.length}
+            </span>
+            {pickedDone && (
+              <span className={`${CHIP} max-w-[16rem] pr-7 font-medium`} data-measure-picked>
+                <ChipFace job={pickedDone} />
+              </span>
+            )}
           </div>
         </div>
       </div>
-      {row.picked && (
-        <p className="pt-1 text-meta text-muted" data-reply-filter-line>
-          Showing {row.picked.title} ·{' '}
-          <button type="button" onClick={() => onPick(null)} className="text-link hover:underline" data-reply-show-all>
-            Show all
-          </button>
-        </p>
-      )}
-      {open && <JobsPopover jobs={jobs} picked={picked} anchor={jobsRef} onPick={(job) => (onPick(job), closePicker())} onClose={closePicker} />}
+      {open && <JobsPopover jobs={jobs} picked={picked} anchor={jobsRef} onPick={(job) => (onPick(job), closeList())} onClose={closeList} />}
     </div>
   );
 }
 
 /**
- * Jobs ▾ (board 13): "Find a job" at the top, then the jobs by state (Needs you, Running, Done today with Show n more,
- * Earlier folded to "This week · n"), each with its project, title, state and age. ↑ and ↓ move through the rows,
- * Enter picks one, Esc closes and gives focus back to the button.
+ * Jobs ▾: "Find a job" at the top, then every job, Live (waiting for you, then working) and Done, newest first in each,
+ * with its project, title, state and age. ↑ and ↓ move through the rows, Enter picks one, Esc closes and gives focus
+ * back to the button.
  */
-export function JobsPopover({ jobs, picked, anchor, onPick, onClose }: { jobs: readonly JobItem[]; picked: string | null; anchor: RefObject<HTMLElement | null>; onPick(job: string): void; onClose(): void }) {
+export function JobsPopover({ jobs, picked, anchor, onPick, onClose }: { jobs: readonly ChatJob[]; picked: string | null; anchor: RefObject<HTMLElement | null>; onPick(job: string): void; onClose(): void }) {
   const [query, setQuery] = useState('');
-  const [opened, setOpened] = useState<ReadonlySet<JobGroupId>>(new Set());
-  const groups = useMemo(() => jobGroups(jobs, query), [jobs, query]);
-  const shown = useMemo(() => shownJobs(groups, opened), [groups, opened]);
+  const sections = useMemo(() => jobListSections(jobs, query), [jobs, query]);
+  const ids = useMemo(() => sections.flatMap((s) => s.jobs.map((j) => j.id)), [sections]);
   const [highlighted, setHighlighted] = useState<string | null>(picked);
-  const current = highlighted && shown.some((j) => j.id === highlighted) ? highlighted : (shown[0]?.id ?? null);
+  const current = highlighted && ids.includes(highlighted) ? highlighted : (ids[0] ?? null);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const rect = anchor.current?.getBoundingClientRect();
@@ -204,7 +221,7 @@ export function JobsPopover({ jobs, picked, anchor, onPick, onClose }: { jobs: r
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              const out = pickerKey(e.key, shown.map((j) => j.id), current);
+              const out = jobListKey(e.key, ids, current);
               if (!out) return;
               e.preventDefault();
               if ('pick' in out) onPick(out.pick);
@@ -217,34 +234,25 @@ export function JobsPopover({ jobs, picked, anchor, onPick, onClose }: { jobs: r
         </label>
       </div>
       <div ref={listRef} role="listbox" id={listId} aria-label="Jobs" className="max-h-96 overflow-y-auto px-1 pb-1">
-        {!groups.length && <p className="px-2.5 py-1.5 text-ui text-muted">{query ? 'No job matches.' : 'No jobs yet.'}</p>}
-        {groups.map((group) => {
-          const whole = opened.has(group.id);
-          const rows = whole ? group.jobs : group.jobs.slice(0, group.first);
-          return (
-            <div key={group.id} role="group" aria-label={group.label} data-job-picker-group={group.id}>
-              <p className="px-2.5 pt-2.5 pb-1 text-meta font-semibold tracking-wide text-muted uppercase" aria-hidden>
-                {group.label} <span className="font-normal tabular-nums">{group.jobs.length}</span>
-              </p>
-              {rows.map((job) => (
-                <JobOption key={job.id} job={job} id={`${listId}-${job.id}`} highlighted={job.id === current} current={job.id === picked} now={now} onHover={() => setHighlighted(job.id)} onPick={() => onPick(job.id)} />
-              ))}
-              {group.more && !whole && (
-                <button type="button" onClick={() => setOpened((o) => new Set(o).add(group.id))} className="w-full rounded-md px-2.5 py-1 text-left text-ui text-muted hover:bg-border/45 hover:text-text" data-job-picker-more={group.id}>
-                  {group.more}
-                </button>
-              )}
-            </div>
-          );
-        })}
+        {!sections.length && <p className="px-2.5 py-1.5 text-ui text-muted">{query ? 'No job matches.' : 'No jobs yet.'}</p>}
+        {sections.map((section) => (
+          <div key={section.id} role="group" aria-label={section.label} data-job-picker-group={section.id}>
+            <p className="px-2.5 pt-2.5 pb-1 text-meta font-semibold tracking-wide text-muted uppercase" aria-hidden>
+              {section.label} <span className="font-normal tabular-nums">{section.jobs.length}</span>
+            </p>
+            {section.jobs.map((job) => (
+              <JobOption key={job.id} job={job} id={`${listId}-${job.id}`} highlighted={job.id === current} current={job.id === picked} now={now} onHover={() => setHighlighted(job.id)} onPick={() => onPick(job.id)} />
+            ))}
+          </div>
+        ))}
       </div>
     </Popover>
   );
 }
 
-/** A row of Jobs ▾: the project's icon, the title, and on the right the state dot, word and age ("Done · 20m"). */
-function JobOption({ job, id, highlighted, current, now, onHover, onPick }: { job: JobItem; id: string; highlighted: boolean; current: boolean; now: number; onHover(): void; onPick(): void }) {
-  const project = useProjects((s) => s.projects.get(job.project));
+/** A row of Jobs ▾: the project's icon, the title over the project, and on the right the state dot, word and age. */
+function JobOption({ job, id, highlighted, current, now, onHover, onPick }: { job: ChatJob; id: string; highlighted: boolean; current: boolean; now: number; onHover(): void; onPick(): void }) {
+  const project = useProjects((s) => s.projects.get(job.root));
   return (
     <div
       id={id}
@@ -254,15 +262,19 @@ function JobOption({ job, id, highlighted, current, now, onHover, onPick }: { jo
       onMouseMove={() => !highlighted && onHover()}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onPick}
-      className={`flex h-8 cursor-default items-center gap-2.5 rounded-md px-2.5 text-ui ${highlighted ? 'bg-accent/15' : current ? 'bg-selected' : ''}`}
+      data-tooltip={job.title}
+      className={`flex min-h-10 cursor-default items-center gap-2.5 rounded-md px-2.5 py-1 text-ui ${highlighted ? 'bg-accent/15' : current ? 'bg-selected' : ''}`}
       data-job-picker-option={job.id}
       data-highlighted={highlighted || undefined}
     >
-      <ProjectIcon project={project} root={job.project} size={18} />
-      <span className={`min-w-0 flex-1 truncate ${current ? 'font-semibold' : ''}`}>{job.title}</span>
+      <ProjectIcon project={project} root={job.root} size={18} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={`truncate ${current ? 'font-semibold' : ''}`}>{job.title}</span>
+        <span className="truncate text-meta text-muted">{job.project}</span>
+      </span>
       <span className="flex shrink-0 items-center gap-1.5 text-meta text-muted tabular-nums">
-        <span aria-hidden className={`size-1.5 rounded-full ${dot(job)}`} />
-        {jobStateWord(job.status)} · {shortAge(job.at, now)}
+        <span aria-hidden className={`size-1.5 rounded-full ${CHIP_DOT[job.status ?? 'none']}`} />
+        {jobStatusWord(job)} · {shortAge(job.at, now)}
       </span>
     </div>
   );

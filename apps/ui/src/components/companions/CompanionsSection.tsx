@@ -1,16 +1,16 @@
 import { MoreHorizontal, Plus } from 'lucide-react';
 import { useMemo, useState, type MouseEvent } from 'react';
 import type { Computer } from '@seshboard/protocol/client';
-import { avatarState, companionProjectsLine, railPinCount, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
+import { companionProjectsLine, railPinCount, railPinKeys, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { companionAvatarState, companionRowState } from '../../state/companions.ts';
 import { useComputers } from '../../state/computersStore.ts';
-import { remoteCompanionEntries, type RemoteCompanionEntry } from '../../state/remoteCompanions.ts';
+import { pinOf, remoteCompanionEntries, remoteCompanionState, type RemoteCompanionEntry } from '../../state/remoteCompanions.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
 import { ComputerChip } from '../computers/ComputerChip.tsx';
-import { companionIndicator } from './companionIndicator.ts';
 import { enterCompanionView } from '../../state/companionViewActions.ts';
-import { editCompanion, openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
+import { editCompanion, openCompanion, pinCompanion, pinRemoteCompanion, unpinCompanion, unpinRemoteCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 import { useCompanionIndicator, useCompanionMotionMode, useStatusOf } from './useCompanionFace.ts';
@@ -61,30 +61,44 @@ export function CompanionsSection() {
 
 const NO_COMPUTERS: Computer[] = [];
 
+/** Every pin on the rail as one list of keys (this computer's and others'), joined so the selector stays stable. */
+function useRailPinKeys(): string[] {
+  const local = useCompanions((s) => railPinned(s.companions).map((c) => c.id).join('\n'));
+  const remote = usePreferences((s) => s.prefs.navRailRemoteCompanions);
+  return useMemo(() => railPinKeys(local ? local.split('\n') : [], remote), [local, remote]);
+}
+
 /**
  * A companion on another computer: its face, state and running count from that computer's list, marked with the
  * computer ("on involv-elio"). A click opens its chat there. While the computer is offline it stays, dimmed, with the
- * last state it had. Edit, pause and the rest are on that computer.
+ * last state it had. Its menu pins it to the rail; edit, pause and the rest are on that computer.
  */
 function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
   const selected = useShownRowId() === entry.rowId && entry.rowId !== null;
   const mode = useCompanionMotionMode();
-  const indicator = useMemo(() => companionIndicator({ own: entry.own, started: entry.started }, entry.offline ? 'off' : mode), [entry, mode]);
-  const state = companionRowState(entry.own, entry.rowId !== null, entry.started.map((status, i) => ({ sessionId: String(i), title: '', status })));
-  const face = avatarState({ question: state.status === 'needs-you', error: entry.own === 'error', working: state.status === 'running' || indicator.running > 0, looking: false, done: entry.own === 'unread' });
+  const { indicator, face, state } = useMemo(() => remoteCompanionState(entry, mode), [entry, mode]);
+  const pins = useRailPinKeys();
+  const pinned = pins.includes(entry.key);
+  const menu = useMenu();
   const line = entry.offline ? 'Offline' : entry.paused ? `Paused · ${state.line}` : state.line;
   const open = () => {
     if (entry.rowId) openRow(entry.rowId);
   };
+  const openMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openAt(event.clientX, event.clientY);
+  };
   return (
-    <li className={`relative ${entry.offline ? 'opacity-60' : ''}`}>
+    <li className={`group/companion relative ${entry.offline ? 'opacity-60' : ''}`}>
       <button
         type="button"
         onClick={open}
-        disabled={!entry.rowId}
+        onContextMenu={openMenu}
+        aria-disabled={!entry.rowId || undefined}
         aria-current={selected || undefined}
         aria-label={`${entry.name}, on ${entry.computerName}, ${line}${state.unread ? ', unread' : ''}`}
-        className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-2 pl-2.5 text-left disabled:cursor-default ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
+        className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-8 pl-2.5 text-left aria-disabled:cursor-default ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
         data-companion-remote-row={entry.name}
         data-companion-computer={entry.computerId}
         data-companion-state={entry.offline ? 'offline' : (state.status ?? 'none')}
@@ -105,6 +119,33 @@ function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
           </span>
         </span>
       </button>
+      <span className="absolute top-5 right-1 -translate-y-1/2 opacity-0 group-hover/companion:opacity-100 group-focus-within/companion:opacity-100">
+        <Button
+          variant="quiet"
+          size="sm"
+          iconOnly
+          icon={<MoreHorizontal size={14} aria-hidden />}
+          aria-label={`More for ${entry.name}`}
+          data-tooltip={`More for ${entry.name}`}
+          data-companion-remote-menu
+          onClick={(event) => menu.openBelow(event.currentTarget)}
+        />
+      </span>
+      {menu.at && (
+        <Menu
+          x={menu.at.x}
+          y={menu.at.y}
+          label={entry.name}
+          onClose={menu.close}
+          entries={[
+            ...(entry.rowId && !entry.offline ? [{ label: `Open ${entry.name}`, detail: `Its chat on ${entry.computerName}`, onSelect: open, data: { 'data-companion-remote-open': true } }] : []),
+            // As this computer's: three at most on the rail, these and the others together.
+            pinned
+              ? { label: 'Unpin from rail', onSelect: () => unpinRemoteCompanion(entry.key), data: { 'data-companion-rail-pin': 'unpin' } }
+              : { label: 'Pin to rail', end: <span className="text-meta text-faint tabular-nums">{railPinCount(pins)}</span>, onSelect: () => pinRemoteCompanion(pinOf(entry)), data: { 'data-companion-rail-pin': 'pin' } },
+          ]}
+        />
+      )}
     </li>
   );
 }
@@ -116,7 +157,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   const selected = useSessions((s) => companion.sessionId !== null && s.selectedId === companion.sessionId);
   const starting = useCompanions((s) => s.starting.has(companion.id));
   const projects = useProjects((s) => s.projects);
-  const pinned = useCompanions((s) => railPinned(s.companions).map((c) => c.id).join('\n'));
+  const pinned = useRailPinKeys();
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const openIn = useOpenIn();
@@ -225,7 +266,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
               ? { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id), data: { 'data-companion-rail-pin': 'unpin' } }
               : {
                   label: 'Pin to rail',
-                  end: <span className="text-meta text-faint tabular-nums">{railPinCount(pinned ? pinned.split('\n') : [])}</span>,
+                  end: <span className="text-meta text-faint tabular-nums">{railPinCount(pinned)}</span>,
                   onSelect: () => pinCompanion(companion.id),
                   data: { 'data-companion-rail-pin': 'pin' },
                 },

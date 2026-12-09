@@ -260,21 +260,20 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-activity.png');
     await js(`document.querySelector('[data-remote-sheet="companion-activity"] button[aria-label="Close"]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-activity"]')`, 3_000);
-    // Its job row (#424, board 13): All and a chip for each live job, no sideways scroll; Jobs ▾ is a sheet that finds a job
-    // by typing, and a tap filters to it; All brings everything back.
-    // At a phone's width a live chip that doesn't fit folds into Jobs ▾, which counts both.
+    // Its job row (#424): All and chips only for live jobs, wrapping instead of scrolling sideways; Jobs ▾ is a sheet that
+    // finds a job by typing, and a tap filters to it; All brings everything back.
     const chips = `[...document.querySelectorAll('[data-remote-session-view] [data-job-chips] [data-job-chip]')].map((c) => c.dataset.jobChip + ':' + (c.dataset.jobChipStatus ?? ''))`;
-    const liveRow = `${chips}[0] === 'all:' && ${chips}.length >= 2 && ${chips}.slice(1).every((c) => /:(needs-you|running)$/.test(c)) && document.querySelector('[data-remote-session-view] [data-job-picker-open]')?.innerText.includes('2')`;
+    const liveRow = `${chips}[0] === 'all:' && ${chips}.length >= 2 && ${chips}.slice(1).every((c) => /:(needs-you|unread|error|working|background)$/.test(c)) && document.querySelector('[data-remote-session-view] [data-job-picker-open]')?.innerText.includes('2')`;
     if (!(await waitInPage(win, `${liveRow} && (() => { const r = document.querySelector('[data-remote-session-view] [data-job-chips]'); return r.scrollWidth <= r.clientWidth + 1; })()`, 5_000))) return `Nova's job row is not All, live chips and Jobs 2, or it scrolls sideways (${await js(`JSON.stringify(${chips})`)})`;
     await js(`document.querySelector('[data-remote-session-view] [data-job-picker-open]').click()`);
-    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-group="needs-you"]') && !!document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-group="running"]')`, 5_000))) return 'Jobs ▾ did not open a sheet with Nova’s jobs by group';
+    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-group="live"] [data-job-picker-option]')`, 5_000))) return 'Jobs ▾ did not open a sheet with Nova’s live jobs';
     const search = `document.querySelector('[data-remote-sheet="companion-jobs"] [data-job-picker-search]')`;
     await js(`(() => { const el = ${search}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'login form'); el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     const options = `document.querySelectorAll('[data-remote-sheet="companion-jobs"] [data-job-picker-option]')`;
-    if (!(await waitInPage(win, `${options}.length === 1 && ${options}[0].innerText.includes('Move the login form')`, 3_000))) return 'typing in Jobs ▾ did not find the job';
+    if (!(await waitInPage(win, `${options}.length === 1 && ${options}[0].innerText.includes('Move the login form')`, 3_000))) return `typing in Jobs ▾ did not find the job alone (${await js(`document.querySelector('[data-remote-sheet="companion-jobs"] [role=listbox]')?.innerText ?? 'no list'`)})`;
     await shot?.(win, 'phone-companion-jobs.png');
     await js(`${options}[0].click()`);
-    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && [...document.querySelectorAll('[data-remote-session-view] textarea')].some((t) => t.placeholder === 'Message Nova about this job') && document.querySelector('[data-remote-session-view] [data-job-chips] [aria-selected="true"]')?.innerText.includes('Move the login form')`, 5_000))) return 'picking a job in Jobs ▾ did not filter to it';
+    if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && document.querySelector('[data-remote-session-view] [data-job-chips] [aria-selected="true"]')?.innerText.includes('Move the login form')`, 5_000))) return 'picking a job in Jobs ▾ did not filter to it';
     await js(`document.querySelector('[data-remote-session-view] [data-job-chip="all"]').click()`);
     if (!(await waitInPage(win, `document.querySelector('[data-remote-session-view] [data-job-chip="all"]')?.getAttribute('aria-selected') === 'true'`, 3_000))) return 'All did not bring everything back';
     await js("document.querySelector('[data-remote-session-more]').click()");

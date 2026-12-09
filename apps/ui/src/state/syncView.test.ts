@@ -109,6 +109,15 @@ describe('sync wording', () => {
     expect(preferencesFromSync({ theme: 'dark' }, { navRailOrder: ['home', '@a', 'sessions'] })).toEqual({ theme: 'dark' });
   });
 
+  it('keeps other computers’ companions on the rail on this device: their pins and places, mixed with local ones', () => {
+    const pins = [{ computerId: 'pc-1', id: 'c-1', name: 'Innie', computerName: 'involv-elio', appearance: 'face', body: 'blob', color: 'violet' }];
+    const synced = syncedPreferences({ navRailRemoteCompanions: pins, navRailOrder: ['home', 'sessions', '@pc-1:c-1', '@a', 'browser'] });
+    expect(synced.navRailRemoteCompanions).toBeUndefined();
+    expect(synced.navRailOrder).toEqual(['home', 'sessions', 'browser']);
+    expect(withLocalCompanionSlots(['home', 'browser', 'sessions'], ['home', 'sessions', '@pc-1:c-1', '@a', 'browser'])).toEqual(['home', 'browser', 'sessions', '@pc-1:c-1', '@a']);
+    expect(preferencesFromSync({ navRailRemoteCompanions: [], navRailOrder: ['home', 'sessions'] }, { navRailOrder: ['home', '@pc-1:c-1', 'sessions'] })).toEqual({ navRailOrder: ['home', '@pc-1:c-1', 'sessions'] });
+  });
+
   it('leaves this device’s own preferences out, and adds or replaces only themes that differ', () => {
     expect(Object.keys(syncedPreferences({ theme: 'dark', notificationsPausedUntil: 5, fileLinkClickRevision: 2, sidebarStyle: 'large' }))).toEqual(['sidebarStyle', 'theme']);
     const mine = { name: 'Ocean', colors: { bg: '#000' } };

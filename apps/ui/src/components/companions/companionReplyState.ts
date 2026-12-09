@@ -1,10 +1,11 @@
 import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
 import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/displayItems.ts';
+import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 
 /*
- * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's filter shows,
- * and where a quote jumps to. Pure, so tests import it.
+ * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's chip shows,
+ * the jobs the filter lists, and where a quote jumps to. Pure, so tests import it.
  */
 
 /** Where a reply goes: to the companion (with its quote), or straight to the session a session update is about. */
@@ -51,17 +52,8 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
 export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
-  if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
+  if (draft.route === 'session' && draft.update && draft.to.job) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
-}
-
-/**
- * What you send from a job's thread (board 12): about that job, quoting nothing, so the companion reads which job and
- * the chat tags it. A slash command goes as it is.
- */
-export function threadMessage(text: string, job: ReplyJob): string {
-  if (text.trimStart().startsWith('/')) return text;
-  return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text });
 }
 
 /** A message that starts a turn (yours, or one Seshboard or a session sent). */
@@ -113,6 +105,28 @@ export function stepHighlight(keys: readonly string[], current: string | null, d
   if (direction === 'up') return at === -1 ? keys.at(-1)! : keys[Math.max(0, at - 1)]!;
   if (at === -1) return null;
   return at + 1 < keys.length ? keys[at + 1]! : null;
+}
+
+/** A job in the filter over the chat: what the shared filter needs, plus its folder and row status for the chip. */
+export interface ChatJob extends JobFilterItem {
+  root: string;
+  status: RowStatus | undefined;
+}
+
+/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
+export const jobStateOf = (status: RowStatus | undefined): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : 'done');
+
+/** Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its project. */
+export function chatJobs(
+  started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number }>,
+  statusOf: (sessionId: string) => RowStatus | undefined,
+  atOf: (sessionId: string) => number | null,
+  nameOf: (root: string) => string,
+): ChatJob[] {
+  return started.map((s) => {
+    const status = statusOf(s.sessionId);
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state: jobStateOf(status), at: atOf(s.sessionId) ?? s.startedAt };
+  });
 }
 
 /** A job chip's state dot, in the state colours (AGENTS.md › Status colours). */

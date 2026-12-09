@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteSession } from '@seshboard/protocol/client';
-import { companionPanel, doneTodayRows, jobRowAction, panelGroups, panelRows, panelSelection } from './companionPanel.ts';
+import { companionPanel, panelRows } from './companionPanel.ts';
 import { remoteRows } from './remoteRows.ts';
 import type { SessionRowData } from './sessionsStore.ts';
 import { rowStatus, type RowStatus } from './sidebarRows.ts';
@@ -73,31 +73,3 @@ describe('sessions it started on another computer', () => {
   });
 });
 
-
-describe('the panel of the simpler view (board 11)', () => {
-  it('selects its header while the chat shows everything, and a job while its thread or its session shows', () => {
-    expect(panelSelection('chat', null, 'chat')).toEqual({ everything: true, job: null });
-    expect(panelSelection('chat', 'docs', 'chat')).toEqual({ everything: false, job: 'docs' });
-    expect(panelSelection('chat', null, 'docs')).toEqual({ everything: false, job: 'docs' });
-    expect(panelSelection(null, null, null)).toEqual({ everything: false, job: null });
-  });
-
-  it('hides Needs you while nothing waits', () => {
-    const none = { own: [], needs: [], running: [1], doneToday: [] };
-    expect(panelGroups(none)).toEqual(['running']);
-    expect(panelGroups({ ...none, own: [1] })).toEqual(['needs-you', 'running']);
-    expect(panelGroups({ own: [], needs: [1], running: [], doneToday: [1] })).toEqual(['needs-you', 'done-today']);
-  });
-
-  it('shows the first three of Done today, then Show n more', () => {
-    expect(doneTodayRows([1, 2, 3, 4, 5], false)).toEqual({ shown: [1, 2, 3], more: 2 });
-    expect(doneTodayRows([1, 2, 3, 4, 5], true)).toEqual({ shown: [1, 2, 3, 4, 5], more: 0 });
-    expect(doneTodayRows([1, 2], false)).toEqual({ shown: [1, 2], more: 0 });
-  });
-
-  it('a click on a job picks its thread and never opens the session; a double-click and ↗ do', () => {
-    expect(jobRowAction('click')).toBe('pick');
-    expect(jobRowAction('double-click')).toBe('open');
-    expect(jobRowAction('open-button')).toBe('open');
-  });
-});

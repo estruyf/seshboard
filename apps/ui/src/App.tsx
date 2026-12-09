@@ -27,7 +27,7 @@ import { CommandPalette } from './components/palette/CommandPalette.tsx';
 import { FilePreviewDialog } from './components/filePreview/FilePreviewDialog.tsx';
 import { PaletteDialogs } from './components/palette/PaletteDialogs.tsx';
 import { CompanionDialogHost } from './components/companions/CompanionDialog.tsx';
-import { useCompanionsSync } from './state/companionsStore.ts';
+import { useCompanionsSync, useRemoteRailPinsSync } from './state/companionsStore.ts';
 import { useCompanionAsksSync } from './state/companionAsksStore.ts';
 import { useCompanionPace } from './components/companions/useCompanionFace.ts';
 import { RailRoomDialog } from './components/companions/RailCompanions.tsx';
@@ -276,6 +276,7 @@ export function App() {
   usePipelinesSync();
   useOrchestratorSync();
   useCompanionsSync();
+  useRemoteRailPinsSync();
   useCompanionAsksSync();
   useCompanionPace();
   useCatchUpSync();

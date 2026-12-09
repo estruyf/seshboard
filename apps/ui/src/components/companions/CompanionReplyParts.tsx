@@ -1,18 +1,14 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { ArrowUpRight, Check, Copy, CornerUpLeft, MessageSquareReply, X } from 'lucide-react';
-import { replyExcerpt, type CompanionRelay, type CompanionReply, type NamedCompanion, type ReplyTarget, type SessionUpdateView } from '@seshboard/protocol/client';
+import { replyExcerpt, type CompanionRelay, type CompanionReply, type NamedCompanion, type ReplyTarget } from '@seshboard/protocol/client';
 import { useCompanionReplies } from '../../state/companionReplyStore.ts';
-import { useProjects } from '../../state/projectsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { useFlash } from '../ui/useFlash.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
-import { CompanionHead } from './CompanionHead.tsx';
 import { companionColorVars } from './companionAsk.ts';
-import { toolNamesOf, toolSummary, type ChatRow } from './companionChatLayout.ts';
 import { replyStrip, type ReplyRoute } from './companionReplyState.ts';
 
 /*
@@ -38,13 +34,20 @@ export interface CompanionChatValue {
   jump(key: string): void;
   /** The item the keys highlight. */
   highlighted: string | null;
-  /** Where an item sits in the chat (board 11): its side, its head, its day separator. */
-  rowOf(key: string): ChatRow | null;
-  /** The run of tool calls the companion is on now: it shows unfolded. */
-  activeKey: string | null;
 }
 
 export const CompanionChatContext = createContext<CompanionChatValue | null>(null);
+
+/** A 14px head: the 16px face, drawn a little smaller. */
+function SmallHead({ companion }: { companion: NamedCompanion }) {
+  return (
+    <span className="relative size-3.5 shrink-0" aria-hidden>
+      <span className="absolute top-0 left-0 origin-top-left scale-[0.875]">
+        <CompanionAvatar companion={companion} state="default" size={16} labelled={false} />
+      </span>
+    </span>
+  );
+}
 
 /** A job's name as a small chip, beside a name or in a quote. */
 export function JobLabel({ title }: { title: string }) {
@@ -65,29 +68,22 @@ function Bar({ companion }: { companion: boolean }) {
  * line of it. A link: it jumps to the message and flashes it.
  */
 export function ReplyQuote({ to, companion, onJump, className = '' }: { to: ReplyTarget; companion: NamedCompanion | null; onJump?: (key: string) => void; className?: string }) {
-  // A message about a job that quotes nothing (sent from its thread): only which job.
-  if (to.key === null) {
-    return to.job ? (
-      <span className={`flex min-w-0 items-center gap-1.5 text-meta text-muted ${className}`} data-reply-about={to.job.sessionId}>
-        About <JobLabel title={to.job.title} />
-      </span>
-    ) : null;
-  }
-  const key = to.key;
   const theirs = to.who === 'companion';
   const name = theirs ? (companion?.name ?? 'The companion') : 'You';
-  // Light: a 3px bar (the companion's colour for its messages, grey for yours), whose it is, and one line of it.
   const body = (
     <>
       <Bar companion={theirs && !!companion} />
-      <span className="flex min-w-0 flex-1 items-center gap-1.5 text-meta">
-        <span className="shrink-0 font-semibold text-text">{name}</span>
-        {to.job && <JobLabel title={to.job.title} />}
-        {to.excerpt && <span className="min-w-0 truncate text-muted">· {to.excerpt}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5 text-meta">
+          {theirs && companion && <SmallHead companion={companion} />}
+          <span className="shrink-0 font-semibold text-text">{name}</span>
+          {to.job && <JobLabel title={to.job.title} />}
+        </span>
+        {to.excerpt && <span className="block truncate text-meta text-muted">{to.excerpt}</span>}
       </span>
     </>
   );
-  const look = `flex w-full min-w-0 gap-2 rounded-md py-0.5 pr-2 text-left ${className}`;
+  const look = `flex w-full min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-2.5 pl-1.5 text-left ${className}`;
   const style = companion ? companionColorVars(companion.color) : undefined;
   if (!onJump) {
     return (
@@ -97,7 +93,7 @@ export function ReplyQuote({ to, companion, onJump, className = '' }: { to: Repl
     );
   }
   return (
-    <button type="button" onClick={() => onJump(key)} className={`${look} hover:bg-text/6`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key}>
+    <button type="button" onClick={() => onJump(to.key)} className={`${look} hover:bg-text/10`} style={style} aria-label={`Go to ${theirs ? `${name}'s` : 'your'} message: ${to.excerpt}`} data-companion-tint data-reply-quote={to.key}>
       {body}
     </button>
   );
@@ -152,115 +148,30 @@ export function ReplyAction({ itemKey }: { itemKey: string }) {
   return <Button variant="quiet" size="sm" iconOnly icon={<CornerUpLeft size={13} />} aria-label="Reply" shortcut="companion.reply" onClick={() => chat.reply(itemKey)} data-reply-button />;
 }
 
-const timeOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-
-/** A day separator in the chat: "Today", "Yesterday", a date. */
-function DaySeparator({ label }: { label: string }) {
-  return (
-    <p className="pt-1 pb-3 text-center text-meta text-muted" data-chat-day={label}>
-      {label}
-    </p>
-  );
-}
-
-/** The companion's tool calls in a turn, folded to one grey line ("Checked the computers · show"); open, the usual rows. */
-function ToolFold({ names, open: startOpen, children }: { names: readonly string[]; open: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(startOpen);
-  const shown = open || startOpen;
-  return (
-    <div data-companion-tools={toolSummary(names)}>
-      <p className="text-meta text-muted">
-        {toolSummary(names)} ·{' '}
-        <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown} className="underline decoration-faint underline-offset-2 hover:text-text" data-companion-tools-toggle>
-          {shown ? 'hide' : 'show'}
-        </button>
-      </p>
-      {shown && <div className="mt-1">{children}</div>}
-    </div>
-  );
-}
-
 /**
- * An item of a companion's chat (#424, boards 10 and 11), laid out like a messaging app: the companion's on the left
- * under its 28px head (on the first of a run, with its name, the job tag and the time), yours on the right, session
- * updates as cards under its column, a day separator on the first of each day. With what replies add: the hover
- * toolbar, the highlight the keys move, and on its answer to one of your replies a quote of that reply.
+ * An item of a companion's chat with what replies add: the hover toolbar (on its messages and session updates; your
+ * messages have Reply on their own toolbar), the highlight the keys move, and on its answer to one of your replies its
+ * name, the job and a quote of your reply.
  */
 export function CompanionItemFrame({ item, replyable, toolbar, update, text, children }: { item: RenderItem; replyable: boolean; toolbar: boolean; update: string | null; text: string; children: ReactNode }) {
   const chat = useContext(CompanionChatContext)!;
   const answer = item.kind === 'text' ? chat.answerOf(item.key) : null;
   const job = chat.jobOf(item.key);
-  const row = chat.rowOf(item.key);
   const highlighted = chat.highlighted === item.key;
-  const side = row?.side ?? 'companion';
-  const body = (
-    <div className={`group/reply-frame relative rounded-xl ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`} data-reply-target={replyable ? item.key : undefined} data-reply-highlighted={highlighted || undefined} data-reply-job-of={job ?? undefined} data-chat-side={side}>
+  return (
+    <div className={`group/reply-frame relative rounded-xl ${highlighted ? 'ring-2 ring-accent-ink/60 ring-offset-2 ring-offset-bg' : ''}`} data-reply-target={replyable ? item.key : undefined} data-reply-highlighted={highlighted || undefined} data-reply-job-of={job ?? undefined}>
       {answer && (
         <div className="mb-1.5" data-reply-answer={answer.replyKey}>
+          <p className="mb-1 flex min-w-0 items-center gap-1.5 text-meta">
+            <SmallHead companion={chat.companion} />
+            <span className="shrink-0 font-semibold text-text">{chat.companion.name}</span>
+            {job && <JobLabel title={chat.titleOf(job)} />}
+          </p>
           <ReplyQuote to={{ key: answer.replyKey, who: 'you', job: null, excerpt: replyExcerpt(answer.reply.text) }} companion={chat.companion} onJump={chat.jump} />
         </div>
       )}
       {replyable && toolbar && <ReplyToolbar itemKey={item.key} update={update} text={text} />}
-      {item.kind === 'activity' ? (
-        <ToolFold names={toolNamesOf(item)} open={chat.activeKey === item.key}>
-          {children}
-        </ToolFold>
-      ) : (
-        children
-      )}
-    </div>
-  );
-  return (
-    <>
-      {row?.day && <DaySeparator label={row.day} />}
-      {side === 'companion' ? (
-        <div className="flex min-w-0 gap-3">
-          <span className="w-7 shrink-0" aria-hidden>
-            {row?.head && <CompanionHead companion={chat.companion} state="default" px={28} from={32} />}
-          </span>
-          <div className="min-w-0 flex-1">
-            {row?.head && (
-              <p className="mb-1 flex min-w-0 items-center gap-2 text-meta" data-chat-head>
-                <span className="shrink-0 text-ui font-semibold text-text">{chat.companion.name}</span>
-                {row.job && <JobLabel title={chat.titleOf(row.job)} />}
-                {row.at !== null && <span className="shrink-0 text-faint tabular-nums">{timeOf(row.at)}</span>}
-              </p>
-            )}
-            {body}
-          </div>
-        </div>
-      ) : side === 'update' ? (
-        <div className="pl-10">{body}</div>
-      ) : (
-        body
-      )}
-    </>
-  );
-}
-
-const UPDATE_WORD: Record<SessionUpdateView['end'], { word: string; tone: string }> = {
-  finished: { word: 'Finished', tone: 'text-ok' },
-  failed: { word: 'Failed', tone: 'text-error' },
-  waiting: { word: 'Waits for you', tone: 'text-warn' },
-};
-
-/** A session update in a companion's chat: a compact card with its project, title and state, and one line of it. */
-export function CompanionUpdateCard({ update }: { update: SessionUpdateView }) {
-  const chat = useContext(CompanionChatContext);
-  const root = chat?.companion.started.find((s) => s.sessionId === update.sessionId)?.projectRoot ?? null;
-  const project = useProjects((s) => (root ? s.projects.get(root) : undefined));
-  const state = UPDATE_WORD[update.end];
-  const line = update.lines.join(' ');
-  return (
-    <div className="min-w-0 rounded-xl bg-text/6 px-3 py-2" data-session-update={update.sessionId} data-update-end={update.end}>
-      <div className="flex min-w-0 items-center gap-2">
-        {root && <ProjectIcon project={project} root={root} size={16} />}
-        <button type="button" className="min-w-0 flex-1 truncate text-left text-ui font-semibold text-text hover:underline" onClick={() => useSessions.getState().select(update.sessionId)} data-update-open={update.sessionId}>
-          {update.title}
-        </button>
-        <span className={`shrink-0 text-meta font-medium ${state.tone}`}>{state.word}</span>
-      </div>
-      {line && <p className="mt-0.5 truncate text-meta text-muted select-text">{line}</p>}
+      {children}
     </div>
   );
 }
@@ -296,6 +207,18 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
       </div>
       <Button variant="quiet" size="sm" iconOnly icon={<X size={13} />} aria-label="Cancel reply" kbd="escape" onMouseDown={(e) => e.preventDefault()} onClick={() => useCompanionReplies.getState().cancel(sessionId)} className="shrink-0 self-start" data-reply-cancel />
     </div>
+  );
+}
+
+/** Above the first item of a filtered chat: which job it shows, and Show all. */
+export function FilterLine({ title, onShowAll }: { title: string; onShowAll(): void }) {
+  return (
+    <p className="mx-auto max-w-3xl px-6 pt-3 text-meta text-muted" data-reply-filter-line>
+      Showing {title} ·{' '}
+      <button type="button" onClick={onShowAll} className="text-link hover:underline" data-reply-show-all>
+        Show all
+      </button>
+    </p>
   );
 }
 

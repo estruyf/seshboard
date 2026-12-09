@@ -44,7 +44,9 @@ import { railPinned } from '@seshboard/protocol/client';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
 import { leaveCompanionView } from '../../state/companionViewActions.ts';
-import { RailCompanion } from '../companions/RailCompanions.tsx';
+import { RailCompanion, RailRemoteCompanion } from '../companions/RailCompanions.tsx';
+import { railRemoteCompanions } from '../../state/remoteCompanions.ts';
+import { useShownRowId } from '../../state/useRemoteRows.ts';
 import { useCompanionFaces } from '../companions/useCompanionFace.ts';
 
 const ICONS: Record<NavRailItem, ReactNode> = {
@@ -154,12 +156,17 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
   const companions = useCompanions((s) => s.companions);
   const faces = useCompanionFaces();
   const pinned = railPinned(companions);
-  const pinnedSlots = pinned.map((c) => `@${c.id}` as const);
-  // A companion's view (#424, board 10): the rail goes quiet. Its counts hide (the title bar's chip carries what waits
-  // elsewhere), and the other pinned companions keep their faces without looping.
+  // Other computers' companions pinned here (`@computerId:companionId`), drawn from their computers' lists.
+  const computerList = useComputers((s) => s.status?.computers);
+  const computerLists = useComputers((s) => s.lists);
+  const remotePinned = useMemo(() => railRemoteCompanions(prefs.navRailRemoteCompanions, computerList ?? [], computerLists), [prefs.navRailRemoteCompanions, computerList, computerLists]);
+  const pinnedSlots = [...pinned.map((c) => `@${c.id}` as const), ...remotePinned.map((r) => r.slot)];
+  const shownRow = useShownRowId();
+  // A companion's view (#424, board 10): the other pinned companions keep their faces without looping. The rail keeps
+  // its counts, since the title bar's chip counts only what waits outside the view, not Upcoming or the others.
   const viewOn = useCompanionView((s) => s.id);
   // A pinned companion's chat is open: its face is the selected place, not Sessions (as `RailCompanion` marks it).
-  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId));
+  const companionOpen = useSessions((s) => s.view === 'session' && s.selectedId !== null && pinned.some((c) => c.sessionId === s.selectedId)) || (shownRow !== null && remotePinned.some((r) => !r.offline && r.entry?.rowId === shownRow));
   const available = { browser: prefs.browserEnabled, computers: remoteFooterShown || computerCount > 0, running: focus.limit !== null, canvases: canvasesOn };
   // The canvases you picked get a button of their own: below the Canvases item, or wherever you dragged them.
   const canvasView = useCanvasView((s) => s.id);
@@ -234,7 +241,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       label: needsYou.count > 0 ? `Sessions, ${plural(needsYou.count, 'needs', 'need')} you` : 'Sessions',
       tip: needsYou.count > 0 ? `Sessions · ${needsYou.count} need${needsYou.count === 1 ? 's' : ''} you` : 'Sessions',
       shortcut: 'sidebar.toggle',
-      badge: { count: viewOn ? 0 : needsYou.count, tone: 'warn', data: { 'data-needs-you-pill': viewOn ? 0 : needsYou.count } },
+      badge: { count: needsYou.count, tone: 'warn', data: { 'data-needs-you-pill': needsYou.count } },
       data: { 'data-nav': 'sessions' },
       onClick: () => select('sessions'),
     },
@@ -244,7 +251,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       shortcut: 'upcoming',
       current: behind === 'upcoming',
       // Ready to start: the yellow of New session, so the rail keeps to two colours (that and the pink of Needs you).
-      badge: { count: viewOn ? 0 : summary.count, tone: summary.ready > 0 ? 'accent' : 'default', data: { 'data-nav-upcoming-count': true } },
+      badge: { count: summary.count, tone: summary.ready > 0 ? 'accent' : 'default', data: { 'data-nav-upcoming-count': true } },
       data: { 'data-upcoming-nav': true, 'data-nav': 'upcoming' },
       onClick: () => select('upcoming'),
     },
@@ -254,7 +261,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       shortcut: 'triggers',
       current: behind === 'triggers',
       // Plain while on, an off mark while all triggers are off, a caution dot while one needs you.
-      icon: <TriggersIcon off={triggersSummary.rail.off} attention={!viewOn && triggersSummary.rail.attention} minimal={minimal} />,
+      icon: <TriggersIcon off={triggersSummary.rail.off} attention={triggersSummary.rail.attention} minimal={minimal} />,
       data: { 'data-triggers-nav': true, 'data-nav': 'triggers', 'data-nav-triggers-off': triggersSummary.rail.off, 'data-nav-triggers-attention': triggersSummary.rail.attention },
       onClick: () => select('triggers'),
     },
@@ -404,7 +411,7 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
       >
         {mark && <span aria-hidden className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-accent-ink ${mark === 'before' ? '-top-[3px]' : '-bottom-[3px]'}`} data-nav-drop={mark} />}
         {current && <span aria-hidden className="absolute inset-y-2 -left-2 w-[3px] rounded-r bg-text" data-nav-current />}
-        <Badged icon={<CanvasIcon name={canvas.name} icon={canvas.icon} />} text={viewOn ? undefined : canvas.badge} ring="chrome" minimal={minimal} data={{ 'data-nav-canvas-badge': viewOn ? '' : (canvas.badge ?? '') }} />
+        <Badged icon={<CanvasIcon name={canvas.name} icon={canvas.icon} />} text={canvas.badge} ring="chrome" minimal={minimal} data={{ 'data-nav-canvas-badge': canvas.badge ?? '' }} />
       </button>
     );
   };
@@ -416,6 +423,9 @@ export function NavRail({ inert = false }: { inert?: boolean }) {
     index++;
     if (entry.kind === 'canvas') return canvasButton(shownCanvases.find((c) => c.id === entry.id)!, index);
     if (entry.kind === 'companion') {
+      const slot = { slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id };
+      const remote = remotePinned.find((r) => r.slot === entry.id);
+      if (remote) return <RailRemoteCompanion key={entry.id} remote={remote} slot={slot} />;
       const c = pinned.find((p) => `@${p.id}` === entry.id)!;
       return <RailCompanion key={entry.id} companion={c} face={faces.get(c.id) ?? 'idle'} quiet={viewOn !== null && viewOn !== c.id} slot={{ slot: entry.id, roving: roving(index), drag: drag.props(entry.id), mark: drag.markFor(entry.id), dragging: drag.dragging === entry.id }} />;
     }
