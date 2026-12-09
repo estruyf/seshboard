@@ -188,7 +188,7 @@ export function SessionsSettings({ scrollRef }: { scrollRef: RefObject<HTMLDivEl
             label="Mark as read after"
             detail={
               reading.enabled
-                ? 'A session you open unread is marked read once it has been in front of you this long.'
+                ? 'A session you open unread is marked read once it has been in front of you this long. Its row stays in place until you leave it.'
                 : 'Off. A session you open unread stays so until you mark it read.'
             }
           >

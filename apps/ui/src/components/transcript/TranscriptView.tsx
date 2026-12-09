@@ -1,4 +1,5 @@
 import { releaseUnread } from '../../state/keptUnread.ts';
+import { holdRead, releaseRead } from '../../state/heldRead.ts';
 import { NextWaitingLine, SessionAttentionChip } from '../attention/SessionAttention.tsx';
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
@@ -552,10 +553,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Looking at a session marks it read, after the seconds set in Settings › Sessions when you opened it unread. The
   // catch-up you came back to stays open once it is read, until you fold it.
   useMarkRead(client, sessionId, summary ?? null, () => {
+    holdRead(sessionId);
     if (catchUp && catchUpShow === 'full') useCatchUp.getState().setCollapsed(catchUp, false);
   });
   // Marked as unread while open: it stays so until you leave the session.
   useEffect(() => () => releaseUnread(sessionId), [sessionId]);
+  // Read while open: its row keeps its section until you leave the session.
+  useEffect(() => () => releaseRead(sessionId), [sessionId]);
   // Reply put you in the message box: another session isn't a reply to this one.
   useEffect(() => () => useCatchUp.setState((s) => (s.replying === sessionId ? { replying: null } : {})), [sessionId]);
 

@@ -85,6 +85,7 @@ import { oldestRequest, waitingFor as waitOfRow } from '../../state/attention.ts
 import { waitingDetail, type WaitingRequest } from '../../state/sidebarOrder.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import type { WaitingOrder } from '../../state/sidebarRows.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
 import { STATE_FILL, STATE_RING, STATE_TEXT, STATE_TINT, StateSquare } from '../attention/AttentionLook.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 import { ProviderMark } from '../providers/ProviderMark.tsx';
@@ -942,6 +943,8 @@ export function Sidebar() {
   const started = useMemo(() => startedBy(orchestrators, startedChildren), [orchestrators, startedChildren]);
   const forest = useMemo(() => sidebarForest(merged, runs.values(), now, archiveAfterDays, kept, remoteRuns, started), [merged, runs, now, archiveAfterDays, kept, remoteRuns, started]);
   const openParents = usePipelineTree((s) => s.open);
+  // Sessions read while open keep their section (`heldRead.ts`): the list regroups when one is released.
+  const heldRead = useHeldRead((s) => s.ids);
   const { active, archived, snoozed } = useMemo(
     () => buildSessionList(forest.roots, { search, project: projectFilter, now, archiveAfterDays, children: forest.children }),
     [forest, search, projectFilter, now, archiveAfterDays],
@@ -1059,7 +1062,7 @@ export function Sidebar() {
         ...(searching ? { snoozed } : {}),
         waiting: waitingOrder,
       }),
-    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder],
+    [active, archived, archivedAt, now, queueEntries, queueReady, closed, listSelected, sort, quick, forest, openParents, searching, snoozed, byProject, byComputer, computers, hidden, projectMap, folded, waitingOrder, heldRead],
   );
   // The projects (or computers) on screen, for ⌥-click and Collapse all.
   const projectKeys = useMemo(() => rows.flatMap((row) => (row.kind === 'project' || row.kind === 'computer' ? [row.key] : [])), [rows]);

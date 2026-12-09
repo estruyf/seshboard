@@ -8,6 +8,7 @@ import { filterBySource } from '../../state/remoteRows.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { markKept, type SessionRowData } from '../../state/sessionsStore.ts';
 import { sidebarGroups } from '../../state/sidebarOrder.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
 import { GROUP_LABEL, inScope, rowStatus } from '../../state/sidebarRows.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { openRow, useRemoteRows, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
@@ -112,11 +113,13 @@ function usePeekGroups(now: number) {
   const hidden = useComputers((s) => s.hidden);
   const catchUps = useCatchUp((s) => s.cards);
   const runs = usePipelines((s) => s.runs);
+  // Sessions read while open keep their group until you leave them (`heldRead.ts`).
+  const heldRead = useHeldRead((s) => s.ids);
   return useMemo(() => {
     const all = markKept(baseRows, kept).filter((row) => inScope(row, scope));
     const listed = filterBySource([...all, ...remoteRows], hidden);
     return sidebarGroups(listed, { now, archiveAfterDays, sort, quick: quickInfoOf(catchUps), runs: runs.values(), remoteRuns, openParents: NO_OPEN_PARENTS, kept });
-  }, [baseRows, kept, scope, remoteRows, hidden, now, archiveAfterDays, sort, catchUps, runs, remoteRuns]);
+  }, [baseRows, kept, scope, remoteRows, hidden, now, archiveAfterDays, sort, catchUps, runs, remoteRuns, heldRead]);
 }
 
 /**

@@ -18,6 +18,7 @@ import { StartInProject, UpNext } from './HomeBelow.tsx';
 import { NeedsLane, ReviewLane, WorkingLane } from './HomeLanes.tsx';
 import { HOME_HEIGHT, HOME_WIDTH } from '../newSession/newSessionLayout.ts';
 import { greeting, homeSessions, homeSummary, reviewSessions } from './homeModel.ts';
+import { useHeldRead } from '../../state/heldRead.ts';
 import { HomeStartBox } from './HomeStartBox.tsx';
 import { HomeUsage } from './HomeUsage.tsx';
 import { QueueCard } from './QueueCard.tsx';
@@ -53,7 +54,9 @@ export function HomeView() {
 
   const rows = useMemo(() => baseRows.filter((row) => inScope(row, scope)), [baseRows, scope]);
   const { needs, working } = useMemo(() => homeSessions(rows), [rows]);
-  const review = useMemo(() => reviewSessions(rows, { now, archiveAfterDays }), [rows, now, archiveAfterDays]);
+  // Sessions read while open keep their card until you leave them (`heldRead.ts`).
+  const heldRead = useHeldRead((s) => s.ids);
+  const review = useMemo(() => reviewSessions(rows, { now, archiveAfterDays }), [rows, now, archiveAfterDays, heldRead]);
   const nameOf = (root: string) => projects.get(root)?.name ?? basename(root);
   const ctx = { now, projects, nameOf };
 

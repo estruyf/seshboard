@@ -101,6 +101,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A session you read stays where it is.** When a session is marked read while you look at it, its row keeps its place in Waiting for you or To review. It moves to Open once you leave the session, not while you read it.
 - **Close a tab from the Browser view's list.** Hover a tab in the sidebar's list and click its × to close it, as in the tab strip, without bringing it to the front first. A pinned tab asks for a second click. The tab's menu is on a right click, in place of the ⋯ button.
 - **Go to a session from the call that started it.** In a chat, a start_session or start_orchestrator call now shows the session it started as a link, such as Started “Browser history” ›. A click opens it, also on another computer. A start that waits in the queue, or that you did not allow, says so.
 - **A better job filter in a companion's chat.** Under its Activity card, the chips now wrap onto at most two lines instead of scrolling sideways. Only jobs that are working or waiting for you get a chip, and "+N" counts the rest. **Jobs ▾** (⌥⌘J) lists every job with its project, state and age, newest first, and finds one as you type. A done job you pick joins the row as a chip with ×. A long title is cut short, and its tooltip shows it whole. On your phone too.
