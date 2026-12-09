@@ -14,8 +14,9 @@ import { transcriptItems } from '../lib/steps.ts';
 import { appendMessages, applyStream, applyUpdate, NOT_STREAMING, prependMessages, resultsByCall, type Streaming } from '../lib/transcript.ts';
 import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
-import { PhoneJobChips, PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
-import { phoneAnswerQuotes, phoneJobChips, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { PhoneJobRow, PhoneJobsSheet } from './CompanionJobFilter.tsx';
+import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
+import { phoneAnswerQuotes, phoneJobs, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
@@ -126,7 +127,7 @@ export function SessionView({
   const companionList = useMemo(() => listCompanions([{ id: computerId, sessions }]), [computerId, sessions]);
   const ownCompanion = companionOwning(companionList, `${computerId}:${sessionId}`);
   const starter = ownCompanion ? null : companionStarting(companionList, `${computerId}:${sessionId}`);
-  const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | { notes: string | null } | null>(null);
+  const [companionSheet, setCompanionSheet] = useState<'rename' | 'activity' | 'jobs' | { notes: string | null } | null>(null);
   // Its Activity, from this computer's list (the keys are the list's, `<computer>:<id>`).
   const activity = useMemo(() => {
     if (!ownCompanion) return null;
@@ -305,16 +306,14 @@ export function SessionView({
   const background = inBackground(session);
   const tasks = session?.background ?? [];
   const results = useMemo(() => resultsByCall(messages), [messages]);
-  // Each item's job, the chips, and what a reply needs (a companion's own chat only).
+  // Each item's job, the jobs for the filter, and what a reply needs (a companion's own chat only).
   const chat = useMemo(() => {
     if (!ownCompanion || !takesAsks) return null;
     const items = transcriptItems(messages);
     const tags = phoneJobTags(items, ownCompanion.started, results);
     const titles = new Map(sessions.sessions.map((s) => [s.id, s.title]));
-    const day = new Date();
-    day.setHours(0, 0, 0, 0);
-    const chips = phoneJobChips(ownCompanion.started, sessions.sessions, new Set(tags.values()), day.getTime());
-    return { items, tags, starts: phoneJobStarts(items, tags), answers: phoneAnswerQuotes(items), titles, chips };
+    const jobs = phoneJobs(ownCompanion.started, sessions.sessions);
+    return { items, tags, starts: phoneJobStarts(items, tags), answers: phoneAnswerQuotes(items), titles, jobs };
   }, [ownCompanion, takesAsks, messages, sessions, results]);
   const [replyFocus, setReplyFocus] = useState(0);
   /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
@@ -563,7 +562,7 @@ export function SessionView({
           {ownCompanion && activity && <CompanionActivityBar line={ownCompanion.suggestions?.length ? `${activity.line} · ${ownCompanion.suggestions.length} ${ownCompanion.suggestions.length === 1 ? 'suggestion' : 'suggestions'}` : activity.line} waiting={activity.ownAsks || activity.needs.some((r) => r.state === 'waiting')} onOpen={() => setCompanionSheet('activity')} />}
           {suggestionCards && companionSheet !== 'activity' && <div className="border-b border-border bg-sidebar px-3 py-2 sm:px-6"><div className="mx-auto w-full max-w-3xl">{suggestionCards}</div></div>}
           {starter && <StartedByCompanion name={starter.name} onOpen={starter.sessionId && onOpenSession ? () => onOpenSession(starter.sessionId!) : null} />}
-          {chat && <PhoneJobChips chips={chat.chips} selected={jobFilter} onPick={setJobFilter} />}
+          {chat && <PhoneJobRow jobs={chat.jobs} picked={jobFilter} onPick={setJobFilter} onJobs={() => setCompanionSheet('jobs')} />}
           <Transcript
             messages={messages}
             chat={replyChat}
@@ -692,6 +691,18 @@ export function SessionView({
             }}
             onClose={() => setCompanionSheet(null)}
             suggestions={suggestionCards}
+          />
+        )}
+        {companionSheet === 'jobs' && ownCompanion && chat && (
+          <PhoneJobsSheet
+            name={ownCompanion.name}
+            jobs={chat.jobs}
+            picked={jobFilter}
+            onPick={(job) => {
+              setJobFilter(job);
+              setCompanionSheet(null);
+            }}
+            onClose={() => setCompanionSheet(null)}
           />
         )}
         {companionSheet === 'rename' && ownCompanion && client && <RenameCompanionSheet name={ownCompanion.name} onSave={(name) => client.call('companion.rename', { id: ownCompanion.id, name }).then(() => undefined)} onClose={() => setCompanionSheet(null)} />}

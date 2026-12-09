@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneJobChips, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneAnswerQuotes, phoneJobs, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -58,17 +58,23 @@ describe('replying on the phone', () => {
   });
 });
 
-describe('phoneJobChips', () => {
-  it('orders needs you, working, then today, and shows an older job only while the chat has items about it', () => {
-    const day = 1_000;
+describe('phoneJobs', () => {
+  it('lists every job the phone knows, with its state, project and last activity', () => {
     const sessions = [
       { id: 'old', title: 'Old', projectName: 'p', status: 'idle', updatedAt: 1 },
-      { id: 'old-shown', title: 'Old shown', projectName: 'p', status: 'idle', updatedAt: 2 },
-      { id: 'today', title: 'Today', projectName: 'p', status: 'idle', updatedAt: day + 1 },
-      { id: 'working', title: 'Working', projectName: 'p', status: 'working', updatedAt: day + 2 },
-      { id: 'needs', title: 'Needs', projectName: 'p', status: 'needs-you', updatedAt: day + 3 },
+      { id: 'unread', title: 'Unread', projectName: 'p', status: 'unread', updatedAt: 2 },
+      { id: 'working', title: 'Working', projectName: 'web', status: 'working', updatedAt: 3 },
+      { id: 'background', title: 'Background', projectName: 'p', status: 'background', updatedAt: 4 },
+      { id: 'needs', title: 'Needs', projectName: 'p', status: 'needs-you', updatedAt: 5 },
     ];
-    const chips = phoneJobChips(['old', 'old-shown', 'today', 'working', 'needs', 'gone'], sessions, new Set(['old-shown']), day);
-    expect(chips.map((c) => c.sessionId)).toEqual(['needs', 'working', 'today', 'old-shown']);
+    const jobs = phoneJobs(['old', 'unread', 'working', 'background', 'needs', 'gone'], sessions);
+    expect(jobs.map((j) => [j.id, j.state])).toEqual([
+      ['old', 'done'],
+      ['unread', 'needs-you'],
+      ['working', 'running'],
+      ['background', 'running'],
+      ['needs', 'needs-you'],
+    ]);
+    expect(jobs[2]).toEqual({ id: 'working', title: 'Working', project: 'web', status: 'working', state: 'running', at: 3 });
   });
 });

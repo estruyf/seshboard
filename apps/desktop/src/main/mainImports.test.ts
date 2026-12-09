@@ -93,6 +93,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'color.ts',
   'commandLabel.ts',
   'companionClient.ts',
+  'companionJobFilter.ts',
   'companionConstants.ts',
   'companionFaces.ts',
   'companionLook.ts',

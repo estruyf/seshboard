@@ -1,10 +1,11 @@
 import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionRelay, type CompanionReply, type ReplyJob, type ReplyTarget } from '@seshboard/protocol/client';
 import type { CompanionRelayItem, DisplayItem, RenderItem } from '../transcript/displayItems.ts';
+import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 
 /*
  * Replies in a companion's chat (#424, board 10): what a reply quotes, what it sends, which items a job's chip shows,
- * the chips' order, and where a quote jumps to. Pure, so tests import it.
+ * the jobs the filter lists, and where a quote jumps to. Pure, so tests import it.
  */
 
 /** Where a reply goes: to the companion (with its quote), or straight to the session a session update is about. */
@@ -106,34 +107,26 @@ export function stepHighlight(keys: readonly string[], current: string | null, d
   return at + 1 < keys.length ? keys[at + 1]! : null;
 }
 
-/** A job's chip above the chat. */
-export interface JobChip {
-  sessionId: string;
-  title: string;
-  projectRoot: string;
+/** A job in the filter over the chat: what the shared filter needs, plus its folder and row status for the chip. */
+export interface ChatJob extends JobFilterItem {
+  root: string;
   status: RowStatus | undefined;
 }
 
-type ChipGroup = 'needs-you' | 'running' | 'done';
-const groupOf = (status: RowStatus | undefined): ChipGroup => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : 'done');
-const ORDER: Record<ChipGroup, number> = { 'needs-you': 0, running: 1, done: 2 };
+/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
+export const jobStateOf = (status: RowStatus | undefined): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'running' || status === 'background' ? 'running' : 'done');
 
-/**
- * The chips: what needs you, then what runs, then what finished today, newest first in each. A job older than today
- * shows only while the chat has items about it. `at` is when something last happened in it.
- */
-export function jobChips(
+/** Every job the companion started, for the filter. `at` is when something last happened in it; `nameOf` names its project. */
+export function chatJobs(
   started: ReadonlyArray<{ sessionId: string; title: string; projectRoot: string; startedAt: number }>,
   statusOf: (sessionId: string) => RowStatus | undefined,
   atOf: (sessionId: string) => number | null,
-  inView: ReadonlySet<string>,
-  startOfToday: number,
-): JobChip[] {
-  return started
-    .map((s) => ({ chip: { sessionId: s.sessionId, title: s.title, projectRoot: s.projectRoot, status: statusOf(s.sessionId) }, at: atOf(s.sessionId) ?? s.startedAt }))
-    .filter(({ chip, at }) => groupOf(chip.status) !== 'done' || at >= startOfToday || inView.has(chip.sessionId))
-    .sort((a, b) => ORDER[groupOf(a.chip.status)] - ORDER[groupOf(b.chip.status)] || b.at - a.at)
-    .map(({ chip }) => chip);
+  nameOf: (root: string) => string,
+): ChatJob[] {
+  return started.map((s) => {
+    const status = statusOf(s.sessionId);
+    return { id: s.sessionId, title: s.title, project: nameOf(s.projectRoot), root: s.projectRoot, status, state: jobStateOf(status), at: atOf(s.sessionId) ?? s.startedAt };
+  });
 }
 
 /** A job chip's state dot, in the state colours (AGENTS.md › Status colours). */

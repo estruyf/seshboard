@@ -37,6 +37,7 @@ export { parseCompanionReply, replyExcerpt, writeCompanionReply, type CompanionR
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';
+export { fitFilterChips, jobFilterRow, jobListKey, jobListSections, jobMatches, jobStatusWord, liveFilterJobs, JOB_FILTER_LINES, JOB_STATE_WORD, type JobFilterItem, type JobFilterRow, type JobFilterState, type JobListSection } from './companionJobFilter.ts';
 export { companionPanel, needsCount, sessionPanelStatus, startedComputerOf, startOfDay, type CompanionPanelSections, type PanelSession, type PanelStatus, type StartedLike } from './companionPanel.ts';
 export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';
 export { parseGithubBlocks, withoutContext, type GithubBlock } from './githubContext.ts';

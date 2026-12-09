@@ -1,4 +1,5 @@
 import { parseAgentMessage, parseCompanionReply, parseSessionUpdate, writeCompanionReply, type CompanionReply, type RemoteMessage, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import type { JobFilterItem, JobFilterState } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
 
 /*
@@ -124,30 +125,21 @@ export function phoneAnswerQuotes(items: readonly TranscriptItem[]): Map<string,
   return out;
 }
 
-/** A job's chip on the phone. */
-export interface PhoneJobChip {
-  sessionId: string;
-  title: string;
-  projectName: string;
+/** A job in the filter on the phone: what the shared filter needs, plus the session's status for its dot. */
+export interface PhoneJob extends JobFilterItem {
   status: string;
 }
 
-const groupOf = (status: string) => (status === 'needs-you' || status === 'unread' || status === 'error' ? 0 : status === 'working' || status === 'background' ? 1 : 2);
+/** Where a job stands for the filter: waiting for you (a question, an error, an answer unread), working, or done. */
+export const phoneJobState = (status: string): JobFilterState => (status === 'needs-you' || status === 'unread' || status === 'error' ? 'needs-you' : status === 'working' || status === 'background' ? 'running' : 'done');
 
-/**
- * The chips: what needs you, then what works, then what finished today, newest first in each; older ones only while
- * the chat has items about them. Only the sessions the phone's list has (it names them).
- */
-export function phoneJobChips(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>, inView: ReadonlySet<string>, startOfToday: number): PhoneJobChip[] {
+/** Every job the companion started that the phone's list has (it names them), for the filter. */
+export function phoneJobs(started: readonly string[], sessions: ReadonlyArray<{ id: string; title: string; projectName: string; status: string; updatedAt: number }>): PhoneJob[] {
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  return started
-    .flatMap((id) => {
-      const s = byId.get(id);
-      return s ? [s] : [];
-    })
-    .filter((s) => groupOf(s.status) < 2 || s.updatedAt >= startOfToday || inView.has(s.id))
-    .sort((a, b) => groupOf(a.status) - groupOf(b.status) || b.updatedAt - a.updatedAt)
-    .map((s) => ({ sessionId: s.id, title: s.title, projectName: s.projectName, status: s.status }));
+  return started.flatMap((id) => {
+    const s = byId.get(id);
+    return s ? [{ id: s.id, title: s.title, project: s.projectName, status: s.status, state: phoneJobState(s.status), at: s.updatedAt }] : [];
+  });
 }
 
 /** A chip's state dot, in the state colours. */

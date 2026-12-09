@@ -1,7 +1,7 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { CornerUpLeft, X } from 'lucide-react';
 import { COMPANION_COLORS, isCompanionColor, type RemoteCompanionRelay, type ReplyTarget } from '@seshboard/protocol/remote-client';
-import { PHONE_CHIP_DOT, REPLY_SWIPE, swipeReplies, type PhoneJobChip, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { REPLY_SWIPE, swipeReplies, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { startsEdgeSwipe } from '../lib/drawer.ts';
 import { useReducedMotion } from '../lib/media.ts';
 import { BoxFace, useDark, type BoxCompanion } from './CompanionParts.tsx';
@@ -92,49 +92,6 @@ export function PhoneReplyStrip({ draft, companion, onRoute, onCancel }: { draft
       <button type="button" onClick={onCancel} aria-label="Cancel reply" className="flex size-8 shrink-0 items-center justify-center self-start rounded-md text-muted hover:bg-border/50 hover:text-text" data-reply-cancel>
         <X className="size-4" aria-hidden />
       </button>
-    </div>
-  );
-}
-
-/** The job chips over the chat: All, then one per job, in a row that scrolls sideways. A tablist. */
-export function PhoneJobChips({ chips, selected, onPick }: { chips: readonly PhoneJobChip[]; selected: string | null; onPick: (job: string | null) => void }) {
-  const refs = useRef<Array<HTMLButtonElement | null>>([]);
-  if (!chips.length) return null;
-  const all: Array<PhoneJobChip | null> = [null, ...chips];
-  const move = (from: number, e: KeyboardEvent<HTMLButtonElement>) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const to = (from + step + all.length) % all.length;
-    onPick(all[to]?.sessionId ?? null);
-    refs.current[to]?.focus();
-  };
-  return (
-    <div className="border-b border-border bg-sidebar">
-      <div role="tablist" aria-label="Show messages about" className="mx-auto flex w-full max-w-3xl gap-1.5 overflow-x-auto overscroll-x-contain px-3 py-2 [scrollbar-width:none] sm:px-6" data-job-chips>
-        {all.map((chip, i) => {
-          const on = (chip?.sessionId ?? null) === selected;
-          return (
-            <button
-              key={chip?.sessionId ?? 'all'}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              tabIndex={on ? 0 : -1}
-              onClick={() => onPick(chip?.sessionId ?? null)}
-              onKeyDown={(e) => move(i, e)}
-              className={`flex min-h-8 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full px-3 text-ui ${on ? 'bg-selected font-medium text-text' : 'bg-text/6 text-muted'}`}
-              data-job-chip={chip?.sessionId ?? 'all'}
-            >
-              <span className="min-w-0 truncate">{chip ? chip.title : 'All'}</span>
-              {chip && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${PHONE_CHIP_DOT[chip.status] ?? 'bg-faint'}`} />}
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }

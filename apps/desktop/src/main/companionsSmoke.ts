@@ -581,8 +581,24 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
       return waitInPage(win, `!!${chat}?.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]')`, 8_000);
     };
     if (!(await openChat()) && !(await openChat())) return `the companion’s chat did not show the two session updates (${String(await js(win, `${chat}?.querySelector('[data-transcript]')?.innerText.slice(0, 300) ?? 'no chat'`))})`;
-    // The chips: All and one per job.
-    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-job-chips][role=tablist] [data-job-chip="all"][aria-selected=true]') && !!${chat}.querySelector('[data-job-chip="${first}"]') && !!${chat}.querySelector('[data-job-chip="${second}"]')`, 3_000))) return 'the chat has no job chips for its two sessions';
+    // The job row: All, chips only for live jobs (its two finished ones have none), Jobs ▾ with every job, and no
+    // sideways scroll.
+    const liveOnly = `[...${chat}.querySelectorAll('[data-job-chips] [data-job-chip]:not([data-job-chip="all"])')].every((c) => ['needs-you', 'running', 'background', 'unread', 'error'].includes(c.dataset.jobChipStatus))`;
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-job-chips][role=tablist][aria-label="Show messages about"] [data-job-chip="all"][aria-selected=true]') && !${chat}.querySelector('[data-job-chips] > [data-job-chip="${first}"], [data-job-chips] > [data-job-chip="${second}"]') && ${liveOnly} && ${chat}.querySelector('[data-job-picker-open]')?.getAttribute('aria-haspopup') === 'listbox'`, 3_000))) {
+      return `the job row is not All, live chips and Jobs ▾ (${String(await js(win, `[...${chat}.querySelectorAll('[data-job-chip]')].map((c) => c.dataset.jobChip + ':' + (c.dataset.jobChipStatus ?? '')).join(', ')`))})`;
+    }
+    if (await js(win, `(() => { const r = ${chat}.querySelector('[data-job-chips]'); return r.scrollWidth > r.clientWidth + 1; })()`)) return 'the job row scrolls sideways';
+    /** Opens Jobs ▾, finds a job by typing, and picks it. */
+    const pickFromJobs = async (query: string, id: string): Promise<string | null> => {
+      await js(win, `${chat}.querySelector('[data-job-picker-open]').click()`);
+      if (!(await waitInPage(win, `document.activeElement === document.querySelector('[data-job-picker] [data-job-picker-search]')`, 3_000))) return 'Jobs ▾ did not open with its search focused';
+      await setFieldValue(win, '[data-job-picker] [data-job-picker-search]', query);
+      const option = `document.querySelector('[data-job-picker] [data-job-picker-option="${id}"]')`;
+      if (!(await waitInPage(win, `!!${option} && document.querySelectorAll('[data-job-picker] [data-job-picker-option]').length === 1`, 3_000))) return `typing "${query}" in Jobs ▾ did not find the job alone (${String(await js(win, `document.querySelector('[data-job-picker] [role=listbox]')?.innerText ?? 'no list'`))})`;
+      await js(win, `${option}.click()`);
+      if (!(await waitInPage(win, `!document.querySelector('[data-job-picker]')`, 3_000))) return 'picking a job did not close Jobs ▾';
+      return null;
+    };
 
     // Reply on the first update: the strip names the companion and the job, and the box says what it is for.
     await js(win, `${chat}.querySelector('[data-reply-target="${first1.uuid}"] [data-reply-button]').click()`);
@@ -630,18 +646,23 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `${chat}.querySelector('[data-companion-relay="${second}"]')?.innerText.includes('Add a changelog line too.')`, 5_000))) return 'the chat shows no row of the reply sent to the session';
     if (toOwn() !== ownBeforeRelay) return 'To the session also sent the companion a prompt';
 
-    // The second job's chip: only its items (its update, its answer, the row), plus the message that started it.
-    await js(win, `${chat}.querySelector('[data-job-chip="${second}"]').click()`);
+    // The second job, found in Jobs ▾ by typing: only its items (its update, its answer, the row), plus the message that
+    // started it; a done job, so it joins the row as a selected chip with ×.
+    const pickedSecond = await pickFromJobs('allowed by', second);
+    if (pickedSecond) return pickedSecond;
     const filtered = `!!${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-companion-relay="${second}"]') && !!${chat}.querySelector('[data-reply-filter-line]')?.innerText.includes('Allowed by a rule')`;
-    if (!(await waitInPage(win, filtered, 3_000))) return `the second job's chip did not filter the chat (${String(await js(win, `${chat}.querySelector('[data-transcript]')?.innerText.slice(0, 300)`))})`;
+    if (!(await waitInPage(win, filtered, 3_000))) return `the second job did not filter the chat (${String(await js(win, `${chat}.querySelector('[data-transcript]')?.innerText.slice(0, 300)`))})`;
+    if (!(await js(win, `${chat}.querySelector('[data-job-chip-picked="${second}"] [data-job-chip="${second}"]')?.getAttribute('aria-selected') === 'true' && !!${chat}.querySelector('[data-job-chip-picked="${second}"] [data-job-chip-clear][aria-label="Clear the filter"]')`))) return 'the picked done job has no selected chip with ×';
     if (!(await js(win, `!!${chat}.querySelector('[data-message-key="${opening.uuid}"]')`))) return 'the filter hid the message that started the job';
     await deps.shotBoth('companion-reply-chips');
     // A quote of a message the filter hides shows All first, then flashes it.
-    await js(win, `${chat}.querySelector('[data-job-chip="${first}"]').click()`);
-    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-companion-reply-to="${first1.uuid}"]') && !${chat}.querySelector('[data-session-update="${second}"]')`, 3_000))) return 'the first job’s chip did not show its reply';
-    await js(win, `${chat}.querySelector('[data-job-chip="all"]').click()`);
-    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-reply-filter-line]')`, 3_000))) return 'All did not bring everything back';
-    return `ok: two session updates arrived; Reply showed the strip with Replying to ${name}, the job and "Reply about Fix the smoke redirect", Esc cancelled it; the sent prompt read back as a reply with the first job; your reply showed its quote (not its head), ${name}'s answer quoted it with the job, and the quote flashed the update; To the session sent the text to the second session only and left a row; the chips filtered to one job with its starting message, and All brought everything back`;
+    const pickedFirst = await pickFromJobs('smoke redirect', first);
+    if (pickedFirst) return pickedFirst;
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-companion-reply-to="${first1.uuid}"]') && !${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-job-chip-picked="${second}"]')`, 3_000))) return 'the first job did not show its reply, or the second job’s chip stayed';
+    // × goes back to All, and the picked chip leaves the row.
+    await js(win, `${chat}.querySelector('[data-job-chip-picked="${first}"] [data-job-chip-clear]').click()`);
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-session-update="${first}"]') && !!${chat}.querySelector('[data-session-update="${second}"]') && !${chat}.querySelector('[data-reply-filter-line]') && !${chat}.querySelector('[data-job-chip-picked]') && ${chat}.querySelector('[data-job-chip="all"]')?.getAttribute('aria-selected') === 'true'`, 3_000))) return '× did not bring All back';
+    return `ok: two session updates arrived; Reply showed the strip with Replying to ${name}, the job and "Reply about Fix the smoke redirect", Esc cancelled it; the sent prompt read back as a reply with the first job; your reply showed its quote (not its head), ${name}'s answer quoted it with the job, and the quote flashed the update; To the session sent the text to the second session only and left a row; the job row showed only live chips without scrolling sideways, Jobs ▾ found each job by typing, a picked done job joined the row with × and filtered to it with its starting message, and × brought everything back`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
   }

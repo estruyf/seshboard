@@ -1,17 +1,15 @@
-import { createContext, useContext, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { ArrowUpRight, Check, Copy, CornerUpLeft, MessageSquareReply, X } from 'lucide-react';
 import { replyExcerpt, type CompanionRelay, type CompanionReply, type NamedCompanion, type ReplyTarget } from '@seshboard/protocol/client';
 import { useCompanionReplies } from '../../state/companionReplyStore.ts';
-import { useProjects } from '../../state/projectsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { useFlash } from '../ui/useFlash.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
-import { CHIP_DOT, replyStrip, type JobChip, type ReplyRoute } from './companionReplyState.ts';
+import { replyStrip, type ReplyRoute } from './companionReplyState.ts';
 
 /*
  * The pieces of replies in a companion's chat (#424, board 10): the quote on a reply, the job chip, the hover toolbar,
@@ -208,51 +206,6 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
         )}
       </div>
       <Button variant="quiet" size="sm" iconOnly icon={<X size={13} />} aria-label="Cancel reply" kbd="escape" onMouseDown={(e) => e.preventDefault()} onClick={() => useCompanionReplies.getState().cancel(sessionId)} className="shrink-0 self-start" data-reply-cancel />
-    </div>
-  );
-}
-
-/** One chip: the project's icon, the session's title and its state dot. */
-function Chip({ chip, selected, onPick, refFn, onKeyDown }: { chip: JobChip | null; selected: boolean; onPick(): void; refFn(el: HTMLButtonElement | null): void; onKeyDown(e: KeyboardEvent<HTMLButtonElement>): void }) {
-  const project = useProjects((s) => (chip ? s.projects.get(chip.projectRoot) : undefined));
-  return (
-    <button
-      ref={refFn}
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      tabIndex={selected ? 0 : -1}
-      onClick={onPick}
-      onKeyDown={onKeyDown}
-      className={`flex h-6 max-w-[14rem] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-ui ${selected ? 'bg-selected font-medium text-text' : 'text-muted hover:bg-border/45 hover:text-text'}`}
-      data-job-chip={chip?.sessionId ?? 'all'}
-      data-job-chip-status={chip?.status ?? undefined}
-    >
-      {chip && <ProjectIcon project={project} root={chip.projectRoot} size={12} />}
-      <span className="min-w-0 truncate">{chip ? chip.title : 'All'}</span>
-      {chip && <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${CHIP_DOT[chip.status ?? 'none']}`} />}
-    </button>
-  );
-}
-
-/** The chips under the chat's header: All, then one per job. A tablist: the arrows move between them. */
-export function JobChips({ chips, selected, onPick }: { chips: readonly JobChip[]; selected: string | null; onPick(job: string | null): void }) {
-  const refs = useRef<Array<HTMLButtonElement | null>>([]);
-  const all: Array<JobChip | null> = [null, ...chips];
-  const move = (from: number, e: KeyboardEvent<HTMLButtonElement>) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'Home' ? -from : e.key === 'End' ? all.length - 1 - from : 0;
-    if (!step) return;
-    e.preventDefault();
-    const to = (from + step + all.length) % all.length;
-    onPick(all[to]?.sessionId ?? null);
-    refs.current[to]?.focus();
-  };
-  if (!chips.length) return null;
-  return (
-    <div role="tablist" aria-label="Show messages about" className="mx-auto flex w-full max-w-3xl shrink-0 gap-1 overflow-x-auto px-6 pt-1 pb-1.5 [scrollbar-width:none]" data-job-chips>
-      {all.map((chip, i) => (
-        <Chip key={chip?.sessionId ?? 'all'} chip={chip} selected={(chip?.sessionId ?? null) === selected} onPick={() => onPick(chip?.sessionId ?? null)} refFn={(el) => (refs.current[i] = el)} onKeyDown={(e) => move(i, e)} />
-      ))}
     </div>
   );
 }

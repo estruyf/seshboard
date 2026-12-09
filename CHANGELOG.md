@@ -98,6 +98,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A better job filter in a companion's chat.** Under its Activity card, the chips now wrap onto at most two lines instead of scrolling sideways. Only jobs that are working or waiting for you get a chip, and "+N" counts the rest. **Jobs ▾** (⌥⌘J) lists every job with its project, state and age, newest first, and finds one as you type. A done job you pick joins the row as a chip with ×. A long title is cut short, and its tooltip shows it whole. On your phone too.
 - **Agents read the sessions they start on another computer.** At the Start level, an agent that started a session on a paired computer can now read it and wait for it to finish. Finding or reading any other session there still needs Read. A computer on an older version still needs Read for this, and says so.
 - **Pasted text stays where you paste it.** A long paste now shows in the message as a Pasted text tag, like a linked session's, instead of a card under the box. Claude gets the text in that spot. Click the tag to read or edit it, and Backspace or its × removes it.
 - The permission card's Always allow button is one short line, such as "Always allow npm test commands here". A long command is named by its programs. Every rule it saves, and where, is in its tooltip and under Show details.

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, writeSessionUpdate, type CompanionRelay } from '@seshboard/protocol/client';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
 import { promptParts } from '../transcript/promptParts.ts';
-import { answerQuotes, filterByJob, jobChips, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
+import type { RowStatus } from '../../state/sidebarRows.ts';
+import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, type ReplyDraft } from './companionReplyState.ts';
 
 const job = { sessionId: 'job-a', title: 'Fix login redirect' };
 const user = (key: string, text: string): DisplayItem => ({ kind: 'user', key, at: null, text, images: [], subagent: false });
@@ -112,22 +113,29 @@ describe('stepHighlight', () => {
   });
 });
 
-describe('jobChips', () => {
-  const day = 1_000_000;
+describe('chatJobs', () => {
   const started = [
-    { sessionId: 'done-old', title: 'Old', projectRoot: '/p', startedAt: 10 },
-    { sessionId: 'done-old-shown', title: 'Old shown', projectRoot: '/p', startedAt: 20 },
-    { sessionId: 'running', title: 'Running', projectRoot: '/p', startedAt: day + 1 },
-    { sessionId: 'done-today', title: 'Today', projectRoot: '/p', startedAt: day + 2 },
-    { sessionId: 'needs', title: 'Needs', projectRoot: '/p', startedAt: day + 3 },
-    { sessionId: 'failed', title: 'Failed', projectRoot: '/p', startedAt: day + 4 },
+    { sessionId: 'needs', title: 'Needs', projectRoot: '/p/seshboard', startedAt: 1 },
+    { sessionId: 'failed', title: 'Failed', projectRoot: '/p/seshboard', startedAt: 2 },
+    { sessionId: 'unread', title: 'Unread', projectRoot: '/p/seshboard', startedAt: 3 },
+    { sessionId: 'running', title: 'Running', projectRoot: '/p/web', startedAt: 4 },
+    { sessionId: 'background', title: 'Background', projectRoot: '/p/web', startedAt: 5 },
+    { sessionId: 'idle', title: 'Idle', projectRoot: '/p/web', startedAt: 6 },
   ];
-  const status = { running: 'running', needs: 'needs-you', failed: 'error', 'done-today': 'idle' } as const;
-
-  it('orders needs you, running, then done today, and hides older jobs unless the chat has items about them', () => {
-    const chips = jobChips(started, (id) => status[id as keyof typeof status] ?? 'idle', () => null, new Set(['done-old-shown']), day);
-    expect(chips.map((c) => c.sessionId)).toEqual(['failed', 'needs', 'running', 'done-today', 'done-old-shown']);
-    expect(chips[0]!.status).toBe('error');
+  it('reads each row status as waiting for you, working or done, with its project and last activity', () => {
+    const status: Record<string, RowStatus> = { needs: 'needs-you', failed: 'error', unread: 'unread', running: 'running', background: 'background', idle: 'idle' };
+    const jobs = chatJobs(started, (id) => status[id], (id) => (id === 'running' ? 99 : null), (root) => root.split('/').at(-1)!);
+    expect(jobs.map((j) => [j.id, j.state])).toEqual([
+      ['needs', 'needs-you'],
+      ['failed', 'needs-you'],
+      ['unread', 'needs-you'],
+      ['running', 'running'],
+      ['background', 'running'],
+      ['idle', 'done'],
+    ]);
+    expect(jobs[3]).toMatchObject({ project: 'web', root: '/p/web', status: 'running', at: 99 })
+    expect(jobs[1]!.status).toBe('error');;
+    expect(jobs[0]!.at).toBe(1);
   });
 });
 

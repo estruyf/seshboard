@@ -128,12 +128,12 @@ import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type Re
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
-import { startOfDay } from '../../state/companionPanel.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { jobStarts, jobTags } from '../companions/companionJobs.ts';
-import { answerQuotes, filterByJob, jobChips, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight } from '../companions/companionReplyState.ts';
-import { CompanionChatContext, CompanionItemFrame, FilterLine, JobChips, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
+import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight } from '../companions/companionReplyState.ts';
+import { CompanionChatContext, CompanionItemFrame, FilterLine, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
+import { JobFilterRow } from '../companions/CompanionJobFilter.tsx';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, latestTests } from './skim.ts';
@@ -1398,14 +1398,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         : null,
     [chatCompanion, jobs, sessionId, startReply, replyHighlight],
   );
-  // The chips over the chat: its jobs by state, those older than today only while the chat has items about them.
+  // The job filter over the chat: every job the companion started, with its state, project and last activity.
   const statusOf = useStatusOf();
   const rows = useRows((s) => s.rows);
-  const chips = useMemo(() => {
+  const projectsByRoot = useProjects((s) => s.projects);
+  const filterJobs = useMemo(() => {
     if (!chatCompanion || !jobs) return [];
     const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
-    return jobChips(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, new Set(jobs.byKey.values()), startOfDay(Date.now()));
-  }, [chatCompanion, jobs, statusOf, rows]);
+    return chatJobs(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, (root) => projectsByRoot.get(root)?.name ?? basename(root));
+  }, [chatCompanion, jobs, statusOf, rows, projectsByRoot]);
   const pickJob = useStableCallback((job: string | null) => chatCompanion && useCompanionReplies.getState().setFilter(chatCompanion.id, job));
   const replyDraft = useCompanionReplies((s) => (chatCompanion ? (s.drafts.get(sessionId) ?? null) : null));
   // The message box in a companion's chat: ⌥↑ and ⌥↓ move a highlight through the messages while it is empty, R
@@ -2484,7 +2485,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
           {!terminalMaximized && <CompanionActivity sessionId={sessionId} compact={viewMode === 'chat'} />}
-          {!terminalMaximized && chatValue && <JobChips chips={chips} selected={jobFilter} onPick={pickJob} />}
+          {!terminalMaximized && chatValue && <JobFilterRow jobs={filterJobs} picked={jobFilter} onPick={pickJob} active={active} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
           <CompanionChatContext.Provider value={chatValue}>
           <MessageActionsContext.Provider value={messageActions}>
