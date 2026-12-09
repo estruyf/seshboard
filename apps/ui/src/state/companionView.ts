@@ -24,16 +24,9 @@ export interface CompanionViewState {
   id: string | null;
   /** What to put back on leaving: what was there before the first companion's view, kept while you switch between them. */
   before: ViewBefore | null;
-  /**
-   * The job picked in the panel (a session the companion started), whose thread the chat shows: only the messages
-   * about it (board 12). Null shows everything with the companion.
-   */
-  job: string | null;
-  /** Its full Activity shows over the chat (the ⋯ menu's Activity). */
-  activity: boolean;
 }
 
-export const NO_COMPANION_VIEW: CompanionViewState = { id: null, before: null, job: null, activity: false };
+export const NO_COMPANION_VIEW: CompanionViewState = { id: null, before: null };
 
 /** A companion's world: its own chat and the sessions it started. */
 export function companionWorld(companion: Pick<NamedCompanion, 'sessionId' | 'started'>): Set<string> {
@@ -47,25 +40,7 @@ export const inCompanionWorld = (companion: Pick<NamedCompanion, 'sessionId' | '
  * there before the first one, so leaving goes all the way back.
  */
 export function entered(state: CompanionViewState, id: string, now: ViewBefore): CompanionViewState {
-  return { id, before: state.id !== null && state.before ? state.before : now, job: null, activity: state.id === id && state.activity };
-}
-
-/** The view with a job's thread picked (null: back to everything). Nothing changes while the view is off. */
-export function withJob(state: CompanionViewState, job: string | null): CompanionViewState {
-  if (state.id === null || state.job === job) return state;
-  return { ...state, job };
-}
-
-/** What Esc does in the view, once nothing else uses it: back from a job's thread to everything, then out of the view. */
-export const escapeStep = (state: Pick<CompanionViewState, 'job'>): 'everything' | 'leave' => (state.job !== null ? 'everything' : 'leave');
-
-/**
- * Whether a job's thread stays: the companion still lists the session, and it wasn't deleted (listed before this
- * change, gone after it). A session not indexed yet isn't listed at all, so that alone keeps its thread.
- */
-export function threadStays(started: ReadonlyArray<{ sessionId: string }>, job: string, wasListed: boolean, isListed: boolean): boolean {
-  if (!started.some((s) => s.sessionId === job)) return false;
-  return !(wasListed && !isListed);
+  return { id, before: state.id !== null && state.before ? state.before : now };
 }
 
 /** The view after leaving, and what to put back (null: nothing, when it was off or you left by opening something else). */
@@ -132,48 +107,4 @@ export const startedByLine = (name: string, reportsBack: boolean): string => `St
 export function chatLine(agent: string, profile: string | null, reach: string): string {
   const where = reach === 'All projects' ? 'its notes and all projects' : reach === 'No projects' ? 'its notes' : `its notes and ${reach}`;
   return [agent, profile, where].filter(Boolean).join(' · ');
-}
-
-/**
- * A job thread's line under its title (board 12): its state and age, its project, and what the chat shows. "Done 12m
- * ago · Seshboard · only messages about this job"; what still runs says for how long ("Running · 3m").
- */
-export function threadLine(word: string, ongoing: boolean, age: { short: string; ago: string }, project: string | null): string {
-  const state = ongoing ? `${word} · ${age.short}` : `${word} ${age.ago}`;
-  return [state, project, 'only messages about this job'].filter(Boolean).join(' · ');
-}
-
-/**
- * What shows over a companion's chat. In its view the panel lists the jobs, so there is no Activity line and no job
- * filter row: its full Activity shows only when its ⋯ menu asks (`activityOpen`). Elsewhere (its row in the sidebar)
- * the chat keeps its Activity card and the job filter row (live chips and Jobs ▾).
- */
-export function chatTopParts(mode: ViewHeaderMode, activityOpen: boolean): { activity: 'card' | 'from-menu' | null; chips: boolean } {
-  if (mode === 'chat') return { activity: activityOpen ? 'from-menu' : null, chips: false };
-  return { activity: 'card', chips: true };
-}
-
-/** The message box's words in the companion's view: "Message Nova", or "Message Nova about this job" in a thread. */
-export const companionBoxPlaceholder = (name: string, thread: boolean): string => `Message ${name}${thread ? ' about this job' : ''}`;
-
-/** The one quiet line under the message box in the companion's view (board 11). */
-export interface QuietMeta {
-  /** "Opus 5.5 · Personal": the model and the profile. */
-  left: string;
-  /** "Context 41%", or null before anything is known. */
-  context: string | null;
-  /** The large-context warning applies: the context turns amber and offers Compact. */
-  warn: boolean;
-}
-
-/**
- * The quiet line: the model and profile on the left, the context on the right. The context turns amber, with Compact,
- * only while the large-context warning applies (`large`); the separate warning banner doesn't show in this chat.
- */
-export function quietMeta(model: string | null, profile: string | null, percent: number | null, large: boolean): QuietMeta {
-  return {
-    left: [model ?? 'Default model', profile].filter(Boolean).join(' · '),
-    context: percent !== null ? `Context ${Math.round(percent)}%` : large ? 'Large context' : null,
-    warn: large,
-  };
 }

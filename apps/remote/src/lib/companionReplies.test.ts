@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneAnswerQuotes, phoneJobChips, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -58,3 +58,17 @@ describe('replying on the phone', () => {
   });
 });
 
+describe('phoneJobChips', () => {
+  it('orders needs you, working, then today, and shows an older job only while the chat has items about it', () => {
+    const day = 1_000;
+    const sessions = [
+      { id: 'old', title: 'Old', projectName: 'p', status: 'idle', updatedAt: 1 },
+      { id: 'old-shown', title: 'Old shown', projectName: 'p', status: 'idle', updatedAt: 2 },
+      { id: 'today', title: 'Today', projectName: 'p', status: 'idle', updatedAt: day + 1 },
+      { id: 'working', title: 'Working', projectName: 'p', status: 'working', updatedAt: day + 2 },
+      { id: 'needs', title: 'Needs', projectName: 'p', status: 'needs-you', updatedAt: day + 3 },
+    ];
+    const chips = phoneJobChips(['old', 'old-shown', 'today', 'working', 'needs', 'gone'], sessions, new Set(['old-shown']), day);
+    expect(chips.map((c) => c.sessionId)).toEqual(['needs', 'working', 'today', 'old-shown']);
+  });
+});

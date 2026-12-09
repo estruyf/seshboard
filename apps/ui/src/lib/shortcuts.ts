@@ -1549,15 +1549,6 @@ export const SHORTCUTS = [
     when: inSession,
     where: "composer",
   },
-  {
-    id: "companion.find-job",
-    keys: ["mod+alt+j"],
-    action: "Find a job to filter the chat by",
-    section: "composer",
-    context: "In a companion's chat, outside its view",
-    note: "Opens Jobs ▾ with its search. ⌘J is the terminal",
-    when: inSession,
-  },
 
   // Permissions and questions
   {

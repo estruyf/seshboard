@@ -499,20 +499,3 @@ export function CompanionAskView({ ask, companion, onOpen }: { ask: RemoteCompan
     </div>
   );
 }
-
-/** A run of the companion's tool calls, folded to one grey line ("Checked the computers · show"); open, the usual run. */
-export function PhoneToolFold({ summary, live, children }: { summary: string; live: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const shown = open || live;
-  return (
-    <div data-companion-tools={summary}>
-      <p className="text-meta text-muted">
-        {summary} ·{' '}
-        <button type="button" onClick={() => setOpen(!shown)} aria-expanded={shown} className="min-h-8 underline underline-offset-2 pointer-fine:min-h-0" data-companion-tools-toggle>
-          {shown ? 'hide' : 'show'}
-        </button>
-      </p>
-      {shown && <div className="mt-1">{children}</div>}
-    </div>
-  );
-}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionActivity, activityStateLine, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession } from './companions.ts';
+import { companionActivity, filterActivityRows, companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, isCompanionSession, activityStrip } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -155,11 +155,25 @@ describe('the corner peek', () => {
   });
 });
 
-describe('the Activity card’s state line', () => {
-  it('says its state once: what runs, waits, failed and finished today', () => {
-    expect(activityStateLine({ running: 1, waiting: 0, failed: 0, doneToday: 16, total: 17 })).toBe('1 running · 16 done today');
-    expect(activityStateLine({ running: 0, waiting: 0, failed: 0, doneToday: 17, total: 17 })).toBe('Nothing running · 17 done today');
-    expect(activityStateLine({ running: 2, waiting: 1, failed: 1, doneToday: 0, total: 5 })).toBe('2 running · 1 waiting for you · 1 failed');
-    expect(activityStateLine({ running: 0, waiting: 0, failed: 0, doneToday: 0, total: 0 })).toBe('No sessions yet');
+describe('the Started list of a companion’s Activity', () => {
+  it('lists only working and waiting sessions under Active, and counts the rest as hidden', () => {
+    const row = (sessionId: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId, title: sessionId, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 0 });
+    const rows = [row('a', 'working'), row('b', 'done'), row('c', 'waiting'), row('d', 'failed'), row('e', 'done')];
+    expect(filterActivityRows(rows, 'active')).toEqual({ shown: [rows[0], rows[2]], hidden: 3 });
+    expect(filterActivityRows(rows, 'all')).toEqual({ shown: rows, hidden: 0 });
+    expect(filterActivityRows([row('b', 'done')], 'active')).toEqual({ shown: [], hidden: 1 });
+    expect(filterActivityRows([], 'active')).toEqual({ shown: [], hidden: 0 });
+  });
+});
+
+
+describe('activityStrip', () => {
+  const row = (title: string, state: 'working' | 'waiting' | 'done' | 'failed') => ({ sessionId: title, title, projectRoot: '/p', kind: 'worker' as const, state, startedAt: 1 });
+  it('says what it did last, newest first, at most three parts', () => {
+    expect(activityStrip({ rows: [row('Docs: new pages', 'working'), row('Date library', 'done'), row('Login', 'failed'), row('Old', 'done')], questions: [{ own: true }], line: '' })).toBe('Asked you something · Started Docs: new pages · finished Date library');
+    expect(activityStrip({ rows: [row('Upgrade', 'waiting')], questions: [], line: '' })).toBe('Upgrade waits for you');
+  });
+  it('falls back to its line when it did nothing yet', () => {
+    expect(activityStrip({ rows: [], questions: [], line: 'No sessions yet' })).toBe('No sessions yet');
   });
 });

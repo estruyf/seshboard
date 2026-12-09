@@ -1502,11 +1502,6 @@
       "page": "sessions/orchestrator"
     },
     {
-      "id": "shortcut:companion.find-job",
-      "name": "companion.find-job",
-      "page": "sessions/orchestrator"
-    },
-    {
       "id": "shortcut:composer.mention",
       "name": "composer.mention",
       "page": "new-session/form"
@@ -6123,7 +6118,7 @@
     },
     {
       "id": "feature:companion-view",
-      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, name and one line in the panel are the way to everything with it, and its jobs (the sessions it started) are listed under Needs you (only while something waits), Running and Done today; a job picked there shows only its messages in the chat, with its title and state, and what you send there is about that job, while ↗ or a double-click opens the session; the chat reads like a messaging app, its messages on the left under its head, yours on the right, its tool calls folded to one line and a separator per day, with one quiet line of model, profile and context under the box; Esc goes back from a job to everything, then leaves; its Activity and its agent, profile and reach are in its ⋯ menu; outside its view (its page, and on the phone) a row over its chat filters it by job on one line, never scrolling sideways: All, chips only for live jobs (Needs you, then Running), and Jobs ▾ to find any job by title, grouped into Needs you, Running, Done today and Earlier; a job picked there joins the row as a chip with × and a Showing line; its Activity card says its state once; the rail's counts hide, a chip in the title bar lists what waits elsewhere, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail",
+      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, state and reach in the panel with Chat with it, Needs you, Running and Done today, its chat in the main area with its Activity folded to one line, its questions as cards in the chat with Allow and Not now that fold to one line once answered, and its sessions opened inside the view with a breadcrumb back; the rail's counts hide, a chip in the title bar lists what waits elsewhere, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail",
       "page": "sessions/orchestrator"
     },
     {

@@ -5,7 +5,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AppWindow, ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, SquareArrowDownLeft, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isLargeContext, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, parseAgentMessage, parseSessionUpdate, pathInside, projectPrBase, PROVIDER_NAMES, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun, shortUrl } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -30,10 +30,9 @@ import { companionAddressIn, companionOfFolder } from '../../state/companions.ts
 import { useCompanions } from '../../state/companionsStore.ts';
 import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
 import { CompanionActivity } from '../companions/CompanionActivity.tsx';
-import { CompanionBackButton, CompanionCrumb, CompanionEverythingHeader, CompanionThreadHeader, StartedByMeta } from '../companions/CompanionViewHeader.tsx';
-import { chatTopParts, companionBoxPlaceholder, quietMeta, viewHeaderMode } from '../../state/companionView.ts';
+import { CompanionBackButton, CompanionChatHeader, CompanionCrumb, StartedByMeta } from '../companions/CompanionViewHeader.tsx';
+import { viewHeaderMode } from '../../state/companionView.ts';
 import { useCompanionView } from '../../state/companionViewStore.ts';
-import { showCompanionChat } from '../../state/companionViewActions.ts';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
 import { currentPlatform } from '../../lib/platform.ts';
 import { openInProviderCli, runAndSendOutput, runInTerminal, useTerminals } from '../../state/terminalsStore.ts';
@@ -80,9 +79,7 @@ import { ActionPills } from '../actions/ActionPills.tsx';
 import { useActionsMenu } from '../actions/useActionsMenu.tsx';
 import { CapabilitiesDialog } from '../capabilities/CapabilitiesDialog.tsx';
 import { ChangesPanel, useChangesLayout } from '../changes/ChangesPanel.tsx';
-import { ContextMeter, lastTurnTokens } from '../session/ContextMeter.tsx';
-import { shortModelName } from '../composer/chipFaces.ts';
-import { useProfiles } from '../../state/profilesStore.ts';
+import { ContextMeter } from '../session/ContextMeter.tsx';
 import { LargeContextNotice } from '../session/LargeContextNotice.tsx';
 import { effectiveDock, rightBlocked } from '../terminal/terminalLayout.ts';
 import { useHeight } from '../ui/useHeight.ts';
@@ -131,13 +128,11 @@ import { buildDisplayItems, groupActivity, withCompanionAsks, withTimed, type Re
 import { useCompanionAnswers } from '../../state/companionAnswersStore.ts';
 import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts';
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
+import { startOfDay } from '../../state/companionPanel.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { jobStarts, jobTags } from '../companions/companionJobs.ts';
-import { answerQuotes, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
-import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
-import { JobFilterRow } from '../companions/CompanionJobFilter.tsx';
-import type { JobItem } from '../companions/companionJobs.ts';
-import { chatLayout, type ChatRow } from '../companions/companionChatLayout.ts';
+import { answerQuotes, filterByJob, jobChips, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight } from '../companions/companionReplyState.ts';
+import { CompanionChatContext, CompanionItemFrame, FilterLine, JobChips, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
@@ -547,10 +542,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const viewId = useCompanionView((s) => s.id);
   const viewCompanion = useCompanions((s) => (viewId ? (s.companions.find((c) => c.id === viewId) ?? null) : null));
   const viewMode = viewHeaderMode(viewCompanion, sessionId);
-  // In its chat, the job picked in the panel (its thread), and whether its full Activity shows (the ⋯ menu's).
-  const viewJob = useCompanionView((s) => (viewMode === 'chat' ? s.job : null));
-  const viewActivity = useCompanionView((s) => viewMode === 'chat' && s.activity);
-  const chatTop = chatTopParts(viewMode, viewActivity);
 
   // The catch-up: a briefing on the last turn, as a banner over the conversation.
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
@@ -844,7 +835,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     // ⌘F finds in this conversation (the terminal keeps its own keys).
     if (active && isShortcut(event, 'find') && !(event.target as HTMLElement | null)?.closest?.('.xterm, [data-web-preview-page], [data-browser-address], [data-browser-find], [data-files-viewer], [data-files-search]')) {
       event.preventDefault();
-      openFind();
+      setFindQuery((q) => q ?? '');
+      setFindFocus((n) => n + 1);
     }
     // ⌘⇧↑ / ⌘⇧↓ move between your prompts, also with the rail hidden. Not in the terminal, nor in a field with
     // text, where they select to the start or the end.
@@ -937,9 +929,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const relays = useCompanionRelays(sessionId, chatCompanion !== null);
   const relayItems = useMemo(() => relays.map(relayItem), [relays]);
   const allRenderItems = useMemo<RenderItem[]>(
-    // A companion's chat always folds its tool calls (board 11), whatever Settings says for sessions.
-    () => withTimed(withCompanionAsks(toolActivity === 'summary' || chatCompanion ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), relayItems.length ? [...inlineItems, ...relayItems] : inlineItems),
-    [items, toolActivity, chatCompanion, memoryFolders, folded, companionAsks, inlineItems, relayItems],
+    () => withTimed(withCompanionAsks(toolActivity === 'summary' ? groupActivity(items, (item) => item.kind === 'tool' && memoryWriteOf(item.name, item.input, memoryFolders) !== null, folded) : items, companionAsks), relayItems.length ? [...inlineItems, ...relayItems] : inlineItems),
+    [items, toolActivity, memoryFolders, folded, companionAsks, inlineItems, relayItems],
   );
   const started = chatCompanion?.started;
   const jobs = useMemo(() => {
@@ -961,9 +952,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     },
     [jobs],
   );
-  // In the companion's view, the job picked in its panel; elsewhere, the chip picked over the chat.
-  const chipFilter = useCompanionReplies((s) => (chatCompanion ? (s.filters.get(chatCompanion.id) ?? null) : null));
-  const jobFilter = viewMode === 'chat' ? viewJob : chipFilter;
+  const jobFilter = useCompanionReplies((s) => (chatCompanion ? (s.filters.get(chatCompanion.id) ?? null) : null));
   const renderItems = useMemo<RenderItem[]>(
     () => (jobFilter && jobs ? filterByJob(allRenderItems, jobOfRender, jobFilter, jobs.starts.get(jobFilter) ?? null) : allRenderItems),
     [allRenderItems, jobFilter, jobs, jobOfRender],
@@ -1343,8 +1332,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (!jumpRequest) return;
     const target = jumpTarget(renderItems, allRenderItems, jumpRequest.key);
     if ('filtered' in target) {
-      if (viewMode === 'chat') showCompanionChat();
-      else if (chatCompanion) useCompanionReplies.getState().setFilter(chatCompanion.id, null);
+      if (chatCompanion) useCompanionReplies.getState().setFilter(chatCompanion.id, null);
       return;
     }
     if ('missing' in target) {
@@ -1385,17 +1373,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     follow(false);
     virtualizer.scrollToIndex(index, { align: 'auto' });
   }, [replyHighlight]);
-  // Where each item sits in the companion's chat (board 11): its side, the head on the first of a run, the days.
-  const chatRows = useMemo(() => {
-    if (!chatCompanion) return new Map<string, ChatRow>();
-    const rows = chatLayout(renderItems, jobOfRender, Date.now(), jobFilter !== null);
-    return new Map(renderItems.map((item, i) => [item.key, rows[i]!]));
-  }, [chatCompanion, renderItems, jobOfRender, jobFilter]);
   const startReply = useStableCallback((key: string, route: 'companion' | 'session' = 'companion') => {
     if (!jobs) return;
     const item = items.find((i) => i.key === key) ?? allRenderItems.find((i) => i.key === key);
-    // Inside a job's thread a reply is about that job, also to the message that started it.
-    const job = jobs.byKey.get(key) ?? viewJob ?? null;
+    const job = jobs.byKey.get(key) ?? null;
     const target = item ? replyTargetOf(item, job ? { sessionId: job, title: jobs.titles.get(job) ?? 'A session' } : null) : null;
     if (!target) return;
     useCompanionReplies.getState().start(sessionId, { ...target, route: target.update && target.to.job ? route : 'companion' });
@@ -1413,22 +1394,18 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             reply: startReply,
             jump: (key) => useCompanionReplies.getState().jumpTo(sessionId, key),
             highlighted: replyHighlight,
-            rowOf: (key) => chatRows.get(key) ?? null,
-            activeKey: activeGroupKey,
           }
         : null,
-    [chatCompanion, jobs, sessionId, startReply, replyHighlight, chatRows, activeGroupKey],
+    [chatCompanion, jobs, sessionId, startReply, replyHighlight],
   );
-  // The job filter over the chat (board 13): every job it started, by state, for the live chips and Jobs ▾.
+  // The chips over the chat: its jobs by state, those older than today only while the chat has items about them.
   const statusOf = useStatusOf();
   const rows = useRows((s) => s.rows);
-  const jobItems = useMemo<JobItem[]>(() => {
-    if (!chatCompanion) return [];
+  const chips = useMemo(() => {
+    if (!chatCompanion || !jobs) return [];
     const at = new Map(rows.map((r) => [r.id, r.updatedAt]));
-    return chatCompanion.started
-      .filter((s) => s.kind === 'worker' || s.kind === 'orchestrator')
-      .map((s) => ({ id: s.sessionId, title: s.title, project: s.projectRoot, status: statusOf(s.sessionId), at: at.get(s.sessionId) ?? s.startedAt }));
-  }, [chatCompanion, statusOf, rows]);
+    return jobChips(chatCompanion.started.filter((s) => s.kind === 'worker' || s.kind === 'orchestrator'), statusOf, (id) => at.get(id) ?? null, new Set(jobs.byKey.values()), startOfDay(Date.now()));
+  }, [chatCompanion, jobs, statusOf, rows]);
   const pickJob = useStableCallback((job: string | null) => chatCompanion && useCompanionReplies.getState().setFilter(chatCompanion.id, job));
   const replyDraft = useCompanionReplies((s) => (chatCompanion ? (s.drafts.get(sessionId) ?? null) : null));
   // The message box in a companion's chat: ⌥↑ and ⌥↓ move a highlight through the messages while it is empty, R
@@ -1452,11 +1429,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // mounted count too; the highlights are drawn on the rows that are.
   const [findQuery, setFindQuery] = useState<string | null>(null);
   const [findFocus, setFindFocus] = useState(0);
-  /** Opens the find bar (⌘F, the companion view's Find), or focuses it again. */
-  const openFind = useStableCallback(() => {
-    setFindQuery((q) => q ?? '');
-    setFindFocus((n) => n + 1);
-  });
   const [findCurrent, setFindCurrent] = useState(-1);
   const findOwner = useId();
   const matches = useMemo(() => (findQuery === null ? [] : findMatches(renderItems, findQuery)), [findQuery, renderItems]);
@@ -1736,9 +1708,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         return;
       }
       text = out.prompt;
-    } else if (!fork && !ungated && chatCompanion && viewJob && text.trim()) {
-      // From a job's thread in the companion's view: about that job, quoting nothing (board 12).
-      text = threadMessage(text, { sessionId: viewJob, title: jobs?.titles.get(viewJob) ?? 'A session' });
     }
     // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
     const addressed = fork ? null : companionAddressIn(text, useCompanions.getState().companions, sessionId);
@@ -2246,38 +2215,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       ),
     [foldFooter, sessionId, contextLive, messages, compact, usageLines, otherProvider],
   );
-  // In the companion's view the tray folds into one quiet line (board 11): the model and profile, and the context,
-  // amber with Compact only while the large-context warning applies.
-  const contextWarning = usePreferences((s) => s.prefs.contextWarning);
-  const hostModels = useHosts((s) => s.models);
-  const profileName = useProfiles((s) => (s.profiles.length > 1 && profileId ? (s.profiles.find((p) => p.id === profileId)?.name ?? null) : null));
-  const boxQuiet = useMemo(() => {
-    if (viewMode !== 'chat') return undefined;
-    const value = activeHost ? (activeHost.model ?? null) : (savedModel ?? null);
-    const model = value ? shortModelName(findModelOption(hostModels, value)?.displayName ?? value) : null;
-    const tokens = contextLive?.tokens ?? lastTurnTokens(messages);
-    const meta = quietMeta(model, profileName, contextLive?.percent ?? null, !running && tokens !== null && isLargeContext(tokens, contextWarning));
-    return (
-      <>
-        <span className="min-w-0 truncate" data-composer-quiet-model>
-          {meta.left}
-        </span>
-        {meta.context && (
-          <span className={`ml-auto shrink-0 tabular-nums ${meta.warn ? 'text-caution' : ''}`} data-composer-quiet-context={meta.warn ? 'warn' : 'ok'}>
-            {meta.context}
-            {meta.warn && (
-              <>
-                {' · '}
-                <button type="button" onClick={compact} className="underline underline-offset-2 hover:text-text" data-composer-quiet-compact>
-                  Compact
-                </button>
-              </>
-            )}
-          </span>
-        )}
-      </>
-    );
-  }, [viewMode, activeHost, savedModel, hostModels, contextLive, messages, profileName, running, contextWarning, compact]);
   const closeChangesHere = useStableCallback(() => closeChanges(sessionId));
   const changesShared = right.tabs || halfPanel;
   const changesSharedWidth = useMemo(() => (changesShared ? { width: panelWidth, setWidth: setRightWidth } : undefined), [changesShared, panelWidth, setRightWidth]);
@@ -2296,7 +2233,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         data-pane-active={tiled ? active : undefined}
       >
         {viewMode === 'chat' && viewCompanion ? (
-          viewJob ? <CompanionThreadHeader companion={viewCompanion} job={viewJob} onFind={openFind} /> : <CompanionEverythingHeader companion={viewCompanion} onFind={openFind} />
+          <CompanionChatHeader companion={viewCompanion} />
         ) : (
         <>
         {viewMode === 'inside' && viewCompanion && <CompanionBackButton companion={viewCompanion} />}
@@ -2546,10 +2483,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           {!terminalMaximized && <ParentStepTree sessionId={sessionId} />}
           {/* An orchestrator's sessions, by what needs you first. */}
           {!terminalMaximized && <OrchestratorOverview sessionId={sessionId} />}
-          {/* In the companion's view its panel lists the jobs, so the chat has no Activity line and no chips; the ⋯ menu's Activity shows the full card. */}
-          {!terminalMaximized && chatTop.activity === 'card' && <CompanionActivity sessionId={sessionId} />}
-          {!terminalMaximized && chatTop.activity === 'from-menu' && <CompanionActivity sessionId={sessionId} compact onClose={() => useCompanionView.setState({ activity: false })} />}
-          {!terminalMaximized && chatValue && chatTop.chips && <JobFilterRow jobs={jobItems} picked={jobFilter} onPick={pickJob} active={active} />}
+          {!terminalMaximized && <CompanionActivity sessionId={sessionId} compact={viewMode === 'chat'} />}
+          {!terminalMaximized && chatValue && <JobChips chips={chips} selected={jobFilter} onPick={pickJob} />}
           {!terminalMaximized && <StepTopLines sessionId={sessionId} />}
           <CompanionChatContext.Provider value={chatValue}>
           <MessageActionsContext.Provider value={messageActions}>
@@ -2613,6 +2548,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 </div>
               ) : (
                 <>
+                {jobFilter && chatValue && <FilterLine title={chatValue.titleOf(jobFilter)} onShowAll={() => pickJob(null)} />}
                 <div ref={setListEl} className="relative mx-auto max-w-3xl px-6" style={{ height: virtualizer.getTotalSize() }}>
                   {virtualizer.getVirtualItems().map((row) => (
                     <div
@@ -2762,12 +2698,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-col gap-2 px-6 pt-3 pb-3 @max-[860px]:px-4 @max-[560px]:px-3 @max-[560px]:pt-2 @max-[560px]:pb-2">
               {/* Hidden while nothing in it shows (mods' bands render an empty, hidden element), so it adds no gap. */}
               <div className="-m-1 hidden min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-2 overflow-y-auto p-1 has-[>:not([hidden]):not(:empty)]:grid" data-composer-notes>
-                {((viewMode !== 'chat' && actionsMenu.openEditor) || showTodos || backgroundTasks.length > 0 || keepAwake) && (
+                {(actionsMenu.openEditor || showTodos || backgroundTasks.length > 0 || keepAwake) && (
                   <div className="grid gap-1.5">
                     {/* The project's actions on the left; Claude's task list and its background tasks on the right, as small pills. The task list opens below them. */}
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      {/* Not in the companion's view: its chat has no project actions (board 11). */}
-                      {viewMode !== 'chat' && <ActionPills actions={actionsMenu} />}
+                      <ActionPills actions={actionsMenu} />
                       <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
                         {showTodos && (
                           <Pill
@@ -2872,7 +2807,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   </Notice>
                 )}
                 <AutoSuggestNote sessionId={sessionId} pick={autoPick} items={items} contextTokens={host?.contextTokens ?? null} />
-                {viewMode !== 'chat' && <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />}
+                <LargeContextNotice sessionId={sessionId} live={contextLive} host={host} messages={messages} working={running} chosenModel={activeHost ? (activeHost.model ?? null) : !restart && (!registryLive || leftover) ? savedModel : undefined} onCompact={compact} />
                 {autoPick && <AutoPickPopover sessionId={sessionId} pick={autoPick} items={items} cwd={cwd} />}
                 {actionsMenu.overlays}
                 {restored && (
@@ -2921,8 +2856,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   placeholder={
                     replyDraft && chatCompanion && replyStrip(replyDraft, chatCompanion.name).placeholder
                       ? replyStrip(replyDraft, chatCompanion.name).placeholder!
-                      : viewMode === 'chat' && viewCompanion
-                      ? companionBoxPlaceholder(viewCompanion.name, viewJob !== null)
                       : replying && !running && !otherProvider
                       ? replyPlaceholder(title)
                       : runPlaceholder && !running && !otherProvider
@@ -2960,7 +2893,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                   usage={boxUsage}
                   meter={boxMeter}
                   alert={boxAlert}
-                  quiet={boxQuiet}
                 />
               </div>
               )}
