@@ -1,3 +1,4 @@
+import { WaitingElsewhereChip } from '../companions/WaitingElsewhere.tsx';
 import { ArrowLeft, ArrowRight, MoreHorizontal, PanelLeft, PanelRight, Search } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { currentPlatform } from '../../lib/platform.ts';
@@ -61,6 +62,8 @@ export function TitleBar({ inert = false }: { inert?: boolean }) {
           {gotoKeys}
         </span>
       </button>
+      {/* A companion's view (#424): what waits outside it, in place of the rail's counts. */}
+      <WaitingElsewhereChip />
       <div className="flex min-w-60 shrink-0 items-center justify-end gap-0.5">
         <DoNotDisturbSign />
         {/* Settings › Attention: the mode and when you last looked; its menu switches modes, and holds the notifications bell's switches. */}

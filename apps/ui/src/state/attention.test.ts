@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { LiveSession, SessionSummary } from '@seshboard/protocol/client';
 import type { SessionRowData } from './sessionsStore.ts';
-import { attentionOf, byLongestWait, oldestRequest, waitingFor } from './attention.ts';
+import { attentionOf, byLongestWait, nextWaiting, oldestRequest, waitingFor } from './attention.ts';
+import type { RemoteRowInfo } from './remoteRows.ts';
+import { isActive } from './sidebarRows.ts';
 import type { WaitingRequest } from './sidebarOrder.ts';
 
 const NOW = 1_000_000_000;
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 
 const row = (id: string, over: Partial<SessionRowData> = {}): SessionRowData => ({
   id,
@@ -84,5 +87,47 @@ describe('byLongestWait', () => {
   });
   it('keeps the order without waiting time', () => {
     expect(byLongestWait(rows, requests, NOW, false)).toEqual({ rows, totalMs: null });
+  });
+});
+
+describe('a row in Done does not wait', () => {
+  const ARCHIVE_DAYS = 3;
+  const remote = (status: RemoteRowInfo['status'], done: RemoteRowInfo['done'] = null) =>
+    ({ computerId: 'm1', computerName: 'mystic', sessionId: 's', projectId: 'p', projectName: 'app', status, waitingTool: null, workingSince: null, profile: null, offline: false, lastSeen: null, done }) as RemoteRowInfo;
+
+  it('unread and marked done by hand: no review, and "Next:" skips it', () => {
+    const done = row('done', { unread: true, updatedAt: NOW - 28 * DAY, archivedAt: NOW - 27 * DAY });
+    expect(isActive(done, NOW, ARCHIVE_DAYS)).toBe(false);
+    expect(waitingFor(done, [], NOW)).toBeNull();
+    expect(attentionOf(done, [])).toBeNull();
+    const other = row('other', { unread: true, updatedAt: NOW - 5 * MIN });
+    expect(nextWaiting([done, other], [], null, NOW)?.row.id).toBe('other');
+    expect(nextWaiting([done], [], null, NOW)).toBeNull();
+    expect(byLongestWait([done, other], [], NOW, true).totalMs).toBe(5 * MIN);
+  });
+  it('marked done, then new activity: back in the list, and it waits again', () => {
+    const back = row('back', { unread: true, updatedAt: NOW - 10 * MIN, archivedAt: NOW - DAY });
+    expect(isActive(back, NOW, ARCHIVE_DAYS)).toBe(true);
+    expect(waitingFor(back, [], NOW)?.state).toBe('review');
+  });
+  it('unread past the archive days: unread keeps it in the list, so it still waits, as the sidebar shows it', () => {
+    const old = row('old', { unread: true, updatedAt: NOW - 30 * DAY });
+    expect(isActive(old, NOW, ARCHIVE_DAYS)).toBe(true);
+    expect(waitingFor(old, [], NOW)).toEqual({ state: 'review', since: NOW - 30 * DAY, ms: 30 * DAY });
+  });
+  it('unread past the archive days and marked done: not waiting', () => {
+    const old = row('old', { unread: true, updatedAt: NOW - 30 * DAY, archivedAt: NOW - 29 * DAY });
+    expect(isActive(old, NOW, ARCHIVE_DAYS)).toBe(false);
+    expect(waitingFor(old, [], NOW)).toBeNull();
+  });
+  it('another computer\'s session in Done (by hand or by age) does not wait; one it lists does', () => {
+    expect(waitingFor(row('r1', { remote: remote('unread', { inactive: false, steps: 0 }) }), [], NOW)).toBeNull();
+    expect(waitingFor(row('r2', { remote: remote('unread', { inactive: true, steps: 0 }) }), [], NOW)).toBeNull();
+    expect(waitingFor(row('r3', { remote: remote('error', { inactive: false, steps: 0 }) }), [], NOW)).toBeNull();
+    expect(waitingFor(row('r4', { remote: remote('unread') }), [], NOW)?.state).toBe('review');
+  });
+  it('a question still waits, whatever the row\'s archive state', () => {
+    const asked = row('asked', { live: live('needs-you'), archivedAt: NOW });
+    expect(waitingFor(asked, [request('asked', 'AskUserQuestion', NOW - MIN)], NOW)?.state).toBe('question');
   });
 });

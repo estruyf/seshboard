@@ -317,6 +317,12 @@ A session that hands work to other sessions: you send it tasks, it starts a sess
 - ✅ **Core:** Run as › Orchestrator in New session (`session.create`'s `orchestrator`); the `orchestrator` MCP server every agent starts (`apps/desktop/src/orchestratorMcp/`), its bridge and tools (`packages/engine/src/orchestrator/`: `start_session`, `list_sessions`, `read_session`, `message_session`); starts held by the focus and usage limits in the queue; `orchestrators` and `orchestrator_workers` (migration v62, user data); a Session update to the orchestrator when a started session's turn ends; the overview above its conversation, its sessions under its row, the way back in a started session's header; Orchestrator instructions per project (`ProjectDefaults.orchestratorInstructions`); *Go to orchestrator*.
 - Not yet: Ready for review and Landing from the pull request's review state, pausing a project, marking a session resolved, a pipeline as one of its tasks, the overview on other computers and the phone, and a check against a real Codex.
 
+### 5.13 Companions
+
+An agent you name that stays in Seshboard, works across your projects, keeps its own notes and looks for work while you are away. Separate from the orchestrator, which runs one job. Plan in [docs/companion.md](docs/companion.md). Across computers it builds on #419.
+
+- Not yet: everything (planned in five phases: core, address and phone, activity and rules, background look, across computers).
+
 ### v0.2: power features
 - ✅ **Embedded terminal** per session (xterm.js on node-pty), plus a raw `claude` TUI tab for anything the GUI doesn't cover (including mods). Built ahead of schedule; project actions will reuse it.
 - **Diff panel:** the session's git diff against its starting point, with stage, revert and **rewind to message** (`rewindFiles`).

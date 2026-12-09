@@ -216,6 +216,15 @@ export class SyncService {
     void this.syncNow('session').catch(() => {});
   }
 
+  /**
+   * A project linked, ignored or kept here by hand: the status goes out at once, so the issue it fixes leaves Settings ›
+   * Sync now, not after the sync it queues (a Git pull and push take seconds, and a second change waits for both runs).
+   */
+  projectsChanged(): void {
+    this.emit();
+    this.queue('link', 0);
+  }
+
   /** Runs a sync now; one already running gets one more after it. */
   /**
    * Syncs a held item as it is now: you looked and it holds no secret. Kept by the hash of its files, so a later change
@@ -590,6 +599,7 @@ export class SyncService {
         issues.push({ key: `canvas:${itemId}`, kind: 'canvasConflict', label: `${canvasNameOf(itemId) ?? itemId} changed on ${c.device} and here`, detail: 'This device runs its own version until you choose which to keep.', itemId, projectId: null });
       }
       if (this.lastBackend?.signIn) issues.push({ key: 'signIn', kind: 'signIn', label: 'Git sign-in for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
+      if (this.lastBackend?.signing) issues.push({ key: 'signing', kind: 'signing', label: 'Commit signing for the sync repository', detail: this.lastBackend.error, itemId: null, projectId: null });
       if (this.stateNow === 'needsUpdate' || this.problems.some((p) => p.problem === 'newer')) issues.push({ key: 'tooOld', kind: 'appTooOld', label: 'Update Seshboard to read newer synced items', detail: null, itemId: null, projectId: null });
     }
     return {

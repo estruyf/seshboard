@@ -71,6 +71,8 @@ interface SessionsState {
   patchSummary(id: string, patch: Partial<Pick<SessionSummary, 'unread' | 'viewedAt' | 'archivedAt' | 'note'>>): void;
   /** Shows a session in the active pane (or focuses the pane already showing it). */
   select(id: string | null): void;
+  /** Shows a session alone, in one pane (a companion's view: its chat, or one of its sessions). */
+  showAlone(id: string): void;
   /** Opens a session in a new pane next to the active one (`planOpen`); with no room, says so in a toast instead. */
   openBeside(id: string): void;
   /** Drops a session on a part of a pane or along an edge of the window (`planDrop`): one already open moves there, a new one docks (or replaces a pane's session in its centre). With no room, says so. */
@@ -157,6 +159,10 @@ export const useSessions = create<SessionsState>()((set) => ({
   select: (id) => {
     if (id && showElsewhere(id)) return;
     set((s) => ({ ...apply(s, panes.showSession(now(s), id)), view: 'session' }));
+  },
+  showAlone: (id) => {
+    if (showElsewhere(id)) return;
+    set((s) => ({ ...apply(s, panes.showSession(panes.NO_PANES, id)), view: 'session' }));
   },
   openBeside: (id) => {
     if (showElsewhere(id)) return;

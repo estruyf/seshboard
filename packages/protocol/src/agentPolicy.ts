@@ -8,13 +8,21 @@ import type { PermissionMode } from './host.ts';
  */
 
 /**
- * Each level includes the one before: no agent calls, starting sessions (as before #419), finding and reading them,
- * and messaging the sessions they started and waiting for their replies.
+ * Each level includes the one before: no agent calls, starting sessions and reading and waiting for the ones the asking
+ * session started (#419 started without that, before the fix), finding and reading any session, and messaging the
+ * sessions they started and waiting for their replies.
  */
 export const AGENT_LEVELS = ['off', 'start', 'read', 'message'] as const;
 export type AgentLevel = (typeof AGENT_LEVELS)[number];
-/** What an agent's call needs. */
-export type AgentNeed = Exclude<AgentLevel, 'off'>;
+/**
+ * What an agent's call needs: a level, `readOwn`, reading (and waiting for) a session the asking session started
+ * itself, which Start allows, or `companion`, handing work to a companion's chat: the Message level and the policy's
+ * `companionWork`. The computer the session runs on decides each from its own records.
+ */
+export type AgentNeed = Exclude<AgentLevel, 'off'> | 'readOwn' | 'companion';
+
+/** The level a need takes: reading a session you started needs only Start, handing work to a companion Message. */
+const levelOf = (need: AgentNeed): AgentLevel => (need === 'readOwn' ? 'start' : need === 'companion' ? 'message' : need);
 
 /** The modes a policy can cap a started session at; `none`: the mode it would get there anyway (never bypass). */
 export const AGENT_MODE_CAPS = ['none', 'default', 'acceptEdits', 'auto'] as const;
@@ -26,10 +34,23 @@ export interface AgentPolicy {
   projects: 'all' | string[];
   /** The highest mode a session an agent starts runs with. Never bypass. */
   modeCap: AgentModeCap;
+  /**
+   * Companions here take work from that computer's agents: a message into a companion's chat, which it then does with
+   * its own projects, rules and sessions. Needs the Message level too. Off (or left out, as an older Seshboard sends it)
+   * until the user turns it on for that computer, on the computer that does the work.
+   */
+  companionWork?: boolean;
+  /**
+   * Sessions here take your approvals passed on by that computer's agents (`message_session` with `on_behalf_of_user`):
+   * a text you allowed on a card there arrives as your own words, to a session that very agent started here. Needs the
+   * Message level too. Off (or left out, as an older Seshboard sends it) until the user turns it on for that computer,
+   * on the computer the session runs on: the other computer's card is a promise this one can only take on trust.
+   */
+  relayApprovals?: boolean;
 }
 
 /** A computer nobody set a policy for: what agents could do before #419 (start), in the mode the session would get there. */
-export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none' };
+export const DEFAULT_AGENT_POLICY: AgentPolicy = { level: 'start', projects: 'all', modeCap: 'none', companionWork: false, relayApprovals: false };
 
 const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
 
@@ -40,12 +61,28 @@ const rank = (level: AgentLevel) => AGENT_LEVELS.indexOf(level);
  */
 export function agentRefusal(policy: AgentPolicy, need: AgentNeed, projectId: string | null, enabled: boolean, computer: string, side: 'in' | 'out' = 'in'): string | null {
   if (!enabled) return side === 'in' ? `Agents across computers are off on ${computer}. The user turns them on in Settings › Remote there.` : 'Agents across computers are off on this computer. The user turns them on in Settings › Remote.';
-  if (rank(policy.level) < rank(need)) {
-    const what = need === 'start' ? 'start sessions' : need === 'read' ? 'find or read sessions' : 'message sessions';
+  if (rank(policy.level) < rank(levelOf(need))) {
+    const what = need === 'start' ? 'start sessions' : need === 'readOwn' ? 'read the sessions they started' : need === 'read' ? 'find or read sessions' : need === 'companion' ? 'hand work to companions' : 'message sessions';
     return side === 'in' ? `Agents may not ${what} on ${computer}. The user allows it in Settings › Remote › Paired devices there.` : `Agents here may not ${what} on ${computer}. The user allows it in Settings › Remote › Other computers.`;
   }
+  // The level allows messages, but handing work to a companion is its own choice, made where the work is done.
+  if (need === 'companion' && policy.companionWork !== true) return side === 'in' ? `Companions on ${computer} don’t take work from this computer’s agents. The user allows it in Settings › Remote › Paired devices there (Companions take work).` : `Companions on ${computer} don’t take work from agents here.`;
   if (projectId !== null && policy.projects !== 'all' && !policy.projects.includes(projectId)) return `Agents may not use this project on ${computer}. The user picks the projects in Settings › Remote › Paired devices there.`;
   return null;
+}
+
+/**
+ * Why a relayed approval (`on_behalf_of_user`) from a paired computer's agents is refused on `computer`, by its policy
+ * for that computer: the Message level and `relayApprovals`. Null when it may go. `from`: that computer's name, as
+ * `computer` knows it; null when the sending computer checks ahead, by what `agents.policy` said. Whether the asking
+ * agent started the session is the receiving computer's own check, from its records.
+ */
+export function relayRefusal(policy: AgentPolicy, projectId: string | null, enabled: boolean, computer: string, from: string | null): string | null {
+  const refused = agentRefusal(policy, 'message', projectId, enabled, computer);
+  if (refused) return refused;
+  if (policy.relayApprovals === true) return null;
+  const setting = from ? `Accept your approvals passed on from ${from}` : 'Accept your approvals passed on from …, for this computer';
+  return `${computer} doesn’t take your approvals passed on from ${from ?? 'this computer'}. The user turns on ${setting} in Settings › Remote › Paired devices on ${computer}, or tells that session themselves.`;
 }
 
 /** The lower of two levels: what agents here may do there is what both computers allow. */

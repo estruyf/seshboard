@@ -59,6 +59,7 @@ import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Kbd } from '../ui/Kbd.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
+import { CompanionPanel } from '../companions/CompanionPanel.tsx';
 import { inWorktree } from '../worktree/branchMenu.ts';
 import { ProjectFilter, useProjectIconEntries, type RemoteProjectSummary, type SourceSummary } from './ProjectMenu.tsx';
 import { Menu } from '../Menu.tsx';
@@ -77,7 +78,7 @@ import { CompanionsIntro } from './CompanionsIntro.tsx';
 import { useDeviceAnnouncement } from '../remote/ConnectedDevices.tsx';
 import { ComputerChip, useComputerTint } from '../computers/ComputerChip.tsx';
 import { useComputers } from '../../state/computersStore.ts';
-import { filterBySource, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
+import { filterBySource, isRemoteCompanionChat, markFromOthers, offlineLine, THIS_COMPUTER } from '../../state/remoteRows.ts';
 import { openRow, useRemoteRowSplit, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
 import { ATTENTION_LABEL, waitedText, waitedWords, type AttentionState } from '@seshboard/protocol/client';
 import { oldestRequest, waitingFor as waitOfRow } from '../../state/attention.ts';
@@ -566,6 +567,8 @@ export const SessionRow = memo(function SessionRow({
     'data-picked': picked || undefined,
     'data-has-draft': draft !== null || undefined,
     'data-attention': att?.state,
+    // A companion owns the attention of a session it started (#424): never unread here.
+    'data-companion-started': data.summary?.startedByCompanion ? true : undefined,
     'aria-label': [sessionRowLabel({ attention: att ? { word: ATTENTION_LABEL[att.state], waited: att.ms === null ? null : waitedWords(att.ms) } : null, title: data.title, project: projectName, status, pinned: data.pinned, archived: doneText, note, left: leftLines, reminder: reminderText, picked, beside, ownWindow, draft: draft !== null, agent, pipeline: runShown ? (runRow ? runRowLine(runShown, null) : parentRunLine(runShown, null)) : null, updatedAt: data.updatedAt, now }), scheduled ? 'from a schedule' : null, data.summary && isOtherProviderSession(data.summary) ? `${PROVIDER_NAMES[providerOf(data.summary)]} session` : null, triggered !== null ? `started by ${triggered || 'a trigger'}` : null, limitText, ...opened.map((kind) => `${kind} open`)].filter(Boolean).join(', '),
     onClick: (e: MouseEvent) => onClick(e, data),
     // A middle-click archives a finished session, as closing a tab would.
@@ -918,7 +921,10 @@ export function Sidebar() {
   // Other computers' sessions sit in the same groups; the Computers filter can leave out any computer, this one too.
   // A computer set to Mine leaves out the others' sessions there (its chip's menu counts them); a search still finds
   // them, marked as theirs.
-  const { shown: remoteRows, hidden: othersRows } = useRemoteRowSplit();
+  // Another computer's companion chats are in the Companions section too, as this computer's are.
+  const remoteSplit = useRemoteRowSplit();
+  const remoteRows = useMemo(() => remoteSplit.shown.filter((row) => !isRemoteCompanionChat(row)), [remoteSplit.shown]);
+  const othersRows = useMemo(() => remoteSplit.hidden.filter((row) => !isRemoteCompanionChat(row)), [remoteSplit.hidden]);
   const hidden = useComputers((s) => s.hidden);
   const searchingOthers = search.trim() !== '' && othersRows.length > 0;
   const merged = useMemo(
@@ -1782,6 +1788,8 @@ export function Sidebar() {
       {showTabs && <BrowserTabList />}
       {viewList && <div ref={setSlot} className="flex min-h-0 flex-1 flex-col" data-panel-view={list} data-panel-projects={list === 'projects' || undefined} />}
       {list === 'canvases' && <CanvasList />}
+      {/* A companion's view (#424): only its world. */}
+      {list === 'companion' && <CompanionPanel />}
       {list === 'running' && (
         <div className="flex min-h-0 flex-1 flex-col" data-panel-running>
           <div className="flex h-10 shrink-0 items-center px-2">

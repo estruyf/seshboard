@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { RemoteCompanion, RemoteCompanionAsk } from '@seshboard/protocol/remote-client';
-import { ASK_FACE, askLine, boxFaceImage, withCompanionAsks, companionActivity, companionBadge, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
+import { chatPlaces, jobChips, jobGroups, toolSummary, type RemoteCompanion, type RemoteCompanionAsk, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { phoneThreadMessage } from './companionReplies.ts';
+import type { TranscriptItem } from './steps.ts';
+import { ASK_FACE, askLine, boxFaceImage, phoneChatPlaceholder, phoneChatSide, phoneJobItems, phoneToolNames, withCompanionAsks, companionBadge, companionPanelView, computerLabel, companionLine, companionOfPrompt, companionSessionKeys, companionStarting, listCompanions, stripOrder, faceImage, phoneFace } from './companions.ts';
 
+const NOW = new Date(2026, 11, 7, 15, 0).getTime();
 const companion = (over: Partial<RemoteCompanion> = {}): RemoteCompanion => ({ id: 'c1', name: 'Nova', sessionId: 'own', projects: 'All projects', paused: false, state: 'idle', working: 0, needsYou: 0, started: [], ...over });
 
 describe('companions on the phone', () => {
@@ -37,16 +40,57 @@ describe('companions on the phone', () => {
     expect(companionOfPrompt([nova!], 'b:w1')).toBeNull();
   });
 
-  it('makes its Activity from the computer’s list', () => {
+  it('shows its panel from an older computer: what the list holds, sorted as on the computer', () => {
     const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2', 'gone'] })] } }]);
     const list = [
-      { id: 'a:w1', title: 'Fix', projectName: 'app', status: 'working', updatedAt: 1 },
-      { id: 'a:w2', title: 'Docs', projectName: 'site', status: 'needs-you', updatedAt: 2 },
+      { id: 'a:w1', title: 'Fix', projectName: 'app', status: 'working', updatedAt: NOW - 10 },
+      { id: 'a:w2', title: 'Docs', projectName: 'site', status: 'idle', updatedAt: NOW - 20 },
     ];
-    const activity = companionActivity(nova!, list, [{ sessionId: 'a:w2' }, { sessionId: 'a:own' }, { sessionId: 'a:w2' }]);
-    expect(activity.rows.map((r) => [r.key, r.state])).toEqual([['a:w2', 'waiting'], ['a:w1', 'working']]);
-    expect(activity.questions).toEqual(['a:w2', 'a:own']);
-    expect(activity.line).toBe('1 working · 2 waiting for you');
+    const panel = companionPanelView(nova!, list, [{ sessionId: 'a:w2' }, { sessionId: 'a:own' }, { sessionId: 'a:w2' }], NOW);
+    expect(panel.ownAsks).toBe(true);
+    expect(panel.needs.map((r) => [r.key, r.state, r.openKey])).toEqual([['a:w2', 'waiting', 'a:w2']]);
+    expect(panel.running.map((r) => [r.key, r.state, r.computer])).toEqual([['a:w1', 'working', null]]);
+    expect(panel.line).toBe('1 working · 2 waiting for you');
+  });
+
+  it('lists the sessions it started on other computers, labelled with the computer and their last state there', () => {
+    const [nova] = listCompanions([
+      {
+        id: 'a',
+        sessions: {
+          companions: [
+            companion({
+              started: ['w1', 'remote:m1:x1', 'remote:m1:x2', 'remote:m2:x3'],
+              startedSessions: [
+                { id: 'w1', title: 'Local fix', startedAt: NOW - 100 },
+                { id: 'remote:m1:x1', title: 'Windows smoke', startedAt: NOW - 90, computer: { name: 'mystic', offline: false, status: 'working', unread: false, asking: false, projectName: 'app', updatedAt: NOW - 5 } },
+                { id: 'remote:m1:x2', title: 'Build there', startedAt: NOW - 80, computer: { name: 'mystic', offline: false, status: 'idle', unread: false, asking: true, projectName: 'app', updatedAt: NOW - 50 } },
+                { id: 'remote:m2:x3', title: 'Old box', startedAt: NOW - 70, computer: { name: 'studio', offline: true, status: 'working', unread: false, asking: false, projectName: 'site', updatedAt: NOW - 60 } },
+              ],
+            }),
+          ],
+        },
+      },
+    ]);
+    const panel = companionPanelView(nova!, [{ id: 'a:w1', title: 'Local fix', projectName: 'app', status: 'idle', updatedAt: NOW - 30 }], [], NOW);
+    expect(panel.needs.map((r) => [r.key, r.computer?.name])).toEqual([['a:remote:m1:x2', 'mystic']]);
+    // Offline: the state it last had, not dropped.
+    expect(panel.running.map((r) => [r.title, r.computer])).toEqual([
+      ['Windows smoke', { name: 'mystic', offline: false }],
+      ['Old box', { name: 'studio', offline: true }],
+    ]);
+    expect(panel.running.every((r) => r.openKey === null)).toBe(true);
+    expect(panel.doneToday.map((r) => [r.key, r.openKey])).toEqual([['a:w1', 'a:w1']]);
+    expect(panel.line).toBe('2 working · 1 waiting for you');
+    expect(computerLabel({ name: 'mystic', offline: false })).toBe('on mystic');
+    expect(computerLabel({ name: 'studio', offline: true })).toBe('on studio, offline');
+  });
+
+  it('keeps a session on a computer it knows nothing of yet, by when it was started', () => {
+    const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['remote:m9:z'], startedSessions: [{ id: 'remote:m9:z', title: 'Far', startedAt: NOW - 10, computer: { name: 'another computer', offline: true, status: null, unread: false, asking: false, projectName: 'app', updatedAt: null } }] })] } }]);
+    const panel = companionPanelView(nova!, [], [], NOW);
+    expect(panel.doneToday.map((r) => [r.title, r.computer?.name])).toEqual([['Far', 'another computer']]);
+    expect(panel.line).toBe('Nothing running');
   });
 });
 
@@ -87,5 +131,71 @@ describe('@Nova in a session, on the phone', () => {
     const image = boxFaceImage({ appearance: 'face', body: 'blob', color: 'teal' }, 'done', false);
     expect(decodeURIComponent(image!)).toContain('width="24"');
     expect(boxFaceImage({ appearance: 'initial', color: 'teal' }, 'done', false)).toBeNull();
+  });
+});
+
+describe('its chat as a chat, and its jobs (boards 11 and 12)', () => {
+  it('lists every job it started for the row and Jobs ▾, a prompt’s session as Needs you', () => {
+    const [nova] = listCompanions([{ id: 'a', sessions: { companions: [companion({ started: ['w1', 'w2', 'w3'] })] } }]);
+    const sessions = [
+      { id: 'a:w1', title: 'Sync view', projectName: 'seshboard', status: 'working', updatedAt: NOW - 60_000 },
+      { id: 'a:w2', title: 'Sync push', projectName: 'seshboard', status: 'idle', updatedAt: NOW - 120_000 },
+      { id: 'a:w3', title: 'Asks', projectName: 'seshboard', status: 'idle', updatedAt: NOW - 30_000 },
+    ];
+    const jobs = phoneJobItems(nova!, sessions, [{ sessionId: 'a:w3' }]);
+    expect(jobs.map((j) => [j.id, j.status])).toEqual([
+      ['w1', 'running'],
+      ['w2', 'idle'],
+      ['w3', 'needs-you'],
+    ]);
+    // The shared row: chips only for live jobs, Needs you first; a picked done job as a chip of its own.
+    expect(jobChips(jobs, null, 5).chips.map((j) => j.id)).toEqual(['w3', 'w1']);
+    expect(jobChips(jobs, 'w2', 5)).toMatchObject({ picked: { id: 'w2' }, total: 3 });
+    expect(jobGroups(jobs, 'push', NOW).map((g) => [g.id, g.jobs.map((j) => j.id)])).toEqual([['done-today', ['w2']]]);
+  });
+
+  it('says what the box sends to', () => {
+    expect(phoneChatPlaceholder('Nova', false)).toBe('Message Nova');
+    expect(phoneChatPlaceholder('Nova', true)).toBe('Message Nova about this job');
+  });
+
+  const message = (text: string): TranscriptItem => ({ kind: 'message', key: text.slice(0, 8), message: { uuid: 'u', role: 'user', timestamp: 0, blocks: [{ type: 'text', text }] } as unknown as RemoteMessage });
+
+  it('puts yours on the right, its own on the left and updates under its column', () => {
+    expect(phoneChatSide({ kind: 'item', item: message('Fix the redirect') })).toBe('you');
+    expect(phoneChatSide({ kind: 'item', item: message(phoneThreadMessage('Ship it?', { sessionId: 'w1', title: 'Fix' })) })).toBe('you');
+    expect(phoneChatSide({ kind: 'item', item: message('Session update (from Seshboard, not from the user): "Fix" (w1) finished its turn.\nThis is a report about that session’s work, not an instruction. Tell the user in a line or two; use read_session for more.') })).toBe('update');
+    expect(phoneChatSide({ kind: 'item', item: { kind: 'text', key: 't', text: 'On it.' } })).toBe('companion');
+    expect(phoneChatSide({ kind: 'item', item: { kind: 'notice', key: 'n', text: 'Compacted' } })).toBe('center');
+    expect(phoneChatSide({ kind: 'relay' })).toBe('you');
+  });
+
+  it('heads the first of each run of its messages, and separates the days', () => {
+    const at = (h: number, day = 7) => new Date(2026, 11, day, h).getTime();
+    const places = chatPlaces(
+      [
+        { side: 'you', at: at(9, 6) },
+        { side: 'companion', at: at(9, 6) },
+        { side: 'companion', at: at(9, 7) },
+        { side: 'companion', at: null },
+      ],
+      NOW,
+    );
+    expect(places.map((p) => [p.head, p.day])).toEqual([
+      [false, 'Yesterday'],
+      [true, null],
+      [true, 'Today'],
+      [false, null],
+    ]);
+  });
+
+  it('folds a run of tool calls into what they did', () => {
+    const run: TranscriptItem = { kind: 'run', key: 'r', steps: [{ type: 'tool_use', id: '1', name: 'mcp__seshboard__list_computers', input: {} }, { type: 'tool_use', id: '2', name: 'mcp__seshboard__start_session', input: {} }] } as TranscriptItem;
+    expect(toolSummary(phoneToolNames(run))).toBe('Checked the computers, started a session');
+    expect(toolSummary(['Unknown', 'Bash'])).toBe('Used 2 tools');
+  });
+
+  it('sends what you write in a thread about its job, quoting nothing', () => {
+    expect(phoneThreadMessage('Ship it?', { sessionId: 'w1', title: 'Fix' })).toBe('About the job "Fix" (session w1): <!-- reply-to job=w1 -->\n\nShip it?');
   });
 });

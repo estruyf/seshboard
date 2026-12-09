@@ -1492,6 +1492,21 @@
       "page": "new-session/form"
     },
     {
+      "id": "shortcut:companion.reply-pick",
+      "name": "companion.reply-pick",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "shortcut:companion.reply",
+      "name": "companion.reply",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "shortcut:companion.find-job",
+      "name": "companion.find-job",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "shortcut:composer.mention",
       "name": "composer.mention",
       "page": "new-session/form"
@@ -3948,7 +3963,7 @@
     },
     {
       "id": "feature:pasted-text",
-      "name": "Pasted text cards",
+      "name": "Pasted text tags in the message",
       "page": "sessions/conversation"
     },
     {
@@ -6107,6 +6122,11 @@
       "page": "sessions/orchestrator"
     },
     {
+      "id": "feature:companion-view",
+      "name": "A companion's view: click a companion pinned to the rail (or Open in its menu) for its own space: its face, name and one line in the panel are the way to everything with it, and its jobs (the sessions it started) are listed under Needs you (only while something waits), Running and Done today; a job picked there shows only its messages in the chat, with its title and state, and what you send there is about that job, while ↗ or a double-click opens the session; the chat reads like a messaging app, its messages on the left under its head, yours on the right, its tool calls folded to one line and a separator per day, with one quiet line of model, profile and context under the box; Esc goes back from a job to everything, then leaves; its Activity and its agent, profile and reach are in its ⋯ menu; outside its view (its page, and on the phone) a row over its chat filters it by job on one line, never scrolling sideways: All, chips only for live jobs (Needs you, then Running), and Jobs ▾ to find any job by title, grouped into Needs you, Running, Done today and Earlier; a job picked there joins the row as a chip with × and a Showing line; its Activity card says its state once; the rail's counts hide, a chip in the title bar lists what waits elsewhere, notifications from outside its world are held (everything but questions by default, everything, or nothing) and sum up in one notification when you leave with Esc, Leave or Sessions on the rail",
+      "page": "sessions/orchestrator"
+    },
+    {
       "id": "feature:companions-intro",
       "name": "A card in the sidebar after the update says you can make your own companion; New companion opens the dialog, and it goes for good once dismissed or once you have a companion",
       "page": "sessions/orchestrator"
@@ -6119,6 +6139,21 @@
     {
       "id": "feature:companion-address",
       "name": "@Nova at the start of a message in any session sends it to that companion, with the session linked for it to read; the @ list offers your companions",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-relay-approval",
+      "name": "A companion passes on your approval to a session it started: a card shows the exact words, and once you allow it the session takes them as yours, shown as \"Nova, approved by you\"; denied, nothing is sent; a rule, Pass on your approvals, can let it go without a card; any session that started another can do the same, always with a card",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-relay-approval-remote",
+      "name": "Pass on your approval to a session a companion started on another paired computer: the card is on this computer, and the other computer takes it only for a session that agent started there, at the Message level, with Accept your approvals passed on from … turned on in Settings › Remote there (off by default); shown as \"Nova, approved by you on <computer>\"",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-replies",
+      "name": "Reply to one message in a companion's chat: Reply on a message or a session update (or ⌥↑ ⌥↓ to highlight one, then R; swipe right on the phone) puts a strip with its quote and job on the message box; your reply carries the quote, which jumps back to the message and flashes it, and the companion's answer quotes you with the same job; on a session update To the session sends your words straight to that session instead, with a row in the chat and no companion turn; chips under the chat's header (All, then one per job with its state) filter the chat to one job; on your phone too",
       "page": "sessions/orchestrator"
     },
     {
@@ -6144,6 +6179,11 @@
     {
       "id": "feature:companions-rail",
       "name": "Companions on the rail: pin up to three companions to the rail from a companion's menu (Pin to rail) or Show on the rail in Settings › Companions; each goes under Sessions, drag it or press ⌥↑ or ⌥↓ to move it anywhere on the rail, right-click to unpin",
+      "page": "sessions/orchestrator"
+    },
+    {
+      "id": "feature:companion-state-ring",
+      "name": "A companion's state at a glance, on the rail and its sidebar row: a turning ring in the working colour while it or a session it started works (with a count from two sessions), the pink attention ring when it needs you, the blue dot for a new reply; with Animations Off or Reduce motion the rings stay, still, and the tooltip says the state (Nova · working · 2 sessions running)",
       "page": "sessions/orchestrator"
     },
     {
@@ -6179,6 +6219,11 @@
     {
       "id": "feature:companion-messages-across-computers",
       "name": "Message a companion on another computer by name (companion:Nova@mystic) after a card, and wait for its reply; a companion messages what it started there; messages wait for a computer that is away",
+      "page": "other-computers"
+    },
+    {
+      "id": "feature:companion-hand-off-across-computers",
+      "name": "Hand work to a companion on another computer: message_companion sends a task to its chat, marked as a companion's request, and its reply comes back; list_computers shows each companion's state and whether it takes work; Companions here take work from …, per computer in Settings › Remote, off by default",
       "page": "other-computers"
     },
     {
@@ -6455,6 +6500,11 @@
       "id": "feature:activity-waiting",
       "name": "Activity › Waiting: how long agents waited for you, how often you checked in, the typical and the longest wait, waiting per hour in the state colours with your check-ins, your rhythm and the longest waits; kept 90 days",
       "page": "sessions/activity"
+    },
+    {
+      "id": "feature:companion-reach",
+      "name": "A companion's Reach in New companion and Settings › Companions: Its projects (the default) or Anywhere on this computer, with a warning; Anywhere lets its file tools and shell use any folder within its rules, its sessions and automation any Seshboard project, and shows as Anywhere in its header",
+      "page": "settings"
     }
   ]
 }

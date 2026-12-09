@@ -1,12 +1,20 @@
 import { MoreHorizontal, Plus } from 'lucide-react';
-import { useState, type MouseEvent } from 'react';
-import { companionProjectsLine, railPinCount, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
+import { useMemo, useState, type MouseEvent } from 'react';
+import type { Computer } from '@seshboard/protocol/client';
+import { avatarState, companionProjectsLine, railPinCount, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { companionAvatarState, companionRowState } from '../../state/companions.ts';
+import { useComputers } from '../../state/computersStore.ts';
+import { remoteCompanionEntries, type RemoteCompanionEntry } from '../../state/remoteCompanions.ts';
+import { openRow, useShownRowId } from '../../state/useRemoteRows.ts';
+import { ComputerChip } from '../computers/ComputerChip.tsx';
+import { companionIndicator } from './companionIndicator.ts';
+import { enterCompanionView } from '../../state/companionViewActions.ts';
 import { editCompanion, openCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import type { RowStatus } from '../../state/sidebarRows.ts';
-import { useStatusOf } from './useCompanionFace.ts';
+import { useCompanionIndicator, useCompanionMotionMode, useStatusOf } from './useCompanionFace.ts';
+import { CompanionIndicatorView } from './CompanionIndicatorView.tsx';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
@@ -24,7 +32,12 @@ export function CompanionsSection() {
   const companions = useCompanions((s) => s.companions);
   // Its own chat is not in the list: its status comes from its host and cards (`useStatusOf`).
   const statusOf = useStatusOf();
-  if (!companions.length) return null;
+  // Other computers' companions, under this computer's: those of the computers the sidebar follows (#424).
+  const computers = useComputers((s) => s.status?.computers ?? NO_COMPUTERS);
+  const lists = useComputers((s) => s.lists);
+  const hidden = useComputers((s) => s.hidden);
+  const remote = useMemo(() => remoteCompanionEntries(computers, lists, hidden), [computers, lists, hidden]);
+  if (!companions.length && !remote.length) return null;
   return (
     <section aria-label="Companions" className="group/companions shrink-0 px-2 pb-1.5" data-sidebar-companions>
       <div className="flex h-7 items-center pr-1 pl-2">
@@ -38,8 +51,61 @@ export function CompanionsSection() {
         {companions.map((c) => (
           <CompanionRow key={c.id} companion={c} statusOf={statusOf} />
         ))}
+        {remote.map((entry) => (
+          <RemoteCompanionRow key={entry.key} entry={entry} />
+        ))}
       </ul>
     </section>
+  );
+}
+
+const NO_COMPUTERS: Computer[] = [];
+
+/**
+ * A companion on another computer: its face, state and running count from that computer's list, marked with the
+ * computer ("on involv-elio"). A click opens its chat there. While the computer is offline it stays, dimmed, with the
+ * last state it had. Edit, pause and the rest are on that computer.
+ */
+function RemoteCompanionRow({ entry }: { entry: RemoteCompanionEntry }) {
+  const selected = useShownRowId() === entry.rowId && entry.rowId !== null;
+  const mode = useCompanionMotionMode();
+  const indicator = useMemo(() => companionIndicator({ own: entry.own, started: entry.started }, entry.offline ? 'off' : mode), [entry, mode]);
+  const state = companionRowState(entry.own, entry.rowId !== null, entry.started.map((status, i) => ({ sessionId: String(i), title: '', status })));
+  const face = avatarState({ question: state.status === 'needs-you', error: entry.own === 'error', working: state.status === 'running' || indicator.running > 0, looking: false, done: entry.own === 'unread' });
+  const line = entry.offline ? 'Offline' : entry.paused ? `Paused · ${state.line}` : state.line;
+  const open = () => {
+    if (entry.rowId) openRow(entry.rowId);
+  };
+  return (
+    <li className={`relative ${entry.offline ? 'opacity-60' : ''}`}>
+      <button
+        type="button"
+        onClick={open}
+        disabled={!entry.rowId}
+        aria-current={selected || undefined}
+        aria-label={`${entry.name}, on ${entry.computerName}, ${line}${state.unread ? ', unread' : ''}`}
+        className={`flex w-full min-w-0 items-center gap-2 rounded-lg py-1 pr-2 pl-2.5 text-left disabled:cursor-default ${selected ? 'bg-selected' : 'hover:bg-border/45'}`}
+        data-companion-remote-row={entry.name}
+        data-companion-computer={entry.computerId}
+        data-companion-state={entry.offline ? 'offline' : (state.status ?? 'none')}
+        data-companion-face={face}
+        data-companion-unread={state.unread || undefined}
+      >
+        <CompanionIndicatorView indicator={indicator} unreadDot={false}>
+          <CompanionAvatar companion={entry.look} state={face} size={32} labelled={false} loop={!entry.offline} />
+        </CompanionIndicatorView>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-body font-semibold text-text">{entry.name}</span>
+            {state.unread && !entry.offline && <span className="size-2 shrink-0 rounded-full bg-unread" data-tooltip="New reply" aria-hidden />}
+          </span>
+          <span className="flex min-w-0 items-center gap-1 text-meta text-muted">
+            <ComputerChip name={entry.computerName} computerId={entry.computerId} offline={entry.offline} size="row">on {entry.computerName}</ComputerChip>
+            <span className="truncate">{line}</span>
+          </span>
+        </span>
+      </button>
+    </li>
   );
 }
 
@@ -66,6 +132,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
   const where = companionProjectsLine(companion.projects, (root) => projects.get(root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root);
   const line = starting ? 'Starting…' : companion.paused ? `Paused · ${state.line}` : state.line;
   const face = companionAvatarState(companion, statusOf, starting);
+  const indicator = useCompanionIndicator(companion, statusOf);
   const openMenu = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -87,7 +154,10 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
         data-companion-unread={state.unread || undefined}
       >
         {/* Its face, moving with its state as the Animations setting says; its name and state are in the text beside it. */}
-        <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop />
+        {/* Its ring (working, needs you) and the count of sessions it runs; the unread dot is beside its name here. */}
+        <CompanionIndicatorView indicator={indicator} unreadDot={false}>
+          <CompanionAvatar companion={companion} state={face} size={32} labelled={false} loop />
+        </CompanionIndicatorView>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-body font-semibold text-text">{companion.name}</span>
@@ -141,6 +211,7 @@ function CompanionRow({ companion, statusOf }: { companion: NamedCompanion; stat
           label={companion.name}
           onClose={menu.close}
           entries={[
+            { label: `Open ${companion.name}`, detail: 'Its own view: its chat and its sessions', onSelect: () => void enterCompanionView(companion.id), data: { 'data-companion-open-view': true } },
             { label: `Message ${companion.name}`, onSelect: () => void openCompanion(companion.id, true), data: { 'data-companion-message': true } },
             { label: 'Edit…', onSelect: () => editCompanion(companion.id), data: { 'data-companion-edit': true } },
             {

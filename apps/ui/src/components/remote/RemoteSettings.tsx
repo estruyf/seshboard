@@ -175,7 +175,7 @@ export function RemoteSettings() {
         </div>
         <Toggle
           label="Let agents work across computers"
-          detail='Claude in a session here can start, find and read sessions on a paired computer, and agents there can here, as far as each computer allows. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.'
+          detail='Claude in a session here can start sessions on a paired computer and read the ones it started, and agents there can here, as far as each computer allows. Read also lets them find and read any session there. Off stops every agent call, both ways. Set each computer on its row here and under Paired devices.'
           checked={settings.agents !== false}
           attr="data-remote-agents-switch"
           onChange={(agents) => configure({ agents })}

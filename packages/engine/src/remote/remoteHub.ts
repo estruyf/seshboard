@@ -5,12 +5,15 @@ import {
   type AgentLevel,
   agentName,
   agentRefusal,
+  relayRefusal,
   capMode,
   type AgentNeed,
   type AgentPolicy,
   type RemoteAgentOrigin,
   type RemoteAgentPolicy,
   writeAgentMessage,
+  claimsUserApproval,
+  CLAIMS_APPROVAL,
   branchOfBase,
   isBranchBase,
   remoteBaseListed,
@@ -89,6 +92,7 @@ import {
   NOTE_FILE_MAX,
   type NamedCompanion,
   type CompanionAsk,
+  type CompanionRelay,
 } from '@seshboard/protocol';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
@@ -107,7 +111,7 @@ import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type Vapid
 import { SessionOrigins } from './sessionOrigins.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
+import { capDiff, lastSegment, projectIdOf, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -194,6 +198,9 @@ export interface RemoteFromDevice {
   answer: { toolName: string; allowed: boolean } | null;
 }
 
+/** A relay as a phone gets it: the row, without what ties it to the companion. */
+const remoteRelay = ({ id, sessionId, title, text, quoteKey, excerpt, at }: CompanionRelay) => ({ id, sessionId, title, text, quoteKey, excerpt, at });
+
 export interface RemoteHubOptions {
   db: DatabaseSync;
   appState: AppStateStore;
@@ -243,6 +250,8 @@ export interface RemoteHubOptions {
   /** Companions (#424): the list the phone shows, and what the phone may do to one. Left out (tests): none. */
   companions?: {
     list(): readonly NamedCompanion[];
+    /** What this computer last heard of a session one started on a paired computer, by its key (its panel on the phone). */
+    remoteStarted?(key: string): RemoteStarted | null;
     start(id: string): Promise<string>;
     rename(id: string, name: string): void;
     setPaused(id: string, paused: boolean): void;
@@ -251,6 +260,10 @@ export interface RemoteHubOptions {
     answer(id: string, suggestionId: string, action: 'start' | 'not-now' | 'never'): Promise<void>;
     /** What you asked companions from a session (`@Nova …`) and their answers. */
     asks?(sessionId: string): readonly CompanionAsk[];
+    /** A companion chat's replies sent straight to its sessions (To the session). */
+    relays?(chatSessionId: string): readonly CompanionRelay[];
+    /** Sends a reply from a companion's chat straight to one of its sessions, and keeps the chat's row of it. */
+    relay?(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): Promise<void>;
   };
   archiveAfterDays(): number;
   /** The sidebar's scope, so the phone lists what the sidebar lists. */
@@ -797,6 +810,11 @@ export class RemoteHub {
     for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.asks', { sessionId, asks: [...asks] });
   }
 
+  /** A companion chat's relays changed: the phones watching it hear. */
+  companionRelaysChanged(sessionId: string, relays: readonly CompanionRelay[]): void {
+    for (const [phone, watch] of this.watches) if (watch.sessionId === sessionId) phone.emit('companion.relays', { sessionId, relays: relays.map(remoteRelay) });
+  }
+
   /** A prompt opened: paired phones that want it get a push. */
   permissionAsked(request: PermissionRequest): void {
     const session = this.list().sessions.find((s) => s.id === request.sessionId);
@@ -1064,7 +1082,7 @@ export class RemoteHub {
     const started = this.options.startedChildren?.();
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
   }
 
   /** The sessions in Done, which a phone may list and reopen (nothing else). */
@@ -1170,7 +1188,7 @@ export class RemoteHub {
     if (!device) throw new RpcError('NOT_FOUND', 'No such device');
     if (device.kind !== 'computer') throw new RpcError('INVALID_PARAMS', 'Only a computer has agents');
     this.agentAccess.set('in', deviceId, policy);
-    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions' : policy.level === 'message' ? 'start, find, read and message sessions' : 'start, find and read sessions'} here`);
+    this.log('info', `Remote: agents on ${device.name} may now ${policy.level === 'off' ? 'do nothing' : policy.level === 'start' ? 'start sessions and read the ones they started' : policy.level === 'message' ? 'start, find, read and message sessions' : 'start, find and read sessions'} here`);
     this.statusChanged();
   }
 
@@ -1198,20 +1216,49 @@ export class RemoteHub {
    * A session an agent on `device` may message (#419): listed, in a project the policy allows at Message, and started
    * here by that very session (`remote_session_origins`) or linked with it (`agent_links`, phase 3).
    */
-  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): { title: string; projectId: string } {
+  private agentTarget(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): { title: string; projectId: string; companion: boolean } {
     // Found as read_session finds it: one in Done still takes its starter's or its link's messages.
     const listed = this.readable(sessionId);
     if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
-    // A companion's chat (#424) is in no project: agents there may message it where the Message level allows.
+    // A companion's chat (#424) is in no project: a message there hands it work, which it does with its own projects,
+    // rules and sessions. That needs the Message level and this computer's Companions take work for that device.
     const companion = this.options.companions?.list().some((c) => c.sessionId === sessionId) ?? false;
-    this.checkAgent(device, agent, 'message', companion ? null : listed.projectId);
-    const origin = this.origins.agentOf(sessionId);
-    const started = origin?.deviceId === device.id && origin.agentSessionId === agent.sessionId;
+    this.checkAgent(device, agent, companion ? 'companion' : 'message', companion ? null : listed.projectId);
+    const started = this.startedBy(device, agent, sessionId);
     if (!started && !companion && !this.options.agentLinks?.allows(sessionId, agent.sessionId, device.id)) {
       this.log('info', `Remote: refused a message from "${agent.title}" on ${device.name} to "${listed.title}": not started by it, not linked`);
       throw new RpcError('FORBIDDEN', `"${listed.title}" wasn’t started by your session and isn’t linked with it, so you can’t message it.`);
     }
-    return listed;
+    return { ...listed, companion };
+  }
+
+  /**
+   * A relayed approval (`session.message` with `approval`) from `agent` on `device`: taken only when that very agent
+   * started the session here (this computer's record, `startedBy`), the policy for that device is at Message in its
+   * project, and its **Accept your approvals passed on from …** (`relayApprovals`) is on. Never a companion's chat,
+   * nor a session they are only linked with. Refused with the reason otherwise: the user allowed the text as their own
+   * words, so it doesn't go as an agent's instead, which would change what it means without anyone seeing.
+   */
+  private checkRelay(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string, listed: { title: string; projectId: string; companion: boolean }): void {
+    const name = this.options.computerName?.() ?? computerName();
+    const refuse = (reason: string, why: string) => {
+      this.log('info', `Remote: refused your approval passed on by "${agent.title}" on ${device.name} to "${listed.title}": ${why}`);
+      throw new RpcError('FORBIDDEN', reason);
+    };
+    if (device.kind !== 'computer') refuse('Only Seshboard on another computer can pass on your approvals.', 'not a computer');
+    if (listed.companion || !this.startedBy(device, agent, sessionId)) refuse(`on_behalf_of_user works only for a session you started. "${listed.title}" on ${name} wasn’t started by your session.`, 'not started by it');
+    const policy = this.agentPolicy(device);
+    const refused = relayRefusal(policy, listed.projectId, policy.enabled, name, device.name);
+    if (refused) refuse(refused, policy.relayApprovals === true ? 'its level' : 'not accepted from that computer');
+  }
+
+  /**
+   * `agent`, the asking session on `device`, started `sessionId` here (`session.create` with that agent), by this
+   * computer's own record (`remote_session_origins`), never by what the call says beyond the agent's id.
+   */
+  private startedBy(device: RemoteDevice, agent: RemoteAgentOrigin, sessionId: string): boolean {
+    const origin = this.origins.agentOf(sessionId);
+    return origin !== null && origin.deviceId === device.id && origin.agentSessionId === agent.sessionId;
   }
 
   /** The session on another computer whose agent started `sessionId` here (start_session with computer), or null. */
@@ -1628,9 +1675,13 @@ export class RemoteHub {
         const policy = this.checkAgent(device, agent, 'read', null);
         const names = new Map(this.yourProjects().map((p) => [p.root, p.name]));
         const visible = (root: string) => policy?.projects === 'all' || !policy || policy.projects.includes(projectIdOf(root));
+        // Whether its companions take work from there: the same check `session.message` makes into a companion's chat.
+        const takesWork = policy !== null && agentRefusal(policy, 'companion', null, policy.enabled, '') === null;
+        const states = new Map((this.list().companions ?? []).map((c) => [c.id, c.state]));
         const companions = (this.options.companions?.list() ?? []).slice(0, 50).map((c) => {
           const roots = c.projects ?? [...names.keys()];
-          return { name: c.name, sessionId: c.sessionId, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null };
+          const state = c.paused ? ('paused' as const) : (states.get(c.id) ?? 'idle');
+          return { name: c.name, sessionId: c.sessionId, projects: roots.filter(visible).map((root) => names.get(root) ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root), all: c.projects === null, state, takesWork };
         });
         this.log('info', `Remote: "${agent.title}" on ${device.name} listed the companions`);
         return { companions };
@@ -1643,16 +1694,21 @@ export class RemoteHub {
         this.log('info', `Remote: "${agent.title}" on ${device.name} looked for sessions in ${project.name}`);
         return { sessions: found.map((s) => ({ ...s, did: this.options.catchUp(s.id)?.did[0]?.replace(/\s+/g, ' ').slice(0, 200) ?? null })) };
       },
-      'session.message': async ({ sessionId, text, agent, waits }) => {
+      'session.message': async ({ sessionId, text, agent, waits, approval }) => {
         const listed = this.agentTarget(device, agent, sessionId);
+        // A relayed approval: refused unless this computer's own records and settings allow it, never sent as an agent's.
+        if (approval) this.checkRelay(device, agent, sessionId, listed);
         const deadlock = this.options.agentWaits?.(agent.sessionId, sessionId, waits === true);
         if (deadlock) {
           this.log('info', `Remote: refused a waiting message from "${agent.title}" on ${device.name} to "${listed.title}": it waits on that session already`);
           throw new RpcError('FORBIDDEN', deadlock);
         }
         if (!this.options.agentMessage) throw new RpcError('UNSUPPORTED', 'This computer can’t take messages from agents');
-        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text }));
-        this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"`);
+        // An agent elsewhere can't pass its words off as an approval you gave here. A companion's message into a companion's
+        // chat is marked as work handed over (message_companion), still an agent's, never the user's.
+        if (claimsUserApproval(text)) throw new RpcError('FORBIDDEN', CLAIMS_APPROVAL);
+        await this.options.agentMessage(sessionId, writeAgentMessage({ sessionId: agent.sessionId, title: agent.title, computer: device.name, text, ...(approval ? { approval } : agent.companion && listed.companion ? { companion: true } : {}) }));
+        this.log('info', `Remote: "${agent.title}" on ${device.name} messaged "${listed.title}"${approval ? `, as your words (approved on ${device.name})` : ''}`);
         return {};
       },
       'links.create': ({ sessionId, peer, agent }) => {
@@ -1692,10 +1748,11 @@ export class RemoteHub {
         return { reply: (await this.options.lastReply?.(sessionId).catch(() => null)) ?? null };
       },
       'session.brief': async ({ sessionId, agent }) => {
-        // A session the list shows, or one `sessions.find` finds (in Done, say), in a project the policy allows.
+        // A session the list shows, or one `sessions.find` finds (in Done, say), in a project the policy allows. One the
+        // asking session started here needs only Start, by this computer's own record of who started it.
         const listed = this.readable(sessionId);
         if (!listed) throw new RpcError('NOT_FOUND', 'No such session');
-        this.checkAgent(device, agent, 'read', listed.projectId);
+        this.checkAgent(device, agent, this.startedBy(device, agent, sessionId) ? 'readOwn' : 'read', listed.projectId);
         if (!this.options.brief) throw new RpcError('UNSUPPORTED', 'This computer can’t brief a session');
         this.log('info', `Remote: "${agent.title}" on ${device.name} read "${listed.title}"`);
         return { brief: await this.options.brief(sessionId, listed.title) };
@@ -1769,6 +1826,23 @@ export class RemoteHub {
       'companion.asks': ({ sessionId }) => {
         this.checkSession(sessionId);
         return { asks: [...(this.options.companions?.asks?.(sessionId) ?? [])] };
+      },
+      'companion.relays': ({ sessionId }) => {
+        this.checkSession(sessionId);
+        return { relays: (this.options.companions?.relays?.(sessionId) ?? []).map(remoteRelay) };
+      },
+      'companion.relay': async ({ id, sessionId, text, quote }) => {
+        const relay = this.companions().relay;
+        if (!relay) throw new RpcError('NOT_FOUND', 'This computer can’t send a reply straight to a session');
+        this.checkSession(sessionId);
+        try {
+          await relay(id, sessionId, text, quote);
+        } catch (error) {
+          if (error instanceof RpcError) throw error;
+          throw new RpcError('INVALID_PARAMS', (error as Error).message);
+        }
+        this.log('info', `Remote: ${device.name} replied straight to a companion's session`);
+        return {};
       },
       'companion.notes': ({ id, path }) => {
         try {

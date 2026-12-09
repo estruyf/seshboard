@@ -122,6 +122,8 @@ import {
   type PipelineNotice,
   type ProviderDetection,
   type RemoteAppUpdate,
+  type AgentMessageApproval,
+  RELAY_STARTED_ONLY,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -145,7 +147,7 @@ import { hookedCacheKey, listMods } from './host/modsCatalog.ts';
 import { ActionStore, expandCommand, suggestActions } from './actions/actionStore.ts';
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
-import { originRemote } from './canvas/originRemote.ts';
+import { githubRemotes, originRemote } from './canvas/originRemote.ts';
 import { canvasIdleMs, isPaused, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
@@ -193,7 +195,7 @@ import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
 import { CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
-import { companionsOn, CompanionsSeen, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
+import { companionsOn, CompanionsSeen, handOffRefusal, parseCompanionThere, writeCompanionsThere, type PairedComputerLite } from './companions/companionsElsewhere.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
@@ -543,6 +545,11 @@ export interface Engine {
    * read from. The steps are stand-in sessions there, and what each got is in `smoke-pipeline-starts.jsonl`.
    */
   smokePipelineTurn(turn: { sessionId: string; outcome: 'clean' | 'error' | 'stopped'; reply: string }): Promise<void>;
+  /**
+   * With `stubQueueStarts` only: messages in a stand-in session's conversation, as its agent would have written them
+   * (the stand-in writes no transcript). Kept like a message held back, so the view shows them whenever it opens.
+   */
+  smokeLive(live: { sessionId: string; messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string }> }): void;
   /** The computer woke (`powerMonitor` `resume`, from main): scheduled runs due while it slept are dealt with now. */
   wake(): void;
   /**
@@ -1741,6 +1748,7 @@ export function createEngine(options: EngineOptions): Engine {
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
+    agentCompanion: (id) => companions.ofSession(id) !== null,
     localProject: async (root) => ({ name: listProjects().find((p) => p.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root, repos: await githubRepos(root) }),
   });
   let orchestratorBase: McpStdioServer | null = null;
@@ -1855,6 +1863,8 @@ export function createEngine(options: EngineOptions): Engine {
     store: companionStore,
     folder: join(options.seshboardHome ?? join(options.dataDir, 'seshboard-home'), COMPANIONS_FOLDER),
     projects: () => listProjects().map((p) => ({ root: p.root, name: p.name })),
+    // Read from each project's git config without starting git: the scope hook waits for it on every shell command.
+    reposOf: (root) => githubRemotes(resolver.resolve(root).gitDir),
     session: (id) => {
       const summary = sessions.get(id) ?? null;
       const host = hostSession(id);
@@ -1930,6 +1940,10 @@ export function createEngine(options: EngineOptions): Engine {
       return { queued: sent.queued, id: sent.messageUuid };
     },
     asksChanged: (sessionId, asks) => broadcast('companions.asks', { sessionId, asks }),
+    relaysChanged: (sessionId, relays) => {
+      broadcast('companions.relays', { sessionId, relays });
+      remote?.companionRelaysChanged(sessionId, relays);
+    },
     stub: (label, id) => writeStub(label, id),
     askMessage: async (fromSessionId, name, text) =>
       (
@@ -2028,7 +2042,8 @@ export function createEngine(options: EngineOptions): Engine {
     // What it starts is a link row of #419's, so its messages and waits go where any session's go.
     links: {
       startedBy: (parentId, sessionId, title, reportBack) => orchestrator.startedBy(parentId, sessionId, title, reportBack),
-      message: (sessionId, args) => routeMessage(sessionId, args),
+      message: (sessionId, args, approval) => routeMessage(sessionId, args, approval),
+      relayTarget: (sessionId, session) => orchestrator.relayTarget(sessionId, session),
       wait: (sessionId, args) => routeWait(sessionId, args),
     },
     elsewhere: {
@@ -2059,13 +2074,33 @@ export function createEngine(options: EngineOptions): Engine {
       found = companionsSeen.find(computer.id, target.name);
     }
     if (!found) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
+    // A message into a companion's chat hands it work: only to a computer that checks its own Companions take work
+    // setting for it, and where this computer lets its agents message (its last features, while it is away).
+    const refused = handOffRefusal(computer, { enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computer.id) });
+    if (refused) return { error: refused };
+    if (found.companion.takesWork === false) return { error: `${found.companion.name} on ${found.computer} takes no work from this computer. The user allows it in Settings › Remote on ${found.computer} (Companions take work, for this computer).` };
     if (!found.companion.sessionId) return { error: `${found.companion.name} on ${found.computer} has no chat yet. The user opens it there first.` };
     return { key: remoteSessionKey(found.computerId, found.companion.sessionId), title: `${found.companion.name} on ${found.computer}` };
   };
   /** Sessions you allowed to message a companion on another computer: `<session>\n<key>`, until a restart. */
   const allowedThere = new Set<string>();
   /** message_session for any session: a companion here, one on another computer, else what #419 routes (started, linked). */
-  const routeMessage = async (sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> => {
+  const routeMessage = async (sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult> => {
+    // A companion's relayed approval had its card (or rule) already; a session's gets its card here.
+    if (approval) return orchestrator.messageChild(sessionId, args, approval);
+    if (args.on_behalf_of_user === true) {
+      if (companions.targetOf(args.session) || parseCompanionThere(args.session)) return { text: RELAY_STARTED_ONLY, error: true };
+      return orchestrator.relayToChild(sessionId, args, async (target, text) => {
+        const { allowed } = await hosts.askApproval(sessionId, {
+          tool: `${SESSION_TOOL_PREFIX}message_session`,
+          input: { session: target.id, text, on_behalf_of_user: true },
+          title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
+          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.`,
+          card: simpleCard('message', 'Allow', [['To', target.computer ? `${target.title} on ${target.computer}` : target.title], ['As', 'Your own words']], [{ label: 'Message', text: text.slice(0, 40_000) }]),
+        });
+        return allowed;
+      });
+    }
     if (companions.targetOf(args.session)) return companions.messageFrom(sessionId, args);
     const there = parseCompanionThere(args.session);
     if (!there) return orchestrator.messageChild(sessionId, args);
@@ -2077,8 +2112,8 @@ export function createEngine(options: EngineOptions): Engine {
       const { allowed } = await hosts.askApproval(sessionId, {
         tool: `${SESSION_TOOL_PREFIX}message_session`,
         input: { companion: target.title, text },
-        title: `wants to message ${target.title}`,
-        description: `A companion on another computer. Allow lets this session message it from now on, until Seshboard restarts.`,
+        title: `wants to hand work to ${target.title}`,
+        description: `A companion on another computer: it does this with its own projects, rules and sessions there, and its reply comes back here. Allow lets this session message it from now on, until Seshboard restarts.`,
         card: simpleCard('message', 'Allow', [['To', target.title]], [{ label: 'Message', text: text.slice(0, 40_000) }]),
       });
       if (!allowed) return { text: `The user did not send it to ${target.title}. Do not ask again for it; go on.` };
@@ -4120,6 +4155,10 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrators: () => orchestrator.infos(),
       companions: {
         list: () => companions.infos(),
+        remoteStarted: (key) => {
+          const ref = parseRemoteKey(key);
+          return ref ? (computers?.lastSessionOf(ref.computerId, ref.sessionId) ?? null) : null;
+        },
         start: async (id) => {
           const companion = companionStore.get(id);
           if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
@@ -4131,6 +4170,8 @@ export function createEngine(options: EngineOptions): Engine {
         notes: (id, path) => companions.notes(id, path),
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
         asks: (sessionId) => companions.asks(sessionId),
+        relays: (sessionId) => companions.relays(sessionId),
+        relay: async (id, sessionId, text, quote) => void (await relayToSession({ id, sessionId, text, quote })),
         activity: (id) => {
           const a = companions.activity(id);
           return { today: a.own.today + a.started.today, week: a.own.week + a.started.week };
@@ -4348,6 +4389,12 @@ export function createEngine(options: EngineOptions): Engine {
     void remote.start();
   }
 
+  /** Whether a companion started a session on that paired computer (any one, with null): the phone's panel shows those. */
+  const companionStartedOn = (computerId: string | null): boolean => {
+    const prefix = computerId === null ? 'remote:' : `remote:${computerId}:`;
+    return companionStore.list().some((c) => companionStore.sessionsOf(c.id).some((s) => s.sessionId.startsWith(prefix)));
+  };
+
   if (options.remote?.deviceKey) {
     computers = new ComputerHub({
       db: cache.db,
@@ -4356,6 +4403,8 @@ export function createEngine(options: EngineOptions): Engine {
       engineKey: () => remote?.engineKey() ?? null,
       onStatus: (status) => {
         broadcast('computers.changed', status);
+        // A companion's session on a computer that came or went: its panel on the phone shows it (#424).
+        if (companionStartedOn(null)) remote?.sessionsChanged();
         // A computer that connected gets the agents' messages that waited for it (#419).
         for (const computer of status.computers) if (computer.state === 'connected') void orchestrator.flushOutbox(computer.id).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
         // One just paired with "Also let it reach this computer": once connected, it is asked to pair back (#419).
@@ -4365,6 +4414,8 @@ export function createEngine(options: EngineOptions): Engine {
         broadcast('computers.event', event);
         for (const waiter of [...computerEventWaiters]) waiter(event);
         // A session there that reports to one here (start_session with computer) ended a turn: its update (#419).
+        // A companion's session there changed: its panel on the phone follows it (#424).
+        if (event.name === 'sessions.changed' && companionStartedOn(event.computerId)) remote?.sessionsChanged();
         if (event.name === 'sessions.changed') void orchestrator.remoteListed(event.computerId, (event.payload as RemoteSessions).sessions).catch((error: Error) => log('warn', `Orchestrator: ${error.message}`));
       },
       log,
@@ -4761,6 +4812,39 @@ export function createEngine(options: EngineOptions): Engine {
     return env;
   };
 
+  /** Your message to a session (the message box, and To the session from a companion's chat). */
+  const sendAsYou = async (params: Parameters<Handlers<Contract>['session.send']>[0]) => {
+    // The smoke test's stand-ins have no agent: what one would get goes to its log, never to Claude Code.
+    if (options.stubQueueStarts && smokeHosts.has(params.sessionId)) {
+      appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you' })}\n`);
+      return { sessionId: params.sessionId, messageUuid: randomUUID(), queued: false };
+    }
+    // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
+    if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
+    // Send now stops the turn first: its end is yours, not news.
+    if (params.mode === 'now') catchUp.interrupt(params.sessionId);
+    // Your prompt: the messages its agent sends other sessions count from zero again.
+    orchestrator.prompted(params.sessionId);
+    companions.prompted(params.sessionId);
+    const sent = await hosts.send(params);
+    if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
+    return sent;
+  };
+  /**
+   * To the session (#424, board 10): a reply from a companion's chat goes to one of the sessions it started as your
+   * prompt there (queued while it works), then the chat's row of it. The companion gets no prompt.
+   */
+  const relayToSession = async ({ id, sessionId, text, quote }: { id: string; sessionId: string; text: string; quote: { key: string; excerpt: string } }) => {
+    try {
+      companions.relayTarget(id, sessionId);
+    } catch (error) {
+      throw new RpcError('INVALID', (error as Error).message);
+    }
+    // The smoke test's sessions are stand-ins: what they would get goes to its log instead.
+    if (options.stubQueueStarts) appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId, text, from: 'relay' })}\n`);
+    else await sendAsYou({ sessionId, text, attachments: [], fork: false, mode: 'queue' });
+    return companions.recordRelay(id, sessionId, text, quote);
+  };
   const handlers: Handlers<Contract> = {
     ...sync.handlers,
     'system.info': async (): Promise<SystemInfo> => {
@@ -5131,18 +5215,7 @@ export function createEngine(options: EngineOptions): Engine {
       return { ...list, hosts: [...list.hosts, ...smokeHosts.values()].map(withAwake), permissions: [...list.permissions, ...[...smokePermissions].map(smokePermission)] };
     },
     'session.create': (params) => createSession(params),
-    'session.send': async (params) => {
-      // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
-      if (!providerHosts.handles(params.sessionId)) assertClaudeSession(params.sessionId, 'Sending');
-      // Send now stops the turn first: its end is yours, not news.
-      if (params.mode === 'now') catchUp.interrupt(params.sessionId);
-      // Your prompt: the messages its agent sends other sessions count from zero again.
-      orchestrator.prompted(params.sessionId);
-      companions.prompted(params.sessionId);
-      const sent = await hosts.send(params);
-      if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
-      return sent;
-    },
+    'session.send': (params) => sendAsYou(params),
     'session.queue.remove': ({ sessionId, id }) => ({ message: hosts.dequeue(sessionId, id) }),
     'session.queue.move': ({ sessionId, id, toIndex }) => {
       hosts.moveQueued(sessionId, id, toIndex);
@@ -5718,6 +5791,8 @@ export function createEngine(options: EngineOptions): Engine {
       return {};
     },
     'companions.asks': ({ sessionId }) => ({ asks: companions.asks(sessionId) }),
+    'companions.relays': ({ sessionId }) => ({ relays: companions.relays(sessionId) }),
+    'companions.relay': async (params) => ({ relay: await relayToSession(params) }),
     'companions.setRailPins': ({ ids }) => {
       try {
         companions.setRailPins(ids);
@@ -6832,12 +6907,18 @@ export function createEngine(options: EngineOptions): Engine {
       const remembered = appState.get('newSession.defaults') as { cwd?: unknown } | null;
       if (remembered?.cwd === path) appState.set('newSession.defaults', { cwd: null });
     },
+    smokeLive: ({ sessionId, messages }) => {
+      if (!options.stubQueueStarts) return;
+      transcripts.pushLive(sessionId, messages.map((m) => ({ type: m.type, uuid: m.uuid, parent_tool_use_id: null, timestamp: m.timestamp, message: m.type === 'user' ? { role: 'user', content: m.content } : { role: 'assistant', model: 'claude-sonnet-4-5', content: m.content } })), true);
+    },
     smokePipelineTurn: async ({ sessionId, outcome, reply }) => {
       if (!options.stubQueueStarts) return;
       smokeReplies.set(sessionId, reply);
       const cwd = smokeHosts.get(sessionId)?.cwd ?? options.dataDir;
       standInHost({ sessionId, cwd, state: 'idle' });
       await runner?.turnEnded(sessionId, outcome, null);
+      // A session that reports back (one an orchestrator or a companion started) sends its update, as a real turn does.
+      orchestrator.turnEnded(sessionId, outcome, null);
       // A companion's own stand-in answers what it was asked from a session (`@Nova …`).
       companions.turnEnded(sessionId, outcome, null);
     },

@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { writeAgentMessage, writeCompanionReply, writeSessionUpdate } from '@seshboard/protocol/client';
+import type { DisplayItem } from '../transcript/displayItems.ts';
+import { jobOf, jobStarts, jobTags } from './companionJobs.ts';
+
+const started = [{ sessionId: 'job-a' }, { sessionId: 'job-b' }];
+
+const user = (key: string, text: string): DisplayItem => ({ kind: 'user', key, at: null, text, images: [], subagent: false });
+const text = (key: string, value = 'Noted.'): DisplayItem => ({ kind: 'text', key, at: null, text: value, subagent: false });
+const tool = (key: string, name: string, input: unknown, result: string | null = null): DisplayItem => ({
+  kind: 'tool',
+  key,
+  at: null,
+  id: `t-${key}`,
+  name,
+  input,
+  inputTruncated: false,
+  result: result === null ? null : { text: result, isError: false, truncated: false, images: [], at: null },
+  subagent: false,
+});
+const update = (key: string, sessionId: string, title = 'Fix login redirect') => user(key, writeSessionUpdate({ sessionId, title, end: 'finished', did: ['Opened PR #212'], need: null, pr: null }));
+const startCall = (key: string, sessionId: string) => tool(key, 'mcp__seshboard__start_session', { title: 'Fix' }, `The user allowed it. Started "Fix" in acme as session ${sessionId}, in its own worktree.`);
+
+describe('jobTags', () => {
+  it('tags a session update with its session, and the companion’s answer after it', () => {
+    const items = [update('u1', 'job-a'), text('a1'), text('a2')];
+    expect(jobTags(items, started)).toEqual(['job-a', 'job-a', 'job-a']);
+  });
+
+  it('tags a start_session call with the session it started', () => {
+    const items = [user('p1', 'Fix the login redirect'), startCall('t1', 'job-a'), text('a1', 'Started it.')];
+    expect(jobTags(items, started)).toEqual([null, 'job-a', null]);
+    expect(jobOf(items, 1, started)).toBe('job-a');
+  });
+
+  it('reads a session id from the result even before the companion lists it', () => {
+    const items = [user('p1', 'Go'), startCall('t1', 'job-new')];
+    expect(jobTags(items, started)[1]).toBe('job-new');
+  });
+
+  it('tags your reply with the job of what it quotes, and the turn after it', () => {
+    const reply = writeCompanionReply({ to: { key: 'u1', who: 'companion', job: { sessionId: 'job-b', title: 'Docs' }, excerpt: 'Done' }, text: 'And the README?' });
+    const items = [user('r1', reply), text('a1')];
+    expect(jobTags(items, started)).toEqual(['job-b', 'job-b']);
+  });
+
+  it('leaves a reply without a job, and its turn, untagged', () => {
+    const reply = writeCompanionReply({ to: { key: 'u1', who: 'you', job: null, excerpt: 'Hi' }, text: 'And?' });
+    expect(jobTags([user('r1', reply), text('a1')], started)).toEqual([null, null]);
+  });
+
+  it('leaves a turn your plain message started untagged', () => {
+    const items = [update('u1', 'job-a'), text('a1'), user('p1', 'What else is on?'), text('a2')];
+    expect(jobTags(items, started)).toEqual(['job-a', 'job-a', null, null]);
+  });
+
+  it('leaves the text of a turn that touches several jobs untagged', () => {
+    const items = [update('u1', 'job-a'), tool('t1', 'mcp__seshboard__message_session', { session_id: 'job-b', text: 'Wait for A' }, 'Sent.'), text('a1')];
+    expect(jobTags(items, started)).toEqual(['job-a', null, null]);
+    const starting = [update('u1', 'job-a'), startCall('t1', 'job-b'), text('a1')];
+    expect(jobTags(starting, started)).toEqual(['job-a', 'job-b', null]);
+  });
+
+  it('keeps the job through a turn that only reads that session', () => {
+    const items = [update('u1', 'job-a'), tool('t1', 'mcp__seshboard__read_session', { session_id: 'job-a' }, '…'), text('a1')];
+    expect(jobTags(items, started)).toEqual(['job-a', null, 'job-a']);
+  });
+
+  it('tags a message a started session sent', () => {
+    const items = [user('m1', writeAgentMessage({ sessionId: 'job-a', title: 'Fix', computer: null, text: 'Which URL?' })), text('a1')];
+    expect(jobTags(items, started)).toEqual(['job-a', 'job-a']);
+  });
+
+  it('finds each job’s starting message', () => {
+    const items = [user('p1', 'Fix the login and the docs'), startCall('t1', 'job-a'), startCall('t2', 'job-b'), text('a1'), update('u1', 'job-a')];
+    const tags = jobTags(items, started);
+    expect(jobStarts(items, tags)).toEqual(new Map([['job-a', 'p1'], ['job-b', 'p1']]));
+  });
+});

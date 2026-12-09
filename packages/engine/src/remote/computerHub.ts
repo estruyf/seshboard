@@ -13,6 +13,7 @@ import {
   type Computer,
   type ComputerColor,
   type ComputerNotify,
+  type RemoteSession,
   type RemoteSessions,
   type ComputerEvent,
   type ComputerMethod,
@@ -207,6 +208,19 @@ export class ComputerHub {
     if (mine ? this.store.addMine(id, sessionId) : this.store.dropMine(id, sessionId)) this.changed();
   }
 
+  /**
+   * What this computer last heard of a session on a paired one: the computer's name, whether it is away now, and the
+   * session as its last list had it (kept while the computer is away, so it is the last state it had), with whether one
+   * of its prompts was open. The session is null when no list here had it; the whole is null for a computer not paired.
+   */
+  lastSessionOf(id: string, sessionId: string): { computerName: string; offline: boolean; session: RemoteSession | null; asking: boolean } | null {
+    const entry = this.links.get(id);
+    if (!entry) return null;
+    const list = entry.seenList;
+    const session = list?.sessions.find((s) => s.id === sessionId) ?? null;
+    return { computerName: this.nameOf(id), offline: entry.state.kind !== 'connected', session, asking: !!session && !!list?.prompts.some((p) => p.sessionId === sessionId) };
+  }
+
   retry(id: string): void {
     this.links.get(id)?.link.retryNow();
   }
@@ -218,7 +232,7 @@ export class ComputerHub {
     const result = await entry.link.call(method, params);
     const checked = this.checked(id, entry, method, checkResult(method, result));
     if (!checked.ok) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
-    if (method === 'sessions.list') entry.lastList = checked.value as RemoteSessions;
+    if (method === 'sessions.list') entry.lastList = entry.seenList = checked.value as RemoteSessions;
     // A session started from here, or one acted on from here: mine (`isMine`), for the Mine filter and Only mine.
     const mine = mineOf(method, params, checked.value, entry.lastList);
     if (mine && this.store.addMine(id, mine)) this.changed();
@@ -288,7 +302,7 @@ export class ComputerHub {
           const event = checkEvent(name, payload);
           const checked = event && this.checked(computer.id, entry, name, event);
           if (!checked?.ok) return;
-          if (name === 'sessions.changed') entry.lastList = checked.value as RemoteSessions;
+          if (name === 'sessions.changed') entry.lastList = entry.seenList = checked.value as RemoteSessions;
           if (name === 'app.update.changed') {
             entry.update = checked.value as RemoteAppUpdate;
             this.changed();
@@ -383,6 +397,8 @@ interface LinkEntry {
   listProblem: string | null;
   /** Its last session list: which session an answered prompt was for (`session.respond` only names the prompt). */
   lastList?: RemoteSessions;
+  /** The same, kept while it is away: what a session there was like last (`lastSessionOf`). */
+  seenList?: RemoteSessions;
   /** What it said about agents (`REMOTE_FEATURE_AGENTS_PEER`), kept while it is away. */
   peer?: Computer['peer'];
   /** Its updater, while connected (`REMOTE_FEATURE_UPDATE`). */

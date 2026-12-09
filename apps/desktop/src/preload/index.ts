@@ -40,6 +40,7 @@ const bridge: SeshboardBridge = {
   // File.path is gone from Electron; webUtils is how a sandboxed page learns where a dropped file lives.
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   reportFocus: (sessionId: string | null) => ipcRenderer.send(IpcChannel.focusSession, sessionId),
+  reportCompanionView: (view: { name: string; sessions: string[] } | null) => ipcRenderer.send(IpcChannel.companionView, view),
   focusWindow: () => ipcRenderer.send(IpcChannel.focusWindow),
   onSelectSession(listener) {
     const handler = (_event: unknown, sessionId: string) => listener(sessionId);

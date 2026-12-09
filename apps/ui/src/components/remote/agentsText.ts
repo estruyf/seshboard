@@ -9,6 +9,6 @@ export const AGENT_LEVEL_LABEL: Record<AgentLevel, string> = { off: 'Off', start
 
 /** What a level lets agents do on `where` ("on mystic", "here"). */
 export const agentLevelHint = (level: AgentLevel, where: string): string =>
-  ({ off: `No agent calls ${where}`, start: `Start sessions ${where}`, read: `Start, find and read sessions ${where}`, message: `Start, read and message sessions ${where}` })[level];
+  ({ off: `No agent calls ${where}`, start: `Start sessions ${where}, and read the ones they started`, read: `Start, find and read any session ${where}`, message: `Start, read and message sessions ${where}` })[level];
 
 export const AGENT_MODE_LABEL: Record<AgentModeCap, string> = { none: 'Its own default', default: 'Ask before edits', acceptEdits: 'Accept edits', auto: 'Auto' };

@@ -3,6 +3,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { ariaKeysFor, keysFor, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { Button } from '../ui/Button.tsx';
 import { useFlash } from '../ui/useFlash.ts';
+import { ReplyAction } from '../companions/CompanionReplyParts.tsx';
 
 /** What you can do with a message in the transcript; provided by the session view. */
 export interface MessageActions {
@@ -135,6 +136,8 @@ export function MessageToolbar({ itemKey, kind, text, copyOnly = false }: { item
           <GitFork size={13} />
         </Action>
       )}
+      {/* In a companion's chat: Reply, which quotes this message (#424, board 10). */}
+      {!copyOnly && kind === 'user' && <ReplyAction itemKey={itemKey} />}
       {context && kind !== 'command' && text && (
         <Button variant="quiet" size="sm" iconOnly icon={<Brain size={13} />} aria-label="Remember this…" onClick={() => context.remember(text, kind === 'user' ? 'user' : 'claude')} data-remember-message />
       )}

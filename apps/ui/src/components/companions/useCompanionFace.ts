@@ -1,25 +1,32 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { AvatarState, NamedCompanion } from '@seshboard/protocol/client';
-import { companionPace, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
+import { companionPace, motionMode, SLOW_AFTER_MS, type Moment } from './companionMotion.ts';
+import { companionIndicator, indicatorSignals, type CompanionIndicator } from './companionIndicator.ts';
+import { useReducedMotion } from '../../lib/useMedia.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { companionAvatarState } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { useRemoteRowSplit } from '../../state/useRemoteRows.ts';
 import { rowStatus, type RowStatus } from '../../state/sidebarRows.ts';
 
 /**
  * Each session's status, by id, for the faces: its sidebar row's, or for one the list leaves out (a companion's own
- * chat) the same from its host, its open cards and whether it is read.
+ * chat) the same from its host, its open cards and whether it is read. A session on a paired computer (a companion's
+ * start there) goes by its remote row, whatever that computer's Mine / All filter, so the rings and counts include it.
  */
 export function useStatusOf(): (sessionId: string) => RowStatus | undefined {
   const rows = useRows((s) => s.rows);
   const hosts = useHosts((s) => s.hosts);
   const permissions = useHosts((s) => s.permissions);
   const sessions = useSessions((s) => s.sessions);
+  const remote = useRemoteRowSplit();
   return useMemo(() => {
     const map = new Map<string, RowStatus>();
     for (const row of rows) map.set(row.id, rowStatus(row));
+    for (const row of [...remote.shown, ...remote.hidden]) map.set(row.id, rowStatus(row));
     const asking = new Set([...permissions.values()].map((p) => p.sessionId));
     return (id: string) => {
       // An open card asks whatever the row says yet (a companion's own start asks on its chat's card).
@@ -32,7 +39,7 @@ export function useStatusOf(): (sessionId: string) => RowStatus | undefined {
       if (sessions.get(id)?.unread) return 'unread';
       return host ? 'idle' : undefined;
     };
-  }, [rows, hosts, permissions, sessions]);
+  }, [rows, hosts, permissions, sessions, remote]);
 }
 
 /** A companion's face now (`companionAvatarState`). */
@@ -48,6 +55,18 @@ export function useCompanionFaces(): ReadonlyMap<string, AvatarState> {
   const starting = useCompanions((s) => s.starting);
   const statusOf = useStatusOf();
   return useMemo(() => new Map(companions.map((c) => [c.id, companionAvatarState(c, statusOf, starting.has(c.id))])), [companions, starting, statusOf]);
+}
+
+/** The motion the faces and their rings have now: Settings › Companions › Animations, Off with Reduce motion. */
+export function useCompanionMotionMode() {
+  return motionMode(usePreferences((s) => s.prefs.companionAnimations), useReducedMotion());
+}
+
+/** A companion's state at a glance (`companionIndicator`): the ring, the count and the unread dot, and its words. */
+export function useCompanionIndicator(companion: NamedCompanion, statusOf: (sessionId: string) => RowStatus | undefined): CompanionIndicator {
+  const starting = useCompanions((s) => s.starting.has(companion.id));
+  const mode = useCompanionMotionMode();
+  return useMemo(() => companionIndicator(indicatorSignals(companion, statusOf, starting), mode), [companion, statusOf, starting, mode]);
 }
 
 /** How many of the sessions a companion started are finished (not working, waiting or failed): one more is a hop. */

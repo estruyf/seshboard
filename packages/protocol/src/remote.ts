@@ -6,6 +6,7 @@ import { CompanionStatus } from './companion.ts';
 import { ActivityDay, RemoteActivityEntry } from './activity.ts';
 import { CatchUp } from './catchUp.ts';
 import { AGENT_LEVELS, AGENT_MODE_CAPS } from './agentPolicy.ts';
+import { AGENT_MESSAGE_APPROVALS } from './agentMessage.ts';
 import { ChangedFile } from './git.ts';
 import { ClonePlan, CloneProgress } from './clone.ts';
 import { ApiRetry, AutoTierSchema, BackgroundTask, Effort, ImageAttachment, ModelOption, PermissionDecision, PermissionMode, QueuedMessage, SendMode, SlashCommand, StreamDelta, WorktreeBaseSchema } from './host.ts';
@@ -44,7 +45,12 @@ export const DeviceName = z.string().trim().min(1).max(REMOTE_DEVICE_NAME_MAX);
  * The session on the calling computer whose agent makes a call (#419): the policy for agents applies, and the session
  * it starts says it was started by that one. The computer is the calling device itself, so it isn't sent.
  */
-export const RemoteAgentOrigin = z.object({ sessionId: SessionId, title: z.string().max(200) });
+export const RemoteAgentOrigin = z.object({
+  sessionId: SessionId,
+  title: z.string().max(200),
+  /** The asking session is a companion (#424, message_companion): its message is written as a companion's handing over work. */
+  companion: z.boolean().optional(),
+});
 export type RemoteAgentOrigin = z.infer<typeof RemoteAgentOrigin>;
 
 /** A session's agent link as a phone sees it (#419 phase 3): the other session, its computer, paused, which way. */
@@ -62,6 +68,10 @@ export const AgentPolicySchema = z.object({
   level: z.enum(AGENT_LEVELS),
   projects: z.union([z.literal('all'), z.array(ProjectId).max(500)]),
   modeCap: z.enum(AGENT_MODE_CAPS),
+  /** Companions here take work from that computer's agents (`AgentPolicy.companionWork`); left out by an older Seshboard: off. */
+  companionWork: z.boolean().optional(),
+  /** Sessions here take your approvals passed on by that computer's agents (`AgentPolicy.relayApprovals`); left out by an older Seshboard: off. */
+  relayApprovals: z.boolean().optional(),
 });
 
 /** What agents on the calling computer may do on this one, with whether agents across computers are on here at all. */
@@ -233,6 +243,33 @@ export const RemoteCompanion = z.object({
   needsYou: z.number().int().min(0),
   /** The sessions it started, newest last. */
   started: z.array(z.string()).max(200),
+  /**
+   * The sessions it started, newest last, for its panel on the phone. One on this computer by its id (its state is in
+   * the list). One on another paired computer by its key there (`remote:<computer>:<id>`), with that computer's name
+   * and what this computer last heard of it: its state, when it changed, and whether the computer is offline now (its
+   * state is then the last one it had). With `REMOTE_FEATURE_COMPANION_PANEL`.
+   */
+  startedSessions: z
+    .array(
+      z.object({
+        id: z.string().max(400),
+        title: z.string().max(500),
+        startedAt: z.number(),
+        computer: z
+          .object({
+            name: z.string().max(200),
+            offline: z.boolean(),
+            status: CompanionStatus.nullable(),
+            unread: z.boolean(),
+            asking: z.boolean(),
+            projectName: z.string().max(200).nullable(),
+            updatedAt: z.number().nullable(),
+          })
+          .optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
   /** What its background look suggests and waits for your answer, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
   suggestions: z.array(z.object({ id: z.string().max(100), text: z.string().max(MAX_SUGGESTION), project: z.string().max(200).nullable() })).max(50).optional(),
   /** How it looks (`companionFaces.ts`): a computer from before faces sends none, and the phone draws the initial. */
@@ -260,6 +297,21 @@ export const RemoteCompanionAsk = z.object({
   doneAt: z.number().nullable(),
 });
 export type RemoteCompanionAsk = z.infer<typeof RemoteCompanionAsk>;
+
+/**
+ * A reply sent from a companion's chat straight to one of its sessions (To the session, #424 board 10), as a phone gets
+ * it: a row in that chat. With `REMOTE_FEATURE_COMPANIONS`; an older computer has none.
+ */
+export const RemoteCompanionRelay = z.object({
+  id: z.string().max(100),
+  sessionId: z.string().max(200),
+  title: z.string().max(500),
+  text: z.string().max(MAX_PROMPT_LENGTH),
+  quoteKey: z.string().max(200),
+  excerpt: z.string().max(2000),
+  at: z.number(),
+});
+export type RemoteCompanionRelay = z.infer<typeof RemoteCompanionRelay>;
 
 export const RemoteSessions = z.object({
   /** Needs you first, then working, then the most recent. */
@@ -791,10 +843,29 @@ export const remoteContract = {
     },
     /**
      * This computer's companions, by name, for an agent on the calling computer: each with its chat's id (which
-     * `session.message` and `session.reply` take, under the Message level) and the projects it reaches that the policy
-     * lets that device see. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
+     * `session.message` and `session.reply` take, under the Message level and, with `REMOTE_FEATURE_COMPANION_WORK`,
+     * the policy's `companionWork`), the projects it reaches that the policy lets that device see, its state and whether
+     * it takes work from there. Needs the Read level. With `REMOTE_FEATURE_AGENT_COMPANIONS`.
      */
-    'agents.companions': { params: z.object({ agent: RemoteAgentOrigin }), result: z.object({ companions: z.array(z.object({ name: z.string().max(MAX_COMPANION_NAME), sessionId: z.string().nullable().optional(), projects: z.array(z.string().max(200)).max(200), all: z.boolean() })).max(50) }) },
+    'agents.companions': {
+      params: z.object({ agent: RemoteAgentOrigin }),
+      result: z.object({
+        companions: z
+          .array(
+            z.object({
+              name: z.string().max(MAX_COMPANION_NAME),
+              sessionId: z.string().nullable().optional(),
+              projects: z.array(z.string().max(200)).max(200),
+              all: z.boolean(),
+              /** What it is doing (`REMOTE_FEATURE_COMPANION_WORK`): its chat's state, or paused. */
+              state: z.enum(['idle', 'working', 'needs-you', 'paused']).optional(),
+              /** It takes work from the calling computer's agents: the Message level and `companionWork` here. */
+              takesWork: z.boolean().optional(),
+            }),
+          )
+          .max(50),
+      }),
+    },
     /**
      * A project's sessions here for an agent on the calling computer, newest first; with `query`, those whose
      * conversation has it. Needs the Read level for that project. With `REMOTE_FEATURE_AGENTS`.
@@ -805,7 +876,8 @@ export const remoteContract = {
     },
     /**
      * A session's brief, as session linking writes it, without its folder, for an agent on the calling computer. Needs
-     * the Read level for its project. Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
+     * the Read level for its project, or Start for a session that asking session started here
+     * (`REMOTE_FEATURE_AGENT_READ_STARTED`). Stateless, unlike `transcript.watch`. With `REMOTE_FEATURE_AGENTS`.
      */
     'session.brief': { params: z.object({ sessionId: SessionId, agent: RemoteAgentOrigin }), result: z.object({ brief: z.string() }) },
     /**
@@ -820,6 +892,13 @@ export const remoteContract = {
         agent: RemoteAgentOrigin,
         /** The asking session waits for the reply: a wait back from the target is refused as a deadlock. */
         waits: z.boolean().optional(),
+        /**
+         * A relayed approval (`on_behalf_of_user`): the user allowed this exact text on a card on the calling computer
+         * (`card`), or its rule let it go without one (`rule`). Taken only for a session that asking agent started here,
+         * at the Message level, with the policy's `relayApprovals`; else refused, never sent as an agent's. This computer
+         * writes the header itself, naming the calling computer. With `REMOTE_FEATURE_AGENT_RELAY`.
+         */
+        approval: z.enum(AGENT_MESSAGE_APPROVALS).optional(),
       }),
       result: z.object({}),
     },
@@ -989,6 +1068,10 @@ export const remoteContract = {
     /** What you asked companions from a session (`@Nova …`) and their answers, oldest first. With `REMOTE_FEATURE_COMPANIONS`. */
     'companion.asks': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ asks: z.array(RemoteCompanionAsk).max(500) }) },
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
+    /** A reply from a companion's chat straight to one of its sessions, as your message there; the chat keeps a row of it. */
+    'companion.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: z.string().min(1).max(200), text: z.string().trim().min(1).max(MAX_PROMPT_LENGTH), quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }) }), result: z.object({}) },
+    /** A companion chat's replies sent straight to its sessions, oldest first. */
+    'companion.relays': { params: z.object({ sessionId: z.string().min(1).max(200) }), result: z.object({ relays: z.array(RemoteCompanionRelay).max(500) }) },
     /** The triggers and the two switches over triggers and schedules; `automation.changed` follows each change. With `REMOTE_FEATURE_AUTOMATION`. */
     'automation.get': { params: z.object({}), result: RemoteAutomation },
     /**
@@ -1015,6 +1098,8 @@ export const remoteContract = {
     'session.ask': AskEvent,
     /** The asks from the session the phone watches changed (`companion.asks`). */
     'companion.asks': z.object({ sessionId: z.string(), asks: z.array(RemoteCompanionAsk).max(500) }),
+    /** The relays of the companion chat the phone watches changed (`companion.relays`). */
+    'companion.relays': z.object({ sessionId: z.string(), relays: z.array(RemoteCompanionRelay).max(500) }),
     /** A profile's plan usage changed (a new check on the computer). */
     'usage.changed': z.object({ profileId: z.string(), usage: UsageSnapshot.nullable() }),
     /** The usage limit standing of the session the phone watches changed. */

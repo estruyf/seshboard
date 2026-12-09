@@ -148,10 +148,46 @@ export const REMOTE_FEATURE_PAIR_BACK = 'pair.back';
 export const REMOTE_FEATURE_COMPANIONS = 'companions';
 
 /**
+ * In `hello`'s `features`: replies in a companion's chat can go straight to one of its sessions (To the session, #424
+ * board 10): `companion.relay` and `companion.relays` answer. A computer without it takes replies to the companion only.
+ */
+export const REMOTE_FEATURE_COMPANION_RELAY = 'companion-relay';
+
+/**
+ * In `hello`'s `features`: each companion in `sessions.list` and `sessions.changed` carries `startedSessions`, the
+ * sessions it started with their titles, those on other paired computers with that computer's name and their last
+ * state there, so the phone shows its panel (Needs you, Running, Done today). Without it the phone has only `started`.
+ */
+export const REMOTE_FEATURE_COMPANION_PANEL = 'companion.panel';
+
+/**
  * In `hello`'s `features`: `agents.companions` answers, so an agent on another computer finds this computer's companions
  * by name (#424, section 9), behind the Read level of this computer's policy for that device.
  */
 export const REMOTE_FEATURE_AGENT_COMPANIONS = 'agents.companions';
+
+/**
+ * In `hello`'s `features`: companions here take work from another computer's companions (#424, message_companion).
+ * `session.message` into a companion's chat needs the policy's `companionWork` as well as the Message level, writes a
+ * companion's message as one (`writeAgentMessage` with `companion`), and `agents.companions` says each one's state and
+ * whether it takes work. A computer without it would let any agent at Message in, so a companion here doesn't hand it work.
+ */
+export const REMOTE_FEATURE_COMPANION_WORK = 'agents.companion-work';
+
+/**
+ * In `hello`'s `features`: `session.message` takes `approval`, a relayed approval (`on_behalf_of_user`) the user allowed
+ * on the calling computer. This computer takes it only for a session that asking agent started here, at the Message
+ * level with the policy's `relayApprovals`, and writes the header itself. Without it, the calling computer refuses
+ * before its card: an older Seshboard would deliver the text as an agent's.
+ */
+export const REMOTE_FEATURE_AGENT_RELAY = 'agents.relay-approval';
+
+/**
+ * In `hello`'s `features`: `session.brief` lets an agent on the calling computer read a session it started itself here
+ * at the Start level (this computer's record of who started it, `remote_session_origins`). A computer without it needs
+ * Read for that too, so the calling computer says so when one refuses.
+ */
+export const REMOTE_FEATURE_AGENT_READ_STARTED = 'agents.read-started';
 
 /**
  * In `hello`'s `features`: `agents.policy` takes `engineKey` (#419 follow-up), and answers which of its paired

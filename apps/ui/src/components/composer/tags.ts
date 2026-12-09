@@ -77,7 +77,7 @@ export function splitTags(text: string, tokens: readonly string[]): { text: stri
 
 /** What a pill shows: an icon in place of its `@` or `#`, and a colour by kind (`TagPill`). */
 export interface TagLook {
-  kind: 'project' | 'file' | 'folder' | 'session' | 'issue' | 'pr';
+  kind: 'project' | 'file' | 'folder' | 'session' | 'issue' | 'pr' | 'paste';
   /** A project's folder, for its icon and colour. */
   root?: string;
 }

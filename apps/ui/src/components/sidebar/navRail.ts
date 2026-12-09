@@ -83,8 +83,8 @@ export function navRailEntries(available: NavRailAvailable, hidden: readonly Nav
 /** The items and canvases the rail lists, in order (no lines or space). */
 export const navRailIds = (entries: readonly NavRailEntry[]): NavRailSlot[] => entries.flatMap((entry) => (entry.kind === 'item' || entry.kind === 'canvas' || entry.kind === 'companion' ? [entry.id] : []));
 
-/** What the panel can list, each with its item on the rail (Settings too). */
-export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'triggers' | 'activity' | 'settings' | 'running' | 'canvases';
+/** What the panel can list, each with its item on the rail (Settings too; a companion's world with its face, in its view). */
+export type NavList = 'sessions' | 'browser' | 'projects' | 'upcoming' | 'triggers' | 'activity' | 'settings' | 'running' | 'canvases' | 'companion';
 
 /**
  * A click on an item with a list (every item but New session, Home and Computers): with the panel closed it opens on that list, open

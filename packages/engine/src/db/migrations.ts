@@ -1390,4 +1390,35 @@ export const migrations: readonly string[] = [
     favicon TEXT NOT NULL
   );
   `,
+  // v90: replies sent from a companion's chat straight to one of its sessions (To the session, #424 board 10): the row
+  // the chat shows for each. The prompt is in that session's transcript; this row is in nothing else: keep it when rebuilding.
+  `
+  CREATE TABLE companion_relays (
+    id              TEXT PRIMARY KEY,
+    companion_id    TEXT NOT NULL,
+    chat_session_id TEXT NOT NULL,
+    session_id      TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    text            TEXT NOT NULL,
+    quote_key       TEXT NOT NULL,
+    excerpt         TEXT NOT NULL,
+    at              INTEGER NOT NULL
+  );
+  CREATE INDEX companion_relays_chat ON companion_relays (chat_session_id, at);
+  `,
+  // v91: companions here take work from another computer's agents (#424, message_companion), per paired device in
+  // `agent_access` (`in` rows; off by default). Your choice: kept with the rest of the row.
+  `
+  ALTER TABLE agent_access ADD COLUMN companion_work INTEGER NOT NULL DEFAULT 0;
+  `,
+  // v92: how far a companion's own session reaches (#424): 'projects' (its projects and its own folder, as before) or
+  // 'anywhere' (any folder on this computer, within its rules). Your choice: kept with the rest of `companions`.
+  `
+  ALTER TABLE companions ADD COLUMN reach TEXT NOT NULL DEFAULT 'projects';
+  `,
+  // v93: sessions here take your approvals passed on by another computer's agents (on_behalf_of_user, #424), per
+  // paired device in `agent_access` (`in` rows; off by default). Your choice: kept with the rest of the row.
+  `
+  ALTER TABLE agent_access ADD COLUMN relay_approvals INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

@@ -121,7 +121,8 @@ export async function runAttentionWaitingStep(win: BrowserWindow, deps: Attentio
   const now = new Date();
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2);
   const at = (h: number, m = 0) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m).getTime();
-  const id = await js<string | null>(win, "document.querySelector('[data-session-list] [data-session-id]:not([data-remote-row])')?.dataset.sessionId ?? null");
+  // An indexed session: Activity names it by its transcript's title (a pipeline's run row, say, it calls Untitled session).
+  const id = await js<string | null>(win, "document.querySelector('[data-session-list] [data-session-id][data-indexed=\"true\"]:not([data-remote-row])')?.dataset.sessionId ?? null");
   if (!id) return 'no session in the list to give the waits a title';
   const title = await js<string>(win, `document.querySelector('[data-session-list] [data-session-id="${id}"] [data-row-title], [data-session-list] [data-session-id="${id}"] .truncate')?.textContent ?? ''`);
   const waits = [
@@ -141,6 +142,8 @@ export async function runAttentionWaitingStep(win: BrowserWindow, deps: Attentio
     await js(win, `document.querySelector('${view} [data-activity-span="range"]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('${view} [data-waiting]')`, 5_000))) return `Waiting shows nothing: ${await js(win, `document.querySelector('${view} [data-waiting-empty]')?.textContent ?? 'no page'`)}`;
     const read = (hook: string) => js<string>(win, `document.querySelector('${view} [data-waiting-stat="${hook}"]')?.textContent ?? ''`);
+    // The page can show before the seeded waits reach it: wait for the longest of them.
+    await waitInPage(win, `(document.querySelector('${view} [data-waiting-stat="longest"]')?.textContent ?? '').includes('2h 05m')`, 5_000);
     const longest = await read('longest');
     if (!longest.includes('2h 05m') || (title && !longest.includes(title))) return `the Longest wait card reads "${longest}", not 2h 05m on "${title}"`;
     const total = await read('total');
@@ -196,12 +199,18 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
   try {
     deps.setPreferences({ minimalMode: false, attention: { ...withAttentionMode(before.attention, 'all'), showWaiting: true } });
     if (!(await waitInPage(win, "!!document.querySelector('[data-sidebar-open]') && document.querySelectorAll('[data-session-list] [data-session-id]').length >= 4", 5_000))) return 'the sidebar does not list four sessions';
-    // Four listed sessions that are idle here and not on screen (the one on screen would be read at once).
-    const ids = await js<string[]>(win, "[...document.querySelectorAll('[data-session-list] [data-session-id]')].filter((b) => !b.dataset.remoteRow && !b.closest('[data-session-group=\"working\"]') && b.getAttribute('aria-current') !== 'true').map((b) => b.dataset.sessionId).slice(0, 4)");
+    // Four listed sessions that are idle here and not on screen (the one on screen would be read at once), and none a
+    // companion started (it owns their attention: never to review here) or a pipeline's run row.
+    const ids = await js<string[]>(win, "[...document.querySelectorAll('[data-session-list] [data-session-id]')].filter((b) => b.dataset.indexed === 'true' && !b.dataset.remoteRow && !b.dataset.companionStarted && !b.closest('[data-session-group=\"working\"]') && b.getAttribute('aria-current') !== 'true').map((b) => b.dataset.sessionId).slice(0, 4)");
     if (ids.length < 4) return `only ${ids.length} sessions to make wait`;
     const [question, permission, error, review] = ids as [string, string, string, string];
     await js(win, `window.__smoke.attention.seed(${JSON.stringify({ question, permission, error, review })})`);
-    if (!(await waitInPage(win, `(${WAITING_ROWS}).length >= 4`, 5_000))) return `the list shows ${(await js<WaitingRowInfo[]>(win, WAITING_ROWS)).length} waiting rows, not four`;
+    if (!(await waitInPage(win, `(${WAITING_ROWS}).length >= 4`, 5_000))) {
+      const shown = await js<WaitingRowInfo[]>(win, WAITING_ROWS);
+      const want = Object.entries({ question, permission, error, review }).filter(([, id]) => !shown.some((r) => r.id === id));
+      const missing = await js<string[]>(win, `${JSON.stringify(want)}.map(([state, id]) => state + ': ' + (document.querySelector('[data-session-list] [data-session-id="' + id + '"]')?.getAttribute('aria-label') ?? 'no row'))`);
+      return `the list shows ${shown.length} waiting rows, not four (missing ${missing.join('; ')})`;
+    }
     const rows = await js<WaitingRowInfo[]>(win, WAITING_ROWS);
     const byId = new Map(rows.map((r) => [r.id, r]));
     const want: Record<string, AttentionState> = { [question]: 'question', [permission]: 'permission', [error]: 'error', [review]: 'review' };

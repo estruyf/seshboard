@@ -18,7 +18,7 @@ export interface ButtonLook {
   round?: boolean;
   /** One half of a split button (`SplitButton`): `main` keeps its left corners, `menu` (the ▾) its right ones. */
   segment?: 'main' | 'menu';
-  /** A long label (a permission rule) wraps onto more lines in a narrow pane instead of being cut off: the height grows from the size's own. */
+  /** A long label wraps onto more lines in a narrow pane instead of being cut off: the height grows from the size's own. */
   wrap?: boolean;
 }
 

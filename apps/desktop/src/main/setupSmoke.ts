@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { BrowserWindow } from 'electron';
 import { preferencesFromDisk, type Preferences } from '@seshboard/protocol/bridge';
 import { until, waitInPage } from './pageDriver.ts';
@@ -164,7 +165,9 @@ export async function runSetupSessionsStep(win: BrowserWindow, deps: SetupSmoke)
     if (!match) return `the heading reads ${JSON.stringify(facts.heading)}`;
     if (Number(match[1]) !== facts.rows || !facts.count.endsWith(`of ${facts.rows} added`)) return `the heading says ${facts.heading}, the list has ${facts.rows} projects (${facts.count})`;
     // A project's box adds it to Seshboard, and unchecking it takes it off again.
-    picked = (await js(win, `[...document.querySelectorAll('[data-setup-project-box]')].find((el) => el.getAttribute('aria-checked') === 'false')?.getAttribute('data-setup-project-box') ?? null`)) as string | null;
+    // One whose folder is still there: earlier steps leave sessions in temporary folders they have removed since.
+    const unchecked = (await js(win, `[...document.querySelectorAll('[data-setup-project-box]')].filter((el) => el.getAttribute('aria-checked') === 'false').map((el) => el.getAttribute('data-setup-project-box'))`)) as string[];
+    picked = unchecked.find((root) => existsSync(root)) ?? null;
     if (picked) {
       const box = `document.querySelector('[data-setup-project-box="' + ${JSON.stringify(picked)} + '"]')`;
       await js(win, `${box}.click()`);

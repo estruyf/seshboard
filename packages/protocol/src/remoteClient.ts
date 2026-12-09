@@ -32,10 +32,14 @@ export { checkRemoteSessions, unreadableLine, type CheckedSessions } from './rem
 export { remoteOrchestratorOf, remoteOrchestratorOfWorker, remoteOverview, type RemoteOverviewGroup, type RemoteOverviewRow, type RemoteWorker } from './remoteOrchestrator.ts';
 export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts';
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
-export { parseAgentMessage, type AgentMessageView } from './agentMessage.ts';
+export { agentMessageSender, approvalNote, parseAgentMessage, type AgentMessageApproval, type AgentMessageView } from './agentMessage.ts';
+export { parseCompanionReply, replyExcerpt, writeCompanionReply, type CompanionReply, type ReplyJob, type ReplyTarget } from './companionReply.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { readIndex } from './companionNotes.ts';
+export { DONE_TODAY_JOBS, fitChips, jobChips, jobGroupOf, jobGroups, liveJobs, shownJobs, stepJob, type JobChipRow, type JobGroup, type JobGroupId, type JobItem } from './companionJobList.ts';
+export { chatDayLabel, chatPlaces, toolSummary, type ChatPlace, type ChatSide } from './companionChat.ts';
+export { DONE_TODAY_FIRST, jobStateWord, companionPanel, needsCount, sessionPanelStatus, startedComputerOf, startOfDay, type CompanionPanelSections, type PanelSession, type PanelStatus, type StartedLike } from './companionPanel.ts';
 export { parseSessionUpdate, type SessionUpdateView } from './orchestrator.ts';
 export { parseGithubBlocks, withoutContext, type GithubBlock } from './githubContext.ts';
 export type { Pipeline, PipelineClaudeStep, PipelinePushStep, PipelineRunStatus, PipelineStep, PipelineStepStatus, PipelineWait, PushPreview, StepVerdict } from './pipelineSchema.ts';

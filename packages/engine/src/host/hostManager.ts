@@ -1580,6 +1580,7 @@ export class HostManager {
       const requestId = randomUUID();
       const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
       const clipped = clipJson(input, 20_000);
+      const always = own ? null : describeSuggestions(options.suggestions);
       const request: PermissionRequest = {
         requestId,
         sessionId,
@@ -1591,7 +1592,8 @@ export class HostManager {
         description: str((options as { description?: unknown }).description),
         decisionReason: str(options.decisionReason),
         blockedPath: str(options.blockedPath),
-        alwaysLabel: describeSuggestions(options.suggestions),
+        alwaysLabel: always?.label ?? null,
+        ...(always ? { alwaysDetail: always.detail } : {}),
         agentId: str(options.agentID),
         createdAt: Date.now(),
         // Seshboard's own card (a browser site, a session to start): its words, and Allow for this session when it has one.

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { canvasIdleMs, type CanvasPref } from '@seshboard/protocol';
 import { CanvasHost, findCanvasesIn, MY_TRUST, myFolderProblem, syncFolder, type CanvasRunner } from './canvasHost.ts';
 import { createHash } from 'node:crypto';
-import { normalizeRemote, originRemote } from './originRemote.ts';
+import { githubRemotes, normalizeRemote, originRemote } from './originRemote.ts';
 
 const sdk = resolve(import.meta.dirname, '../../../canvas/src');
 const runner: CanvasRunner = { command: process.execPath, args: [join(sdk, 'runner.ts'), join(sdk, 'index.ts')], env: {} };
@@ -304,6 +304,14 @@ describe('git remotes', () => {
     expect(normalizeRemote('not a remote')).toBeNull();
     expect(readFileSync(join(git, 'config'), 'utf8')).toContain('origin');
     expect(findCanvasesIn(join(home, 'none'))).toEqual([]);
+  });
+
+  it('reads every GitHub remote as owner/name, for a companion’s gh check', () => {
+    const git = join(home, 'fork', '.git');
+    mkdirSync(git, { recursive: true });
+    writeFileSync(join(git, 'config'), '[remote "origin"]\n\turl = git@github.com:Me/Blog.git\n[remote "upstream"]\n\turl = https://github.com/Owner/Blog\n[remote "gitlab"]\n\turl = git@gitlab.com:me/blog.git\n');
+    expect(githubRemotes(git)).toEqual(['me/blog', 'owner/blog']);
+    expect(githubRemotes(join(home, 'nothing'))).toEqual([]);
   });
 });
 

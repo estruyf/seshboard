@@ -244,5 +244,6 @@ describe.skipIf(process.platform === 'win32')('GitStatusHub on a real repository
     stopTree();
     stop();
     hub.stop();
-  });
+    // A dozen git commands and five waits of up to 4s each: a busy CI runner goes past the default 5s.
+  }, 30_000);
 });

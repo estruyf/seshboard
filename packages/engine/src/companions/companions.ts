@@ -11,6 +11,7 @@ import {
   companionRoleText,
   companionSystemText,
   isSameOrInside,
+  isCompanionReach,
   MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_PERSONA,
   findInNotes,
   indexLine,
@@ -27,6 +28,10 @@ import {
   readStartArgs,
   workerState,
   writeAgentMessage,
+  claimsUserApproval,
+  CLAIMS_APPROVAL,
+  RELAY_STARTED_ONLY,
+  type AgentMessageApproval,
   writeSessionUpdate,
   type CatchUp,
   capMode,
@@ -51,11 +56,15 @@ import {
   COMPANION_AUTOMATION_READS,
   COMPANION_AUTOMATION_WRITES,
   isRuleTool,
+  ALL_PROJECTS_ONLY,
+  RULE_TOOL_LABELS,
   ruleChoicesFor,
   resolveRule,
   type ImageAttachment,
   type NamedCompanion,
   type CompanionAsk,
+  type CompanionRelay,
+  replyExcerpt,
   type LaterDraft,
   type OrchestratorToolResult,
   type SessionStartAsk,
@@ -67,6 +76,7 @@ import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, typ
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
 import { companionScopeCheck, type ScopeCheck } from './scopeGuard.ts';
+import { companionThereTarget } from './companionsElsewhere.ts';
 
 /** Everything companions need from the engine, so tests run them without Claude Code. */
 export interface CompanionsDeps {
@@ -106,6 +116,8 @@ export interface CompanionsDeps {
   send(sessionId: string, text: string, attachments?: ImageAttachment[]): Promise<{ queued: boolean; id: string } | void>;
   /** The asks sent from a session changed (`@Nova …`): all of them, oldest first. */
   asksChanged?(sessionId: string, asks: CompanionAsk[]): void;
+  /** The replies sent from a companion's chat straight to its sessions changed (To the session). */
+  relaysChanged?(chatSessionId: string, relays: CompanionRelay[]): void;
   /** A link to a session that the receiving session's agent reads as a brief (`writeStub`). */
   stub(label: string, sessionId: string): string;
   /**
@@ -160,7 +172,13 @@ export interface CompanionsDeps {
    */
   links?: {
     startedBy(parentId: string, sessionId: string, title: string, reportBack: boolean): void;
-    message(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
+    /** `approval`: the user approved it as their own words (a relayed approval), after `relayGate`. */
+    message(sessionId: string, args: Record<string, unknown>, approval?: AgentMessageApproval): Promise<OrchestratorToolResult>;
+    /**
+     * Whether a relayed approval can reach `session`, which it started, before its card: on another computer, that the
+     * computer is connected, new enough and takes your approvals from this one (`Orchestrator.relayTarget`).
+     */
+    relayTarget?(sessionId: string, session: string): Promise<{ id: string; title: string; computer: string | null } | { error: string }>;
     wait(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult>;
   };
   /** A session it started was stored: its summary goes out again, no longer unread (`startedByCompanion`). */
@@ -169,6 +187,11 @@ export interface CompanionsDeps {
   messageLimits?(): { perHour: number; withoutYou: number };
   /** Tokens of these sessions, today and over the last 7 days (Usage's by-session rows). */
   tokens?(sessionIds: readonly string[], profileId: string | null): { today: number; week: number };
+  /**
+   * A project's GitHub repositories (`owner/name`, lowercased), read without waiting: a `gh` command that names another
+   * asks, even with Run shell commands allowed. None when left out.
+   */
+  reposOf?(root: string): readonly string[];
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -196,6 +219,7 @@ export function readCompanionDraft(draft: CompanionDraft, taken: readonly string
   if (nameError) return { error: nameError };
   if (draft.instructions.length > MAX_COMPANION_INSTRUCTIONS) return { error: `Instructions have at most ${MAX_COMPANION_INSTRUCTIONS} characters.` };
   if ((draft.persona ?? '').length > MAX_COMPANION_PERSONA) return { error: `A persona has at most ${MAX_COMPANION_PERSONA} characters.` };
+  if (draft.reach !== undefined && !isCompanionReach(draft.reach)) return { error: 'Its reach is Its projects or Anywhere on this computer.' };
   // An empty pick would be stored as no rows, which reads back as All projects: refuse it rather than widen the scope.
   if (draft.projects !== null && draft.projects.length === 0) return { error: 'Pick at least one project, or All projects.' };
   const projects = draft.projects === null ? null : [...new Set(draft.projects)];
@@ -237,6 +261,7 @@ export class Companions {
       id: c.id,
       name: c.name,
       projects: c.projects,
+      reach: c.reach,
       profileId: c.profileId,
       model: c.model,
       effort: c.effort,
@@ -401,6 +426,35 @@ export class Companions {
     }
   }
 
+  // --- To the session: a reply from the chat that goes to one of its sessions ------------------------------------------
+
+  /** The replies sent from a companion's chat straight to its sessions, oldest first. */
+  relays(chatSessionId: string): CompanionRelay[] {
+    return this.deps.store.relaysIn(chatSessionId);
+  }
+
+  /** The session a reply from the chat may go to: one the companion started, else why not. */
+  relayTarget(id: string, sessionId: string): { companion: StoredCompanion; title: string } {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('No such companion.');
+    if (!companion.sessionId) throw new Error(`${companion.name} has no chat yet.`);
+    const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === sessionId && s.kind !== 'own');
+    if (!started) throw new Error(`${companion.name} did not start that session.`);
+    return { companion, title: started.title };
+  }
+
+  /**
+   * Keeps the row of a reply that went from the chat straight to one of its sessions, as your prompt there (the caller
+   * sent it). The companion gets no prompt: it hears how that turn went from its usual session update.
+   */
+  recordRelay(id: string, sessionId: string, text: string, quote: { key: string; excerpt: string }): CompanionRelay {
+    const { companion, title } = this.relayTarget(id, sessionId);
+    const relay: CompanionRelay = { id: randomUUID(), companionId: companion.id, chatSessionId: companion.sessionId!, sessionId, title, text: text.trim(), quoteKey: quote.key, excerpt: replyExcerpt(quote.excerpt), at: Date.now() };
+    this.deps.store.addRelay(relay);
+    this.deps.relaysChanged?.(relay.chatSessionId, this.relays(relay.chatSessionId));
+    return relay;
+  }
+
   // --- Asks: `@Nova …` in a session, answered back there ---------------------------------------------------------------
 
   /** The asks sent from a session, oldest first, as the windows show them. */
@@ -468,6 +522,19 @@ export class Companions {
     return companion.projects === null ? all : all.filter((p) => companion.projects!.includes(p.root));
   }
 
+  /**
+   * The projects its Seshboard tools take (start_session, find_sessions, read_session, automation): its own, or with
+   * its reach set to Anywhere every Seshboard project, its own first. Never a folder that is no project: a session there
+   * would have none of a project's settings (mode, model, worktree base, rules per project), and its file tools and
+   * shell already reach any folder.
+   */
+  private toolProjectsOf(companion: StoredCompanion): Array<{ root: string; name: string }> {
+    const own = this.projectsOf(companion);
+    if (companion.reach !== 'anywhere') return own;
+    const roots = new Set(own.map((p) => p.root));
+    return [...own, ...this.deps.projects().filter((p) => !roots.has(p.root))];
+  }
+
   private readNotes(id: string): string {
     try {
       return readFileSync(this.notesPath(id), 'utf8');
@@ -478,7 +545,7 @@ export class Companions {
 
   /** What a companion's session reads after its agent's system prompt: who it is, its projects, your instructions, its notes. */
   systemText(companion: StoredCompanion): string {
-    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    return companionSystemText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, instructions: companion.instructions, notes: this.readNotes(companion.id), notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
   }
 
   /** The same for a session as it resumes, when it is a companion's own; null for any other. */
@@ -495,18 +562,29 @@ export class Companions {
   systemOutdated(sessionId: string, startedWith: string | null): boolean {
     const companion = this.ofSession(sessionId);
     if (!companion) return false;
-    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
+    const role = companionRoleText({ name: companion.name, projects: this.projectsOf(companion), allProjects: companion.projects === null, reach: companion.reach, instructions: companion.instructions, notesPath: this.notesPath(companion.id), voice: companion.voice, persona: companion.persona });
     return !(startedWith ?? '').startsWith(role);
   }
 
   /**
    * The scope hook of a companion's own session (`cwd` in its folder): a path outside its projects as they are now is
-   * refused, and each shell command asks. Null for a session that is no companion's.
+   * refused, and its shell commands follow its Run shell commands rule (Ask by default). With its reach set to Anywhere,
+   * only the rule is left: no folder is out of scope. Null for a session that is no companion's.
    */
   scopeCheck(cwd: string, name: string, input: Record<string, unknown>): ScopeCheck {
     const companion = this.ofFolder(cwd);
     if (!companion) return null;
-    return companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...this.projectsOf(companion).map((p) => p.root)], process.platform, homedir());
+    const projects = this.projectsOf(companion);
+    const shellTool = name === 'Bash' || name === 'PowerShell';
+    const { choice, rule } = shellTool ? resolveRule(this.deps.store.rulesOf(companion.id), 'run_commands', null) : { choice: 'ask' as const, rule: null };
+    const repos = shellTool && choice === 'allow' && companion.reach !== 'anywhere' ? [...new Set(projects.flatMap((p) => this.deps.reposOf?.(p.root) ?? []))] : [];
+    const said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root)], process.platform, homedir(), { rule: choice, repos }, companion.reach);
+    // The rule decided when no card was shown because of it: marked, for Settings.
+    if (rule && shellTool && said?.decision !== 'ask') {
+      this.deps.store.ruleApplied(rule);
+      this.deps.changed();
+    }
+    return said;
   }
 
   // --- Its tools -----------------------------------------------------------------------------------------------------
@@ -545,6 +623,8 @@ export class Companions {
           return await this.readSession(companion, sessionId, args);
         case 'message_session':
           return await this.message(companion, sessionId, args);
+        case 'message_companion':
+          return await this.messageCompanion(sessionId, args);
         case 'wait_for_session':
           return await this.waitFor(companion, sessionId, args);
         case 'read_notes': {
@@ -579,15 +659,24 @@ export class Companions {
 
   private listProjects(companion: StoredCompanion): string {
     const projects = this.projectsOf(companion);
-    if (!projects.length) return companion.projects === null ? 'The user has not added any projects to Seshboard yet.' : 'None of your projects are in Seshboard any more. The user picks new ones in your Edit dialog.';
-    return projects.map((p) => `- ${p.name} (${p.root})`).join('\n');
+    const own = projects.length ? projects.map((p) => `- ${p.name} (${p.root})`).join('\n') : companion.projects === null ? 'The user has not added any projects to Seshboard yet.' : 'None of your projects are in Seshboard any more. The user picks new ones in your Edit dialog.';
+    if (companion.reach !== 'anywhere') return own;
+    // Anywhere: every other Seshboard project too, apart, so it still knows which ones are its own.
+    const others = this.toolProjectsOf(companion).slice(projects.length);
+    const rest = others.length ? `Other projects in Seshboard your tools take too (your reach is Anywhere):\n${others.map((p) => `- ${p.name} (${p.root})`).join('\n')}` : 'There are no other projects in Seshboard.';
+    return `${projects.length ? 'Your projects:\n' : ''}${own}\n\n${rest}\nA folder that is no project in Seshboard is no project for start_session: the user adds it in Seshboard first.`;
   }
 
-  /** One of the companion's projects, by name or folder; its only one when `wanted` is empty. */
+  /**
+   * One of the projects its tools take (`toolProjectsOf`), by name or folder; its only own one when `wanted` is empty.
+   * Its own come first, so a name two projects share picks its own.
+   */
   private project(companion: StoredCompanion, wanted: unknown): { root: string; name: string } | { error: string } {
-    const projects = this.projectsOf(companion);
+    const projects = this.toolProjectsOf(companion);
     const name = typeof wanted === 'string' ? wanted.trim() : '';
     if (!name) {
+      const own = this.projectsOf(companion);
+      if (own.length === 1) return own[0]!;
       if (projects.length === 1) return projects[0]!;
       if (!projects.length) return { error: 'You reach no projects yet. The user adds them in Seshboard.' };
       return { error: `Say which project: one of ${projects.map((p) => p.name).join(', ')}.` };
@@ -595,6 +684,7 @@ export class Companions {
     const lower = name.toLowerCase();
     const found = projects.find((p) => p.root === name) ?? projects.find((p) => p.name.toLowerCase() === lower);
     if (found) return found;
+    if (companion.reach === 'anywhere') return { error: `"${name}" is not a project in Seshboard. Pick one of: ${projects.map((p) => p.name).join(', ') || 'none yet'}. A folder that is none: the user adds it to Seshboard first.` };
     return { error: `"${name}" is not one of your projects. Pick one of: ${projects.map((p) => p.name).join(', ') || 'none yet'}.` };
   }
 
@@ -654,6 +744,7 @@ export class Companions {
     if (!this.deps.store.get(id)) throw new Error('No such companion.');
     if (!isRuleTool(tool)) throw new Error(`No rule for ${tool}.`);
     if (choice && !ruleChoicesFor(tool).includes(choice)) throw new Error(`${tool} always asks on its card: a rule can only block it.`);
+    if (choice && projectRoot !== null && ALL_PROJECTS_ONLY.includes(tool)) throw new Error(`${RULE_TOOL_LABELS[tool]} is a rule for all projects.`);
     this.deps.store.setRule(id, projectRoot, tool, choice);
     this.deps.changed();
   }
@@ -872,9 +963,9 @@ export class Companions {
     this.items.delete(itemId);
   }
 
-  /** Whether a folder is in one of the projects the companion reaches now (its picks can change while it runs). */
+  /** Whether a folder is in one of the projects its tools take now (its picks and reach can change while it runs). */
   private inScope(companion: StoredCompanion, root: string): boolean {
-    return this.projectsOf(companion).some((p) => isSameOrInside(root, p.root));
+    return this.toolProjectsOf(companion).some((p) => isSameOrInside(root, p.root));
   }
 
   private listSessions(companion: StoredCompanion): string {
@@ -905,7 +996,7 @@ export class Companions {
       if ('error' in project) return fail(project.error);
       return this.deps.elsewhere.find(sessionId, args.computer.trim(), query, limit, project.root);
     }
-    let projects = this.projectsOf(companion);
+    let projects = this.toolProjectsOf(companion);
     if (typeof args.project === 'string' && args.project.trim()) {
       const one = this.project(companion, args.project);
       if ('error' in one) return fail(one.error);
@@ -938,7 +1029,7 @@ export class Companions {
     const other = this.deps.session(id);
     // Only in its projects: a session elsewhere may hold what it has no business reading.
     const root = other?.projectRoot ?? this.deps.store.starterOf(id)?.projectRoot ?? null;
-    if (!root || !this.inScope(companion, root)) return fail('No session with that id in your projects. find_sessions lists them.');
+    if (!root || !this.inScope(companion, root)) return fail('No session with that id in the projects list_projects names. find_sessions lists them.');
     return { text: await this.deps.brief(sessionId, id, other?.title || this.deps.store.starterOf(id)?.title || 'A session') };
   }
 
@@ -958,10 +1049,22 @@ export class Companions {
     if ('error' in target) return fail(target.error);
     const body = typeof args.text === 'string' ? args.text.trim() : '';
     if (!body) return fail('message_session needs a text.');
-    // Its rule: Ask means a card the first time per session (#424's table), Allow none, Block refuses.
+    if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
     const projectRoot = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === target.id)?.projectRoot ?? null;
+    // A relayed approval: its own card (or rule) in place of the message's.
+    let approval: AgentMessageApproval | undefined;
+    if (args.on_behalf_of_user === true) {
+      // Without #419's links there is no route to another computer, so nothing to pass it on through.
+      if (parseRemoteKey(target.id)) return fail('No other computers are reachable from here. Ask the user to tell that session themselves.');
+      const relayed = await this.relayGate(companion, sessionId, target, projectRoot, body);
+      if ('text' in relayed) return relayed;
+      approval = relayed.approval;
+    }
+    // Its rule: Ask means a card the first time per session (#424's table), Allow none, Block refuses.
     const asked = `${sessionId}\n${target.id}`;
-    const gate = projectRoot
+    const gate = approval
+      ? 'allowed'
+      : projectRoot
       ? await this.gate(companion, 'message_session', projectRoot, async () => {
           if (this.allowedTargets.has(asked)) return true;
           const ok = (await this.deps.askCard?.(sessionId, { tool: 'message_session', title: `wants to message "${target.title}"`, description: 'Allow lets it message this session from now on, until Seshboard restarts.', lines: [['To', target.title]], text: { label: 'Message', text: body } })) ?? true;
@@ -978,7 +1081,7 @@ export class Companions {
     // Listening first: a session that is idle can start and end its turn before the send returns.
     const ended = wait ? this.waits.wait(sessionId, target.id, waitMs(args)) : null;
     try {
-      await this.deps.send(target.id, writeAgentMessage({ sessionId, title: companion.name, computer: null, text: body }));
+      await this.deps.send(target.id, writeAgentMessage({ sessionId, title: companion.name, computer: null, text: body, ...(approval ? { approval } : {}) }));
     } catch (error) {
       this.waits.ended(sessionId, 'stopped', null);
       return fail(`Could not message "${target.title}": ${(error as Error).message}`);
@@ -989,6 +1092,24 @@ export class Companions {
   }
 
   /**
+   * message_companion: work handed to a companion on another computer, in its own chat (#424). It goes the way
+   * message_session to `companion:<name>@<computer>` goes: that computer must take work for its companions, this one's
+   * Outgoing level must be Message, the user allows the first message on a card, and the limits per pair apply.
+   */
+  private async messageCompanion(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const computer = typeof args.computer === 'string' ? args.computer.trim() : '';
+    const name = typeof args.companion === 'string' ? args.companion.trim().replace(/^@/, '') : '';
+    const body = typeof args.text === 'string' ? args.text.trim() : '';
+    if (!computer || !name) return fail('message_companion needs computer and companion, by their names from list_computers.');
+    if (/[\s@]/.test(name)) return fail(`"${name}" is not a companion's name: names have no spaces or @. list_computers names them.`);
+    if (!body) return fail('message_companion needs a text.');
+    if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
+    if (!this.deps.links) return fail('No other computers are reachable from here.');
+    const { wait, timeout_minutes } = args;
+    return this.deps.links.message(sessionId, { session: companionThereTarget(name, computer), text: body, ...(wait === true ? { wait } : {}), ...(timeout_minutes !== undefined ? { timeout_minutes } : {}) });
+  }
+
+  /**
    * message_session through #419's paths: a session it started (behind its rule: a card the first time, unless Allow or
    * Block says otherwise), one it is linked with, or another companion (here or on another computer, with their card).
    */
@@ -996,6 +1117,24 @@ export class Companions {
     const id = typeof args.session === 'string' ? args.session.trim() : '';
     const started = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === id && s.kind !== 'own');
     if (started && !this.inScope(companion, started.projectRoot)) return fail(`"${started.title}" is in a project you no longer reach. Tell the user instead.`);
+    if (args.on_behalf_of_user === true) {
+      // Only to a session it started, here: never a linked one, another companion or a session on another computer.
+      if (!started) return fail(RELAY_STARTED_ONLY);
+      const body = typeof args.text === 'string' ? args.text.trim() : '';
+      if (!body) return fail('message_session needs a text.');
+      if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
+      // On another computer: checked before the card, so the user isn't asked for what can't arrive. That computer
+      // checks again, from its own records and settings, and writes the header itself.
+      let computer: string | null = null;
+      if (parseRemoteKey(id)) {
+        const reach = links.relayTarget ? await links.relayTarget(sessionId, id) : { error: 'No other computers are reachable from here. Ask the user to tell that session themselves.' };
+        if ('error' in reach) return fail(reach.error);
+        computer = reach.computer;
+      }
+      const relayed = await this.relayGate(companion, sessionId, { id, title: started.title, computer }, started.projectRoot, body);
+      if ('text' in relayed) return relayed;
+      return links.message(sessionId, args, relayed.approval);
+    }
     if (started) {
       const body = typeof args.text === 'string' ? args.text.trim() : '';
       const asked = `${sessionId}\n${id}`;
@@ -1009,6 +1148,37 @@ export class Companions {
       if (gate === 'denied') return { text: `The user did not send it to "${started.title}". Do not ask again for it; go on.` };
     }
     return links.message(sessionId, args);
+  }
+
+  /**
+   * Whether a relayed approval (`on_behalf_of_user`) may go: its message rule must not Block it, then its own rule
+   * (Pass on your approvals) decides: Ask (the default) shows the exact text on a card each time, Allow sends it
+   * without one, Block refuses. How the user approved it, for the header; or what to answer when nothing goes.
+   */
+  private async relayGate(companion: StoredCompanion, sessionId: string, target: { id: string; title: string; computer?: string | null }, projectRoot: string | null, body: string): Promise<{ approval: AgentMessageApproval } | OrchestratorToolResult> {
+    const to = target.computer ? `${target.title} on ${target.computer}` : target.title;
+    if (projectRoot && resolveRule(this.deps.store.rulesOf(companion.id), 'message_session', projectRoot).choice === 'block') return fail(blockedText(companion, 'message its sessions', 'this project'));
+    let asked = false;
+    const ask = async () => {
+      asked = true;
+      // No card to show (tests without one): nothing goes as the user's words.
+      return (
+        (await this.deps.askCard?.(sessionId, {
+          tool: 'message_session',
+          title: `wants to pass on your words to "${target.title}"${target.computer ? ` on ${target.computer}` : ''}`,
+          description: `Allow sends this exact text to the session as your own words, marked as approved by you${target.computer ? ' on this computer' : ''}. Deny sends nothing.`,
+          lines: [
+            ['To', to],
+            ['As', 'Your own words'],
+          ],
+          text: { label: 'Message', text: body },
+        })) ?? false
+      );
+    };
+    const gate = projectRoot ? await this.gate(companion, 'relay_approval', projectRoot, ask) : (await ask()) ? 'allowed' : 'denied';
+    if (gate === 'blocked') return fail(blockedText(companion, 'pass on your approvals', 'this project'));
+    if (gate === 'denied') return { text: `The user did not allow it, so nothing was sent to "${target.title}". Do not send it again as their words; ask the user if it still matters.` };
+    return { approval: asked ? 'card' : 'rule' };
   }
 
   private async waitFor(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
@@ -1116,7 +1286,7 @@ export class Companions {
   targetLines(): string[] {
     const companions = this.deps.store.list();
     if (!companions.length) return [];
-    return ['Companions (message_session takes these ids):', ...companions.map((c) => `- ${companionTarget(c.name)} "${c.name}": a companion that reaches ${this.projectsOf(c).map((p) => p.name).join(', ') || 'no projects yet'}`)];
+    return ['Companions (message_session takes these ids):', ...companions.map((c) => `- ${companionTarget(c.name)} "${c.name}": a companion that reaches ${this.projectsOf(c).map((p) => p.name).join(', ') || 'no projects yet'}${c.reach === 'anywhere' ? ', and anywhere on this computer' : ''}`)];
   }
 
   /**
@@ -1129,6 +1299,8 @@ export class Companions {
     if (this.ofSession(fromSessionId)?.id === companion.id) return fail('That is you.');
     const body = typeof args.text === 'string' ? args.text.trim() : '';
     if (!body) return fail('message_session needs a text.');
+    if (args.on_behalf_of_user === true) return fail(RELAY_STARTED_ONLY);
+    if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
     const key = `${fromSessionId}\n${companion.id}`;
     if (!this.allowedSenders.has(key)) {
       const allowed = (await this.deps.askMessage?.(fromSessionId, companion.name, body)) ?? false;

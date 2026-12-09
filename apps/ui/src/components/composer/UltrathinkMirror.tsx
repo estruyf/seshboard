@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { CircleDot, File, Folder, GitPullRequest, MessageSquare } from 'lucide-react';
+import { CircleDot, ClipboardPaste, File, Folder, GitPullRequest, MessageSquare } from 'lucide-react';
 import type { MessageMark } from './messageMarks.ts';
 import type { TagLook } from './tags.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -67,7 +67,7 @@ export function UltrathinkMirror({ text, parts, textarea, className, disabled, t
   );
 }
 
-const TAG_ICONS = { file: File, folder: Folder, session: MessageSquare, issue: CircleDot, pr: GitPullRequest } as const;
+const TAG_ICONS = { file: File, folder: Folder, session: MessageSquare, issue: CircleDot, pr: GitPullRequest, paste: ClipboardPaste } as const;
 
 /**
  * A tag as a pill, over its padded text (`padTag`): the narrow spaces around the sign and at the end are real

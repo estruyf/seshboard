@@ -478,6 +478,26 @@ describe('Other computers', () => {
     await a.until((s) => s.computers[0]?.state === 'unpaired');
   });
 
+  it('keeps what it last heard of a session there while the computer is away (a companion’s panel, #424)', async () => {
+    const b = await otherComputer();
+    const a = thisComputer();
+    b.answerNext(true);
+    await a.hub.add(b.pairLink());
+    const { computers } = await a.until((s) => s.computers[0]?.state === 'connected');
+    const id = computers[0]!.id;
+    expect(a.hub.lastSessionOf(id, 'x1')).toEqual({ computerName: 'Studio Mac', offline: false, session: null, asking: false });
+    expect(a.hub.lastSessionOf('not-paired', 'x1')).toBeNull();
+    const session = { id: 'x1', title: 'Windows smoke', projectId: '0123456789abcdef', projectName: 'app', branch: null, status: 'working', updatedAt: 5, unread: false, pinned: false, model: null, permissionMode: null, profile: null };
+    const prompt = { requestId: 'r1', sessionId: 'x1', toolName: 'Bash', input: {}, title: null, description: null, alwaysLabel: null, createdAt: 1 };
+    b.server.each((rpc) => rpc.emit('sessions.changed', { sessions: [session], prompts: [prompt] } as never));
+    await a.until(() => a.events.length > 0);
+    expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: false, asking: true, session: { title: 'Windows smoke', status: 'working', updatedAt: 5 } });
+    b.server.stop();
+    await a.until((s) => s.computers[0]?.state === 'offline');
+    // Away: the state it last had, not nothing.
+    expect(a.hub.lastSessionOf(id, 'x1')).toMatchObject({ offline: true, asking: true, session: { status: 'working' } });
+  });
+
   it('says it can’t reach a computer that is off, and tries again later', async () => {
     const b = await otherComputer();
     const a = thisComputer();

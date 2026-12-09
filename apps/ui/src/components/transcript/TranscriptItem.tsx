@@ -1,3 +1,4 @@
+import { CompanionQuestionView } from '../companions/CompanionQuestionCard.tsx';
 import { Bot, ChevronRight, ClipboardList, Info, MessagesSquare } from 'lucide-react';
 import { useThemes } from '../../state/themeStore.ts';
 import { languageFromPath } from '../../lib/highlight.ts';
@@ -5,11 +6,13 @@ import type { HookableComponent } from '@seshboard/protocol/client';
 import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
-import { memo, useId, useMemo, useState, type ReactNode } from 'react';
-import { isAbsolutePath, parseActionResults, parseAgentMessage, parseBriefs, parseGithubBlocks, parseRunBriefs, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
+import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { promptParts } from './promptParts.ts';
 import { SessionUpdateNote } from '../orchestrator/OrchestratorOverview.tsx';
 import { AgentMessageNote } from './AgentMessageNote.tsx';
 import { CompanionAskView } from '../companions/CompanionReplies.tsx';
+import { CompanionChatContext, CompanionUpdateCard, RelayRow, ReplyQuoteOf } from '../companions/CompanionReplyParts.tsx';
 import { LinkedSessions } from './LinkedSessions.tsx';
 import { GithubAttached } from './GithubAttached.tsx';
 import { ActionResults, LinkedRuns } from '../pipelines/RunPromptRows.tsx';
@@ -294,32 +297,30 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   const sent = item.at !== null ? sentLine(item.at, device) : undefined;
   // Linked sessions' briefs, attached issues, a pipeline run's brief and the project actions a step ran first show as
   // rows under what you typed, not as code blocks in it.
-  const { text, briefs, issues, runs, actions } = useMemo(() => {
-    if (item.subagent) return { text: item.text, briefs: [], issues: [], runs: [], actions: [] };
-    const github = parseGithubBlocks(item.text);
-    const parsed = parseBriefs(github.text);
-    const run = parseRunBriefs(parsed.text);
-    const ran = parseActionResults(run.text);
-    return { text: ran.text, briefs: parsed.briefs, issues: github.blocks, runs: run.runs, actions: ran.actions };
-  }, [item.text, item.subagent]);
+  // A reply's quote (a companion's chat) is drawn from the parsed reply, never its head (#424, board 10).
+  const { reply, text, briefs, issues, runs, actions } = useMemo(() => promptParts(item.text, item.subagent), [item.text, item.subagent]);
   // What Seshboard told an orchestrator about one of its sessions is a note, not something you wrote.
   const update = useMemo(() => (item.subagent ? null : parseSessionUpdate(item.text)), [item.text, item.subagent]);
   // So is what another session's agent sent it (message_session).
   const message = useMemo(() => (item.subagent ? null : parseAgentMessage(item.text)), [item.text, item.subagent]);
-  if (update) return <SessionUpdateNote update={update} />;
+  // In a companion's chat your messages are bubbles and its session updates compact cards (#424, board 11).
+  const chat = useContext(CompanionChatContext);
+  if (update) return chat ? <CompanionUpdateCard update={update} /> : <SessionUpdateNote update={update} />;
   if (message) return <AgentMessageNote message={message} at={item.at} />;
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat.
     <div className="flex justify-end">
       <div
-        className="group/message relative max-w-[80%] min-w-0 rounded-xl border border-border bg-card px-3.5 py-2.5"
+        className={`group/message relative max-w-[80%] min-w-0 px-3.5 py-2.5 ${chat ? 'rounded-2xl rounded-br-md bg-text/6' : 'rounded-xl border border-border bg-card'}`}
         data-remember-from={item.subagent ? undefined : 'user'}
         data-message-key={item.key}
         data-prompt-bubble={item.subagent ? undefined : true}
+        data-companion-reply-to={reply?.to.key}
         data-tooltip={item.subagent ? undefined : sent}
       >
         <Speaker name={item.subagent ? 'Prompt to the subagent' : 'You'} />
         {(item.text || !item.subagent) && <MessageToolbar itemKey={item.key} kind="user" text={text} copyOnly={item.subagent} />}
+        {reply && <ReplyQuoteOf reply={reply} sessionId={sessionId} />}
         {/* Images come first, so "Show more" never hides them: one large, a few as thumbnails, many as tiles. */}
         {item.images.length > 0 && (
           <div className={`flex flex-wrap gap-1.5 ${text ? 'mb-2' : ''}`} data-prompt-images={item.images.length}>
@@ -391,6 +392,10 @@ function BuiltInItem({
 }) {
   // `@Nova …` from here: your question, and the companion's answer under it (#424). Never a prompt to this session.
   if (item.kind === 'companion-ask') return <CompanionAskView ask={item.ask} />;
+  // A companion's question in its own chat: its card while it waits, then one line (#424).
+  if (item.kind === 'companion-question') return <CompanionQuestionView item={item} cwd={cwd} />;
+  // A reply from a companion's chat that went straight to one of its sessions (#424, board 10).
+  if (item.kind === 'companion-relay') return <RelayRow relay={item.relay} />;
   if (item.kind === 'activity') return <ActivityGroupView group={item} cwd={cwd} sessionId={sessionId} active={active} activeLabel={activeLabel} live={live} reveal={reveal} />;
   if (item.kind === 'user') return item.peer ? <PeerMessageItem item={item} peer={item.peer} /> : <PromptItem item={item} sessionId={sessionId} />;
   const indent = 'subagent' in item && item.subagent ? 'ml-6 border-l border-border pl-3' : '';

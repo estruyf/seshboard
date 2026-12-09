@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ContextItem } from '@seshboard/protocol/client';
 import { MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
 import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason } from './contextItems.ts';
+import { padTag } from './tags.ts';
 
 const file = (path: string, extra: Partial<Extract<ContextItem, { kind: 'file' }>> = {}): Extract<ContextItem, { kind: 'file' }> => ({ kind: 'file', path, directory: false, ...extra });
 
@@ -82,6 +83,20 @@ describe('pasted text', () => {
 
   it('is sent in a fence under its label, after what you typed', () => {
     expect(promptWithContext('What is wrong here?', [pastedItem('a\nb', [])], '/repo')).toBe('What is wrong here?\n\nPasted text:\n```\na\nb\n```');
+  });
+
+  it('is sent in place of its tag, on lines of its own', () => {
+    const first = pastedItem('a\nb', []);
+    const second = pastedItem('c @Pasted text d', [first]);
+    expect(chipToken(first, null)).toBe('@Pasted text');
+    // The tags as the box holds them, with their padding; a tag inside a pasted text stays as it is.
+    const typed = `Compare ${padTag('@Pasted text')} with ${padTag('@Pasted text 2')} please`;
+    expect(promptWithContext(typed, [first, second], null)).toBe('Compare\n\n```\na\nb\n```\n\nwith\n\n```\nc @Pasted text d\n```\n\nplease');
+    expect(promptWithContext(`${padTag('@Pasted text')}\nWhy?`, [first], null)).toBe('```\na\nb\n```\n\nWhy?');
+  });
+
+  it('gets another name than a linked session', () => {
+    expect(pastedItem('x', [{ kind: 'session', sessionId: 's', label: 'Pasted text' }]).label).toBe('Pasted text 2');
   });
 
   it('says when a paste or a message is too long, and how long it may be', () => {
@@ -194,11 +209,12 @@ describe('lines from the Files panel', () => {
 });
 
 describe('tags in the text', () => {
-  it('gives files, sessions and issues a tag, pasted text none', () => {
+  it('gives files, sessions, issues and pasted text a tag, other text none', () => {
     expect(chipToken({ kind: 'file', path: '/repo/src/app.ts', directory: false }, '/repo')).toBe('@src/app.ts');
     expect(chipToken({ kind: 'session', sessionId: 's1', label: 'Fix login' }, '/repo')).toBe('@Fix login');
     expect(chipToken({ kind: 'github', type: 'issue', repo: 'o/r', number: 32, title: 'T', url: 'https://github.com/o/r/issues/32' }, '/repo')).toBe('#32');
-    expect(chipToken({ kind: 'text', source: 'paste', label: 'Pasted text', text: 'x' }, '/repo')).toBeNull();
+    expect(chipToken({ kind: 'text', source: 'paste', label: 'Pasted text', text: 'x' }, '/repo')).toBe('@Pasted text');
+    expect(chipToken({ kind: 'text', source: 'terminal', label: 'Terminal output', text: 'x' }, '/repo')).toBeNull();
   });
 
   it('does not mention a file twice when its tag is in the text', () => {

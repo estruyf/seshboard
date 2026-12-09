@@ -1,4 +1,4 @@
-import { isMine, REMOTE_FEATURE_STARTED_BY, runOfParent, triggerOriginOf, type ClaudeProfile, type Computer, type ProfileColor, type RemoteArchivedSession, type RemoteRun, type RemoteRunState, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
+import { isMine, REMOTE_FEATURE_STARTED_BY, sessionPanelStatus, runOfParent, triggerOriginOf, type ClaudeProfile, type Computer, type ProfileColor, type RemoteArchivedSession, type RemoteCompanion, type RemoteRun, type RemoteRunState, type RemoteSession, type RemoteSessions } from '@seshboard/protocol/client';
 import { agoText } from '../lib/format.ts';
 import { remoteRowId } from './remoteSelection.ts';
 import type { SessionRowData } from './sessionsStore.ts';
@@ -50,6 +50,11 @@ export interface RemoteRowInfo {
    * sessions its pipeline runs started, which come back with it). `inactive`: it went there by itself.
    */
   done?: { inactive: boolean; steps: number } | null;
+  /**
+   * The chat of a companion on that computer (its `sessionId` in the list's `companions`): the Companions section lists
+   * it, not the session groups, as it does this computer's companions (#424).
+   */
+  companionChat?: { id: string; name: string } | null;
 }
 
 /**
@@ -90,17 +95,12 @@ export const isRemoteProjectKey = (key: string | null | undefined): boolean => !
  * `waitingCount`): an open prompt is needs you whatever the status says.
  */
 export function remoteRowStatus(session: Pick<RemoteSession, 'status' | 'unread'>, asking: boolean): RowStatus {
-  if (asking || session.status === 'needs-you') return 'needs-you';
-  if (session.status === 'working') return 'running';
-  if (session.status === 'error') return 'error';
-  if (session.status === 'unread' || session.unread) return 'unread';
-  if (session.status === 'background') return 'background';
-  if (session.status === 'idle') return 'idle';
-  return null;
+  return sessionPanelStatus(session, asking);
 }
 
 /** One remote session as a sidebar row; `runs`, that computer's, give the run whose tree it heads. */
-export function remoteRow(computer: RowComputer, session: RemoteSession, prompts: RemoteSessions['prompts'], runs: readonly RemoteRunState[] = []): SessionRowData {
+export function remoteRow(computer: RowComputer, session: RemoteSession, prompts: RemoteSessions['prompts'], runs: readonly RemoteRunState[] = [], companionOf: (session: Pick<RemoteSession, 'id' | 'projectId'>) => RemoteCompanion | null = () => null): SessionRowData {
+  const companion = companionOf(session);
   const asking = prompts.filter((p) => p.sessionId === session.id).sort((a, b) => a.createdAt - b.createdAt);
   const status = remoteRowStatus(session, asking.length > 0);
   const mine = isMine(session.id, session.parentId, { mineHere: computer.mineHere ?? [] });
@@ -139,6 +139,50 @@ export function remoteRow(computer: RowComputer, session: RemoteSession, prompts
       startedBy: mine ? null : startedByOf(session, computer),
       treeRunId: runOfParent(runs, session.id)?.run.id ?? null,
       trigger: triggerOriginOf(session.trigger)?.name ?? null,
+      ...(companion ? { companionChat: { id: companion.id, name: companion.name } } : {}),
+    },
+  };
+}
+
+/**
+ * A session on another computer that no list here holds (its computer went offline before this window read it): a row
+ * from what this computer knows of it, with no state, under its computer as it was last seen. `computer` is null for one
+ * no longer paired. The session a companion started there keeps its place in the companion's panel this way.
+ */
+export function remoteStubRow(ref: { computerId: string; sessionId: string }, computer: RowComputer | null, known: { title: string; projectName: string; at: number }): SessionRowData {
+  return {
+    id: remoteRowId(ref),
+    title: known.title,
+    projectRoot: remoteProjectKey(ref.computerId, ''),
+    updatedAt: known.at,
+    branch: null,
+    isWorktree: false,
+    live: null,
+    summary: null,
+    pinned: false,
+    archivedAt: null,
+    restoredAt: null,
+    unread: false,
+    inApp: true,
+    error: false,
+    profileId: '',
+    remote: {
+      computerId: ref.computerId,
+      computerName: computer?.name ?? 'another computer',
+      sessionId: ref.sessionId,
+      projectId: '',
+      projectName: known.projectName,
+      status: null,
+      waitingTool: null,
+      workingSince: null,
+      profile: null,
+      offline: computer?.state !== 'connected',
+      lastSeen: computer?.lastSeen ?? null,
+      parentRowId: null,
+      mine: true,
+      startedBy: null,
+      treeRunId: null,
+      trigger: null,
     },
   };
 }
@@ -266,9 +310,33 @@ export function remoteRows(computers: readonly RowComputer[], lists: ReadonlyMap
     // Done is read apart from the list: a session reopened a moment ago is in the new list before Done is read again.
     const listed = new Set(list.sessions.map((s) => s.id));
     const doneRows = (done.get(computer.id) ?? []).filter((s) => !listed.has(s.id)).map((s) => remoteDoneRow(computer, s));
-    return [...list.sessions.map((session) => remoteRow(computer, session, list.prompts, runs)), ...runs.filter((state) => !state.run.parentSessionId).map((state) => remoteRunRow(computer, state)), ...doneRows];
+    const companionOf = companionChats(list);
+    return [...list.sessions.map((session) => remoteRow(computer, session, list.prompts, runs, companionOf)), ...runs.filter((state) => !state.run.parentSessionId).map((state) => remoteRunRow(computer, state)), ...doneRows];
   });
 }
+
+/**
+ * Which companion a session of that computer's list is the chat of (#424): its current chat (`sessionId`), or an earlier
+ * one in the same folder. A computer doesn't send its folders, but a session's `projectId` is its folder's, so a session
+ * with the same `projectId` as a companion's current chat sits in that companion's folder, as this computer's sidebar
+ * leaves out every session in a local companion's folder. A list without companions (a computer from before them,
+ * 1.6.0-beta.16) marks nothing.
+ */
+export function companionChats(list: Pick<RemoteSessions, 'sessions' | 'companions'>): (session: Pick<RemoteSession, 'id' | 'projectId'>) => RemoteCompanion | null {
+  const companions = list.companions ?? [];
+  if (!companions.length) return () => null;
+  const byChat = new Map<string, RemoteCompanion>();
+  for (const c of companions) if (c.sessionId) byChat.set(c.sessionId, c);
+  const byFolder = new Map<string, RemoteCompanion>();
+  for (const s of list.sessions) {
+    const c = byChat.get(s.id);
+    if (c && !byFolder.has(s.projectId)) byFolder.set(s.projectId, c);
+  }
+  return (session) => byChat.get(session.id) ?? byFolder.get(session.projectId) ?? null;
+}
+
+/** A companion's chat on another computer: the Companions section shows it, the session groups leave it out. */
+export const isRemoteCompanionChat = (row: Pick<SessionRowData, 'remote'>): boolean => !!row.remote?.companionChat;
 
 /**
  * Every computer's runs with their ids as the sidebar's rows have them (`remoteRowId`: the run, its parent and its

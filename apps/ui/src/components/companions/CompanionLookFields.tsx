@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { BODY_LABELS, COMPANION_BODIES, COMPANION_COLOR_NAMES, COMPANION_COLORS, COMPANION_VOICES, VOICE_LABELS, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice } from '@seshboard/protocol/client';
 import { useDarkMode } from '../../lib/useMedia.ts';
 import { sameBodyHint, showsBody } from '../../state/companions.ts';
@@ -51,32 +51,57 @@ export function VoiceSelect({ value, onChange }: { value: CompanionVoice; onChan
   return <Select label="Voice" value={value} options={COMPANION_VOICES.map((v) => ({ value: v, label: VOICE_LABELS[v] }))} onChange={onChange} className={SELECT_FIELD} dataAttrs={{ 'data-companion-voice': value }} />;
 }
 
-/**
- * New companion's Look row: Playful face or Plain initial, each with a live 32px preview in the chosen colour, then the
- * body (for the face only) and the colour.
- */
-export function LookRadios({ name, look, onChange, others }: { name: string; look: LookChoice; onChange(look: LookChoice): void; others: ReadonlyArray<{ name: string; body: CompanionBody }> }) {
-  const preview = (appearance: CompanionAppearance) => ({ name: name.trim() || 'Nova', appearance, body: look.body, color: look.color });
+/** A select with its name above it, for a row of them. */
+function Captioned({ caption, children }: { caption: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-2" data-companion-look-fields>
-      <RadioGroup label="Look" className="flex flex-wrap items-center gap-4">
-        <Radio checked={look.appearance === 'face'} onSelect={() => onChange({ ...look, appearance: 'face' })} dataAttrs={{ 'data-companion-appearance': 'face' }}>
-          <span className="flex items-center gap-2">
+    <div className="flex flex-col gap-1">
+      <span className="text-meta text-muted">{caption}</span>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * New companion's Look: Playful face or Plain initial, each with a live 32px preview in the chosen colour, then one row of
+ * captioned selects: the body (for the face only), the colour and the voice.
+ */
+export function LookRadios({ name, look, onChange, others, voice, onVoice }: { name: string; look: LookChoice; onChange(look: LookChoice): void; others: ReadonlyArray<{ name: string; body: CompanionBody }>; voice: CompanionVoice; onVoice(voice: CompanionVoice): void }) {
+  const preview = (appearance: CompanionAppearance) => ({ name: name.trim() || 'Nova', appearance, body: look.body, color: look.color });
+  const hint = showsBody(look.appearance) ? sameBodyHint(look.body, others) : null;
+  return (
+    <div className="flex flex-col gap-3" data-companion-look-fields>
+      <RadioGroup label="Look" className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <Radio center checked={look.appearance === 'face'} onSelect={() => onChange({ ...look, appearance: 'face' })} dataAttrs={{ 'data-companion-appearance': 'face' }}>
+          <span className="flex items-center gap-2 text-ui">
             <CompanionAvatar companion={preview('face')} state="default" size={32} labelled={false} />
             Playful face
           </span>
         </Radio>
-        <Radio checked={look.appearance === 'initial'} onSelect={() => onChange({ ...look, appearance: 'initial' })} dataAttrs={{ 'data-companion-appearance': 'initial' }}>
-          <span className="flex items-center gap-2">
+        <Radio center checked={look.appearance === 'initial'} onSelect={() => onChange({ ...look, appearance: 'initial' })} dataAttrs={{ 'data-companion-appearance': 'initial' }}>
+          <span className="flex items-center gap-2 text-ui">
             <CompanionAvatar companion={preview('initial')} state="default" size={32} labelled={false} />
             Plain initial
           </span>
         </Radio>
       </RadioGroup>
-      <div className="flex flex-wrap items-center gap-2">
-        {showsBody(look.appearance) && <BodySelect value={look.body} onChange={(body) => onChange({ ...look, body })} others={others} />}
-        <ColorSelect value={look.color} onChange={(color) => onChange({ ...look, color })} />
+      <div className="flex flex-wrap items-end gap-3">
+        {showsBody(look.appearance) && (
+          <Captioned caption="Body">
+            <Select label="Body" value={look.body} options={COMPANION_BODIES.map((b) => ({ value: b, label: BODY_LABELS[b] }))} onChange={(body) => onChange({ ...look, body })} className={SELECT_FIELD} dataAttrs={{ 'data-companion-body': look.body }} />
+          </Captioned>
+        )}
+        <Captioned caption="Colour">
+          <ColorSelect value={look.color} onChange={(color) => onChange({ ...look, color })} />
+        </Captioned>
+        <Captioned caption="Voice">
+          <VoiceSelect value={voice} onChange={onVoice} />
+        </Captioned>
       </div>
+      {hint && (
+        <p className="-mt-1.5 text-meta text-muted" data-companion-body-hint>
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

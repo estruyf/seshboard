@@ -230,6 +230,12 @@ process.parentPort.on('message', (event) => {
     if (typeof sessionId === 'string' && typeof tool === 'string') void engine.smokeSessionTool({ sessionId, tool, args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {} });
     return;
   }
+  // The smoke run's companions step: messages in a stand-in's conversation, as its agent would have written them.
+  if (data?.type === 'smokeLive') {
+    const { sessionId, messages } = data as { sessionId?: unknown; messages?: unknown };
+    if (typeof sessionId === 'string' && Array.isArray(messages)) engine.smokeLive({ sessionId, messages: messages as Parameters<typeof engine.smokeLive>[0]['messages'] });
+    return;
+  }
   // The smoke run's pipeline step: a step's turn ends, with the reply its verdict is read from.
   if (data?.type === 'smokePipelineTurn') {
     const { sessionId, outcome, reply } = data as { sessionId?: unknown; outcome?: unknown; reply?: unknown };
