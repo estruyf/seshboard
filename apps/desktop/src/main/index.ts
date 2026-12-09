@@ -7548,7 +7548,10 @@ async function runSyncSetupStep(win: BrowserWindow): Promise<string> {
   if (items.some((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))) return `an item file has a readable name: ${items.find((f) => !/^items\/[0-9a-f]{32}\.json$/.test(f))}`;
   const author = execFileSync('git', ['--git-dir', repo, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim();
   if (!/^Seshboard \(.+\) <sync@seshboard\.invalid>$/.test(author)) return `the commit is by ${author}`;
-  return `ok (${items.length} items, encrypted)`;
+  // The README: Seshboard's marker, and an encrypted sync's names nothing.
+  const readme = files.includes('README.md') ? execFileSync('git', ['--git-dir', repo, 'show', 'HEAD:README.md'], { encoding: 'utf8' }) : '';
+  if (!readme.startsWith('<!-- seshboard:sync-readme v') || !readme.includes('This sync is encrypted')) return `the repository's README is missing or not Seshboard's: ${readme.slice(0, 60) || 'none'}`;
+  return `ok (${items.length} items, encrypted, README)`;
 }
 
 /**

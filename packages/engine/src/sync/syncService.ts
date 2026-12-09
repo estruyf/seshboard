@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -31,7 +31,8 @@ import type { SecretVault } from './secretVault.ts';
 import { applyIncluded, includedHash } from './heldItems.ts';
 import { SECRET_PLACEHOLDER } from './syncSecrets.ts';
 import { changePassphrase, changeRecoveryKey, createKeyfile, CryptoError, KEYFILE_FORMAT, unlockKeyfile, type Keyfile, type ScryptCost } from './syncCrypto.ts';
-import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, type DeviceRecord } from './syncStore.ts';
+import { KEYFILE, SyncStore, encryptedCodec, plainCodec, readKeyfile, readManifest, writeKeyfile, writeManifest, writeWhole, type DeviceRecord } from './syncStore.ts';
+import { README_FILE, readmeUpdate, syncReadme } from './syncReadme.ts';
 import type { CanvasConflict, SyncBackendConfig as SyncBackendInput, SyncStateStore } from './syncState.ts';
 
 /** How often sync looks for other devices' changes when nothing tells it sooner. */
@@ -306,6 +307,8 @@ export class SyncService {
         const [loser, text] = isNewer(a, b) ? [b, upstream] : [a, mine];
         return { text, extra: [historyFile(loser)] };
       }
+      // The README: both sides wrote it from the sync's state; the repository's stays, and the next round writes it again if it is behind.
+      if (path === README_FILE) return { text: upstream, extra: [] };
       if (path === KEYFILE) {
         try {
           const [a, b] = [JSON.parse(upstream) as Keyfile, JSON.parse(mine) as Keyfile];
@@ -345,6 +348,8 @@ export class SyncService {
       }
       const store = this.store;
       const { items: remote, problems } = store.readItems();
+      // The items as they are after this round's writes, for the README.
+      const current = new Map(remote);
       this.problems = problems;
       this.remoteIds = new Set(remote.keys());
       this.remoteCount = [...remote.values()].filter((i) => !i.deleted).length;
@@ -414,6 +419,7 @@ export class SyncService {
           } else if (action.type === 'export') {
             const item = newVersion({ id: action.id, files: action.files, updatedAt: action.updatedAt, deviceId, label: action.label, parent: action.previous?.version ?? null });
             store.writeItem(item, action.previous);
+            current.set(item.id, item);
             wrote = true;
             bases.push({ id: item.id, version: item.version, hash: item.hash });
             this.o.state.log({ kind: item.deleted ? 'deleted' : 'exported', itemId: item.id, label: short(item.label), device: this.deviceName(), detail: action.lost ? 'newer than the other device’s change, which is in history' : null });
@@ -463,6 +469,7 @@ export class SyncService {
             // This device's version stays in history (Restore mine); the synced one goes there as the merge replaces it.
             store.saveHistory(newVersion({ id: theirs.id, files: mine.files, updatedAt: mine.modified, deviceId, label: mine.label }));
             store.writeItem(merged, theirs);
+            current.set(merged.id, merged);
             wrote = true;
             bases.push({ id: merged.id, version: merged.version, hash: merged.hash });
             if ('restart' in outcome) noteRestart(outcome.restart, theirs.label);
@@ -510,6 +517,8 @@ export class SyncService {
         store.writeDevice({ format: 1, id: deviceId, name: this.deviceName(), os: osOf(this.platform), appVersion: this.o.appVersion, readsFormat: ITEM_FORMAT, lastSyncedAt: this.now, profiles: profileCount });
         wrote = true;
       }
+      // With an item from a newer Seshboard here, that Seshboard writes the README: this one would leave its items out.
+      if (!problems.some((p) => p.problem === 'newer') && (await this.writeReadme(backend, store, current))) wrote = true;
       if (wrote) {
         const changes = actions.filter((a) => a.type === 'export').length;
         this.lastBackend = await backend.publish(`${this.deviceName()}: ${changes === 0 ? 'last sync' : `${changes} ${changes === 1 ? 'change' : 'changes'}`}`, resolve);
@@ -530,6 +539,33 @@ export class SyncService {
       this.o.log('warn', `Sync (${reason}) failed: ${problem}`);
     }
     this.emit();
+  }
+
+  /**
+   * Writes the repository's README.md when it is missing or behind, in a commit of its own (Git only; a cloud drive's
+   * folder gets none). A README the person wrote (no marker) or a newer Seshboard wrote stays as it is. Answers whether
+   * there is a commit to push.
+   */
+  private async writeReadme(backend: SyncBackend, store: SyncStore, items: Map<string, SyncItem>): Promise<boolean> {
+    if (backend.kind !== 'git' || !backend.commitFile) return false;
+    const path = join(backend.root, README_FILE);
+    let before: string | null = null;
+    try {
+      before = readFileSync(path, 'utf8');
+    } catch {
+      // None yet.
+    }
+    const wanted = syncReadme({ items: items.values(), devices: store.readDevices().map((d) => d.name), encrypted: store.codec.encrypted });
+    const update = readmeUpdate(before, wanted);
+    if (!update) return false;
+    writeWhole(path, update.text);
+    try {
+      await backend.commitFile(README_FILE, update.added ? 'docs: add README' : 'docs: update README');
+    } catch (error) {
+      // Signing failed, say: the README goes with the sync's own commit, which reports the problem.
+      this.o.log('warn', `Sync: couldn't commit the README: ${(error as Error).message}`);
+    }
+    return true;
   }
 
   /** Project ids that have items in the sync (their project memory, settings and actions). */

@@ -43,6 +43,8 @@ export interface SyncBackend {
   publish(message: string, resolve: ClashResolver): Promise<BackendState>;
   /** Calls `onChange` a moment after another device's files arrive (a folder only). Returns a stop function. */
   watch(onChange: () => void): () => void;
+  /** Commits one file on its own (Git: the README), without pushing: the next `publish` or `pull` pushes it. */
+  commitFile?(path: string, message: string): Promise<void>;
 }
 
 const OK: BackendState = { offline: false, waiting: 0, error: null };
@@ -357,6 +359,15 @@ export class GitBackend implements SyncBackend {
       }
     }
     return this.pull(resolve);
+  }
+
+  async commitFile(path: string, message: string): Promise<void> {
+    await this.run(['config', 'user.name', this.author()]);
+    await this.signing();
+    await this.run(['add', '--', path]);
+    if (!(await this.run(['diff', '--cached', '--name-only', '--', path])).trim()) return;
+    // Only this file: anything else staged stays for the sync's own commit.
+    await this.run(['commit', '--quiet', '--no-verify', '-m', message, '--only', '--', path], { timeout: 120_000 });
   }
 
   watch(): () => void {
