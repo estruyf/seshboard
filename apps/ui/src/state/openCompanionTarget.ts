@@ -1,4 +1,4 @@
-import type { Computer } from '@seshboard/protocol/client';
+import type { Computer, ContextItem } from '@seshboard/protocol/client';
 import { resolveCompanion, type CompanionQuery, type CompanionTarget, type LinkComputer } from './companionLinks.ts';
 import { useCompanions } from './companionsStore.ts';
 import { companionViewId, useCompanionView } from './companionViewStore.ts';
@@ -55,10 +55,10 @@ export async function findCompanion(query: CompanionQuery): Promise<CompanionTar
 }
 
 /**
- * Opens what `findCompanion` found, with `message` in its message box (never sent: you press Enter). Returns why it
- * couldn't, or null.
+ * Opens what `findCompanion` found, with `message` in its message box (never sent: you press Enter), and `items` (a
+ * canvas's chips) in its tray, for one here. Returns why it couldn't, or null.
  */
-export async function openCompanionTarget(target: CompanionTarget, message: string | null = null): Promise<string | null> {
+export async function openCompanionTarget(target: CompanionTarget, message: string | null = null, items: readonly ContextItem[] = []): Promise<string | null> {
   if (target.kind === 'error') return target.message;
   if (target.kind === 'local') {
     const { companion } = target;
@@ -66,10 +66,11 @@ export async function openCompanionTarget(target: CompanionTarget, message: stri
     // Its session now, started again if it had none.
     const sessionId = useCompanions.getState().companions.find((c) => c.id === companion.id)?.sessionId ?? null;
     if (companionViewId() !== companion.id || !sessionId) return `${companion.name} could not start.`;
+    if (items.length) useDrafts.getState().addContext(sessionId, [...items]);
     if (message) {
       // Put there as if typed, after anything unsent, with the caret under it: the box takes it when it shows.
       useDrafts.getState().requestQuote(sessionId, message, { plain: true });
-    }
+    } else if (items.length) useDrafts.getState().requestFocus(sessionId);
     return null;
   }
   const { entry } = target;

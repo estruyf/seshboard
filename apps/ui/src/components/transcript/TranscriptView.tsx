@@ -62,7 +62,7 @@ import { UpNext, type UpNextActions } from '../composer/UpNext.tsx';
 import { ModBands } from '../mods/ModBands.tsx';
 import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
-import { CanvasPanel } from '../canvas/CanvasPanel.tsx';
+import { CanvasPanel, promoteCanvas } from '../canvas/CanvasPanel.tsx';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
 import { removeFromBar, showOnBar } from '../canvas/canvasNav.ts';
 import { useCanvases } from '../canvas/useCanvases.ts';
@@ -2087,20 +2087,16 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** The tool's name where it isn't its own: Web while the browser is off, a mod's pane by its title. */
   const canvasNames = new Map(canvases.map((c) => [canvasTab(c.id), reachName(c.id, c.name)]));
   const railName = (id: RailToolId) => (id === 'web' && !browserPreview ? 'Web' : id === 'web' && browserAway ? 'Browser (own window)' : (modTitles.get(id as `mod:${string}`) ?? canvasNames.get(id as `canvas:${string}`)));
-  /** A canvas button's own right-click entries: a project's canvas can be copied to yours. */
+  /** A canvas button's own right-click entries: a project's canvas can be promoted to yours. */
   const canvasMenu = (canvasId: string): MenuEntry[] => {
     const canvas = canvases.find((c) => c.id === canvasId);
     if (!canvas || !cwd || !client) return [];
     if (canvas.source === 'project') {
       return [
         {
-          label: 'Copy to my canvases',
+          label: 'Promote to my canvases',
           data: { 'data-canvas-copy-mine': canvasId },
-          onSelect: () =>
-            void client.call('canvases.copyToMine', { cwd: reachRoot.get(canvasId) ?? cwd, id: canvasId }).then(
-              ({ id }) => toast(`Copied to your canvases as ${id.slice(1)}. It asks for trust before it runs.`),
-              (e: Error) => toast(`Couldn't copy ${canvas.name}: ${e.message}`),
-            ),
+          onSelect: () => promoteCanvas(reachRoot.get(canvasId) ?? cwd, canvasId, canvas.name),
         },
       ];
     }

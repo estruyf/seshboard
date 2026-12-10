@@ -2663,12 +2663,18 @@ export function createEngine(options: EngineOptions): Engine {
         }),
       // Without a title of its own, the first line of what it was asked, as a queued item's.
       start: (draft, title) => startScheduled(draft, title ?? (draft.prompt.split('\n')[0] ?? '').trim().slice(0, 80)),
+      companions: () => companions.infos().map((c) => ({ id: c.id, name: c.name, paused: c.paused, projects: c.reach === 'anywhere' ? null : c.projects })),
     }),
     branch: (folder) => resolver.branch(resolver.resolve(folder)),
     logged: (folder, id) => broadcast('canvases.logged', { folder, id }),
     projectByRepo: (repo) => {
       const wanted = `github.com/${repo}`.toLowerCase();
       return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
+    },
+    companionNamed: (wanted) => {
+      const all = companions.infos();
+      const found = all.find((c) => c.id === wanted) ?? all.find((c) => c.name.localeCompare(wanted, undefined, { sensitivity: 'accent' }) === 0);
+      return found ? { id: found.id, name: found.name } : null;
     },
     githubItem: async (repo, number, type) => {
       for (const kind of type ? [type] : (['pr', 'issue'] as const)) {

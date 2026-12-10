@@ -6367,6 +6367,16 @@
       "page": "sessions/rail"
     },
     {
+      "id": "feature:canvas-compose-companion",
+      "name": "Your canvases work with companions: Configure in a canvas's header picks its projects and companions (settings.json); their chats join the picker of the message box beside it, and the canvas hands them work (host.companions, host.compose with target companion), never sent",
+      "page": "sessions/rail"
+    },
+    {
+      "id": "feature:canvas-promote",
+      "name": "Promote to my canvases: a project's canvas, from its ⋯ menu or its right-click menu on the rail, copied to your canvases with a settings.json that keeps it on that project",
+      "page": "sessions/rail"
+    },
+    {
       "id": "feature:canvas-open-url",
       "name": "A canvas opens a web page in Seshboard's browser (host.openUrl): the Browser panel of the session beside it, or the Browser view when it is open on the activity bar",
       "page": "sessions/rail"

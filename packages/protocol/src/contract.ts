@@ -2456,7 +2456,8 @@ export const contract = {
       text: z.string(),
       items: z.array(ContextItem).max(MAX_CONTEXT_ITEMS),
       /** For a new session in another project (its folder), or a repository none of your projects is (`repo`, to clone). */
-      target: z.object({ folder: z.string().nullable(), repo: z.string().nullable() }).nullable().default(null),
+      /** Or to one of your companions' chats (`companion`). */
+      target: z.object({ folder: z.string().nullable(), repo: z.string().nullable(), companion: z.object({ id: z.string(), name: z.string() }).nullable().default(null) }).nullable().default(null),
     }),
     /** A canvas asked to open a web page in Seshboard's browser (`host.openUrl`), beside the session that shows it. */
     'canvases.openUrl': z.object({ folder: z.string(), id: z.string(), url: z.string().max(4096) }),

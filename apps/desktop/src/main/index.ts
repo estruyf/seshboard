@@ -18885,6 +18885,13 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     // Trusted in Settings, so it starts at once: no question in the panel.
     if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 20_000))) return `failed: your canvas did not show its page (the panel shows ${await js(`document.querySelector('${panel}')?.dataset.canvasView`)})`;
     if (!(await waitInPage(win, `!!document.querySelector('${button}')`, 5_000))) return "failed: your canvas open in the session has no button on the rail";
+    // Configure in its header: its settings.json as a form, with its Companions.
+    await js(`document.querySelector('${panel} [data-canvas-configure]')?.click()`);
+    const configure = '[data-canvas-configure-dialog="~smoke-mine"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${configure} [data-canvas-settings-editor]') && !!document.querySelector('${configure} [data-canvas-companions]')`, 5_000))) return 'failed: Configure in its header did not open its settings with Companions';
+    await shot(win, 'canvas-configure.png');
+    await js(`[...document.querySelectorAll('${configure} button')].find((b) => b.innerText.trim() === 'Cancel')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${configure}')`, 3_000))) return 'failed: Cancel did not close Configure';
     await js(`document.querySelector('${button}').click()`);
     if (!(await waitInPage(win, `!document.querySelector('${button}')`, 5_000))) return 'failed: your canvas kept its button on the rail after it closed';
     // Turned off, it leaves the rail.
@@ -18902,9 +18909,13 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
     const copyButton = '[data-current-session] [data-rail-tool="canvas:smoke-copy"]';
     if (!(await waitInPage(win, `!!document.querySelector('${copyButton}')`, 5_000))) return "failed: the project's canvas has no button on the rail";
     await js(`(() => { const b = document.querySelector('${copyButton}'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
-    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Copy to my canvases in its menu";
+    if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]')", 3_000))) return "failed: the project's canvas has no Promote to my canvases in its menu";
     await js("document.querySelector('[data-canvas-copy-mine=\"smoke-copy\"]').click()");
-    if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Copy to my canvases did not copy it to your canvases folder';
+    if (!(await until(() => existsSync(join(mine, 'smoke-copy', 'canvas.mjs')), 5_000))) return 'failed: Promote to my canvases did not copy it to your canvases folder';
+    // Its settings.json keeps it on the project it came from.
+    const root = (await js("document.querySelector('[data-current-session]')?.dataset.projectRoot ?? ''")) as string;
+    const promoted = existsSync(join(mine, 'smoke-copy', 'settings.json')) ? (JSON.parse(readFileSync(join(mine, 'smoke-copy', 'settings.json'), 'utf8')) as { projects?: Array<{ folder: string }> }) : null;
+    if (promoted?.projects?.[0]?.folder !== root) return `failed: the promoted canvas's settings.json does not name ${root} (${JSON.stringify(promoted)})`;
     // The rail's menu hides the project's canvas from the rail, and shows it again.
     const railMenuCanvas = async () => {
       await js(`(() => { const b = document.querySelector('${copyButton}') ?? document.querySelector('[data-current-session] [data-rail-tool]'); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: r.left + 4, clientY: r.top + 4 })); })()`);
