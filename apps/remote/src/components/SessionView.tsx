@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, writeCompanionReply, type CatchUp, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type QueuedMessage, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, inBackground } from '../lib/background.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
 import { runsOf } from '../lib/runs.ts';
@@ -16,8 +16,8 @@ import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
 import { PhoneJobRow, PhoneJobsSheet } from './CompanionJobFilter.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSinceYouLooked, type PhoneReplyDraft } from '../lib/companionReplies.ts';
-import { PhoneJobCard, PhoneJobEcho, PhoneSinceYouLooked, PhoneThreadHeader } from './CompanionOverview.tsx';
+import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneSinceYouLooked, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { PhoneAlsoPost, PhoneJobCard, PhoneJobEcho, PhoneSinceYouLooked, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
 import { SelectionQuote } from './SelectionQuote.tsx';
@@ -327,37 +327,78 @@ export function SessionView({
     return { items, tags, starts, answers: phoneAnswerQuotes(items), titles, jobs, lastAt, counts, timeOf };
   }, [ownCompanion, takesAsks, messages, sessions, results]);
   // What you have seen of each job here (by the companion), on this phone: NEW, the echoes and "Since you looked".
-  const [seen, setSeen] = useState<Record<string, number>>({});
+  // What you have seen of its jobs: the computer's (shared with its windows), or this phone's own from a computer
+  // without it. The first look marks what is there as seen.
+  const seenOnComputer = features.includes(REMOTE_FEATURE_COMPANION_SEEN);
+  const seenKey = ownCompanion ? `seshboard.companionSeen.${ownCompanion.key}` : null;
+  const [seen, setSeen] = useState<Record<string, number> | null>(null);
   useEffect(() => {
-    if (!ownCompanion || !chat) return;
-    const key = `seshboard.companionSeen.${ownCompanion.key}`;
-    try {
-      const stored = localStorage.getItem(key);
-      if (stored) return setSeen(JSON.parse(stored) as Record<string, number>);
-    } catch {
-      // Storage off: start from what is there now.
+    setSeen(null);
+    if (!ownCompanion || !takesAsks) return;
+    if (seenOnComputer && client) {
+      let live = true;
+      void client.call('companion.seen', { id: ownCompanion.id }).then((r) => live && setSeen(r.seen), () => live && setSeen({}));
+      const off = client.on('companion.seen', (event) => event.id === ownCompanion.id && setSeen(event.seen));
+      return () => {
+        live = false;
+        off();
+      };
     }
-    // The first look: what is there now counts as seen.
-    const base = Object.fromEntries([...chat.lastAt].map(([job, at]) => [job, at ?? 0]));
-    setSeen(base);
-  }, [ownCompanion?.key, chat === null]);
-  const markSeen = (job: string) => {
-    if (!ownCompanion || !chat) return;
-    const at = chat.lastAt.get(job) ?? null;
-    if (at === null || (seen[job] ?? 0) >= at) return;
-    const next = { ...seen, [job]: at };
-    setSeen(next);
     try {
-      localStorage.setItem(`seshboard.companionSeen.${ownCompanion.key}`, JSON.stringify(next));
+      const stored = seenKey ? localStorage.getItem(seenKey) : null;
+      setSeen(stored ? (JSON.parse(stored) as Record<string, number>) : {});
+    } catch {
+      // Storage off: start from nothing.
+      setSeen({});
+    }
+  }, [ownCompanion?.id, seenOnComputer, client, takesAsks]);
+  const saveSeen = (next: Record<string, number>) => {
+    setSeen(next);
+    if (!ownCompanion) return;
+    if (seenOnComputer && client) {
+      const changed = Object.fromEntries(Object.entries(next).filter(([job, at]) => at !== seen?.[job]));
+      void client.call('companion.markSeen', { id: ownCompanion.id, seen: changed }).catch(() => {});
+      return;
+    }
+    try {
+      if (seenKey) localStorage.setItem(seenKey, JSON.stringify(next));
     } catch {
       // Storage off: seen for now only.
     }
   };
+  useEffect(() => {
+    if (!seen || !chat) return;
+    const base = phoneBaselineSeen(seen, chat.lastAt);
+    if (base) saveSeen(base);
+  }, [seen === null, chat === null]);
+  const markSeen = (job: string) => {
+    if (!seen || !chat) return;
+    const next = phoneSeenAfter(seen, job, chat.lastAt.get(job) ?? null);
+    if (next) saveSeen(next);
+  };
   // The open thread counts as seen, also when something new comes in while it is open.
   useEffect(() => {
     if (jobFilter) markSeen(jobFilter);
-  }, [jobFilter, chat]);
-  const sinceJobs = useMemo(() => (chat ? phoneSinceYouLooked(chat.jobs, chat.lastAt, seen).filter((j) => j.id !== jobFilter) : []), [chat, seen, jobFilter]);
+  }, [jobFilter, chat, seen === null]);
+  const sinceJobs = useMemo(() => (chat && seen ? phoneSinceYouLooked(chat.jobs, chat.lastAt, seen).filter((j) => j.id !== jobFilter) : []), [chat, seen, jobFilter]);
+  // "Also post in the overview" under a thread's box, remembered per companion on this phone.
+  const alsoPostKey = ownCompanion ? `seshboard.companionAlsoPost.${ownCompanion.key}` : null;
+  const [alsoPost, setAlsoPostState] = useState(false);
+  useEffect(() => {
+    try {
+      setAlsoPostState(alsoPostKey ? localStorage.getItem(alsoPostKey) === 'on' : false);
+    } catch {
+      setAlsoPostState(false);
+    }
+  }, [alsoPostKey]);
+  const setAlsoPost = (on: boolean) => {
+    setAlsoPostState(on);
+    try {
+      if (alsoPostKey) localStorage.setItem(alsoPostKey, on ? 'on' : 'off');
+    } catch {
+      // Storage off: for now only.
+    }
+  };
   const [replyFocus, setReplyFocus] = useState(0);
   /** Starts a reply to an item (a swipe, or Reply under it): the strip over the box, and the box takes focus. */
   const startReply = (key: string, route: PhoneReplyDraft['route'] = 'companion') => {
@@ -381,7 +422,7 @@ export function SessionView({
           filter: jobFilter,
           onFilter: setJobFilter,
           jobs: chat.jobs,
-          seen,
+          seen: seen ?? {},
           counts: chat.counts,
           timeOf: chat.timeOf,
           onReply: (key) => startReply(key),
@@ -720,9 +761,9 @@ export function SessionView({
                   return;
                 }
                 // In a job's thread: about that job, quoting nothing (board 14).
-                if (jobFilter && ownCompanion && !text.trimStart().startsWith('/')) {
+                if (jobFilter && ownCompanion) {
                   const job = { sessionId: jobFilter, title: chat?.titles.get(jobFilter) ?? 'A session' };
-                  await send(writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text }), images, files, mode);
+                  await send(phoneThreadMessage(text, job, alsoPost), images, files, mode);
                   return;
                 }
                 await send(text, images, files, mode);
@@ -731,6 +772,8 @@ export function SessionView({
               onFocusChange={setTyping}
             />
           )}
+          {/* In a job's thread: also show what you send in the overview (sent once). */}
+          {chat && jobFilter && !session?.readOnly && <PhoneAlsoPost on={alsoPost} onChange={setAlsoPost} />}
         </div>
         {runSheet && runState && <RunSheet state={runState} client={client} canOpen={(id) => listed.has(id) && id !== sessionId} onOpenStep={(id) => onOpenSession?.(id)} onClose={() => setRunSheet(false)} />}
         {overviewSheet && overview && <OrchestratorSheet groups={overview} canOpen={(id) => listed.has(id) && id !== sessionId && Boolean(onOpenSession)} onOpenSession={(id) => onOpenSession?.(id)} onClose={() => setOverviewSheet(false)} />}

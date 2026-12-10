@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react';
+import { Check, ChevronLeft } from 'lucide-react';
 import { jobStatusWord, laneColor } from '@seshboard/protocol/remote-client';
 import { PHONE_CHIP_DOT, type PhoneJob } from '../lib/companionReplies.ts';
 import { age } from '../lib/groups.ts';
@@ -86,5 +86,17 @@ export function PhoneSinceYouLooked({ jobs, onOpen }: { jobs: readonly PhoneJob[
         </button>
       ))}
     </div>
+  );
+}
+
+/** Under the box in a job's thread: "Also post in the overview", a checkbox the whole row toggles. */
+export function PhoneAlsoPost({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={on} onClick={() => onChange(!on)} className="flex min-h-10 items-center gap-2 px-4 pb-1 text-meta text-muted pointer-fine:min-h-8" data-companion-thread-also-post={on ? 'on' : 'off'}>
+      <span aria-hidden className={`flex size-4 shrink-0 items-center justify-center rounded border ${on ? 'border-accent-ink bg-accent text-on-accent' : 'border-border'}`}>
+        {on && <Check className="size-3" />}
+      </span>
+      Also post in the overview
+    </button>
   );
 }

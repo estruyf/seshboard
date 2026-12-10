@@ -251,3 +251,26 @@ export const REPLY_SWIPE = 64;
 
 /** A drag to the right, mostly sideways, far enough: letting go replies. */
 export const swipeReplies = (dx: number, dy: number): boolean => dx >= REPLY_SWIPE && Math.abs(dy) < dx / 2;
+
+// --- What you have seen (#424, board 14) ----------------------------------------------------------------------------
+
+/** The seen map with `job` seen up to `at`, or null when it was seen up to then already (nothing to send). */
+export function phoneSeenAfter(seen: Readonly<Record<string, number>>, job: string, at: number | null): Record<string, number> | null {
+  if (at === null || (seen[job] ?? -1) >= at) return null;
+  return { ...seen, [job]: at };
+}
+
+/**
+ * The first look at a companion's overview (no seen map yet, on the computer or here): every job seen up to its
+ * newest item, and `*` to mark the look done. Null when there is a map already.
+ */
+export function phoneBaselineSeen(seen: Readonly<Record<string, number>>, lastAt: ReadonlyMap<string, number | null>): Record<string, number> | null {
+  if (Object.keys(seen).length > 0) return null;
+  return { ...Object.fromEntries([...lastAt].map(([job, at]) => [job, at ?? 0])), '*': 0 };
+}
+
+/** What a message from a job's thread sends: about that job, quoting nothing; with `overview`, also shown there. */
+export function phoneThreadMessage(text: string, job: { sessionId: string; title: string }, overview: boolean): string {
+  if (text.trimStart().startsWith('/')) return text;
+  return writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text, ...(overview ? { overview: true } : {}) });
+}

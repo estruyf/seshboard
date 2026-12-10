@@ -126,6 +126,8 @@ export interface CompanionsDeps {
   asksChanged?(sessionId: string, asks: CompanionAsk[]): void;
   /** The replies sent from a companion's chat straight to its sessions changed (To the session). */
   relaysChanged?(chatSessionId: string, relays: CompanionRelay[]): void;
+  /** What you have seen of a companion's jobs changed (in a window or on the phone). */
+  seenChanged?(companionId: string, seen: Record<string, number>): void;
   /** A link to a session that the receiving session's agent reads as a brief (`writeStub`). */
   stub(label: string, sessionId: string): string;
   /**
@@ -523,6 +525,18 @@ export class Companions {
   /** The replies sent from a companion's chat straight to its sessions, oldest first. */
   relays(chatSessionId: string): CompanionRelay[] {
     return this.deps.store.relaysIn(chatSessionId);
+  }
+
+  /** What you have seen of a companion's jobs (#424, board 14), the same in every window and on the phone. */
+  seen(id: string): Record<string, number> {
+    if (!this.deps.store.get(id)) throw new Error('That companion was deleted');
+    return this.deps.store.seenOf(id);
+  }
+
+  /** Marks jobs of a companion seen up to a time each; the windows and phones hear when anything changed. */
+  markSeen(id: string, seen: Readonly<Record<string, number>>): void {
+    if (!this.deps.store.get(id)) throw new Error('That companion was deleted');
+    if (this.deps.store.markSeen(id, seen)) this.deps.seenChanged?.(id, this.deps.store.seenOf(id));
   }
 
   /** The session a reply from the chat may go to: one the companion started, else why not. */

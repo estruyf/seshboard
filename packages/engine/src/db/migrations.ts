@@ -1438,4 +1438,14 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companion_sessions ADD COLUMN lane INTEGER;
   `,
+  // v97: what you have seen of each job a companion started (#424, board 14): the time of the newest item you saw in it,
+  // shared by every window and the phone (NEW, the echoes, "Since you looked"). Your state: kept when rebuilding.
+  `
+  CREATE TABLE companion_seen (
+    companion_id TEXT NOT NULL,
+    job_id       TEXT NOT NULL,
+    seen_at      INTEGER NOT NULL,
+    PRIMARY KEY (companion_id, job_id)
+  );
+  `,
 ];

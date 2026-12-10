@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -127,5 +127,29 @@ describe('the phone’s overview', () => {
 
   it('gives each job its lane from the computer', () => {
     expect(phoneJobs(['job-a'], [{ id: 'job-a', title: 'A', projectName: 'acme', status: 'working', updatedAt: 1 }], new Map([['job-a', 3]]))[0]).toMatchObject({ lane: 3 });
+  });
+});
+
+describe('what you have seen, on the phone', () => {
+  it('marks a job seen up to its newest item, never back, and says when nothing changes', () => {
+    expect(phoneSeenAfter({ a: 10 }, 'a', 20)).toEqual({ a: 20 });
+    expect(phoneSeenAfter({ a: 20 }, 'a', 10)).toBeNull();
+    expect(phoneSeenAfter({}, 'a', null)).toBeNull();
+  });
+
+  it('marks everything seen at the first look only, with the look marked done', () => {
+    const lastAt = new Map<string, number | null>([['a', 30], ['b', null]]);
+    expect(phoneBaselineSeen({}, lastAt)).toEqual({ a: 30, b: 0, '*': 0 });
+    expect(phoneBaselineSeen({ '*': 0 }, lastAt)).toBeNull();
+    expect(phoneBaselineSeen({}, new Map())).toEqual({ '*': 0 });
+  });
+});
+
+describe('a message from a job’s thread on the phone', () => {
+  const job = { sessionId: 'job-a', title: 'A' };
+  it('is about its job, and with Also post shows in the overview too, sent once', () => {
+    expect(parseCompanionReply(phoneThreadMessage('Go on', job, false))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Go on' });
+    expect(parseCompanionReply(phoneThreadMessage('Ship it', job, true))).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
+    expect(phoneThreadMessage('/compact', job, true)).toBe('/compact');
   });
 });

@@ -1955,6 +1955,10 @@ export function createEngine(options: EngineOptions): Engine {
       broadcast('companions.relays', { sessionId, relays });
       remote?.companionRelaysChanged(sessionId, relays);
     },
+    seenChanged: (id, seen) => {
+      broadcast('companions.seen', { id, seen });
+      remote?.companionSeenChanged(id, seen);
+    },
     stub: (label, id) => writeStub(label, id),
     askMessage: async (fromSessionId, name, text) =>
       (
@@ -4197,6 +4201,8 @@ export function createEngine(options: EngineOptions): Engine {
         answer: (id, suggestionId, action) => companions.answer(id, suggestionId, action),
         asks: (sessionId) => companions.asks(sessionId),
         relays: (sessionId) => companions.relays(sessionId),
+        seen: (id) => companions.seen(id),
+        markSeen: (id, seen) => companions.markSeen(id, seen),
         relay: async (id, sessionId, text, quote) => void (await relayToSession({ id, sessionId, text, quote })),
         activity: (id) => {
           const a = companions.activity(id);
@@ -5858,6 +5864,8 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'companions.asks': ({ sessionId }) => ({ asks: companions.asks(sessionId) }),
     'companions.relays': ({ sessionId }) => ({ relays: companions.relays(sessionId) }),
+    'companions.seen': ({ id }) => ({ seen: companions.seen(id) }),
+    'companions.markSeen': ({ id, seen }) => (companions.markSeen(id, seen), {}),
     'companions.relay': async (params) => ({ relay: await relayToSession(params) }),
     'companions.setRailPins': ({ ids }) => {
       try {

@@ -148,6 +148,9 @@ export class CompanionStore {
       clearProjects: db.prepare('DELETE FROM companion_projects WHERE companion_id = ?'),
       addProject: db.prepare('INSERT OR IGNORE INTO companion_projects (companion_id, project_root) VALUES (?, ?)'),
       addSession: db.prepare('INSERT OR IGNORE INTO companion_sessions (companion_id, session_id, project_root, title, kind, started_at, lane) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      seen: db.prepare('SELECT job_id AS job, seen_at AS at FROM companion_seen WHERE companion_id = ?'),
+      markSeen: db.prepare('INSERT INTO companion_seen (companion_id, job_id, seen_at) VALUES (?, ?, ?) ON CONFLICT (companion_id, job_id) DO UPDATE SET seen_at = MAX(seen_at, excluded.seen_at)'),
+      removeSeen: db.prepare('DELETE FROM companion_seen WHERE companion_id = ?'),
       setLane: db.prepare('UPDATE companion_sessions SET lane = ? WHERE session_id = ? AND lane IS NULL'),
       removeSessions: db.prepare('DELETE FROM companion_sessions WHERE companion_id = ?'),
       removeSession: db.prepare('DELETE FROM companion_sessions WHERE session_id = ?'),
@@ -276,6 +279,7 @@ export class CompanionStore {
     this.statements.clearProjects.run(id);
     this.statements.removeSessions.run(id);
     this.statements.removeRules.run(id);
+    this.statements.removeSeen.run(id);
     this.statements.removeSuggestions.run(id);
     this.statements.removeLooks.run(id);
     this.cache = null;
@@ -346,6 +350,23 @@ export class CompanionStore {
   addSession(companionId: string, session: { sessionId: string; projectRoot: string; title: string; kind?: CompanionSessionKind; lane?: number | null }): void {
     this.statements.addSession.run(companionId, session.sessionId, session.projectRoot, session.title, session.kind ?? 'worker', this.now(), session.lane ?? null);
     this.cache = null;
+  }
+
+  /** What you have seen of a companion's jobs: by job, the time of the newest item you saw in it. */
+  seenOf(companionId: string): Record<string, number> {
+    return Object.fromEntries((this.statements.seen.all(companionId) as Array<{ job: string; at: number }>).map((r) => [r.job, r.at]));
+  }
+
+  /** Marks jobs seen up to a time each (never back in time). True when anything changed. */
+  markSeen(companionId: string, seen: Readonly<Record<string, number>>): boolean {
+    const before = this.seenOf(companionId);
+    let changed = false;
+    for (const [job, at] of Object.entries(seen)) {
+      if (!(at > (before[job] ?? -1))) continue;
+      this.statements.markSeen.run(companionId, job, Math.round(at));
+      changed = true;
+    }
+    return changed;
   }
 
   /** The store's clock (what `startedAt` is in). */

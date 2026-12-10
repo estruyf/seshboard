@@ -205,6 +205,23 @@ describe('Companions: job lanes', () => {
   });
 });
 
+describe('Companions: what you have seen of its jobs', () => {
+  it('marks jobs seen, never back in time, tells the windows and phones once, and forgets them with the companion', async () => {
+    const heard: Array<Record<string, number>> = [];
+    const { companions, store } = setup({ seenChanged: (_id, seen) => void heard.push(seen) });
+    const { id } = await companions.create(DRAFT);
+    expect(companions.seen(id)).toEqual({});
+    companions.markSeen(id, { 'job-a': 30, 'job-b': 10 });
+    companions.markSeen(id, { 'job-a': 20 });
+    companions.markSeen(id, { 'job-b': 15 });
+    expect(companions.seen(id)).toEqual({ 'job-a': 30, 'job-b': 15 });
+    expect(heard).toEqual([{ 'job-a': 30, 'job-b': 10 }, { 'job-a': 30, 'job-b': 15 }]);
+    store.remove(id);
+    expect(store.seenOf(id)).toEqual({});
+    expect(() => companions.markSeen(id, { 'job-a': 40 })).toThrow('deleted');
+  });
+});
+
 describe('Companions: tools', () => {
   it('starts a session in one of its projects after a card, and remembers it for "Started by"', async () => {
     const { companions, asks, started } = setup();

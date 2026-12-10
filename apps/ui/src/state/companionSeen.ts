@@ -1,8 +1,8 @@
 /*
  * What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. NEW on
- * a job's card, its echo at the bottom of the overview and its "Since you looked" chip all come from it. Persisted with
- * the preferences (`companionSeen`), so it is the same after a restart and synced with the rest of them. Pure, so
- * tests import it; `companionSeenStore.ts` applies it.
+ * a job's card, its echo at the bottom of the overview and its "Since you looked" chip all come from it. The engine
+ * keeps it (`companion_seen`), so it is the same after a restart, in every window and on the phone. Pure, so tests
+ * import it; `companionSeenStore.ts` applies it.
  */
 
 export type SeenMap = Readonly<Record<string, number>>;

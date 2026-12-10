@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeCompanionSeen } from '@seshboard/protocol/bridge';
 import { applySeen, baselineSeen, markSeen, SEEN_DWELL_MS, seenNow, sinceYouLooked } from './companionSeen.ts';
 
 describe('what you have seen of a companion’s jobs', () => {
@@ -42,10 +41,5 @@ describe('what you have seen of a companion’s jobs', () => {
       { id: 'quiet', state: 'running' as const, lastAt: null },
     ];
     expect(sinceYouLooked(jobs, { seen: 20 }).map((j) => j.id)).toEqual(['asks', 'new', 'old']);
-  });
-
-  it('stores only sound entries', () => {
-    expect(sanitizeCompanionSeen({ c1: { a: 1, b: 'x', '': 3, c: -1 }, c2: [1], c3: null })).toEqual({ c1: { a: 1 } });
-    expect(sanitizeCompanionSeen('x')).toEqual({});
   });
 });

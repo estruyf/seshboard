@@ -281,6 +281,13 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-jobs.png');
     await js(`${options}[0].click()`);
     if (!(await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-jobs"]') && document.querySelector('[data-remote-session-view] [data-job-chips] [aria-selected="true"]')?.innerText.includes('Move the login form')`, 5_000))) return 'picking a job in Jobs ▾ did not filter to it';
+    // Its thread, full screen: back to the overview, the box about the job, and Also post in the overview under it.
+    const alsoPost = `document.querySelector('[data-remote-session-view] [data-companion-thread-also-post]')`;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-remote-session-view] [data-companion-thread] [data-companion-thread-back]') && ${alsoPost}?.dataset.companionThreadAlsoPost === 'off' && (document.querySelector('[data-remote-session-view] textarea[data-remote-message]')?.placeholder ?? '').startsWith('Reply about')`, 3_000))) return 'the job’s thread on the phone has no back button, Reply about box or Also post';
+    await js(`${alsoPost}.click()`);
+    if (!(await waitInPage(win, `${alsoPost}?.dataset.companionThreadAlsoPost === 'on' && ${alsoPost}.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Also post did not turn on';
+    await js(`${alsoPost}.click()`);
+    await shot?.(win, 'phone-companion-thread.png');
     await js(`document.querySelector('[data-remote-session-view] [data-job-chip="all"]').click()`);
     if (!(await waitInPage(win, `document.querySelector('[data-remote-session-view] [data-job-chip="all"]')?.getAttribute('aria-selected') === 'true'`, 3_000))) return 'All did not bring everything back';
     await js("document.querySelector('[data-remote-session-more]').click()");

@@ -241,6 +241,9 @@ const CompanionAskSchema = z.object({
   computer: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
 });
 /** A reply sent from a companion's chat straight to one of its sessions (`CompanionRelay`). */
+/** What you have seen of a companion's jobs: by job (its session id), the time of the newest item you saw in it. */
+const CompanionSeenSchema = z.record(z.string().min(1).max(400), z.number().nonnegative()).refine((r) => Object.keys(r).length <= 500, 'Too many jobs');
+
 const CompanionRelaySchema = z.object({
   id: z.string(),
   companionId: z.string(),
@@ -1826,6 +1829,10 @@ export const contract = {
     'companions.relay': { params: z.object({ id: z.string().min(1).max(100), sessionId: SessionId, text: Prompt, quote: z.object({ key: z.string().min(1).max(200), excerpt: z.string().max(2000) }) }), result: z.object({ relay: CompanionRelaySchema }) },
     /** The replies sent from a companion's chat straight to its sessions, oldest first. */
     'companions.relays': { params: z.object({ sessionId: SessionId }), result: z.object({ relays: z.array(CompanionRelaySchema) }) },
+    /** What you have seen of a companion's jobs (#424, board 14): by job, the time of the newest item you saw in it. */
+    'companions.seen': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ seen: CompanionSeenSchema }) },
+    /** Marks jobs seen up to a time each (never back in time); every window and phone hears `companions.seen`. */
+    'companions.markSeen': { params: z.object({ id: z.string().min(1).max(100), seen: CompanionSeenSchema }), result: z.object({}) },
     /** Pauses or resumes a companion: paused, it starts no sessions. */
     /** The companions pinned to the nav rail, in order (at most `RAIL_PIN_LIMIT`); the others are unpinned. */
     'companions.setRailPins': { params: z.object({ ids: z.array(z.string().min(1).max(100)).max(RAIL_PIN_LIMIT) }), result: z.object({}) },
@@ -2420,6 +2427,7 @@ export const contract = {
     /** A session's asks of companions changed (one was sent, picked up, answered, failed or stopped): all of them. */
     'companions.asks': z.object({ sessionId: z.string(), asks: z.array(CompanionAskSchema) }),
     'companions.relays': z.object({ sessionId: z.string(), relays: z.array(CompanionRelaySchema) }),
+    'companions.seen': z.object({ id: z.string(), seen: CompanionSeenSchema }),
     'pipelines.changed': z.object({ pipelines: z.array(Pipeline) }),
     /** A run changed: a step started or ended, it waits for you, or it ended. */
     'runs.changed': z.object({ state: PipelineRunState }),
