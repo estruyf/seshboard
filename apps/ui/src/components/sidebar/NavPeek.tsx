@@ -9,7 +9,7 @@ import { useRows } from '../../state/rowsStore.ts';
 import { markKept, type SessionRowData } from '../../state/sessionsStore.ts';
 import { sidebarGroups } from '../../state/sidebarOrder.ts';
 import { useHeldRead } from '../../state/heldRead.ts';
-import { GROUP_LABEL, inScope, rowStatus } from '../../state/sidebarRows.ts';
+import { groupLabel, inScope, rowStatus } from '../../state/sidebarRows.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { openRow, useRemoteRows, useRemoteTreeRuns, useShownRowId } from '../../state/useRemoteRows.ts';
 import { Popover } from '../ui/Popover.tsx';
@@ -130,6 +130,7 @@ export function NavPeek({ peek, onShowAll }: { peek: Peek; onShowAll(): void }) 
   const now = useNow();
   const minimal = useMinimal();
   const groups = usePeekGroups(now);
+  const sort = usePreferences((s) => s.prefs.sidebarSort);
   const shownId = useShownRowId();
   const list = useRef<HTMLDivElement>(null);
   let left = PEEK_ROWS;
@@ -183,9 +184,9 @@ export function NavPeek({ peek, onShowAll }: { peek: Peek; onShowAll(): void }) 
       <div ref={list} onKeyDown={onKeyDown}>
         {total === 0 && <p className="px-3 py-1.5 text-ui text-muted">No sessions yet.</p>}
         {shown.map(({ group, rows }) => (
-          <div key={group} role="group" aria-label={GROUP_LABEL[group]}>
+          <div key={group} role="group" aria-label={groupLabel(group, sort)}>
             <p aria-hidden className="px-3 pt-1.5 pb-0.5 text-meta font-semibold text-faint">
-              {GROUP_LABEL[group]}
+              {groupLabel(group, sort)}
             </p>
             {rows.map((row) => (
               <button
