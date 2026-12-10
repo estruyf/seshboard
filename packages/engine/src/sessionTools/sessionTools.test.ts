@@ -574,6 +574,24 @@ describe('canvases', () => {
     ]);
   });
 
+  it('lists a project\'s canvas its panel shows on another project, naming that project', async () => {
+    const { tools } = setup({
+      canvases: {
+        list: (cwd) => (cwd === OTHER ? [{ id: 'board', source: 'project' as const, name: 'Board', description: null, trusted: true, state: 'running', actions: [] }] : []),
+        myFolder: () => null,
+        mine: () => [],
+        saveSettings: async () => {},
+        profiles: () => [],
+        open: async () => ({ title: null }),
+        openElsewhere: () => [{ id: 'board', project: OTHER }],
+        log: () => [],
+        action: async () => ({}),
+      },
+    });
+    const listed = JSON.parse((await tools.run('s1', 'list_canvases', {})).text) as Array<Record<string, unknown>>;
+    expect(listed).toEqual([{ id: 'board', kind: "the project's", name: 'Board', project: 'site', trusted: true, state: 'running', actions: [] }]);
+  });
+
   it('opens one without a card, and says what to do when it is not trusted', async () => {
     const { tools, asks } = setup();
     const opened = await tools.run('s1', 'open_canvas', { canvas: 'notes' });

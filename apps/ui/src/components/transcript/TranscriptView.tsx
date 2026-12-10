@@ -137,6 +137,8 @@ import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, 
 import { CompanionChatContext, CompanionItemFrame, FilterLine, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { JobFilterRow } from '../companions/CompanionJobFilter.tsx';
+import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../companions/CompanionToolPlace.tsx';
+import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
 import { SkimContext, type SkimValue } from './MessageText.tsx';
 import { foldedMessages, latestTests } from './skim.ts';
@@ -158,7 +160,8 @@ import { StreamingMarkdown } from './Markdown.tsx';
 import { AgentsPanel } from '../agents/AgentsPanel.tsx';
 import { FilesPanel } from '../files/FilesPanel.tsx';
 import { touchedFiles } from '../files/touchedFiles.ts';
-import { useFilesPanel, useSessionFiles } from '../../state/filesPanelStore.ts';
+import { frontTabOf, useFilesPanel, useSessionFiles } from '../../state/filesPanelStore.ts';
+import { placeForFile } from '../../state/companionTools.ts';
 import { WebPreviewPanel } from '../webPreview/WebPreviewPanel.tsx';
 import { sessionServerOffers } from '../webPreview/serverOffers.ts';
 import { previewAllowed, toggleWebPanel, usePreviewAllowed, useSessionWeb, useTabCount, useWebPreview } from '../../state/webPreviewStore.ts';
@@ -541,10 +544,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // A companion's own chat (its folder): the header shows no icon for it, and its message box names the companion.
   const companionName = useProjects((s) => companionOfFolder(projectRoot, s.companionFolders)?.name ?? null);
   const companionChat = companionName !== null;
-  // A companion's view (#424): its chat gets a slim header and no tools rail; its sessions a way back to it.
+  // A companion's view (#424): its chat gets a slim header; its sessions a way back to it.
   const viewId = useCompanionView((s) => s.id);
   const viewCompanion = useCompanions((s) => (viewId ? (s.companions.find((c) => c.id === viewId) ?? null) : null));
   const viewMode = viewHeaderMode(viewCompanion, sessionId);
+  // A companion's own chat (#424): replies that went straight to one of its sessions, each item's job, the job its chips
+  // show, and the folders its Terminal and Files open in (its own folder is no project, so they ask with several).
+  const chatCompanion = useCompanions((s) => (companionChat ? (s.companions.find((c) => c.sessionId === sessionId) ?? null) : null));
+  const terminalPlace = useCompanionToolPlace(chatCompanion, 'terminal');
+  const filesPlace = useCompanionToolPlace(chatCompanion, 'files');
 
   // The catch-up: a briefing on the last turn, as a banner over the conversation.
   const { card: catchUp, show: catchUpShow } = useCatchUpShow(sessionId);
@@ -587,6 +595,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Last, the host's own folder: a session whose Claude Code failed (or stopped) before it wrote a transcript has no
   // other, and without one the message box would stay shut.
   const cwd = activeHost?.cwd ?? summary?.cwd ?? registryLive?.cwd ?? host?.cwd ?? null;
+  /** Where the terminal and Files open: the session's folder, or in a companion's chat the project picked for each. */
+  const terminalCwd = terminalPlace ? terminalPlace.root : cwd;
+  const filesCwd = filesPlace ? filesPlace.root : cwd;
   /** Failed before it wrote a transcript: nothing to resume, so the next message starts it again as a new session. */
   const restart = restartAsNew(host, { hasTranscript: summary !== null, openElsewhere: registryLive !== null });
   /** A quick question: no project actions, and no git (nothing to diff, commit or branch). The terminal still opens, in its folder. */
@@ -660,7 +671,15 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const showNote = useNotePanel((s) => s.open.has(sessionId));
   // And Files: the project's tree, a viewer for its files (where a file link in the session opens) and Search in files.
   const filesState = useSessionFiles(sessionId);
-  const showFiles = filesState.open && cwd !== null;
+  const showFiles = filesState.open && (filesPlace !== null || cwd !== null);
+  // A file opened from a companion's chat (a link in a reply) shows in its project: Files moves there.
+  const frontFile = filesPlace && filesState.mode === 'files' ? (frontTabOf(filesState)?.path ?? null) : null;
+  const fileHome = frontFile && filesPlace ? placeForFile(filesPlace.places, filesPlace.root, frontFile) : null;
+  useEffect(() => {
+    if (fileHome) filesPlace?.pick(fileHome);
+    // `filesPlace.pick` is new every render; the move depends only on where the file is.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileHome]);
   // And the web preview: the session's dev server beside the conversation, while its tab is open.
   const web = useSessionWeb(sessionId);
   const showWeb = web !== null;
@@ -695,7 +714,16 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     [sessionMods.state.attached, sessionMods.panes.panes, modPrefs, profileId],
   );
   // The project's canvases (docs/canvases.md): each has a button on the rail, and the open ones are tabs too.
-  const { canvases: hereCanvases } = useCanvases(cwd);
+  const { canvases: ownCanvases } = useCanvases(cwd);
+  // A companion's chat: its own folder is no project, so the rail shows the canvases of the folders it reaches, each
+  // running on its project (the panel and the agent's canvas_action both follow `canvases.useProject`).
+  const reachRoots = useMemo(() => (terminalPlace ? terminalPlace.places.map((p) => p.root) : null), [terminalPlace?.places]);
+  const reached = useReachCanvases(reachRoots);
+  const reachRoot = useMemo(() => new Map(reached.map((r) => [r.canvas.id, r.root])), [reached]);
+  const hereCanvases = useMemo(
+    () => (reached.length ? [...ownCanvases, ...reached.map((r) => r.canvas).filter((c) => !ownCanvases.some((o) => o.id === c.id))] : ownCanvases),
+    [ownCanvases, reached],
+  );
   const openCanvasIds = useOpenCanvases(sessionId);
   // One of yours shown on another project (open_canvas with a project, or the panel's picker) runs there: its button
   // and panel show it as it runs on that project, also when it does not work on this one.
@@ -929,9 +957,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const composerPermissions = useMemo(() => permissions.filter((p) => !showsInline(companionChat, p, sessionId)), [permissions, companionChat, sessionId]);
   // What you asked companions from here (`@Nova …`), each with its answer, where you asked it.
   const companionAsks = useSessionCompanionAsks(sessionId);
-  // A companion's own chat (#424, board 10): replies that went straight to one of its sessions, each item's job, and
-  // the job its chips show.
-  const chatCompanion = useCompanions((s) => (companionChat ? (s.companions.find((c) => c.sessionId === sessionId) ?? null) : null));
   const relays = useCompanionRelays(sessionId, chatCompanion !== null);
   const relayItems = useMemo(() => relays.map(relayItem), [relays]);
   const allRenderItems = useMemo<RenderItem[]>(
@@ -1920,9 +1945,22 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // tool that doesn't apply is left out (`railEntries`). Docked below, the terminal shows in front while it is open.
   const railHidden = usePreferences((s) => s.prefs.railHidden);
   const railHiddenCanvases = usePreferences((s) => s.prefs.railHiddenCanvases);
-  const railProject = projectRoot ?? cwd ?? null;
+  const ownRailProject = projectRoot ?? cwd ?? null;
+  /** The project a canvas's rail button belongs to, for hiding it there: in a companion's chat, the one it runs on. */
+  const railProject = (id: string) => reachRoot.get(id) ?? ownRailProject;
+  /** A canvas's name on the rail: in a companion's chat, a project's canvas names its project too ("Board · acme-store"). */
+  const reachName = (id: string, name: string) => {
+    const root = reachRoot.get(id);
+    const project = root ? terminalPlace?.places.find((p) => p.root === root)?.name : undefined;
+    return project ? `${name} · ${project}` : name;
+  };
   // The project's canvases for the rail's menu, to show or hide each one on the rail of this project's sessions.
-  const railCanvasChoices = useMemo(() => canvases.filter((c) => c.source === 'project').map((c) => ({ key: canvasSessionKey(c.id, railProject), name: c.name })), [canvases, railProject]);
+  const railCanvasChoices = useMemo(
+    () => canvases.filter((c) => c.source === 'project').map((c) => ({ key: canvasSessionKey(c.id, reachRoot.get(c.id) ?? ownRailProject), name: reachName(c.id, c.name) })),
+    // `reachName` reads `reachRoot` and the places' names.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canvases, reachRoot, ownRailProject, terminalPlace?.places],
+  );
   const railApps = usePreferences((s) => s.prefs.railApps);
   const railOrder = usePreferences((s) => s.prefs.railOrder);
   const editors = useHosts((s) => s.editors);
@@ -1934,7 +1972,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const railState = (id: RailToolId) => (id === 'terminal' && !terminalOnRight ? (panelOpen ? 'front' : 'closed') : railToolState(id, right.open, right.tab));
   const modTitles = new Map(modPanes.map((p) => [modPaneTab(p.id), p.title]));
   /** The tool's name where it isn't its own: Web while the browser is off, a mod's pane by its title. */
-  const canvasNames = new Map(canvases.map((c) => [canvasTab(c.id), c.name]));
+  const canvasNames = new Map(canvases.map((c) => [canvasTab(c.id), reachName(c.id, c.name)]));
   const railName = (id: RailToolId) => (id === 'web' && !browserPreview ? 'Web' : id === 'web' && browserAway ? 'Browser (own window)' : (modTitles.get(id as `mod:${string}`) ?? canvasNames.get(id as `canvas:${string}`)));
   /** A canvas button's own right-click entries: a project's canvas can be copied to yours. */
   const canvasMenu = (canvasId: string): MenuEntry[] => {
@@ -1946,7 +1984,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           label: 'Copy to my canvases',
           data: { 'data-canvas-copy-mine': canvasId },
           onSelect: () =>
-            void client.call('canvases.copyToMine', { cwd, id: canvasId }).then(
+            void client.call('canvases.copyToMine', { cwd: reachRoot.get(canvasId) ?? cwd, id: canvasId }).then(
               ({ id }) => toast(`Copied to your canvases as ${id.slice(1)}. It asks for trust before it runs.`),
               (e: Error) => toast(`Couldn't copy ${canvas.name}: ${e.message}`),
             ),
@@ -1964,6 +2002,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   /** A click on a canvas's button: closed it opens in front, behind it comes to the front, in front it closes. */
   const toggleCanvasHere = (canvasId: string, state: 'front' | 'behind' | 'closed') => {
     if (state === 'front') return useCanvasPanels.getState().setOpen(sessionId, canvasId, false);
+    // A project's canvas in a companion's chat runs on its project, for the panel and for the agent's canvas_action.
+    const project = reachRoot.get(canvasId);
+    if (project && canvasProjects.get(canvasProjectKey(sessionId, canvasId)) !== project) {
+      useCanvasPanels.getState().setProject(sessionId, canvasId, project);
+      void client?.call('canvases.useProject', { sessionId, id: canvasId, project }).catch(() => {});
+    }
     useCanvasPanels.getState().setOpen(sessionId, canvasId, true, cwd ?? undefined);
     useRightPanel.getState().setTab(sessionId, canvasTab(canvasId));
   };
@@ -2038,10 +2082,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       },
     };
   };
+  // A companion's chat: Terminal and Files open in a project picked for them; Changes and the pinned apps work on the
+  // session's own folder, its notes, so they are left out.
   const railAvailable: RailAvailable = {
     // Files reads the session's folder on this computer.
     files: Boolean(cwd),
-    changes: Boolean(cwd && isRepo),
+    changes: Boolean(cwd && isRepo) && !chatCompanion,
     terminal: true,
     // Only while a dev server runs in the session, or the tab is open; with the browser on, always: it opens any page.
     web: showWeb || browserAway || ((serverOffers.length > 0 || browserPreview) && webAllowed),
@@ -2052,7 +2098,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     note: note !== null || showNote,
     mods: modPanes.map((p) => p.id),
     canvases: railCanvases(canvases, openCanvases, railHiddenCanvases, railProject),
-    apps: cwd ? railApps.filter((id) => (id === RAIL_GITHUB ? githubPage !== null : editors.some((e) => e.id === id))) : [],
+    apps: cwd && !chatCompanion ? railApps.filter((id) => (id === RAIL_GITHUB ? githubPage !== null : editors.some((e) => e.id === id))) : [],
   };
   const railItemsNow: RailItem[] = railEntries(railAvailable, railHidden, railOrder).map((entry) => (entry.kind === 'divider' ? 'divider' : entry.kind === 'app' ? railApp(entry.id) : railTool(entry.id)));
   // The same array while the rail draws the same: the rail is memoised.
@@ -2106,7 +2152,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     <Suspense fallback={<div className={`theme-dark shrink-0 bg-terminal ${terminalDock === 'right' ? 'w-90 border-l border-border' : 'h-40 border-t border-border'}`} />}>
       <TerminalPanel
         sessionId={sessionId}
-        cwd={cwd}
+        cwd={terminalCwd}
+        sessionCwd={cwd}
+        place={terminalPlace ? { switcher: <ToolPlaceSwitch tool="terminal" place={terminalPlace} />, picker: terminalPlace.asks ? <ToolPlacePicker tool="terminal" place={terminalPlace} /> : null } : undefined}
         projectRoot={options.projectActions ? projectRoot : null}
         home={home}
         dock={terminalDock}
@@ -3037,9 +3085,20 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           />
         )}
         {!whyRequest && right.tab === 'note' && !terminalMaximized && <NotePanel sessionId={sessionId} note={note} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => closeNote(sessionId)} />}
-        {!whyRequest && right.tab === 'files' && cwd && !terminalMaximized && (
+        {!whyRequest && right.tab === 'files' && showFiles && !terminalMaximized && (
           <PreviewOpenerContext.Provider value={openPreviewHere}>
-            <FilesPanel sessionId={sessionId} cwd={cwd} width={panelWidth} onWidth={setRightWidth} changes={isRepo ? changes : null} changesBase={changesBase} writes={fileWrites} />
+            <FilesPanel
+              // A companion's chat switching project: the new folder's tree, read afresh.
+              key={filesPlace ? (filesCwd ?? 'asks') : undefined}
+              sessionId={sessionId}
+              cwd={filesCwd}
+              width={panelWidth}
+              onWidth={setRightWidth}
+              changes={isRepo && !filesPlace ? changes : null}
+              changesBase={changesBase}
+              writes={fileWrites}
+              place={filesPlace ? { switcher: <ToolPlaceSwitch tool="files" place={filesPlace} />, picker: filesPlace.asks ? <ToolPlacePicker tool="files" place={filesPlace} /> : null } : undefined}
+            />
           </PreviewOpenerContext.Provider>
         )}
         {/* Its page lives outside this view (webPreviewPages.ts), so it keeps running while another tab is in front. */}
@@ -3055,7 +3114,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       </NarrowSheet.Provider>
       </div>
     </div>
-    {viewMode !== 'chat' && <ToolRail items={railItems} canvases={railCanvasChoices} />}
+    <ToolRail items={railItems} canvases={railCanvasChoices} />
     </div>
   );
 }

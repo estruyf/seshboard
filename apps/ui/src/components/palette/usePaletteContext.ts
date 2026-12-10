@@ -47,6 +47,8 @@ import { inWorktree } from '../worktree/branchMenu.ts';
 import type { PaletteContext, PaletteGit, PaletteSession, PaletteView } from './paletteContext.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
+import { companionTerminalFolder } from '../../state/companionTools.ts';
+import { useCompanionTools } from '../../state/companionToolsStore.ts';
 import { localSessionId } from '../../state/remoteSelection.ts';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { useWebPreview } from '../../state/webPreviewStore.ts';
@@ -145,6 +147,8 @@ export function usePaletteContext(): PaletteContext {
   const editors = useHosts((s) => s.editors);
   const computers = useComputers((s) => s.status?.computers);
   const companions = useCompanions((s) => s.companions);
+  const listedProjects = useProjects((s) => s.listed);
+  const toolPicks = useCompanionTools((s) => s.picks);
   const lastWritten = useLastWritten((s) => s.paths);
   const comments = useDiffComments((s) => s.comments);
 
@@ -213,7 +217,14 @@ export function usePaletteContext(): PaletteContext {
   const currentRoot = view === 'project' && pageRoot ? pageRoot : projectRoot && isAbsolutePath(projectRoot) ? projectRoot : projectFilter;
   // ⌘J's panel: the session's, or outside a session the window's own, which starts in the project on screen.
   const owner = terminalOwner(view, id);
-  const terminalCwd = owner === APP_TERMINAL ? appTerminalFolder(view, { projectRoot: pageRoot, newSessionCwd: activeComposer(boxes, 'new', null)?.cwd ?? null }) : (session?.cwd ?? null);
+  // A companion's chat: its terminals open in the project picked for them, never in its own folder.
+  const chatCompanion = owner !== APP_TERMINAL && id ? (companions.find((c) => c.sessionId === id) ?? null) : null;
+  const terminalCwd =
+    owner === APP_TERMINAL
+      ? appTerminalFolder(view, { projectRoot: pageRoot, newSessionCwd: activeComposer(boxes, 'new', null)?.cwd ?? null })
+      : chatCompanion
+        ? companionTerminalFolder(chatCompanion, listedProjects.filter((p) => p.exists), toolPicks[chatCompanion.id]?.terminal)
+        : (session?.cwd ?? null);
   const activeTerminal = owner ? (terminals.get(activeTerminals.get(owner) ?? '') ?? [...terminals.values()].filter((t) => t.sessionId === ownerSession(owner)).at(-1)) : undefined;
 
   return {

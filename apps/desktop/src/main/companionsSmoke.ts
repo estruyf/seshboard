@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of companions (#424). Everything runs on stand-ins: the companion's own session and the session it
@@ -532,6 +533,56 @@ async function companionLinkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
 }
 
 /**
+ * The tools rail in its chat: Terminal, without Changes. It reaches all projects, so Terminal asks for one first, in
+ * the panel; the pick opens a shell there, and the header's switcher names it. Closes the shell after. Then a project's
+ * canvas, in the demo home only.
+ */
+async function companionToolsChecks(win: BrowserWindow, deps: CompanionsSmoke, ownId: string, project: string): Promise<string | null> {
+  const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
+  if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-tool-rail] [data-toggle-terminal]')`, 5_000))) return 'its chat has no tools rail with Terminal';
+  if (await js(win, `!!${chat}.querySelector('[data-tool-rail] [data-toggle-changes]')`)) return 'its chat’s rail offers Changes';
+  await js(win, `${chat}.querySelector('[data-tool-rail] [data-toggle-terminal]').click()`);
+  const picker = `${chat}.querySelector('[data-terminal-panel] [data-companion-tool-picker="terminal"]')`;
+  if (!(await waitInPage(win, `!!${picker}?.querySelector('[data-companion-tool-picker-option]') && !${chat}.querySelector('[data-terminal-tab]')`, 5_000))) return 'Terminal in its chat did not ask for a project first';
+  await deps.shot('companion-tools-picker.png');
+  const options = `[...${picker}.querySelectorAll('[data-companion-tool-picker-option]')]`;
+  if (await js(win, `${options}.some((o) => o.innerText.trim() === 'Notes')`)) return 'Terminal offers its notes folder as a project';
+  // The smoke's own project when listed, else the first one offered.
+  const option = `(${options}.find((o) => o.dataset.companionToolPickerOption === ${JSON.stringify(project)}) ?? ${options}[0])`;
+  const root = (await js(win, `${option}.dataset.companionToolPickerOption`)) as string;
+  await js(win, `${option}.click()`);
+  const tab = `${chat}.querySelector('[data-terminal-panel] [data-terminal-tab="shell"]')`;
+  if (!(await waitInPage(win, `!!${tab} && !${picker} && ${chat}.querySelector('[data-terminal-panel] [data-companion-tool-place="terminal"]')?.dataset.value === ${JSON.stringify(root)}`, 8_000))) return `picking ${root} did not open a shell there with the switcher on it`;
+  await deps.shot('companion-tools-terminal.png');
+  await js(win, `${tab}.querySelector('[data-terminal-tab-close]').click()`);
+  if (!(await waitInPage(win, `!${chat}.querySelector('[data-terminal-panel]')`, 5_000))) return 'closing its shell did not hide the terminal';
+  // A canvas of the project picked (a made-up one, so only in the demo home, removed after): on its chat's rail, named
+  // with its project, and it opens on that project (its trust question shows that project's canvas folder). Not run:
+  // closed at the question.
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return null;
+  const dir = join(root, '.seshboard', 'canvases', 'smoke-companion-canvas');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'canvas.mjs'), 'export default {};\n');
+  try {
+    const button = `${chat}.querySelector('[data-tool-rail] [data-rail-tool="canvas:smoke-companion-canvas"]')`;
+    // The window reads its projects' canvases again when it comes to the front.
+    await js(win, "window.dispatchEvent(new Event('focus'))");
+    if (!(await waitInPage(win, `!!${button}`, 8_000))) return 'a canvas of a project it reaches has no button on its chat’s rail';
+    const label = (await js(win, `${button}.getAttribute('aria-label')`)) as string;
+    if (!label.startsWith('Smoke companion canvas · ')) return `the canvas’s button does not name its project (${label})`;
+    await js(win, `${button}.click()`);
+    const panel = `${chat}.querySelector('[data-canvas-panel="smoke-companion-canvas"]')`;
+    if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'trust' && ${panel}.querySelector('[data-canvas-dir]')?.innerText.trim() === ${JSON.stringify(dir)}`, 8_000))) return `the canvas did not open on its project (${String(await js(win, `${panel}?.dataset.canvasView + ' ' + (${panel}?.querySelector('[data-canvas-dir]')?.innerText ?? '')`))})`;
+    await deps.shot('companion-tools-canvas.png');
+    await js(win, `${panel}.querySelector('[data-canvas-close]')?.click() ?? ${button}.click()`);
+    if (!(await waitInPage(win, `!${panel}`, 5_000))) return 'the canvas’s panel did not close';
+  } finally {
+    rmSync(join(root, '.seshboard', 'canvases', 'smoke-companion-canvas'), { recursive: true, force: true });
+  }
+  return null;
+}
+
+/**
  * A companion's view (#424, boards 8 to 10), entered by the click on its face on the rail just before: its panel and
  * its chat's header, the rail's counts still shown. Its question Allowed on the inline card folds to one line. A session
  * outside its world that asks shows on the title bar's chip, whose item leaves the view and opens it. Back in the view,
@@ -543,11 +594,12 @@ async function companionViewChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   const panel = `document.querySelector('[data-companion-panel="${name}"]')`;
   if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-companion-panel-open-chat][data-selected]') && !!document.querySelector('[data-current-session="${ownId}"] [data-companion-chat-header="${name}"]')`, 5_000))) return 'a click on its face did not open its view (its panel and its chat header)';
   if (!(await js(win, `!!${nav}.dataset.companionView && !!${panel}.querySelector('[data-companion-panel-group="needs-you"]') && !!${panel}.querySelector('[data-companion-view-leave]')`))) return 'its panel has no Needs you or no Leave';
-  if (!(await js(win, `!document.querySelector('[data-current-session="${ownId}"] [data-tool-rail]')`))) return 'its chat kept the tools rail';
   // The chat's header has no face of its own: the panel and the rail show it.
   if (!(await js(win, `!document.querySelector('[data-current-session="${ownId}"] [data-session-header] [data-companion-avatar], [data-current-session="${ownId}"] [data-companion-chat-head]')`))) return 'its chat header still shows its face';
   // No separate Chat row: its header in the panel is the way to its chat.
   if (!(await js(win, `!${panel}.querySelector('[data-companion-panel-chat]') && ${panel}.querySelector('[data-companion-panel-open-chat]')?.getAttribute('aria-current') === 'page'`))) return 'the panel still has a Chat row, or its header is not the current chat';
+  const toolsChecked = await companionToolsChecks(win, deps, ownId, project);
+  if (toolsChecked) return toolsChecked;
   // Its question, inline in its chat: Allow folds it to one line.
   const startsBefore = lines<{ sessionId: string; tool: string }>(deps.logs.tools).slice(ctx.beforeTools).filter((a) => a.sessionId === ownId && a.tool === 'start_orchestrator').length;
   deps.tool(ownId, 'start_orchestrator', { project, goal: 'A second smoke run' });

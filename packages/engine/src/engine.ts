@@ -1829,6 +1829,11 @@ export function createEngine(options: EngineOptions): Engine {
         return canvases.open(cwd, id, input);
       },
       projectFor: (sessionId, id) => canvasSessionProjects.get(`${sessionId}\n${id}`) ?? null,
+      openElsewhere: (sessionId) =>
+        [...canvasSessionProjects].flatMap(([key, project]) => {
+          const [session, id] = key.split('\n') as [string, string];
+          return session === sessionId ? [{ id, project }] : [];
+        }),
       useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
       log: (cwd, id) => canvases.log(cwd, id),
