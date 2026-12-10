@@ -1459,7 +1459,9 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const target = item ? replyTargetOf(item, job ? { sessionId: job, title: jobs.titles.get(job) ?? 'A session' } : null) : null;
     if (!target) return;
     useCompanionReplies.getState().start(sessionId, { ...target, route: target.update && target.to.job ? route : 'companion' });
-    useDrafts.getState().requestFocus(sessionId);
+    // A reply about the job whose thread is open is written in the thread's box.
+    const open = useCompanionThread.getState().open[sessionId];
+    useDrafts.getState().requestFocus(open && target.to.job?.sessionId === open ? `${sessionId}:thread:${open}` : sessionId);
   });
   const chatValue = useMemo<CompanionChatValue | null>(
     () =>
@@ -2436,13 +2438,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const threadShown = openThreadJob !== null && !terminalMaximized;
   const threadReplaces = threadShown && !threadBeside(threadRoom);
   const threadRows = useMemo(() => chatLayout(threadItems, jobOfRender, true), [threadItems, jobOfRender]);
-  const sendThread = useStableCallback(async (text: string): Promise<boolean> => {
+  const sendThread = useStableCallback(async (text: string, attachments: ImageAttachment[]): Promise<void | false> => {
     if (!threadJob || !chatCompanion) return false;
     const job = { sessionId: threadJob, title: filterJobsById.get(threadJob)?.title ?? 'A session' };
     try {
       // Replying to one exact message of the thread keeps its quote; anything else is about the job, quoting nothing.
-      const result = replyInThread ? await send(text, []) : await send(threadMessage(text, job, alsoPost), [], false, false, undefined, true);
-      return result !== false;
+      return replyInThread ? await send(text, attachments) : await send(threadMessage(text, job, alsoPost), attachments, false, false, undefined, true);
     } catch (error) {
       setActionError((error as Error).message);
       return false;
@@ -2480,8 +2481,26 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         back={threadReplaces}
         alsoPost={alsoPost}
         onAlsoPost={(on) => setAlsoPost(chatCompanion.id, on)}
-        composerTop={replyInThread ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : null}
-        onSend={sendThread}
+        composer={
+          // The chat's own composer, about this job: its draft is kept per job, and it has no model, effort or mode
+          // chips (they set the whole chat's options, in the chat's box).
+          <Composer
+            draftKey={`${sessionId}:thread:${openThreadJob.id}`}
+            cwd={cwd}
+            commands={commands}
+            savedPrompts={boxSavedPrompts}
+            links={boxLinks}
+            github={boxGithub}
+            history={promptHistory}
+            running={running}
+            top={replyInThread ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : undefined}
+            placeholder={`Reply about ${openThreadJob.title}`}
+            agent={chatCompanion.name}
+            onEscape={escapeBox}
+            onSubmit={sendThread}
+            disabledReason={!client ? 'Connecting to the engine…' : !cwd ? 'The folder for this session is unknown' : null}
+          />
+        }
         onOpenSession={() => select(openThreadJob.id)}
         onClose={() => openThread(null)}
       >

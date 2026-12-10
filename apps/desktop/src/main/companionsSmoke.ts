@@ -761,7 +761,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
   const card = (id: string) => `${chat}?.querySelector('[data-transcript] [data-companion-job-card="${id}"]')`;
   const thread = (id: string) => `${chat}?.querySelector('[data-companion-thread="${id}"]')`;
   const box = `[data-current-session="${ownId}"] textarea[data-composer]`;
-  const threadBox = `[data-current-session="${ownId}"] [data-companion-thread] textarea[data-companion-thread-box]`;
+  const threadBox = `[data-current-session="${ownId}"] [data-companion-thread] textarea[data-composer]`;
   const closeThread = async () => {
     await js(win, `${chat}.querySelector('[data-companion-thread] [data-companion-thread-close], [data-companion-thread] [data-companion-thread-back]')?.click()`);
     return waitInPage(win, `!${chat}.querySelector('[data-companion-thread]')`, 3_000);
@@ -817,7 +817,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const toOwn = () => sends().filter((l) => l.sessionId === ownId).length;
     const ownBeforeThread = toOwn();
     await setFieldValue(win, threadBox, 'Keep the test small.');
-    await js(win, `${chat}.querySelector('[data-companion-thread] [data-companion-thread-send]').click()`);
+    await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
     if (!(await until(() => toOwn() > ownBeforeThread, 5_000))) return 'the thread’s message did not reach the companion';
     const threadPrompt = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
     if (!threadPrompt.startsWith('About the job "Fix the smoke redirect"') || !threadPrompt.split('\n')[0]!.endsWith(`<!-- reply-to job=${first} -->`) || !threadPrompt.endsWith('\n\nKeep the test small.')) return `the thread’s message is not about its job (${JSON.stringify(threadPrompt.slice(0, 200))})`;
@@ -825,10 +825,18 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     at = Math.max(at, Date.now());
     deps.live(ownId, [threadMessage]);
     if (!(await waitInPage(win, `!!${thread(first)}?.querySelector('[data-message-key="${threadMessage.uuid}"]') && !${chat}.querySelector('[data-transcript] [data-message-key="${threadMessage.uuid}"]')`, 5_000))) return 'the thread’s message is not in the thread only';
+    // The thread's box is the chat's composer: what you typed stays as the job's draft when the thread closes.
+    if (await js(win, `!!${thread(first)}.querySelector('[data-composer-chips], [data-model-chip]')`)) return 'the thread’s message box shows the session’s option chips';
+    await setFieldValue(win, threadBox, 'A draft about the redirect');
+    if (!(await closeThread())) return 'the thread did not close to keep its draft';
+    if (!(await waitInPage(win, `!!${card(first)}`, 3_000))) return 'the overview did not come back with the first job’s card';
+    await js(win, `${card(first)}.click()`);
+    if (!(await waitInPage(win, `document.querySelector('${threadBox}')?.value === 'A draft about the redirect'`, 3_000))) return `the thread’s draft was not kept (${String(await js(win, `document.querySelector('${threadBox}')?.value ?? 'no box'`))})`;
+    await setFieldValue(win, threadBox, '');
 
     // Reply on the first update, in its thread: the strip there names the companion and the job.
     await js(win, `${thread(first)}.querySelector('[data-reply-target="${first1.uuid}"] [data-reply-button]').click()`);
-    if (!(await waitInPage(win, `${chat}.querySelector('[data-companion-thread-composer] [data-reply-strip="${first1.uuid}"]')?.innerText.includes('Replying to ${name}') && document.querySelector('${threadBox}')?.placeholder === 'Reply about Fix the smoke redirect'`, 3_000))) return `Reply in the thread did not show the strip over its box (${String(await js(win, `document.querySelector('${threadBox}')?.placeholder`))})`;
+    if (!(await waitInPage(win, `${chat}.querySelector('[data-companion-thread-composer] [data-reply-strip="${first1.uuid}"]')?.innerText.includes('Replying to ${name}') && document.querySelector('${threadBox}')?.placeholder === 'Reply about Fix the smoke redirect' && document.activeElement === document.querySelector('${threadBox}')`, 3_000))) return `Reply in the thread did not show the strip over its box (${String(await js(win, `document.querySelector('${threadBox}')?.placeholder`))})`;
     await deps.shotBoth('companion-reply-strip');
     // Esc cancels it; Reply again for the rest.
     await js(win, `document.querySelector('${box}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
@@ -837,7 +845,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `!!${chat}.querySelector('[data-reply-strip="${first1.uuid}"]')`, 2_000))) return 'Reply did not come back after Esc';
     const ownBefore = toOwn();
     await setFieldValue(win, threadBox, 'Can it also cover the expired-token case?');
-    await js(win, `${chat}.querySelector('[data-companion-thread] [data-companion-thread-send]').click()`);
+    await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
     if (!(await until(() => toOwn() > ownBefore, 5_000))) return 'the reply did not reach the companion';
     const prompt = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
     // Main reads the prompt's comment itself: `parseCompanionReply` is in the protocol's client, which main doesn't load.
@@ -869,7 +877,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     const ownBeforeRelay = toOwn();
     const relaysBefore = sends().filter((l) => l.sessionId === second && l.from === 'relay').length;
     await setFieldValue(win, threadBox, 'Add a changelog line too.');
-    await js(win, `${chat}.querySelector('[data-companion-thread] [data-companion-thread-send]').click()`);
+    await js(win, `${chat}.querySelector('[data-companion-thread] [data-composer-submit]').click()`);
     if (!(await until(() => sends().filter((l) => l.sessionId === second && l.from === 'relay').length > relaysBefore, 5_000))) return 'To the session did not send to the second session';
     const relayed = sends().filter((l) => l.sessionId === second && l.from === 'relay').at(-1)!;
     if (relayed.text !== 'Add a changelog line too.') return `the session got ${JSON.stringify(relayed.text)}, not your words`;

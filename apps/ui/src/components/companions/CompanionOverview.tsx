@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, X } from 'lucide-react';
 import { JOB_LANES, jobStatusWord } from '@seshboard/protocol/client';
 import { shortAge } from '../../lib/format.ts';
@@ -7,7 +7,6 @@ import { useProjects } from '../../state/projectsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
-import { FIELD } from '../ui/fieldStyles.ts';
 import { PanelResizeEdge, sidePanelClass } from '../transcript/PanelSize.tsx';
 import type { JobCardRow, JobEchoRow } from './companionChatLayout.ts';
 export { threadBeside, THREAD_SIDE_BY_SIDE } from './companionChatLayout.ts';
@@ -197,56 +196,18 @@ function ThreadHeader({ job, count, onOpenSession, onClose, back }: { job: ChatJ
   );
 }
 
-/** The thread's message box: "Reply about <job>", Enter sends, with "Also post in the overview" under it. */
-function ThreadComposer({ job, top, alsoPost, onAlsoPost, onSend }: { job: ChatJob; top: ReactNode; alsoPost: boolean; onAlsoPost(on: boolean): void; onSend(text: string): Promise<boolean> }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    if (busy || !text.trim()) return;
-    setBusy(true);
-    try {
-      if (await onSend(text)) setText('');
-    } finally {
-      setBusy(false);
-    }
-  };
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void submit();
-    }
-  };
+/** Under the thread's message box: "Also post in the overview". */
+function AlsoPost({ on, onChange }: { on: boolean; onChange(on: boolean): void }) {
   return (
-    <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
-      {top}
-      <div className="flex items-end gap-2">
-        <label className="sr-only" htmlFor={`thread-box-${job.id}`}>
-          Reply about {job.title}
-        </label>
-        <textarea
-          id={`thread-box-${job.id}`}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKey}
-          rows={2}
-          placeholder={`Reply about ${job.title}`}
-          className={`${FIELD} max-h-40 min-h-14 flex-1 resize-none px-2.5 py-1.5 text-body select-text`}
-          data-companion-thread-box
-        />
-        <Button variant="primary" onClick={() => void submit()} disabled={!text.trim() || busy} aria-busy={busy} data-companion-thread-send>
-          {busy ? 'Sending…' : 'Send'}
-        </Button>
-      </div>
-      <Checkbox checked={alsoPost} onChange={onAlsoPost} className="mt-1.5 text-meta text-muted" dataAttrs={{ 'data-companion-thread-also-post': alsoPost ? 'on' : 'off' }}>
-        Also post in the overview
-      </Checkbox>
-    </div>
+    <Checkbox checked={on} onChange={onChange} className="mt-1.5 px-1 text-meta text-muted" dataAttrs={{ 'data-companion-thread-also-post': on ? 'on' : 'off' }}>
+      Also post in the overview
+    </Checkbox>
   );
 }
 
 /**
  * A job's thread (board 14): beside the overview, about 420px wide and resizable, or in place of it in a narrow main
- * area (`back`). The header, the job's items in order (`children`), and its message box.
+ * area (`back`). The header, the job's items in order (`children`), and its message box (`composer`).
  */
 export function ThreadPane({
   job,
@@ -256,8 +217,7 @@ export function ThreadPane({
   back,
   alsoPost,
   onAlsoPost,
-  composerTop,
-  onSend,
+  composer,
   onOpenSession,
   onClose,
   children,
@@ -269,8 +229,8 @@ export function ThreadPane({
   back: boolean;
   alsoPost: boolean;
   onAlsoPost(on: boolean): void;
-  composerTop: ReactNode;
-  onSend(text: string): Promise<boolean>;
+  /** Its message box: the chat's own composer, about this job, without the session's option chips. */
+  composer: ReactNode;
   onOpenSession(): void;
   onClose(): void;
   children: ReactNode;
@@ -288,7 +248,10 @@ export function ThreadPane({
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2" data-companion-thread-body>
         {children}
       </div>
-      <ThreadComposer job={job} top={composerTop} alsoPost={alsoPost} onAlsoPost={onAlsoPost} onSend={onSend} />
+      <div className="shrink-0 px-3 pt-1 pb-3" data-companion-thread-composer>
+        {composer}
+        <AlsoPost on={alsoPost} onChange={onAlsoPost} />
+      </div>
     </aside>
   );
 }
