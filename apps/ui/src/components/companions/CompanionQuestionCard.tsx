@@ -84,7 +84,7 @@ function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string
 }
 
 /** An answered question, folded to one muted line with the head; a click shows the question again. */
-function AnsweredLine({ answer }: { answer: AnsweredQuestion }) {
+export function AnsweredLine({ answer }: { answer: AnsweredQuestion }) {
   const companion = useCompanions((s) => s.companions.find((c) => c.sessionId === answer.sessionId) ?? null);
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;

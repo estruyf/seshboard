@@ -17,7 +17,8 @@ export function useMergedDoneToast(): void {
       toast(mergedDoneText(sessions), {
         icon: 'archive',
         undo: () => {
-          for (const { id } of sessions) void client.call('sessions.setFlags', { sessionId: id, archived: false }).catch(() => {});
+          // A run row has no session flags: Reopen goes through its tree.
+          for (const { id } of sessions) void (id.startsWith('run-') ? client.call('runs.archive', { runId: id, archived: false }) : client.call('sessions.setFlags', { sessionId: id, archived: false })).catch(() => {});
         },
       });
     });
