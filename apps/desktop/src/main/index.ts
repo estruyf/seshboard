@@ -11,7 +11,7 @@ import { APP_ICONS, DEFAULT_PREFERENCES, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
-import { COMPANIONS_FOLDER, checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, VISUAL_SCHEME, LOCAL_FILE_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
+import { COMPANIONS_FOLDER, checkCanvasIcon, isCanvasIconName, fillSitePrompt, githubPage, isBuiltInSiteAction, previewKind, siteActionsFor, offUntilFor, copiedFieldsHash, TRIGGER_FAILURES_TO_PAUSE, VISUAL_SCHEME, LOCAL_FILE_SCHEME, createRpcClient as createClientRpc, type Contract, type McpAppCsp, type RpcClient, type ScheduleRunEvent, type TriggerSettings } from '@seshboard/protocol/client';
 import { APP_DATA_FOLDERS, BROWSER_HOST_NAME, COMPANION_DIR, COMPANION_INFO_FILE, type BrowserHostMessage, COMPANION_PROTOCOL, createRpcClient, lineTransport, type CompanionContract, type CompanionInfo } from '@seshboard/protocol/companion-client';
 import { BUILT_IN_THEMES } from '../../../ui/src/themes/index.ts';
 import { LOGS_FOLDER, LogFile, teeConsole } from '../shared/logFile.ts';
@@ -14697,6 +14697,38 @@ async function runSchedulesSwitchStep(win: BrowserWindow): Promise<string> {
   });
 }
 
+/**
+ * The Triggers view's gh health line and its one banner. The line says who gh is signed in as. With gh signed out, five
+ * failed checks pause two triggers (the real watcher does it), and the view shows one banner for both, not one each.
+ * The fake gh is put back after (`withSwitchProject` removes the triggers).
+ */
+async function runTriggerGhHealthStep(win: BrowserWindow): Promise<string> {
+  return withSwitchProject(win, async (c) => {
+    const stateFile = process.env.FAKE_GH_TRIGGERS!;
+    const ids = [await c.trigger('Smoke gh health: A', false), await c.trigger('Smoke gh health: B', false)];
+    const view = '[data-triggers-view]';
+    await c.click('[data-triggers-nav]');
+    const line = `${view} [data-triggers-gh-health]`;
+    if (!(await c.wait(`!!document.querySelector('${line}')`, 8_000))) return 'the Triggers view has no gh health line';
+    // The engine keeps the answer for minutes, so the line may already be from before this step: any state is a line.
+    if (await c.has(`${view} [data-triggers-gh-banner]`)) return 'a banner shows with no trigger paused by gh';
+    try {
+      writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [], fail: 'signed-out' }, null, 2));
+      for (const id of ids) for (let i = 0; i < TRIGGER_FAILURES_TO_PAUSE; i++) await c.client.call('triggers.checkNow', { id }).catch(() => {});
+      const banner = `${view} [data-triggers-gh-banner="signed-out"]`;
+      if (!(await c.wait(`document.querySelector('${banner}')?.dataset.count === '2'`, 8_000))) return 'two triggers paused by a signed-out gh did not get one banner';
+      if ((await c.js(`document.querySelectorAll('${view} [data-triggers-gh-banner]').length`)) !== 1) return 'there is more than one gh banner';
+      // gh answered fine a moment ago (the engine keeps that answer): the banner must not say gh is back while it is down.
+      const said = await c.text(banner);
+      if (!/gh is signed out/.test(said) || /signed in again|Resume the/.test(said) || (await c.has(`${banner} [data-triggers-gh-banner-resume]`))) return `the banner says gh is back right after it signed out: ${said.replace(/\s+/g, ' ')}`;
+      await shot(win, 'trigger-gh-banner.png');
+      return `ok: the health line shows ("${(await c.text(line)).trim()}"); gh signed out paused two triggers and the view shows one banner for both`;
+    } finally {
+      writeFileSync(stateFile, JSON.stringify({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [] }, null, 2));
+    }
+  });
+}
+
 /** The editor's Waiting list: the stepper beside "Keep a waiting list" changes the number and keeps that choice. */
 async function runTriggerWaitingListStep(win: BrowserWindow): Promise<string> {
   return withSwitchProject(win, async (c) => {
@@ -19837,6 +19869,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('triggers: a trigger that starts a pipeline, from Run as and Start when…, starts one run with the issue as its task and the bolt on its run row', () => runTriggerPipelineStep(win), { timeoutMs: 60_000 });
   await step("triggers switches: a project's switch off, a paused trigger asks, Only this trigger then turns the next on with a toast and no dialog", () => runTriggersProjectSwitchStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the Schedules switch in Upcoming off, a schedule comes due, Turn on lists it and Skip all runs nothing', () => runSchedulesSwitchStep(win), { timeoutMs: 60_000 });
+  await step('triggers: the gh health line, and one banner for two triggers a signed-out gh paused', () => runTriggerGhHealthStep(win), { timeoutMs: 60_000 });
   await step('triggers switches: the editor\'s waiting list stepper changes the number and keeps its choice', () => runTriggerWaitingListStep(win), { timeoutMs: 60_000 });
   await step('triggers: priority: High set in the editor and Low from the ⋯ menu, the view sorted by priority lists High first, grouped and filtered by priority', () => runTriggerPriorityStep(win), { timeoutMs: 60_000 });
   await step('triggers: Duplicate to… marks a label the other project lacks and saves a copy that says "1 copy" on the original, a changed original says "1 is behind" and Sync from… takes the ticked fields', () => runTriggerDuplicateStep(win), { timeoutMs: 60_000 });

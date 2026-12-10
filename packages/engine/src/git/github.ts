@@ -112,7 +112,7 @@ export function failureOf(result: RunResult): { reason: Exclude<GithubReason, 'o
   if (failure.code === 'GH_AUTH') return { reason: 'not-signed-in', message: 'gh is not signed in to GitHub. Run gh auth login.' };
   const output = `${result.stderr}\n${result.stdout}`;
   if (/rate limit/i.test(output)) return { reason: 'rate-limited', message: 'GitHub asked to slow down (rate limit). Try again in a few minutes.' };
-  if (/could not resolve host|no such host|dial tcp|network is unreachable|connection (refused|reset)|i\/o timeout|tls handshake|took too long/i.test(output)) {
+  if (/could not resolve host|error connecting to|no such host|dial tcp|network is unreachable|connection (refused|reset)|i\/o timeout|tls handshake|took too long/i.test(output)) {
     return { reason: 'offline', message: "Couldn't reach GitHub." };
   }
   return { reason: 'failed', message: firstUsefulLine(output) || 'gh failed.' };

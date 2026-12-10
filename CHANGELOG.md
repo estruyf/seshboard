@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **A health line for gh in Triggers.** Under the header, a quiet line says which account gh is signed in as and whether the rate limit is fine. It turns orange when the limit runs low and red when gh is signed out or the limit is used up. When a gh problem pauses two or more triggers, one banner at the top says what happened, how many triggers it holds back and what fixes it, with Check again and, once gh works, Resume.
 - **Cost and outcome per trigger.** Open a trigger in the Triggers view or a project's Triggers tab, and its card says what came of the last 30 days, such as "Last 30 days: ≈$4.20 · 2 merged · 1 Done · 1 failed". It counts the sessions and pipeline runs the trigger started: a merged pull request, Done, still open, or failed. The cost is what their tokens would cost at API prices, as in Usage, and shows while Show estimated cost is on.
 - **Notes and loose ends on your phone's session rows.** A session's note shows as a muted line under its row, and a small marker next to its title says it left something behind (files not committed, commits not pushed, a pull request with failing checks or one closed without merging). A computer on an older version sends neither, and its rows look as before.
 - **Fit with AI has its own row in Usage.** The tokens of Duplicate to… and Sync from… show as **Fit with AI** in the Tokens tab, with how many questions it asked, instead of under **Side questions**. Rows recorded before this update move to it as well.
@@ -135,6 +136,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Triggers no longer pause when you are offline.** gh's "error connecting to api.github.com" counted as a failed check about the trigger, so five checks in a row paused it. It now counts as being offline, like other network errors, and checks go on when you are back.
 - **Rows stay put while you touch the phone's list.** A session no longer jumps from To review to Open under your finger when the computer marks it read: while you touch or scroll the list its rows keep their place, and it settles a moment after you let go.
 - **"Merged #123" only shows while the merge keeps the session in Done.** Reopen a session that a merge moved to Done and mark it done again yourself, and its row now says Done, not Merged. It still isn't moved to Done again for the same merge.
 - **A pipeline run started from New session moves to Done when its pull request merges.** Its row says "Merged #123" and goes to Done with its steps, once per merge, under the same rules as a session. Undo on the toast reopens it.

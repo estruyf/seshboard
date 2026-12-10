@@ -163,6 +163,7 @@ import { LaterStore } from './later/laterStore.ts';
 import { QueueAutoStarter } from './later/autoStart.ts';
 import { ScheduleStore } from './schedules/scheduleStore.ts';
 import { Scheduler, type RunHold } from './schedules/scheduler.ts';
+import { GhHealthReader } from './triggers/ghHealth.ts';
 import { branchExists, readFitRepo, readRepoInfo } from './triggers/repoInfo.ts';
 import { FIT_SMALL_MODEL, FitError, fitTrigger, readProjectDocs } from './triggers/fitWithAi.ts';
 import { TriggerStore } from './triggers/triggerStore.ts';
@@ -3386,6 +3387,8 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** What the trigger editor shows about a project's repository; each part that gh can't answer is left empty. */
   const triggerRepoInfo = (root: string) => readRepoInfo(ghIn, root);
+  // gh's sign-in and rate limit for the Triggers view's health line: asked at most every few minutes, from the home folder.
+  const ghHealth = new GhHealthReader({ gh: ghIn, cwd: homedir() });
 
   const scheduler = new Scheduler({
     store: schedules,
@@ -6204,6 +6207,7 @@ export function createEngine(options: EngineOptions): Engine {
       return saveTrigger({ ...version.trigger, activeHours: version.trigger.activeHours ?? null, id, projectRoot: current.projectRoot, paused: current.paused, priority: current.priority, copiedFrom: current.copiedFrom }, 'restore');
     },
     'triggers.repoInfo': ({ root }) => triggerRepoInfo(root),
+    'triggers.ghHealth': ({ fresh }) => ghHealth.read(fresh),
     // --- Pipelines (#179) -------------------------------------------------------------------------------------------
     'pipelines.list': ({ root }) => ({ pipelines: root ? pipelineStore.forProject(root) : pipelineStore.list() }),
     'pipelines.showBuiltIns': ({ show }) => {

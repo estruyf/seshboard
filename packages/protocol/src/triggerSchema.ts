@@ -330,6 +330,20 @@ export const TriggerRepoInfo = z.object({
 });
 export type TriggerRepoInfo = z.infer<typeof TriggerRepoInfo>;
 
+/** How gh is doing for triggers: who it is signed in as and what is left of the rate limit. */
+export const TriggerGhHealth = z.object({
+  /** `ok`: signed in. `signed-out` and `missing` pause triggers; `offline` and `failed` say nothing about the account. */
+  state: z.enum(['ok', 'signed-out', 'missing', 'offline', 'failed']),
+  login: z.string().nullable(),
+  /** The tighter of GitHub's core and GraphQL limits (what triggers use); null when gh couldn't say. */
+  rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetsAt: z.number() }).nullable(),
+  /** gh's own words when `state` isn't `ok`. */
+  message: z.string().nullable(),
+  /** When the engine asked gh (ms); an answer is kept for a few minutes. */
+  at: z.number(),
+});
+export type TriggerGhHealth = z.infer<typeof TriggerGhHealth>;
+
 /** What main's notifier hears: a session started, an issue picked up (it waits for a slot), or a trigger paused. */
 export const TriggerNotice = z.object({
   kind: z.enum(['started', 'pickedUp', 'paused']),
