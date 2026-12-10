@@ -331,6 +331,8 @@ export interface EngineOptions {
   vibe?: ProviderOptions['vibe'];
   /** How long `worktrees.list` waits for the facts of the worktrees before it answers without them (tests set 0). Defaults to 1.5 seconds. */
   worktreeFactsWaitMs?: number;
+  /** How long Fit with AI's picker waits for a provider's models (tests shorten it). */
+  fitModelsWaitMs?: number;
   /** Start watching ~/.claude immediately. Defaults to true. */
   watchSessions?: boolean;
   /** Claude Code itself. Defaults to the Agent SDK (tests pass a fake). */
@@ -635,6 +637,9 @@ const statSafe = (path: string) => {
     return undefined;
   }
 };
+
+/** How long Fit with AI's picker waits for a provider's model list before it lists the profile without one. */
+const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
   const startedAt = Date.now();
@@ -4693,9 +4698,12 @@ export function createEngine(options: EngineOptions): Engine {
    */
   const fitDefaults = () => {
     const settings = automation.triggerSettings().fitWithAi;
-    const profileId = settings.profileId && fitUsable(settings.profileId) ? settings.profileId : BUILTIN_PROFILE_ID;
+    // The saved model belongs to the saved profile ("Default profile" too): one that can't run Fit any more takes its
+    // model with it, so the built-in profile never runs another provider's model.
+    const savedHolds = settings.profileId === null || fitUsable(settings.profileId);
+    const profileId = settings.profileId && savedHolds ? settings.profileId : BUILTIN_PROFILE_ID;
     const fallback = (id: string) => (profiles.providerOf(id) === 'claude' ? FIT_SMALL_MODEL : null);
-    return { profileId, modelFor: (id: string) => (id === profileId ? (settings.model ?? fallback(id)) : fallback(id)) };
+    return { profileId, modelFor: (id: string) => (id === profileId && savedHolds ? (settings.model ?? fallback(id)) : fallback(id)) };
   };
   const fitProfiles = async () => {
     const defaults = fitDefaults();
@@ -4715,7 +4723,11 @@ export function createEngine(options: EngineOptions): Engine {
         .map(async (p) => {
           if (!providerHosts.canAnswerOnce(p.id)) return { profileId: p.id, name: p.name, provider: p.provider, defaultModel: null, models: [], unavailable: `${PROVIDER_NAMES[p.provider]} can't answer with its tools off` };
           const defaultModel = defaults.modelFor(p.id);
-          const models = (await providerProfiles.adapter(p.id)?.driver?.models().catch(() => []))?.map((m) => m.value) ?? [];
+          // A stuck provider never holds up the picker: past the wait it is listed on its own default model.
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const waited = new Promise<[]>((resolve) => (timer = setTimeout(() => resolve([]), options.fitModelsWaitMs ?? FIT_MODELS_WAIT_MS)));
+          const listedModels = providerProfiles.adapter(p.id)?.driver?.models().catch(() => []) ?? Promise.resolve([]);
+          const models = (await Promise.race([listedModels, waited]).finally(() => clearTimeout(timer))).map((m) => m.value);
           return { profileId: p.id, name: p.name, provider: p.provider, defaultModel, models: [...new Set([...(defaultModel ? [defaultModel] : []), ...models])] };
         }),
     );

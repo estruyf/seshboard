@@ -412,6 +412,30 @@ describe('Copilot session actions', () => {
     expect(sdk.calls.at(-1)).toMatch(/^delete:/);
   });
 
+  it('times the start of one question too, and lets go of a session that only opens after the time is up', async () => {
+    const sdk = fakeSdk();
+    let open: (session: CopilotSdkSession) => void = () => {};
+    let made: CopilotSdkSession | undefined;
+    let folder = '';
+    const client = await sdk.createClient({ cliPath: '/x', env: {} });
+    // Copilot's start waits (on an MCP server of yours, say) past the time limit.
+    const real = client.createSession.bind(client);
+    client.createSession = async (o) => {
+      folder = o.workingDirectory;
+      made = await real(o);
+      return new Promise((resolve) => (open = resolve));
+    };
+    const driver = copilotDriver({ binary, env, createClient: async () => client });
+    const asked = await driver.answerOnce!({ model: null, system: 's', prompt: 'p', timeoutMs: 20, onStart: () => {} });
+    expect(asked).toEqual({ answer: null, error: 'Copilot took too long to answer', usage: null });
+    expect(sdk.calls).not.toContain('send:p:0');
+    expect(existsSync(folder)).toBe(false);
+    // It opens late: disconnected and deleted then, never sent anything.
+    open(made!);
+    await vi.waitFor(() => expect(sdk.calls.slice(-2)).toEqual(['disconnect', expect.stringMatching(/^delete:/)]));
+    expect(sdk.calls).not.toContain('send:p:0');
+  });
+
   it('reads events and open sessions through the runtime only once it runs, and forks', async () => {
     const sdk = fakeSdk();
     const driver = copilotDriver({ binary, env, createClient: sdk.createClient });

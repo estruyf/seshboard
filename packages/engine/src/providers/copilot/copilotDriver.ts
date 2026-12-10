@@ -372,18 +372,36 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
     },
 
     async answerOnce({ model, system, prompt, timeoutMs, onStart }) {
-      const sdk = await connect();
       // Named here, so it is kept out of the sidebar before Copilot writes anything of it.
       const id = randomUUID();
       onStart(id);
-      // An empty folder: no project files, instructions or environment of yours for it to see.
-      const cwd = await mkdtemp(join(tmpdir(), 'seshboard-fit-'));
       let answer: string | null = null;
       let error: string | undefined;
       const usage: AskUsage[] = [];
       let off = () => {};
-      try {
-        const session = await sdk.createSession({
+      let sdk: CopilotSdkClient | null = null;
+      let session: CopilotSdkSession | null = null;
+      let cwd: string | null = null;
+      /** The run is over (answered, failed or timed out): whatever it still makes is let go of at once. */
+      let over = false;
+      // Nothing of it stays: the session and its folder were only for this question. Safe to call again.
+      const letGo = async () => {
+        off();
+        off = () => {};
+        const open = session;
+        session = null;
+        if (open) await open.disconnect().catch(() => {});
+        if (sdk) await sdk.deleteSession?.(id).catch(() => {});
+        const folder = cwd;
+        cwd = null;
+        if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      };
+      const run = async () => {
+        const client = await connect();
+        sdk = client;
+        // An empty folder: no project files, instructions or environment of yours for it to see.
+        cwd = await mkdtemp(join(tmpdir(), 'seshboard-fit-'));
+        const made = await client.createSession({
           sessionId: id,
           workingDirectory: cwd,
           ...modelOptions(model),
@@ -396,38 +414,42 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           systemMessage: { mode: 'append', content: system },
           onPermissionRequest: async () => toCopilotDecision({ behavior: 'deny', message: NO_TOOLS_REASON }),
         });
-        try {
-          const finished = new Promise<void>((resolve) => {
-            off = session.on((event) => {
-              const data = (event.data ?? {}) as Record<string, unknown>;
-              if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
-              else if (event.type === 'assistant.usage') {
-                const used = copilotAskUsage(data);
-                if (used) usage.push(used);
-              } else if (event.type === 'session.error') {
-                error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
-                resolve();
-              } else if (event.type === 'session.idle') resolve();
-            });
+        session = made;
+        if (over) return;
+        const finished = new Promise<void>((resolve) => {
+          off = made.on((event) => {
+            const data = (event.data ?? {}) as Record<string, unknown>;
+            if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
+            else if (event.type === 'assistant.usage') {
+              const used = copilotAskUsage(data);
+              if (used) usage.push(used);
+            } else if (event.type === 'session.error') {
+              error = typeof data.message === 'string' ? data.message : 'GitHub Copilot stopped with an error';
+              resolve();
+            } else if (event.type === 'session.idle') resolve();
           });
-          await session.send({ prompt });
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), timeoutMs)));
-          if ((await Promise.race([finished, late])) === 'late') {
-            error = 'Copilot took too long to answer';
-            await session.abort().catch(() => {});
-          }
-          clearTimeout(timer);
-        } finally {
-          off();
-          await session.disconnect().catch(() => {});
+        });
+        await made.send({ prompt });
+        await finished;
+      };
+      const running = run();
+      // A start that finishes after the time is up (a slow runtime or MCP server) is let go of then.
+      const late = () => (over ? letGo() : undefined);
+      running.then(late, late);
+      // The whole run is timed, the start included, as Claude Code's `answerOnce` is.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timedOut = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), timeoutMs)));
+        if ((await Promise.race([running, timedOut])) === 'late') {
+          error = 'Copilot took too long to answer';
+          await (session as CopilotSdkSession | null)?.abort().catch(() => {});
         }
       } catch (failed) {
         error = (failed as Error).message;
       } finally {
-        // Nothing of it stays: the session was only for this question.
-        await sdk.deleteSession?.(id).catch(() => {});
-        await rm(cwd, { recursive: true, force: true }).catch(() => {});
+        clearTimeout(timer);
+        over = true;
+        await letGo();
       }
       return { answer, ...(error ? { error } : {}), usage: usage.length ? sumByModel(usage) : null };
     },
