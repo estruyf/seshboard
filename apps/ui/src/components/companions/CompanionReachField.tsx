@@ -15,7 +15,7 @@ export const REACH_TEXT: Record<CompanionReach, { label: string; line: string }>
 
 /** What reach is and what a companion may do by default, above the choices. */
 export function reachIntro(name: string): string {
-  return `Where ${name} may read files and run commands itself. By default that is its projects and its own folder. A card that asks about a folder outside can also always allow that folder. Reach never changes where its sessions start: always in a Seshboard project.`;
+  return `Where ${name} may read files and run commands itself. By default that is its projects and its own folder. Temporary folders, such as /tmp, always count as within reach. A card that asks about a folder outside can also always allow that folder. Reach never changes where its sessions start: always in a Seshboard project.`;
 }
 
 /**

@@ -77,6 +77,7 @@ import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, typ
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
 import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type ScopeCheck } from './scopeGuard.ts';
+import { systemTempScope, type TempScope } from './tempFolders.ts';
 import { diskFolders, holdsEverything, normaliseFolder, offerFolder, type FolderDisk } from './reachFolders.ts';
 import { companionThereTarget } from './companionsElsewhere.ts';
 
@@ -198,6 +199,8 @@ export interface CompanionsDeps {
   home?: string;
   /** What `offerFolder` reads on disk (the disk itself when left out). */
   folderDisk?: FolderDisk;
+  /** The system's temporary folders, always within reach (this computer's when left out). */
+  temp?: TempScope;
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -645,7 +648,7 @@ export class Companions {
     // A chosen folder that is a git repository counts for its GitHub remotes too, as a project does: `gh -R` on it doesn't ask.
     const repos = shellTool && choice === 'allow' && companion.reach !== 'anywhere' ? [...new Set([...projects.map((p) => p.root), ...folders].flatMap((root) => this.deps.reposOf?.(root) ?? []))] : [];
     const home = this.deps.home ?? homedir();
-    let said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root), ...folders], process.platform, home, { rule: choice, repos }, companion.reach);
+    let said = companionScopeCheck(name, input, cwd, [this.folderOf(companion.id), ...projects.map((p) => p.root), ...folders], process.platform, home, { rule: choice, repos }, companion.reach, this.deps.temp ?? systemTempScope());
     if (said?.outside) {
       const { outside, ...rest } = said;
       const folder = offerFolder(outside, home, process.platform, this.deps.folderDisk ?? diskFolders);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { companionScopeCheck, OUT_OF_SCOPE_REASON, repoOfArg, SHELL_BLOCKED_REASON, SHELL_REASON, shellCommands, shellReachesOutside } from './scopeGuard.ts';
+import { realpathNear, tempFoldersFor, type TempScope } from './tempFolders.ts';
 
 const OWN = '/home/me/.seshboard/companions/c1';
 const ROOTS = [OWN, '/work/app'];
@@ -28,7 +29,7 @@ describe('companionScopeCheck', () => {
     expect(check('Grep', { pattern: 'x', path: '/work' })).toMatchObject(deny);
     expect(check('Glob', { pattern: '/work/**/*.ts' })).toMatchObject(deny);
     expect(check('LS', { path: '/work/application' })).toMatchObject(deny);
-    expect(check('Write', { file_path: '/tmp/x' })).toMatchObject(deny);
+    expect(check('Write', { file_path: '/etc/x' })).toMatchObject(deny);
   });
 
   it('asks on a card for every shell command while Run shell commands is Ask (the default), also read-only ones', () => {
@@ -167,8 +168,8 @@ describe('shellReachesOutside', () => {
     expect(outside('ls /work')).toBe('/work');
     expect(outside('ls /work/application')).toBe('/work/application');
     expect(outside('rg TODO --path=/etc')).toBe('--path=/etc');
-    expect(outside('echo x > /tmp/out.txt')).toBe('/tmp/out.txt');
-    expect(outside('echo x 2>/tmp/err.txt')).toBe('2>/tmp/err.txt');
+    expect(outside('echo x > /srv/out.txt')).toBe('/srv/out.txt');
+    expect(outside('echo x 2>/srv/err.txt')).toBe('2>/srv/err.txt');
     expect(outside('ls /work/other/*.md')).toBe('/work/other/*.md');
     expect(outside('cat "/etc/hosts"')).toBe('/etc/hosts');
     expect(outside('grep -rn TODO /work/other')).toBe('/work/other');
@@ -248,5 +249,101 @@ describe('shellCommands and repoOfArg', () => {
     expect(repoOfArg('https://github.com/octo/thing.git')).toBe('octo/thing');
     expect(repoOfArg('git@github.com:octo/thing.git')).toBe('octo/thing');
     expect(repoOfArg('thing')).toBeNull();
+  });
+});
+
+describe('companionScopeCheck: the system’s temporary folders', () => {
+  const MAC_TMPDIR = '/var/folders/ab/cd123/T';
+  const TEMP: TempScope = { folders: [MAC_TMPDIR, `/private${MAC_TMPDIR}`] };
+  const allowed = (command: string, reach: 'projects' | 'folders' = 'projects', temp: TempScope = TEMP) => companionScopeCheck('Bash', { command }, OWN, ROOTS, 'darwin', '/home/me', { rule: 'allow', repos: REPOS }, reach, temp);
+  const files = (name: string, input: Record<string, unknown>, temp: TempScope = TEMP) => companionScopeCheck(name, input, OWN, ROOTS, 'darwin', '/home/me', { rule: 'ask', repos: REPOS }, 'projects', temp);
+
+  it('lets an allowed command write to and read from /tmp, $TMPDIR and /dev/null without a card, for every reach', () => {
+    expect(allowed('cd /work/app && npm run build >/tmp/b343.log 2>&1; tail -20 /tmp/b343.log')).toBeNull();
+    expect(allowed('npm test > /tmp/test.log 2>/dev/null', 'folders')).toBeNull();
+    expect(allowed('npm run build >>/private/tmp/b.log')).toBeNull();
+    expect(allowed(`npm run build >${MAC_TMPDIR}/b.log 2>&1`)).toBeNull();
+    expect(allowed(`cat /private${MAC_TMPDIR}/b.log`)).toBeNull();
+    expect(allowed('npm run build >$TMPDIR/b.log')).toBeNull();
+    // Another user's or another boot's macOS temp folder has the same shape.
+    expect(allowed('cat /var/folders/zz/other/T/x.log', 'projects', { folders: [] })).toBeNull();
+    expect(allowed('npm test 2>&1 | tee /tmp/test.log')).toBeNull();
+    expect(allowed('f=$(mktemp /tmp/seshboard.XXXXXX) && echo hi > /tmp/seshboard.out')).toBeNull();
+    expect(allowed('cd /tmp && ls -la')).toBeNull();
+    expect(allowed('echo x >/dev/stderr; cat /dev/null')).toBeNull();
+  });
+
+  it('lets file tools read back and write files under the temporary folders', () => {
+    expect(files('Read', { file_path: '/tmp/b343.log' })).toBeNull();
+    expect(files('Write', { file_path: '/private/tmp/x.txt' })).toBeNull();
+    expect(files('Edit', { file_path: `${MAC_TMPDIR}/notes.txt` })).toBeNull();
+    expect(files('Grep', { pattern: 'error', path: '/tmp' })).toBeNull();
+    expect(files('Glob', { pattern: '/tmp/*.log' })).toBeNull();
+    expect(files('Read', { file_path: '/dev/null' })).toBeNull();
+  });
+
+  it('does not count a name that only starts the same, a .. out of /tmp, or a link out of it', () => {
+    expect(allowed('cat /tmpfoo/x')).toMatchObject({ decision: 'ask', outside: '/tmpfoo/x' });
+    expect(allowed('cat /tmp/../etc/passwd')).toMatchObject({ decision: 'ask', outside: '/etc/passwd' });
+    expect(allowed('cd /tmp && cat ../etc/passwd')).toMatchObject({ decision: 'ask', outside: '/etc/passwd' });
+    expect(allowed('cat /var/folders/ab/T/x')).toMatchObject({ decision: 'ask' });
+    expect(files('Read', { file_path: '/tmpfoo/x' })).toMatchObject({ decision: 'deny', outside: '/tmpfoo/x' });
+    expect(files('Read', { file_path: '/tmp/../etc/passwd' })).toMatchObject({ decision: 'deny', outside: '/etc/passwd' });
+    // A symlink in /tmp that points elsewhere is followed: only a link into the temporary folders or its projects counts.
+    const linked: TempScope = { folders: [], realpath: (p) => p.replace(/^\/tmp\/link(?=\/|$)/, '/work/other').replace(/^\/tmp\/mine(?=\/|$)/, '/work/app') };
+    expect(files('Read', { file_path: '/tmp/link/secret' }, linked)).toMatchObject({ decision: 'deny', outside: '/tmp/link/secret' });
+    expect(allowed('cat /tmp/link/secret', 'projects', linked)).toMatchObject({ decision: 'ask' });
+    expect(files('Read', { file_path: '/tmp/mine/a.ts' }, linked)).toBeNull();
+    expect(files('Read', { file_path: '/tmp/plain.log' }, linked)).toBeNull();
+  });
+
+  it('widens nothing else', () => {
+    expect(allowed('cd /work/other && npm test >/tmp/x.log')).toMatchObject({ decision: 'ask', reason: expect.stringContaining('cd to') });
+    expect(allowed('gh repo list estruyf > /tmp/repos.txt')).toMatchObject({ decision: 'ask' });
+    expect(allowed('cp /tmp/x /work/other/x')).toMatchObject({ decision: 'ask', outside: '/work/other/x' });
+  });
+
+  it('counts Windows’ %TEMP% for PowerShell and file tools, without regard to case, and NUL', () => {
+    const WROOTS = ['C:\\Users\\me\\.seshboard\\companions\\c1', 'C:\\work\\app'];
+    const WTEMP: TempScope = { folders: ['C:\\Users\\me\\AppData\\Local\\Temp'] };
+    const ps = (command: string) => companionScopeCheck('PowerShell', { command }, WROOTS[0]!, WROOTS, 'win32', 'C:\\Users\\me', { rule: 'allow', repos: REPOS }, 'projects', WTEMP);
+    const read = (file_path: string) => companionScopeCheck('Read', { file_path }, WROOTS[0]!, WROOTS, 'win32', 'C:\\Users\\me', { rule: 'ask', repos: REPOS }, 'projects', WTEMP);
+    expect(ps('npm run build > C:\\Users\\me\\AppData\\Local\\Temp\\b.log 2>&1')).toBeNull();
+    expect(ps('npm run build 2> NUL; Get-Content c:\\users\\ME\\appdata\\local\\temp\\b.log')).toBeNull();
+    expect(read('C:\\Users\\me\\AppData\\Local\\Temp\\b.log')).toBeNull();
+    expect(read('C:/Users/me/AppData/Local/Temp/b.log')).toBeNull();
+    expect(read('C:\\Users\\me\\AppData\\Local\\Temp\\..\\x.txt')).toMatchObject({ decision: 'deny' });
+    expect(read('C:\\Users\\me\\AppData\\Local\\TempOld\\x.txt')).toMatchObject({ decision: 'deny' });
+    // POSIX's /tmp is no temporary folder on Windows.
+    expect(read('C:\\tmp\\x.txt')).toMatchObject({ decision: 'deny' });
+  });
+});
+
+describe('tempFoldersFor', () => {
+  it('takes $TMPDIR and os.tmpdir() on POSIX, with their real paths', () => {
+    const real = (p: string) => (p.startsWith('/var/') ? `/private${p}` : p);
+    expect(tempFoldersFor('darwin', { TMPDIR: '/var/folders/ab/cd/T/' }, '/var/folders/ab/cd/T', '/Users/me', real)).toEqual(['/var/folders/ab/cd/T', '/private/var/folders/ab/cd/T']);
+    expect(tempFoldersFor('linux', { TEMP: '/ignored' }, '/tmp', '/home/me')).toEqual(['/tmp']);
+  });
+
+  it('takes TEMP, TMP and os.tmpdir() on Windows', () => {
+    expect(tempFoldersFor('win32', { TEMP: 'C:\\Users\\me\\AppData\\Local\\Temp', TMP: 'C:\\Users\\me\\AppData\\Local\\Temp' }, 'C:\\Windows\\Temp', 'C:\\Users\\me')).toEqual(['C:\\Users\\me\\AppData\\Local\\Temp', 'C:\\Windows\\Temp']);
+  });
+
+  it('leaves out a root, the home folder, a folder above it and a relative path', () => {
+    expect(tempFoldersFor('linux', { TMPDIR: '/' }, '/home/me', '/home/me')).toEqual([]);
+    expect(tempFoldersFor('linux', { TMPDIR: '/home' }, 'tmp', '/home/me')).toEqual([]);
+    expect(tempFoldersFor('win32', { TEMP: 'C:\\', TMP: 'C:\\Users' }, 'Temp', 'C:\\Users\\me')).toEqual([]);
+  });
+});
+
+describe('realpathNear', () => {
+  it('follows the links of the part that exists and keeps the rest', () => {
+    const real = (p: string) => {
+      if (p === '/tmp') return '/private/tmp';
+      throw new Error('ENOENT');
+    };
+    expect(realpathNear('/tmp/new/b.log', 'darwin', real)).toBe('/private/tmp/new/b.log');
+    expect(realpathNear('/nowhere/x', 'darwin', () => { throw new Error('ENOENT'); })).toBe('/nowhere/x');
   });
 });
