@@ -16557,7 +16557,7 @@ async function runPaletteNewSessionStep(win: BrowserWindow): Promise<string> {
   const toPrompt = async (): Promise<string | null> => {
     if (!(await openPalette(win, 'K', ['meta'], 'commands'))) return '⌘K did not open the commands';
     await setFieldValue(win, '[data-palette-input]', 'new session');
-    if (!(await waitInPage(win, "document.querySelector('[data-command-palette] [data-palette-command]')?.dataset.paletteCommand === 'new-session'", 2_000))) return '"new session" did not rank New session… first';
+    if (!(await waitInPage(win, "document.querySelector('[data-command-palette] [data-palette-command]')?.dataset.paletteCommand === 'new-session'", 2_000))) return `"new session" did not rank New session… first (${String(await js("[...document.querySelectorAll('[data-command-palette] [data-palette-command]')].slice(0, 4).map((el) => el.dataset.paletteCommand + ' ' + el.textContent.slice(0, 40)).join(' | ')"))})`;
     pressKey(win, 'Return');
     if (!(await waitInPage(win, `${PALETTE_STEP} === 'projects' && document.querySelector('[data-command-palette] [data-palette-chips]') && document.querySelector('[data-palette-project]')`, 3_000))) return 'New session… did not list the projects';
     project = (await js("document.querySelector('[data-palette-project]').dataset.paletteProject")) as string;
