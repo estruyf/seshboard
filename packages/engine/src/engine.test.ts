@@ -1121,22 +1121,32 @@ describe('engine over a MessagePort', () => {
     expect(restored).toMatchObject({ name: 'From elsewhere', projectRoot: dataDir, priority: 'low' });
   });
 
-  it('says what a trigger\'s starts of the last 30 days became: a merged pull request, still open, a failed start', async () => {
+  it('says what a trigger\'s starts of the last 30 days became: one outcome per item over its retries, deleted sessions left out', async () => {
     const { client, dataDir } = connect();
+    const changed = new Promise((resolve) => client.on('sessions.changed', resolve));
+    await changed;
     const draft = { projectRoot: dataDir, name: 'Issues', source: { kind: 'issues' as const, label: 'seshboard' }, prompt: 'Fix {{event.title}}', paused: true };
     const { trigger } = await client.call('triggers.save', { trigger: draft });
     const now = Date.now();
+    const day = 86_400_000;
     const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
-    const link = db.prepare("INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES (?, ?, 'e', 'Issues', 'issue', '#1', '', ?)");
-    link.run('s-merged', trigger.id, now - 86_400_000);
-    link.run('s-open', trigger.id, now);
-    link.run('s-old', trigger.id, now - 40 * 86_400_000);
-    link.run('s-other', 'another-trigger', now);
-    db.prepare("INSERT INTO session_prs (session_id, repo, number, url, state, base, head, source, seen_at, checked_at) VALUES ('s-merged', 'o/r', 7, '', 'merged', NULL, NULL, 'opened', 1, 1)").run();
-    db.prepare("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at) VALUES ('e-failed', ?, '#2', 'issue', 'Two', '', '{}', 'failed', ?)").run(trigger.id, now);
+    const link = db.prepare("INSERT INTO trigger_sessions (session_id, trigger_id, event_id, trigger_name, kind, ref, url, at) VALUES (?, ?, ?, 'Issues', 'issue', '#1', '', ?)");
+    // The session on disk merged its pull request; another trigger's line and one from 40 days ago don't count.
+    link.run(SESSION_ID, trigger.id, 'e-merged', now - day);
+    link.run('s-other', 'another-trigger', 'e-other', now);
+    link.run('s-old', trigger.id, 'e-old', now - 40 * day);
+    db.prepare("INSERT INTO session_prs (session_id, repo, number, url, state, base, head, source, seen_at, checked_at) VALUES (?, 'o/r', 7, '', 'merged', NULL, NULL, 'opened', 1, 1)").run(SESSION_ID);
+    // A session that was deleted is left out.
+    link.run('s-deleted', trigger.id, 'e-deleted', now);
+    // Three tries whose sessions are gone, then the event failed: one failed item. Found 40 days ago, it failed today.
+    for (const n of [1, 2, 3]) link.run(`s-try${n}`, trigger.id, 'e-failed', now - n * 1000);
+    const event = db.prepare("INSERT INTO trigger_events (id, trigger_id, key, kind, title, url, fields_json, status, created_at, failed_at) VALUES (?, ?, ?, 'issue', 'Two', '', '{}', 'failed', ?, ?)");
+    event.run('e-failed', trigger.id, '#2', now - 40 * day, now);
+    // It failed 40 days ago: outside the window.
+    event.run('e-failed-old', trigger.id, '#3', now - 41 * day, now - 40 * day);
     db.close();
     const { outcome } = await client.call('triggers.outcome', { id: trigger.id });
-    expect(outcome).toMatchObject({ days: 30, merged: 1, done: 0, open: 1, failed: 1 });
+    expect(outcome).toMatchObject({ days: 30, merged: 1, done: 0, open: 0, failed: 1 });
     await expect(client.call('triggers.outcome', { id: 'gone' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 

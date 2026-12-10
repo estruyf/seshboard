@@ -1465,4 +1465,9 @@ export const migrations: readonly string[] = [
     SELECT DISTINCT session_id, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM companion_sessions WHERE kind != 'own'
     ON CONFLICT (id) DO UPDATE SET viewed_at = MAX(COALESCE(session_flags.viewed_at, 0), excluded.viewed_at);
   `,
+  // v100: when an event's start failed (`failed_at`), for the failed count of a trigger's cost and outcome over a window
+  // (#408). Null for events from before and for those that never failed. Kept with the rest of `trigger_events`.
+  `
+  ALTER TABLE trigger_events ADD COLUMN failed_at INTEGER;
+  `,
 ];

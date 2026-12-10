@@ -1,6 +1,9 @@
-import type { TriggerEvent, TriggerOutcome, TriggerSession } from '@seshboard/protocol';
+import type { TriggerOutcome, TriggerSession } from '@seshboard/protocol';
 
 type Kind = 'merged' | 'done' | 'open' | 'failed';
+
+/** Best first: of an item's starts (a failed try, then one that worked), the best one says where the item ended. */
+const RANK: readonly Kind[] = ['merged', 'done', 'open', 'failed'];
 
 /** What one start became: the sessions it ran (the session itself, or a run's steps), and whether it is Done or failed. */
 export interface StartedWork {
@@ -10,8 +13,8 @@ export interface StartedWork {
 }
 
 export interface OutcomeDeps {
-  /** A started session or run, by the id `trigger_sessions` keeps. */
-  work(id: string): StartedWork;
+  /** A started session or run, by the id `trigger_sessions` keeps; null when it was deleted. */
+  work(id: string): StartedWork | null;
   /** Usage's estimate for one session, null before any of its tokens were read. */
   cost(sessionId: string): { usd: number; partial: boolean } | null;
   /** The states of a session's pull requests. */
@@ -26,14 +29,17 @@ export function outcomeOf(prStates: readonly string[], done: boolean, failed: bo
 }
 
 /**
- * A trigger's cost and outcome since `since`: each session or run it started (its `trigger_sessions` lines) priced by
- * Usage and sorted by where it ended, plus its events whose start failed and that never started since.
+ * A trigger's cost and outcome over a window: `links` are the sessions and runs it started in the window (its
+ * `trigger_sessions` lines), `failedEvents` the ids of its events whose start failed in it. One outcome per event, the
+ * best of its starts, so retries count once. A deleted session or run is left out, with its cost. A failed event counts
+ * as failed only when none of its starts is still there.
  */
-export function triggerOutcome(triggerId: string, since: number, days: number, links: readonly TriggerSession[], events: readonly TriggerEvent[], deps: OutcomeDeps): TriggerOutcome {
+export function triggerOutcome(days: number, links: readonly TriggerSession[], failedEvents: readonly string[], deps: OutcomeDeps): TriggerOutcome {
   const out: TriggerOutcome = { days, usd: 0, partial: false, merged: 0, done: 0, open: 0, failed: 0 };
+  const best = new Map<string, Kind>();
   for (const link of links) {
-    if (link.triggerId !== triggerId || link.at < since) continue;
     const work = deps.work(link.sessionId);
+    if (!work) continue;
     const prStates: string[] = [];
     for (const id of work.sessionIds) {
       const cost = deps.cost(id);
@@ -43,8 +49,11 @@ export function triggerOutcome(triggerId: string, since: number, days: number, l
       }
       prStates.push(...deps.prStates(id));
     }
-    out[outcomeOf(prStates, work.done, work.failed)]++;
+    const kind = outcomeOf(prStates, work.done, work.failed);
+    const before = best.get(link.eventId);
+    if (!before || RANK.indexOf(kind) < RANK.indexOf(before)) best.set(link.eventId, kind);
   }
-  out.failed += events.filter((e) => e.triggerId === triggerId && e.status === 'failed' && e.createdAt >= since).length;
+  for (const id of failedEvents) if (!best.has(id)) best.set(id, 'failed');
+  for (const kind of best.values()) out[kind]++;
   return out;
 }

@@ -1641,12 +1641,12 @@ export const contract = {
       }),
       result: z.object({ trigger: Trigger }),
     },
-    /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
     /** What a trigger's sessions and runs of the last `days` cost and what came of them (merged, Done, open, failed). */
     'triggers.outcome': {
       params: z.object({ id: z.string().min(1).max(100), days: z.number().int().min(1).max(365).default(TRIGGER_OUTCOME_DAYS) }),
       result: z.object({ outcome: TriggerOutcome }),
     },
+    /** A trigger's earlier versions, newest first (the last `TRIGGER_VERSIONS_KEPT`). */
     'triggers.history': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ versions: z.array(TriggerVersion) }) },
     /**
      * Removes every earlier version of a trigger; the trigger itself stays as it is. Backups made before keep theirs.

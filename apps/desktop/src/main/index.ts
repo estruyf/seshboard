@@ -15196,13 +15196,15 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
   type State = { issues: ReturnType<typeof issue>[] } & Record<string, unknown>;
   const read = () => JSON.parse(readFileSync(stateFile, 'utf8')) as State;
   const write = (state: State) => writeFileSync(stateFile, JSON.stringify(state, null, 2));
-  const starts = () => (existsSync(startsFile) ? readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { title: string; prompt: string }) : []);
+  const starts = () => (existsSync(startsFile) ? readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { sessionId: string; title: string; prompt: string }) : []);
   const calls = () => (existsSync(callsFile) ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
   const card = `document.querySelector('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-card]')`;
   // The tab lists rows; a click on a row opens its card, which these steps look at (idempotent, so it can sit in a wait).
   const expandRows = `(() => { for (const b of document.querySelectorAll('[data-triggers-tab=${JSON.stringify(folder)}] [data-trigger-row-toggle][aria-expanded="false"]')) b.click(); return true; })()`;
   const clock = (ms: number) => engine.send({ type: 'smokeScheduleClock', ms });
   const startsBefore = starts().length;
+  /** The stand-in host given to the session it started, closed again at the end. */
+  let triggeredHost: string | null = null;
   write({ repo: 'smoke-owner/trigger-repo', login: 'smoke-user', labels: ['seshboard'], issues: [issue(1, 'Already there before the trigger')] });
   writeFileSync(callsFile, '');
   try {
@@ -15261,8 +15263,12 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     const edit = calls().find((c) => c[0] === 'issue' && c[1] === 'edit' && c[2] === '2');
     if (JSON.stringify(edit?.slice(3)) !== JSON.stringify(['--add-label', 'seshboard: working', '--remove-label', 'seshboard'])) return `the fake gh saw ${JSON.stringify(edit)}`;
     if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-event]')?.dataset.triggerEventStatus === 'started' && /^Issue 2, Smoke issue two, /.test(${card}.querySelector('[data-trigger-event]').getAttribute('aria-label') ?? '')`, 5_000))) return 'the card did not show the started event';
-    // Cost and outcome: the session it started counts as still open.
-    if (!(await waitInPage(win, `/^Last 30 days: .*1 open$/.test(${card}?.querySelector('[data-trigger-outcome]')?.innerText ?? '')`, 5_000))) return `the card's outcome line said "${await js(`${card}?.querySelector('[data-trigger-outcome]')?.innerText`)}"`;
+    // Cost and outcome: the stand-in start is no session (no host, no transcript), so it counts as deleted and is left out.
+    const outcomeText = (root: string) => js(`${root}?.querySelector('[data-trigger-outcome]')?.innerText ?? ''`) as Promise<string>;
+    if (!(await waitInPage(win, `${card}?.querySelector('[data-trigger-outcome]')?.innerText === 'Nothing started in the last 30 days'`, 5_000))) return `the card's outcome line said "${await outcomeText(card)}" for a start with no session`;
+    // Once it has a host, it is there and still open: the view's card, opened below, counts it.
+    triggeredHost = started.sessionId;
+    engine.send({ type: 'smokeQueueHost', sessionId: started.sessionId, cwd: folder, state: 'idle' });
     await shot(win, 'triggers-tab.png');
 
     // The Triggers view, from the rail: its header with the summary and the global switch, the project's group with its
@@ -15277,6 +15283,7 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     if (!(await js(`${viewRow}.querySelector('[data-trigger-row-starts]')?.innerText.includes('Claude Code')`))) return 'the row does not say what it starts with';
     await js(`${viewRow}.querySelector('[data-trigger-row-toggle]').click()`);
     if (!(await waitInPage(win, `!!${triggersView}.querySelector('[data-trigger-card]')`, 3_000))) return 'a click on the row did not open its card';
+    if (!(await waitInPage(win, `/^Last 30 days: .*1 open$/.test(${triggersView}.querySelector('[data-trigger-card] [data-trigger-outcome]')?.innerText ?? '')`, 5_000))) return `the view's card said "${await outcomeText(`${triggersView}.querySelector('[data-trigger-card]')`)}" for a session that is still open`;
     await shot(win, 'triggers-view.png');
     sendToWindow(win, IpcChannel.mainRequested, { kind: 'project', root: folder, tab: 'triggers' } satisfies MainWindowRequest);
     if (!(await waitInPage(win, `${expandRows} && !!${card}`, 5_000))) return 'the Triggers tab did not come back with the trigger';
@@ -15288,8 +15295,9 @@ async function runTriggersStep(win: BrowserWindow): Promise<string> {
     clock(6 * 60_000);
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     if (starts().length !== startsBefore + 1) return 'a paused trigger started a session';
-    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, its card counted it as open in the last 30 days, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
+    return 'ok: Start when… opened the editor (its summary, five sections with GitHub folded and Limits open in the folder, a radio group of sources, field chips, spinbuttons; With a label hid Assigned to, Change opened GitHub for state labels), the first check started nothing, a new labelled issue started "#2 Smoke issue two" with the filled prompt and switchboard: working in one edit, its card left it out while it had no session and counted it as open once it had a host, the Triggers view from the rail listed it as a row in its project\'s group (summary, switches, status, its card on a click), paused it started nothing';
   } finally {
+    if (triggeredHost) engine.send({ type: 'smokeQueueHost', sessionId: triggeredHost, cwd: folder, state: 'closed' });
     // The trigger and the project go again, and the fake's repository with them.
     if (await js(`!!${card}`)) {
       await js(`${card}.querySelector('[data-trigger-more]').click()`);
