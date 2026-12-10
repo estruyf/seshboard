@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import type { CatchUp } from '@seshboard/protocol/remote-client';
 import { age } from '../lib/groups.ts';
-import { catchUpChips, reviewLabel, stateLabel, withHashes, type CatchUpTone } from '../lib/catchUp.ts';
+import { catchUpChips, reviewLabel, stateLabel, stripLine, withHashes, type CatchUpTone } from '../lib/catchUp.ts';
 import { promptTitle } from '../lib/promptTitle.ts';
 import { Markdown } from './Markdown.tsx';
 import { Sheet } from './Sheet.tsx';
@@ -118,5 +119,27 @@ export function CatchUpCard({ card, prompt, now, committed, onChanges, onCommit,
         </Sheet>
       )}
     </section>
+  );
+}
+
+/**
+ * Show catch-up first off: one line over the conversation, "Finished 2m ago · Nothing to review". Tapping it opens
+ * the card at the top of the conversation, and again closes it.
+ */
+export function CatchUpStrip({ card, now, committed, open, onToggle }: { card: CatchUp; now: number; committed: boolean; open: boolean; onToggle: () => void }) {
+  const state = stateLabel(card, committed);
+  return (
+    <div className="px-4 pt-2 sm:px-6">
+      <button type="button" onClick={onToggle} aria-expanded={open} aria-label={`${stripLine(card, ago(age(card.generatedAt, now)), committed)}. ${open ? 'Hide' : 'Show'} the catch-up`} className="mx-auto flex min-h-9 w-full max-w-3xl items-center gap-2 rounded-full bg-card px-3 text-left text-meta shadow-sm active:bg-selected" data-remote-catchup-strip>
+        <span aria-hidden className={`size-2 shrink-0 rounded-full ${DOT[state.tone]}`} />
+        <span className="min-w-0 flex-1 truncate">
+          <span className={`font-semibold ${TEXT[state.tone]}`}>{state.label}</span> <span className="text-faint">{ago(age(card.generatedAt, now))}</span> <span className="text-muted">· {reviewLabel(card)}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-0.5 text-accent-ink">
+          Catch-up
+          <ChevronDown aria-hidden className={`size-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+    </div>
   );
 }

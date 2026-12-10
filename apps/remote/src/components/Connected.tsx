@@ -778,40 +778,14 @@ export function Connected({
         onClose={closeDrawer}
         footer={
           <div className="safe-bottom flex shrink-0 flex-col gap-0.5 border-t border-border pt-1">
-            {automationHere && (
-              <button
-                type="button"
-                onClick={pickAutomation}
-                aria-current={route.kind === 'automation' ? 'page' : undefined}
-                className="mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold"
-                data-remote-drawer-automation
-              >
-                <Zap className="size-4 shrink-0 text-muted" aria-hidden />
-                <span className="text-body">Triggers and schedules</span>
-              </button>
-            )}
-            {doneHere && (
-              <button
-                type="button"
-                onClick={pickDone}
-                aria-current={route.kind === 'done' ? 'page' : undefined}
-                className="mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold"
-                data-remote-drawer-done
-              >
-                <Archive className="size-4 shrink-0 text-muted" aria-hidden />
-                <span className="text-body">Done sessions</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={pickSettings}
-              aria-current={route.kind === 'settings' ? 'page' : undefined}
-              className="mx-2 flex min-h-[46px] items-center gap-2.5 rounded-lg px-3 text-left hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold"
-              data-remote-drawer-settings
-            >
-              <Settings className="size-4 shrink-0 text-muted" aria-hidden />
-              <span className="text-body">Settings</span>
-            </button>
+            {/* Triggers, Done and Settings side by side, an icon over a short name, so the list keeps the height. */}
+            <div className="mx-2 flex gap-1" role="group" aria-label="Pages">
+              {automationHere && (
+                <DrawerPage icon={<Zap />} label="Triggers" name="Triggers and schedules" current={route.kind === 'automation'} onClick={pickAutomation} hook={{ 'data-remote-drawer-automation': '' }} />
+              )}
+              {doneHere && <DrawerPage icon={<Archive />} label="Done" name="Done sessions" current={route.kind === 'done'} onClick={pickDone} hook={{ 'data-remote-drawer-done': '' }} />}
+              <DrawerPage icon={<Settings />} label="Settings" name="Settings" current={route.kind === 'settings'} onClick={pickSettings} hook={{ 'data-remote-drawer-settings': '' }} />
+            </div>
             <ComputerRow {...currentProps} />
           </div>
         }
@@ -940,4 +914,23 @@ function pressPrompt(kind: 'allow' | 'deny', inSession: boolean): boolean {
   if (!inView(button.getBoundingClientRect(), viewport)) return false;
   button.click();
   return true;
+}
+
+/** A page in the drawer's footer: an icon over a short name, in a row with the others. `name` is what it reads out. */
+function DrawerPage({ icon, label, name, current, onClick, hook }: { icon: ReactNode; label: string; name: string; current: boolean; onClick: () => void; hook: Record<string, string> }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={name}
+      aria-current={current ? 'page' : undefined}
+      className="flex min-h-[52px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 text-muted hover:bg-border/45 active:bg-selected aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold aria-[current=page]:text-text"
+      {...hook}
+    >
+      <span aria-hidden className="flex size-4 items-center justify-center [&>svg]:size-4">
+        {icon}
+      </span>
+      <span className="max-w-full truncate text-meta">{label}</span>
+    </button>
+  );
 }

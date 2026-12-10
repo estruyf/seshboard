@@ -6,6 +6,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Added
 
+- **Open sessions on the conversation on your phone.** Turn off **Show catch-up first** in the remote app's Settings › Sessions, and a finished session opens on the whole conversation, at its end, with the message box ready. Its catch-up stays as one line at the top, such as "Finished 2m ago · Nothing to review": tap it to open the card. The choice is kept on this phone only, and it's on by default.
 - **Watch only for triggers.** Tick **Watch only** in a trigger's editor to try it out first. It checks as usual and lists each item it would start on its card, such as "#123 Fix login · would start · 14:02", but starts nothing, changes nothing on GitHub and doesn't count towards any limit. Its card and row say Watch only. Untick it to run the trigger for real: what it already listed doesn't start, only what comes in after. Agents set it through `save_trigger`.
 - **Fit with AI on GitHub Copilot.** Duplicate to… and Sync from… can run Fit with AI on a Copilot profile, with Copilot's own login and models. It runs with no tools and leaves no session behind, and its tokens count under Fit with AI in Usage. Codex, Antigravity and Mistral Vibe profiles show in the picker as unavailable: they can't answer with their tools turned off.
 - **Recent activity in the Triggers view.** Under the list of triggers, one feed shows what every trigger did, newest first: started, waiting and why, skipped, failed, and paused. Each line names the trigger and the item, such as "#123 Fix login". Click a line to open the session or run it started, or the trigger.
@@ -122,6 +123,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Changed
 
+- **A shorter menu on your phone.** Triggers, Done and Settings sit side by side at the bottom of the menu, each as an icon with its name under it, so the list of sessions gets more room.
 - **Reminders get their own choice on your phone.** In the phone's Settings › Notifications, Reminders (a session's Remind me later coming back) now has its own Away, Always or Off, next to Needs you and Finished. Until you change it, it stays as Finished is, as before.
 - **Edit… on a schedule saves it.** New session now says "Editing schedule" with the schedule's name and when it runs, and Change timing… changes that. Save, or Enter, keeps the prompt, project, profile, model, effort, mode and worktree on the schedule and starts nothing, then says "Schedule saved". Save and run now, in Save's menu, does both. Cancel or Esc leaves without saving.
 - **A companion's header opens its chat.** In a companion's view, the separate Chat with … row is gone again. Click the companion's face and name at the top of its panel to open its chat. It shows as selected while the chat is open, and from one of its sessions it takes you back. The chat's header no longer repeats the companion's face.
@@ -140,6 +142,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Room above The session and Ask … instead on your phone.** In a companion job's thread, the switch above the message box now has space above it, so the conversation no longer runs into it.
 - **A review trigger starts again when you are asked again right after your review.** If the author asked for your review again within a few minutes of it, before the next check, no new session started. The trigger now sees a request that comes after your last review as new. It still waits while the earlier session works or waits for you.
 - **Triggers no longer pause when you are offline.** gh's "error connecting to api.github.com" counted as a failed check about the trigger, so five checks in a row paused it. It now counts as being offline, like other network errors, and checks go on when you are back.
 - **Rows stay put while you touch the phone's list.** A session no longer jumps from To review to Open under your finger when the computer marks it read: while you touch or scroll the list its rows keep their place, and it settles a moment after you let go.

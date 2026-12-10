@@ -69,7 +69,7 @@ const LIGHTNESS = "(() => { const [r, g, b] = getComputedStyle(document.body).ba
 
 /**
  * Home has the round menu button at its top left; a tap opens the drawer ("Menu"), which starts with the search and has
- * no app icon, with Settings and the computer pinned to its bottom.
+ * no app icon, with Triggers, Done and Settings in one row of icons and the computer pinned to its bottom.
  */
 export function runPhoneDrawerStep(): Promise<string> {
   return onPhone(async (js, win) => {
@@ -87,17 +87,21 @@ export function runPhoneDrawerStep(): Promise<string> {
         settings: settings ? Math.round(bottom - settings.getBoundingClientRect().bottom) : null,
         computer: computer ? computer.innerText.replace(/\\s+/g, ' ') : null,
         nearBottom: computer ? bottom - computer.getBoundingClientRect().bottom < 60 : false,
+        // Triggers, Done and Settings side by side: one row, each an icon over its short name.
+        pages: [...panel.querySelectorAll('[data-remote-drawer-automation], [data-remote-drawer-done], [data-remote-drawer-settings]')].map((b) => ({ top: Math.round(b.getBoundingClientRect().top), icon: Boolean(b.querySelector('svg')), text: b.innerText.trim() })),
       };
-    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; nearBottom: boolean };
+    })()`)) as { label: string; icon: boolean; search: boolean; settings: number | null; computer: string | null; nearBottom: boolean; pages: Array<{ top: number; icon: boolean; text: string }> };
     if (drawer.label !== 'Menu') return `the drawer is labelled "${drawer.label}", not "Menu"`;
     if (drawer.icon) return 'the drawer still shows the app icon';
     if (!drawer.search) return 'the drawer has no search';
-    if (drawer.settings === null) return 'the drawer has no Settings row';
+    if (drawer.settings === null) return 'the drawer has no Settings button';
+    if (new Set(drawer.pages.map((p) => p.top)).size !== 1) return `the drawer's pages are not in one row: ${JSON.stringify(drawer.pages)}`;
+    if (drawer.pages.some((p) => !p.icon)) return "a page in the drawer's row has no icon";
     if (!drawer.computer || !drawer.nearBottom) return 'the computer row is not at the bottom of the drawer';
     if (!drawer.computer.includes('Phone Mac')) return `the computer row says "${drawer.computer}"`;
     await js("document.querySelector('[data-remote-drawer-close]').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-remote-drawer]')", 3_000))) return '× did not close the drawer';
-    return `ok: drawer "Menu" with search, no app icon, Settings and "${drawer.computer}" at the bottom`;
+    return `ok: drawer "Menu" with search, no app icon, ${drawer.pages.map((p) => p.text).join(', ')} in one row and "${drawer.computer}" at the bottom`;
   });
 }
 
@@ -325,7 +329,7 @@ export async function closeRemotePhone(): Promise<void> {
 }
 
 /** Opens the demo's finished session from Home ("Add rate limits to the webhooks"), on its catch-up. */
-async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow): Promise<string | null> {
+async function openFinished(js: (code: string) => Promise<unknown>, win: BrowserWindow, card = true): Promise<string | null> {
   if (!(await waitInPage(win, "document.querySelector('[data-remote-list] [data-remote-session]')", 10_000))) return 'the list has no sessions';
   // Tap it as a finger does: the list holds its rows while touched (#261), so marking it read can't move it under the tap.
   await js(`(() => {
@@ -337,7 +341,7 @@ async function openFinished(js: (code: string) => Promise<unknown>, win: Browser
   })()`);
   const opened = await waitInPage(win, "document.querySelector('[data-remote-session-view]')", 5_000);
   if (!opened) return 'the finished session did not open';
-  if (!(await waitInPage(win, "document.querySelector('[data-remote-catchup-title]')", 5_000))) return 'the finished session has no catch-up';
+  if (card && !(await waitInPage(win, "document.querySelector('[data-remote-catchup-title]')", 5_000))) return 'the finished session has no catch-up';
   return null;
 }
 
@@ -390,7 +394,11 @@ export function runPhoneComposerStep(): Promise<string> {
   });
 }
 
-/** A finished session's catch-up says what you asked as the prompt's title, without its Markdown `#`. */
+/**
+ * A finished session's catch-up says what you asked as the prompt's title, without its Markdown `#`, over the folded
+ * conversation. With Settings › Sessions › Show catch-up first off, the session opens on the whole conversation at its
+ * end, with the catch-up's one line on top, which opens the card. The switch is put back on after.
+ */
 export function runPhoneCatchUpStep(): Promise<string> {
   return onPhone(async (js, win) => {
     const failed = await openFinished(js, win);
@@ -398,9 +406,44 @@ export function runPhoneCatchUpStep(): Promise<string> {
     const title = (await js("document.querySelector('[data-remote-catchup-title]').textContent")) as string;
     if (title.includes('#')) return `the catch-up shows the prompt's Markdown: "${title}"`;
     if (title !== 'Rate limits for the webhooks') return `the catch-up's title is "${title}", not the prompt's heading`;
+    if (!(await js("Boolean(document.querySelector('[data-remote-unfold]')) && !document.querySelector('[data-remote-catchup-strip]')"))) return 'with Show catch-up first on, the conversation is not folded under the card';
     await js("document.querySelector('[data-remote-catchup-prompt]').click()");
     if (!(await waitInPage(win, "document.querySelector('[data-remote-sheet=\"prompt\"] h1, [data-remote-sheet=\"prompt\"] h2')", 3_000))) return 'Show the prompt did not show it as Markdown';
-    return `ok: "${title}", and Show the prompt renders the whole prompt`;
+
+    const home = async () => {
+      await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
+      return waitInPage(win, "document.querySelector('[data-remote-computer-title][data-remote-connection=\"connected\"]') && document.querySelector('[data-remote-menu-button]')", 15_000);
+    };
+    try {
+      if (!(await home())) return 'the phone did not come back to Home';
+      await js("document.querySelector('[data-remote-menu-button]').click()");
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-drawer=\"open\"] [data-remote-drawer-settings]')", 3_000))) return 'the drawer did not open';
+      await js("document.querySelector('[data-remote-drawer-settings]').click()");
+      const toggle = "document.querySelector('[data-remote-settings-switch=\"catch-up-first\"]')";
+      if (!(await waitInPage(win, `${toggle}?.getAttribute('aria-checked') === 'true'`, 3_000))) return 'Settings has no Show catch-up first switch, on';
+      await js(`${toggle}.click()`);
+      if (!(await waitInPage(win, `${toggle}.getAttribute('aria-checked') === 'false'`, 2_000))) return 'Show catch-up first did not turn off';
+      await js("document.querySelector('[data-remote-settings-back]').click()");
+      if (!(await waitInPage(win, "!document.querySelector('[data-remote-settings]')", 3_000))) return 'Back did not leave Settings';
+
+      const off = await openFinished(js, win, false);
+      if (off) return off;
+      const view = '[data-remote-session-view]';
+      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-strip]')`, 5_000))) return 'with Show catch-up first off, no catch-up line over the conversation';
+      if (await js(`Boolean(document.querySelector('${view} [data-remote-catchup], ${view} [data-remote-unfold]'))`)) return 'with Show catch-up first off, the card or the folded conversation still shows';
+      const atEnd = `(() => { const item = [...document.querySelectorAll('${view} [data-remote-item]')].at(-1); let el = item?.parentElement; while (el && getComputedStyle(el).overflowY !== 'auto') el = el.parentElement; return Boolean(el) && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`;
+      if (!(await waitInPage(win, atEnd, 5_000))) return 'with Show catch-up first off, the conversation is not shown at its end';
+      if (!(await js(`Boolean(document.querySelector('${view} [data-remote-message]'))`))) return 'with Show catch-up first off, no message box';
+      const line = (await js(`document.querySelector('${view} [data-remote-catchup-strip]').innerText.replace(/\\s+/g, ' ')`)) as string;
+      await js(`document.querySelector('${view} [data-remote-catchup-strip]').click()`);
+      if (!(await waitInPage(win, `document.querySelector('${view} [data-remote-catchup-title]')`, 3_000))) return 'the catch-up line did not open the card';
+      if (await js(`Boolean(document.querySelector('${view} [data-remote-unfold]'))`)) return 'opening the card folded the conversation';
+      return `ok: "${title}" over the folded conversation, Show the prompt renders it; off, "${line}" over the whole conversation at its end, and it opens the card`;
+    } finally {
+      // Back to the default for the steps after: on.
+      await js("localStorage.removeItem('switchboard-remote:catch-up-first')");
+      await home();
+    }
   });
 }
 

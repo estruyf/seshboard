@@ -112,7 +112,7 @@ export function PhoneSinceYouLooked({ jobs, onOpen }: { jobs: readonly PhoneJob[
  */
 export function PhoneSendTo({ name, value, onChange }: { name: string; value: 'session' | 'companion'; onChange: (value: 'session' | 'companion') => void }) {
   return (
-    <div role="radiogroup" aria-label="Send to" className="mx-4 mb-1.5 inline-flex self-start rounded-lg bg-text/6 p-0.5" data-job-thread-send-to={value}>
+    <div role="radiogroup" aria-label="Send to" className="mx-4 mt-3 mb-1.5 inline-flex self-start rounded-lg bg-text/6 p-0.5" data-job-thread-send-to={value}>
       {(['session', 'companion'] as const).map((target) => (
         <button
           key={target}
