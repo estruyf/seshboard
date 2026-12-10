@@ -238,6 +238,8 @@ import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { SimulatorService, type SimulatorServiceDeps } from './simulator/simulators.ts';
+import { SimulatorBridge } from './simulator/simulatorBridge.ts';
+import { endsSimulatorUse } from './simulator/leases.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
 import { openCacheDatabase } from './db/database.ts';
@@ -579,6 +581,11 @@ export interface Engine {
    * and its script, from main) that sessions started or resumed from now on get, whatever their agent; null when off.
    */
   setBrowserControl(server: McpStdioServer | null): void;
+  /**
+   * Settings › Simulator › Allow Seshboard to control the simulator: the `simulator` MCP server (Seshboard's binary and its script,
+   * from main) that sessions started or resumed from now on get, whatever their agent; null when off.
+   */
+  setSimulatorControl(server: McpStdioServer | null): void;
   /**
    * The orchestrator's `orchestrator` MCP server (Seshboard's binary and its script, from main), which a session
    * started or resumed as an orchestrator gets, whatever its agent (docs/orchestrator.md).
@@ -1622,6 +1629,10 @@ export function createEngine(options: EngineOptions): Engine {
     log,
   });
   const browserServer = (sessionId: () => string | null) => (browserBase && options.browser ? browserBridge.serverFor(browserBase, sessionId) : Promise.resolve(null));
+  // The simulator tools (docs/simulator.md, Agents in the simulator): the same way. Off until main sends the server to start.
+  let simulatorBase: McpStdioServer | null = null;
+  const simulatorBridge = new SimulatorBridge({ simulators, enabled: () => simulatorBase !== null, title: (sessionId) => sessions.get(sessionId)?.title ?? '', log });
+  const simulatorServer = (sessionId: () => string | null) => (simulatorBase ? simulatorBridge.serverFor(simulatorBase, sessionId) : Promise.resolve(null));
   // The orchestrator (docs/orchestrator.md): a session that hands work to other sessions. Its tools reach this bridge
   // from whatever agent runs it; a start goes through the same holds as a scheduled run.
   const orchestratorStore = new OrchestratorStore(cache.db);
@@ -2258,6 +2269,7 @@ export function createEngine(options: EngineOptions): Engine {
     planApproved: (id, plan) => runner?.planApproved(id, plan) ?? null,
     autoAnswer: (request) => runner?.autoAnswer(request) ?? null,
     browserServer,
+    simulatorServer,
     orchestratorServer,
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
@@ -2307,6 +2319,7 @@ export function createEngine(options: EngineOptions): Engine {
     personalMemory: (provider) => personalMemoryFor(provider),
     providers: () => providerProfiles.adapters(),
     browserServer,
+    simulatorServer,
     orchestratorServer,
     sessionsServer,
     isOrchestrator: (id) => orchestrator.isOrchestrator(id),
@@ -2542,6 +2555,12 @@ export function createEngine(options: EngineOptions): Engine {
       void runner?.turnEnded(info.sessionId, 'error', null);
     }
     if (info.state === 'closed' || info.state === 'error') catchUp.closed(info.sessionId);
+    // A provider's failed turn sets `error` and the session goes on, keeping its simulator. A closed session, or a Claude
+    // Code process that ended, lets it go: the simulator is free for another session, and its tokens stop working.
+    if ((info.state === 'closed' || info.state === 'error') && endsSimulatorUse(info.state, providerHosts.list().hosts.some((host) => host.sessionId === info.sessionId))) {
+      simulators.releaseSession(info.sessionId);
+      simulatorBridge.forget(info.sessionId);
+    }
   };
 
   /** Windows attached to each terminal's output. */
@@ -5307,11 +5326,12 @@ export function createEngine(options: EngineOptions): Engine {
     'simulator.shutdown': async ({ id }) => (await simulators.shutdown(id), {}),
     'simulator.screenshot': ({ id }) => simulators.screenshot(id),
     'simulator.tree': ({ id }) => simulators.tree(id),
-    'simulator.tap': async ({ id, at }) => (await simulators.tap(id, at), {}),
-    'simulator.swipe': async ({ id, from, to, durationMs }) => (await simulators.swipe(id, from, to, durationMs), {}),
-    'simulator.type': async ({ id, text }) => (await simulators.type(id, text), {}),
-    'simulator.press': async ({ id, button }) => (await simulators.press(id, button), {}),
-    'simulator.release': ({ id }) => (simulators.release(id), {}),
+    'simulator.tap': async ({ id, at }) => (simulators.panelInput(id), await simulators.tap(id, at), {}),
+    'simulator.swipe': async ({ id, from, to, durationMs }) => (simulators.panelInput(id), await simulators.swipe(id, from, to, durationMs), {}),
+    'simulator.type': async ({ id, text }) => (simulators.panelInput(id), await simulators.type(id, text), {}),
+    'simulator.press': async ({ id, button }) => (simulators.panelInput(id), await simulators.press(id, button), {}),
+    // The person takes it back: a hold of theirs, so the session's next call doesn't take it again.
+    'simulator.release': ({ id }) => (simulators.takeBack(id), {}),
     'simulator.helper.install': async () => ({ helper: await simulators.installHelper() }),
     'browser.profiles.create': ({ name, color, projectRoot }) => {
       const profile = browserProfileChange(() => browserProfiles.create({ name, color, projectRoot }));
@@ -7041,6 +7061,11 @@ export function createEngine(options: EngineOptions): Engine {
       hosts.setSkimMarks(enabled);
     },
     setVisuals: (server) => hosts.setVisuals(server),
+    setSimulatorControl: (server) => {
+      if (JSON.stringify(server) === JSON.stringify(simulatorBase)) return;
+      simulatorBase = server;
+      hosts.simulatorChanged();
+    },
     setBrowserControl: (server) => {
       if (JSON.stringify(server) === JSON.stringify(browserBase)) return;
       browserBase = server;
@@ -7122,6 +7147,7 @@ export function createEngine(options: EngineOptions): Engine {
       search.stop();
       gitStatus.stop();
       browserBridge.close();
+      simulatorBridge.close();
       // SimDeck stops with the engine; the simulators keep running, they are the person's.
       void simulators.dispose();
       orchestratorBridge.close();

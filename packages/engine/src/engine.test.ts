@@ -87,7 +87,7 @@ const asDomPort = (port: MessagePort) => port as unknown as DomLikePort;
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
-function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot'] } = {}) {
+function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; trashScopes?: TrashScope[]; codex?: EngineOptions['codex']; vibe?: EngineOptions['vibe']; noTrash?: boolean; source?: SessionSource | ((dataDir: string) => SessionSource); sdk?: SdkRuntime; path?: string; onKeepAwake?: (on: boolean) => void; copilot?: EngineOptions['copilot']; simulator?: EngineOptions['simulator'] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-'));
   // A real transcript file, so the index knows where the session lives.
   const projectDir = join(dataDir, 'claude', 'projects', '-work-parser');
@@ -105,6 +105,7 @@ function connect(extra: { worktreeFactsWaitMs?: number; trashed?: string[][]; tr
     sessionSource: (typeof extra.source === 'function' ? extra.source(dataDir) : extra.source) ?? fakeSource,
     ...(extra.sdk ? { sdk: async () => extra.sdk! } : {}),
     ...(extra.onKeepAwake ? { onKeepAwake: extra.onKeepAwake } : {}),
+    ...(extra.simulator ? { simulator: extra.simulator } : {}),
     // Never the machine's own `copilot`: without a fake, Copilot CLI isn't installed.
     copilot: extra.copilot ?? { binary: async () => null },
     // Never the machine's own `codex`, nor its `~/.codex`.
@@ -759,6 +760,48 @@ describe('engine over a MessagePort', () => {
     }
     expect(awake).toEqual([true, false]);
     expect((await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === sessionId)?.keepAwake).toBeUndefined();
+  });
+
+  it('lets go of a session’s simulator when the session closes, and its tools stop working', async () => {
+    const servers: Array<{ env: Record<string, string> }> = [];
+    const base = fakeSdk([]);
+    const sdk: SdkRuntime = {
+      query: (args) => (servers.push(...Object.values((args.options?.mcpServers ?? {}) as Record<string, { env: Record<string, string> }>)), base.query(args)),
+      startup: async (args) => (servers.push(...Object.values((args.options?.mcpServers ?? {}) as Record<string, { env: Record<string, string> }>)), base.startup(args)),
+    };
+    // A fake simctl with one booted iPhone: nothing real boots.
+    const simctl = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-27-2': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] } });
+    const { engine, client, dataDir } = connect({
+      sdk,
+      simulator: {
+        platform: 'darwin',
+        arch: 'arm64',
+        home: '/nonexistent',
+        system: { run: async (file, args) => ({ code: 0, stdout: file === 'xcrun' && args[1] === 'list' ? simctl : '' }), runBytes: async () => new Uint8Array(), spawnDetached: () => {}, exists: () => false, readText: () => null },
+      },
+    });
+    engine.setSimulatorControl({ command: '/app/Seshboard', args: ['simulator-mcp.js'], env: {} });
+    const { item } = await client.call('later.add', { draft: { cwd: dataDir, prompt: 'Check the app' } });
+    const { sessionId } = await client.call('later.start', { id: item.id });
+    const server = servers.find((s) => s.env.SESHBOARD_SIMULATOR_TOKEN);
+    expect(server).toBeDefined();
+    const ask = (tool: string, args: Record<string, unknown>) =>
+      new Promise<{ text: string; error?: boolean }>((resolveReply, reject) => {
+        const socket = connectSocket(server!.env.SESHBOARD_SIMULATOR_SOCKET!);
+        socket.setEncoding('utf8');
+        socket.on('error', reject);
+        socket.on('data', (chunk: string) => {
+          socket.destroy();
+          resolveReply((JSON.parse(chunk) as { result: { text: string; error?: boolean } }).result);
+        });
+        socket.write(`${JSON.stringify({ id: 1, token: server!.env.SESHBOARD_SIMULATOR_TOKEN, tool, args })}\n`);
+      });
+    expect((await ask('boot', { simulator: 'iPhone 18 Pro' })).text).toContain('booted already');
+    const heldBy = async () => (await client.call('simulator.list', {})).simulators.find((s) => s.id === 'IOS-1')?.heldBy ?? null;
+    expect(await heldBy()).toMatchObject({ sessionId });
+    await client.call('session.close', { sessionId });
+    await until(async () => (await heldBy()) === null);
+    expect(await ask('snapshot', {})).toMatchObject({ error: true, text: expect.stringContaining('not tied to a session') });
   });
 
   it('saves, lists, runs now, pauses, deletes and restores schedules, and tells every window', async () => {

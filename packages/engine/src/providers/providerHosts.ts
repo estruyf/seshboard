@@ -18,6 +18,7 @@ import {
   type SlashCommand,
   type StreamDelta,
   ORCHESTRATOR_SERVER,
+  SIMULATOR_SERVER,
   PROVIDER_BROWSER_SERVER,
   SESSION_TOOL_PREFIX,
   SESSIONS_SERVER,
@@ -45,6 +46,8 @@ export interface ProviderHostsDeps {
   providers(): ProviderAdapter[];
   /** The browser tools: Seshboard's `browser` MCP server for one session (null while they are off), as Claude Code's get. */
   browserServer?(sessionId: () => string | null): Promise<McpStdioServer | null>;
+  /** The simulator tools: Seshboard's `simulator` MCP server for one session (null while they are off). */
+  simulatorServer?(sessionId: () => string | null): Promise<McpStdioServer | null>;
   /**
    * The orchestrator (docs/orchestrator.md), as Claude Code's hosts get it: its `orchestrator` MCP server for one
    * session, whether a session being resumed is one, and what a resumed session reads after the provider's prompt.
@@ -374,14 +377,15 @@ export class ProviderHosts {
     this.visualize = server;
   }
 
-  /** Seshboard's own MCP servers for a session it starts (visuals, the browser tools); a read-only one gets none. */
+  /** Seshboard's own MCP servers for a session it starts (visuals, the browser and simulator tools); a read-only one gets none. */
   private async ownServers(host: Host): Promise<Pick<DriverSessionConfig, 'mcpServers'>> {
     if (host.readOnly) return {};
     const browser = (await this.deps.browserServer?.(() => host.info.sessionId || null)) ?? null;
+    const simulator = (await this.deps.simulatorServer?.(() => host.info.sessionId || null)) ?? null;
     const orchestrator = host.orchestrator ? ((await this.deps.orchestratorServer?.(() => host.info.sessionId || null)) ?? null) : null;
     // Any other session gets start_session, which asks you before anything starts.
     const sessions = host.orchestrator ? null : ((await this.deps.sessionsServer?.(() => host.info.sessionId || null, host.info.cwd ?? null)) ?? null);
-    const servers = { ...(this.visualize ? { visualize: this.visualize } : {}), ...(browser ? { [PROVIDER_BROWSER_SERVER]: browser } : {}), ...(orchestrator ? { [ORCHESTRATOR_SERVER]: orchestrator } : {}), ...(sessions ? { [SESSIONS_SERVER]: sessions } : {}) };
+    const servers = { ...(this.visualize ? { visualize: this.visualize } : {}), ...(browser ? { [PROVIDER_BROWSER_SERVER]: browser } : {}), ...(simulator ? { [SIMULATOR_SERVER]: simulator } : {}), ...(orchestrator ? { [ORCHESTRATOR_SERVER]: orchestrator } : {}), ...(sessions ? { [SESSIONS_SERVER]: sessions } : {}) };
     return Object.keys(servers).length ? { mcpServers: servers } : {};
   }
 
