@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, Pause, Zap } from 'lucide-react';
+import { AlertTriangle, Clock, Eye, Pause, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trigger, TriggerEvent } from '@seshboard/protocol/client';
 import { useSessions } from '../../state/sessionsStore.ts';
@@ -16,6 +16,8 @@ function statusIcon(event: TriggerEvent, state: EventSessionState | null) {
   if (event.status === 'waiting' || event.status === 'queued') return <Clock size={14} className="text-muted" aria-hidden />;
   if (event.status === 'skipped') return <AlertTriangle size={14} className="text-caution" aria-hidden />;
   if (event.status === 'failed') return <AlertTriangle size={14} className="text-error" aria-hidden />;
+  // Watch only: what it would have started, with the card's eye.
+  if (event.status === 'watched') return <Eye size={14} className="text-muted" aria-hidden />;
   return <Zap size={14} className="text-faint" aria-hidden />;
 }
 
