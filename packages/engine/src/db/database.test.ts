@@ -132,6 +132,22 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('upgrades a cache at v97 with session folders, keeping what companions stored', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = new DatabaseSync(path);
+    for (const migration of migrations.slice(0, 97)) old.exec(migration);
+    old.exec('PRAGMA user_version = 97');
+    old.exec("INSERT INTO companion_seen (companion_id, job_id, seen_at) VALUES ('c1', 'j1', 42)");
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(cache.fallback).toBeNull();
+    expect(schemaVersion(cache.db)).toBe(migrations.length);
+    expect(cache.db.prepare('SELECT companion_id, job_id, seen_at FROM companion_seen').all()).toEqual([{ companion_id: 'c1', job_id: 'j1', seen_at: 42 }]);
+    cache.db.prepare('INSERT INTO session_folders (session_id, cwd, moved_from, moved_at) VALUES (?, ?, ?, ?)').run('s1', '/repo', '/repo/.wt', 1);
+    expect(cache.db.prepare('SELECT session_id, cwd, moved_from FROM session_folders').all()).toEqual([{ session_id: 's1', cwd: '/repo', moved_from: '/repo/.wt' }]);
+    cache.close();
+  });
+
   it('supports full-text search', () => {
     const cache = openCacheDatabase(join(tempDir(), 'cache.sqlite'));
     cache.db.prepare('INSERT INTO transcript_fts (session_id, uuid, role, at, text) VALUES (?, ?, ?, ?, ?)').run('s1', 'u1', 'user', null, 'Please rewind the worktree changes');

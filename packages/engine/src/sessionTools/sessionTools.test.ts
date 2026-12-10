@@ -71,6 +71,9 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
   };
   const linked: Array<{ id: number; sessionId: string; peerSessionId: string; peerTitle: string }> = [];
   const started: Array<Record<string, unknown>> = [];
+  const moves: Array<{ sessionId: string; from: string; to: string }> = [];
+  /** Folders that are there: the main checkout, the session's worktree and a second one, and another repository. */
+  const folders = new Set([ROOT, `${ROOT}/.claude/worktrees/w1`, `${ROOT}/.claude/worktrees/w2`, OTHER]);
   const tools = new SessionTools({
     session: (id) => (id === 'elsewhere' ? { projectRoot: OTHER, cwd: OTHER, profileId: null, title: 'Elsewhere' } : { projectRoot: ROOT, cwd: `${ROOT}/.claude/worktrees/w1`, profileId: 'default', title: id === 'old' ? 'Old work' : 'This one' }),
     projects: () => [
@@ -106,6 +109,13 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     notify: (_id, text) => (notified.push(text), true),
     runAction: async (_id, _root, _cwd, id) => (runs.push(id), { exitCode: 0, stopped: false, output: 'ok 12 tests' }),
     handOff: async () => 'next-1',
+    moveSession: async (sessionId, from, to) => (moves.push({ sessionId, from, to }), 'after-turn'),
+    isFolder: (path) => folders.has(path),
+    // The app's checkouts are one repository; any other folder is its own.
+    sameRepository: (a, b) => {
+      const repo = (path: string) => (path === ROOT || path.startsWith(`${ROOT}/`) ? ROOT : path);
+      return repo(a) === repo(b);
+    },
     mergedWorktrees: async () => [{ path: `${ROOT}/.claude/worktrees/done`, branch: 'done' }],
     canvases: {
       list: () => [
@@ -135,7 +145,7 @@ function setup(overrides: Partial<SessionToolsDeps> = {}) {
     log: () => {},
     ...overrides,
   });
-  return { tools, linked, started, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
+  return { tools, linked, started, moves, folders, asks, calls, pipelines, triggers, whenOnAgain, switches, schedules, notified, runs, answer: (a: Partial<ApprovalAnswer>) => (answer = { allowed: true, message: null, reply: {}, ...a }), tick: (ms: number) => (now += ms) };
 }
 
 describe('save_pipeline', () => {
@@ -505,6 +515,40 @@ describe('the helpers', () => {
     // Its own card is start_session's, there: none here.
     expect(asks).toEqual([]);
     expect((await tools.run('s1', 'hand_off', { brief: 'Goal: X.', computer: 'elsewhere' })).text).toBe('The user did not start it.');
+  });
+
+  it('switches to a checkout of the same repository without a card, and says when it takes effect', async () => {
+    const { tools, moves, asks } = setup();
+    const result = await tools.run('s1', 'switch_folder', { folder: ROOT });
+    expect(moves).toEqual([{ sessionId: 's1', from: `${ROOT}/.claude/worktrees/w1`, to: ROOT }]);
+    expect(asks).toEqual([]);
+    // The session is in a turn (the fake says after-turn): the agent is told to remove its folder last, from the new one.
+    expect(result.text).toContain(`moves to ${ROOT} when this turn ends`);
+    expect(result.text).toContain(`cd ${ROOT} && git worktree remove ${ROOT}/.claude/worktrees/w1`);
+    expect((await tools.run('s1', 'switch_folder', { folder: `${ROOT}/.claude/worktrees/w2` })).error).toBeUndefined();
+    expect(moves).toHaveLength(2);
+  });
+
+  it('refuses a folder that is not there, a relative path, or none, and moves nothing', async () => {
+    const { tools, moves, asks } = setup();
+    expect(await tools.run('s1', 'switch_folder', { folder: `${ROOT}/.claude/worktrees/gone` })).toMatchObject({ error: true, text: expect.stringContaining('is not a folder that exists') });
+    expect(await tools.run('s1', 'switch_folder', { folder: 'app' })).toMatchObject({ error: true, text: expect.stringContaining('not an absolute path') });
+    expect(await tools.run('s1', 'switch_folder', {})).toMatchObject({ error: true });
+    expect((await tools.run('s1', 'switch_folder', { folder: `${ROOT}/.claude/worktrees/w1` })).text).toBe(`This session already runs in ${ROOT}/.claude/worktrees/w1.`);
+    expect(moves).toEqual([]);
+    expect(asks).toEqual([]);
+  });
+
+  it('asks on a card before it moves to a folder of another repository, and moves nothing when denied', async () => {
+    const { tools, moves, asks, answer } = setup();
+    answer({ allowed: false, message: 'Stay in the app.' });
+    const denied = await tools.run('s1', 'switch_folder', { folder: OTHER });
+    expect(asks.map((a) => a.card)).toEqual([expect.objectContaining({ kind: 'folder', allowLabel: 'Move', lines: [expect.objectContaining({ text: 'From' }), expect.objectContaining({ text: 'To' })] })]);
+    expect(denied.text).toContain('They said: Stay in the app.');
+    expect(moves).toEqual([]);
+    answer({ allowed: true });
+    expect((await tools.run('s1', 'switch_folder', { folder: OTHER })).text).toMatch(/^The user allowed it\. /);
+    expect(moves).toEqual([{ sessionId: 's1', from: `${ROOT}/.claude/worktrees/w1`, to: OTHER }]);
   });
 
   it('says the limits, hands off and cleans up merged worktrees after a card', async () => {

@@ -201,6 +201,8 @@ import { companionsOn, CompanionsSeen, forYou, handOffRefusal, parseCompanionThe
 import { computerName } from './remote/computerName.ts';
 import { lastTurn } from './catchUp/turn.ts';
 import { createSessionSettingsStore } from './host/sessionSettings.ts';
+import { folderInstead, isFolder, moveNotice, sameRepository } from './host/folderMove.ts';
+import { SessionFolders } from './host/sessionFolders.ts';
 import { UsageMonitor } from './host/usageMonitor.ts';
 import { commandRunMessage, shellName } from './terminals/outputMessage.ts';
 import { readTaskOutput } from './host/taskOutput.ts';
@@ -852,6 +854,8 @@ export function createEngine(options: EngineOptions): Engine {
     (cache.db.prepare('SELECT id, cwd FROM owned_sessions WHERE cwd IS NOT NULL').all() as Array<{ id: string; cwd: string }>).map((r) => [r.id, r.cwd]),
   );
   const markStartedIn = cache.db.prepare('UPDATE owned_sessions SET cwd = ? WHERE id = ?');
+  /** Where sessions moved to: their own folder was removed, or their agent moved them (switch_folder). */
+  const sessionFolders = new SessionFolders(cache.db);
   /** What `providers.detect` found, asked once per run (it starts each provider's CLI for a moment); Check again asks again. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = (refresh: boolean) => {
@@ -1493,6 +1497,8 @@ export function createEngine(options: EngineOptions): Engine {
       runner?.answered(sessionId);
     },
     onTurnEnd: (sessionId, outcome) => {
+      // The agent may have removed its own folder (git worktree remove): the session goes on in one that is there.
+      void moveIfGone(sessionId).catch((error: Error) => log('warn', `Moving ${sessionId} out of its removed folder failed: ${error.message}`));
       retitle(sessionId);
       autoStarter?.turnEnded(sessionId, outcome);
       triggerWatcher?.turnEnded(sessionId, outcome);
@@ -1858,6 +1864,9 @@ export function createEngine(options: EngineOptions): Engine {
       orchestrator.child(sessionId, parentId, title);
       return sessionId;
     },
+    moveSession: (sessionId, from, to) => moveSession(sessionId, from, to, 'asked'),
+    isFolder,
+    sameRepository: (a, b) => sameRepository(a, b, homedir()),
     mergedWorktrees: async (root) => {
       if (!resolver.resolve(root).gitDir) return [];
       const listing = await readWorktrees(root, { sessions: sessionPlaces() });
@@ -2217,7 +2226,11 @@ export function createEngine(options: EngineOptions): Engine {
       return true;
     },
     refreshLive: scanLive,
-    sessionCwd: (id) => sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null,
+    // Where a session starts: where it moved to, else where it started; never a folder that is gone (`liveFolder`).
+    sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null),
+    ensureFolder: async (id) => {
+      await moveIfGone(id);
+    },
     sessionProfile,
     ...hostEvents,
     installedPlugins: (profileId) => installedPlugins(profiles.runtime(profileId).configDir),
@@ -2304,7 +2317,8 @@ export function createEngine(options: EngineOptions): Engine {
     askerFor: (id) => companions.ofSession(id)?.name ?? null,
     appendSystem: () => (skimMarksOn ? SKIM_MARKS_PROMPT : null),
     profileOf: providerProfileOf,
-    sessionCwd: (id) => sessions.get(id)?.cwd ?? null,
+    // Where it moved to, as for Claude Code's sessions; never a folder that is gone.
+    sessionCwd: (id) => liveFolder(id, sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? null),
     openElsewhere: async (adapter, id) => (await adapter.inUse?.(id)) ?? false,
     readOnly: (id) => runner?.isReadOnly(id) ?? false,
     links: hostLinks,
@@ -2497,8 +2511,41 @@ export function createEngine(options: EngineOptions): Engine {
     },
     useModel: () => activitySummaries,
   });
-  /** Where a session works now: its process's folder (a worktree once it has one), else what its transcript says. */
-  const sessionCwd = (id: string) => hosts.list().hosts.find((h) => h.sessionId === id)?.cwd ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null;
+  /**
+   * Where a session works now: its process's folder (a worktree once it has one), else where it moved to, else what its
+   * transcript says.
+   */
+  const sessionCwd = (id: string) => hosts.list().hosts.find((h) => h.sessionId === id)?.cwd ?? sessionFolders.get(id) ?? sessions.get(id)?.cwd ?? liveList().find((l) => l.sessionId === id)?.cwd ?? null;
+  /**
+   * Moves a session to `to`: kept (`SessionFolders`), said in the session, and its Claude Code process starts again
+   * there (now when idle, else once its turn is over, `HostManager.move`).
+   */
+  const moveSession = (sessionId: string, from: string, to: string, why: 'removed' | 'asked') => {
+    sessionFolders.set(sessionId, to, from);
+    log('info', `Session ${sessionId}: ${why === 'removed' ? `${from} was removed` : `moved from ${from}`}, now in ${to}`);
+    transcripts.notice(sessionId, moveNotice(from, to, why, Date.now()));
+    return hosts.move(sessionId, to);
+  };
+  /** Where a session whose folder `gone` was removed goes on: the repository's main checkout, or the nearest folder above. */
+  const folderAfter = (sessionId: string, gone: string) => folderInstead(gone, { home: homedir(), projectRoot: sessions.get(sessionId)?.projectRoot ?? null });
+  /**
+   * `cwd` for a session, unless that folder is gone (an agent removed its own worktree): then the session moves
+   * (`folderAfter`), and that is the answer. The removed folder is never made again.
+   */
+  const liveFolder = (sessionId: string, cwd: string | null): string | null => {
+    if (!cwd || isFolder(cwd)) return cwd;
+    const to = folderAfter(sessionId, cwd);
+    void moveSession(sessionId, cwd, to, 'removed').catch((error: Error) => log('warn', `Moving ${sessionId} to ${to} failed: ${error.message}`));
+    return to;
+  };
+  /** Before a message, a turn's end, a terminal or a run: a session whose folder is gone moves, and waits for its process to start again there. */
+  const moveIfGone = async (sessionId: string): Promise<string | null> => {
+    const cwd = sessionCwd(sessionId);
+    if (!cwd || isFolder(cwd)) return cwd;
+    const to = folderAfter(sessionId, cwd);
+    await moveSession(sessionId, cwd, to, 'removed');
+    return to;
+  };
   touchGit = (id) => {
     const cwd = sessionCwd(id);
     if (cwd) gitStatus.touch(cwd);
@@ -4740,6 +4787,7 @@ export function createEngine(options: EngineOptions): Engine {
     pinnedTabs.forget(sessionId);
     owned.delete(sessionId);
     startedFolders.delete(sessionId);
+    sessionFolders.forget(sessionId);
     unmarkOwned.run(sessionId);
     continued.delete(sessionId);
     unmarkContinued.run(sessionId);
@@ -6529,7 +6577,8 @@ export function createEngine(options: EngineOptions): Engine {
           throw new RpcError('SESSION_BUSY_ELSEWHERE', 'This session is open in another Claude Code window. Close it there first, or open a fork.');
         }
       }
-      const cwd = params.cwd ?? homedir();
+      // A session's folder that is gone: the folder the session moved to (`moveIfGone`), never the removed one.
+      const cwd = params.sessionId && params.cwd && !isFolder(params.cwd) ? ((await moveIfGone(params.sessionId)) ?? params.cwd) : (params.cwd ?? homedir());
       const profileId = params.profileId ? requireProfile(params.profileId) : (params.sessionId ? sessionProfile(params.sessionId) : folderProfile(cwd));
       if (questions.contains(cwd)) questions.ensure();
       try {
@@ -6538,7 +6587,9 @@ export function createEngine(options: EngineOptions): Engine {
         throw new RpcError('TERMINAL_FAILED', (error as Error).message);
       }
     },
-    'terminal.run': async ({ sessionId, cwd, command, sendOutput }) => {
+    'terminal.run': async ({ sessionId, cwd: asked, command, sendOutput }) => {
+      // The run button of a session whose folder is gone runs where the session moved to (`moveIfGone`).
+      const cwd = isFolder(asked) ? asked : ((await moveIfGone(sessionId)) ?? asked);
       const firstLine = command.split('\n')[0]!.trim();
       const title = firstLine.length > 40 ? `${firstLine.slice(0, 39)}…` : firstLine;
       try {

@@ -2,6 +2,7 @@ import { CANVAS_GUIDE,
   MAX_WORKER_TITLE,
   CANVAS_ICONS,
   isCanvasIconName,
+  isAbsolutePath,
   type CanvasIconInfo,
   CanvasSettings,
   type CanvasSettingsInput,
@@ -103,6 +104,15 @@ export interface SessionToolsDeps {
   runAction(sessionId: string, projectRoot: string, cwd: string, actionId: string): Promise<{ exitCode: number | null; stopped: boolean; output: string }>;
   /** Starts the next session of a hand-off, in `cwd`, under `parentId`; its id. */
   handOff(parentId: string, cwd: string, prompt: string, title: string, profileId: string | null): Promise<string>;
+  /**
+   * switch_folder: moves the session to `to`, kept and said in the session; its process starts again there now when
+   * idle, else once its turn is over.
+   */
+  moveSession(sessionId: string, from: string, to: string): Promise<'now' | 'after-turn' | 'not-running'>;
+  /** Whether a path is a folder that is there now. */
+  isFolder(path: string): boolean;
+  /** Whether two folders are checkouts of the same repository (the main checkout or one of its worktrees). */
+  sameRepository(a: string, b: string): boolean;
   /** The worktrees of a project whose branches are merged, with nothing uncommitted and no session working in them. */
   mergedWorktrees(root: string): Promise<Array<{ path: string; branch: string | null }>>;
   /** The project's canvases (docs/canvases.md), from the session's folder. `open` also shows it in the session's panel. */
@@ -245,6 +255,8 @@ export class SessionTools {
         return Promise.resolve(this.notify(sessionId, args));
       case 'hand_off':
         return this.handOff(sessionId, args);
+      case 'switch_folder':
+        return this.switchFolder(sessionId, args);
       case 'list_canvases':
         return Promise.resolve(this.listCanvases(sessionId));
       case 'open_canvas':
@@ -639,6 +651,36 @@ export class SessionTools {
     const prompt = `${brief}\n\nThis continues an earlier session, linked here for reference:\n${writeStub(session.title, sessionId)}`;
     const id = await this.deps.handOff(sessionId, cwd, prompt, title, session.profileId);
     return { text: `The user allowed it. The work goes on in session ${id}, "${title}". Stop here: tell the user in one line that the next session has it.` };
+  }
+
+  /**
+   * switch_folder: the session goes on in another folder that is there, so an agent can leave its worktree before it
+   * removes it. The same repository's checkouts need no card; any other folder asks you first.
+   */
+  private async switchFolder(sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
+    const session = this.session(sessionId);
+    const asked = typeof args.folder === 'string' ? args.folder.trim() : '';
+    if (!asked) return fail('switch_folder needs the folder to go on in, such as the main checkout from git worktree list.');
+    if (!isAbsolutePath(asked)) return fail(`${asked} is not an absolute path. Give the full path, such as the main checkout from git worktree list.`);
+    // As given, without a trailing separator: the path is this computer's own (git worktree list prints it).
+    const to = asked.replace(/(?<=.)[\\/]+$/, '');
+    if (!this.deps.isFolder(to)) return fail(`${to} is not a folder that exists. Pick the main checkout or another worktree from git worktree list.`);
+    const from = session.cwd ?? session.projectRoot!;
+    if (from.replace(/(?<=.)[\\/]+$/, '') === to) return { text: `This session already runs in ${to}.` };
+    // The session's own folder may be gone already: its project still says which repository it belongs to.
+    const same = this.deps.sameRepository(from, to) || this.deps.sameRepository(session.projectRoot!, to);
+    if (!same) {
+      const answer = await this.ask(sessionId, 'switch_folder', args, {
+        title: `wants to move this session to another folder: ${to}`,
+        description: 'The session, its terminal and its run buttons go on in this folder. It is not part of this session’s repository.',
+        card: simpleCard('folder', 'Move', [['From', from], ['To', to]]),
+      });
+      if (!answer.allowed) return DENIED('move this session to that folder', answer);
+    }
+    const when = await this.deps.moveSession(sessionId, from, to);
+    const prefix = same ? '' : 'The user allowed it. ';
+    if (when === 'after-turn') return { text: `${prefix}This session moves to ${to} when this turn ends: Claude Code starts again there. Until then your shell stays in ${from}. If you remove that folder now, do it as your last command, from the new folder (cd ${to} && git worktree remove ${from}), then end the turn.` };
+    return { text: `${prefix}This session now runs in ${to}.` };
   }
 
   // --- Agent links (#419) ------------------------------------------------------------------------------------------

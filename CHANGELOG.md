@@ -124,6 +124,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A session goes on after its folder is removed.** When an agent removes the worktree its session runs in, the session moves to the repository's main checkout (or the nearest folder that is still there) and says so: "Folder … was removed, now running in …". Claude Code starts again there once its turn is over, and the run buttons and the terminal use the new folder. Before, every command and run button failed with "Folder not found" until you made the folder again. An agent can also move its session first with the new `switch_folder` tool.
 - **Renamed GitHub repositories match on other computers.** A project whose checkout still points at its repository's old name on GitHub is now found on another computer, so start_session and session links work there again. Before, the other computer said it didn't have the project.
 - **Copying a reply with a quote gives the quoted text.** Copy as Markdown, Copy as rich text, Copy last reply and a selected quote now paste the text without the `>` markers or the quote around it, with its paragraphs, lists, bold and code intact. Handy for a draft Claude writes in a quote.
 - **A pipeline's Push with nothing to push no longer fails.** When a run's worktree has nothing to commit or push, for example because the agent did the work in another clone, Push now ends as done with "Nothing to push." and the run finishes. It no longer waits for you or keeps a trigger's issue on needs input.

@@ -1448,4 +1448,14 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (companion_id, job_id)
   );
   `,
+  // v98: the folder a session moved to (`SessionFolders`): its own was removed (an agent removed its worktree), or its
+  // agent moved it with switch_folder. Claude Code records only the folder it started in. Nothing else has it: kept.
+  `
+  CREATE TABLE session_folders (
+    session_id TEXT PRIMARY KEY,
+    cwd        TEXT NOT NULL,
+    moved_from TEXT,
+    moved_at   INTEGER NOT NULL
+  );
+  `,
 ];

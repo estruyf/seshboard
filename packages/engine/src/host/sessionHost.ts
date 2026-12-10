@@ -840,6 +840,15 @@ export class SessionHost {
     else if (!on && this.info.state === 'needs-you') this.update({ state: 'running' });
   }
 
+  /**
+   * The session goes on in another folder (its own was removed, or the agent asked to move): the header, the terminal
+   * and the run button use it now. Claude Code's own folder is fixed for the life of its process, so it moves when the
+   * process starts again there (`HostManager.move`).
+   */
+  moveTo(cwd: string): void {
+    if (cwd !== this.info.cwd) this.update({ cwd });
+  }
+
   private update(patch: Partial<SessionHostInfo>): void {
     const ended = patch.state === 'closed' || patch.state === 'error';
     if (ended && this.closedAt === undefined) this.closedAt = Date.now();
