@@ -17,7 +17,20 @@ export interface ReplyDraft {
   /** It quotes a session update, so it may go straight to that session. */
   update: boolean;
   route: ReplyRoute;
+  /** A reply about a job from the overview (its card's Reply): the job's lane colour, for the chip's square. */
+  lane?: number;
 }
+
+/**
+ * A reply about a job, written in the overview's message box (its card's Reply): it quotes nothing, goes to the
+ * companion tagged with the job (as from its thread), and shows in the overview too.
+ */
+export function jobReplyDraft(job: ReplyJob, lane: number): ReplyDraft {
+  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route: 'companion', lane };
+}
+
+/** A draft about a whole job (from its card), not a reply to one message. */
+export const isJobReply = (draft: ReplyDraft): boolean => draft.to.key === null && draft.to.job !== null;
 
 /** A relay as the chat shows it (`withTimed` merges it in by time). */
 export const relayItem = (relay: CompanionRelay): CompanionRelayItem => ({ kind: 'companion-relay', key: `companion-relay:${relay.id}`, at: relay.at, relay });
@@ -44,6 +57,7 @@ export function replyTargetOf(item: RenderItem, job: ReplyJob | null): { to: Rep
 
 /** A reply as the strip says it: "Replying to Nova" or "Replying to you", and the message box's placeholder. */
 export function replyStrip(draft: ReplyDraft, companionName: string): { who: string; placeholder: string | null } {
+  if (isJobReply(draft)) return { who: 'Reply about', placeholder: `Reply about ${draft.to.job!.title}` };
   const who = draft.to.who === 'you' ? 'Replying to you' : `Replying to ${companionName}`;
   return { who, placeholder: draft.to.job ? `Reply about ${draft.to.job.title}` : null };
 }
@@ -52,6 +66,8 @@ export function replyStrip(draft: ReplyDraft, companionName: string): { who: str
 export type ReplySend = { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } };
 
 export function replySend(draft: ReplyDraft, text: string): ReplySend {
+  // About a whole job, from the overview: job-tagged like a thread message, and posted in the overview too.
+  if (isJobReply(draft)) return { kind: 'companion', prompt: threadMessage(text, draft.to.job!, true) };
   if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }

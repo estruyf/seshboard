@@ -762,7 +762,8 @@ async function runCompanionAttention(win: BrowserWindow, deps: CompanionsSmoke, 
  * overview shows the three jobs as cards with their own lanes and none of their updates. A new report updates its card in
  * place with NEW, drops an echo at the bottom and a chip in "Since you looked"; the echo opens its thread, with the
  * report, and goes. A message from the thread is about its job and stays out of the overview. Reply on an update in the
- * thread quotes it and the companion's answer quotes the reply; To the session sends to that session only. Jobs ▾ opens
+ * thread quotes it and the companion's answer quotes the reply; To the session sends to that session only. Reply on a
+ * job's card writes about that job in the overview's box and sends it once, to the overview and the thread. Jobs ▾ opens
  * a job's thread, and its panel row moves to Done today.
  */
 async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, ids: { name: string; row: string; ownId: string; ownFolder: string; first: string; second: string; third: string }): Promise<string> {
@@ -919,6 +920,55 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (toOwn() !== ownBeforeRelay) return 'To the session also sent the companion a prompt';
     if (!(await closeThread())) return '× did not close the thread';
 
+    // Reply on a job's card, in the overview: hover shows it, R on the focused card does it too, Esc cancels. The reply
+    // goes to the companion once, tagged with the job, and shows in the overview (with the job's tag) and in its thread.
+    const frame = `${chat}.querySelector('[data-transcript] [data-job-card-frame="${third}"]')`;
+    const replyButton = `${frame}?.querySelector('[data-job-reply="${third}"]')`;
+    const shown = `(() => { const t = ${frame}?.querySelector('[data-job-reply-toolbar]'); return !!t && getComputedStyle(t).opacity === '1'; })()`;
+    const jobStrip = `${chat}.querySelector('[data-chat-column] [data-reply-strip="job"][data-reply-strip-job="${third}"]')`;
+    const mainBox = `document.querySelector('${box}')`;
+    if (!(await waitInPage(win, `!!${replyButton}`, 3_000))) return `the third job’s card has no Reply (${String(await js(win, `JSON.stringify({ card: !!${card(third)}, frame: !!${frame}, thread: !!${chat}.querySelector('[data-companion-thread]') })`))})`;
+    // The job's title as its card shows it (the session's own title, which can differ from what start_session named it).
+    const jobTitle = String(await js(win, `${frame}.querySelector('[data-job-card-title]')?.textContent ?? ''`));
+    const stripReady = `!!${jobStrip}?.querySelector('[data-reply-strip-lane]') && ${jobStrip}.innerText.includes('Reply about') && ${jobStrip}.innerText.includes(${JSON.stringify(jobTitle)}) && ${mainBox}?.placeholder === ${JSON.stringify(`Reply about ${jobTitle}`)} && document.activeElement === ${mainBox}`;
+    if (!jobTitle) return 'the third job’s card has no title';
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+    await js(win, `document.activeElement?.blur()`);
+    if (!(await waitInPage(win, `!${shown}`, 2_000))) return 'Reply shows on a job card that is not hovered or focused';
+    await js(win, `${frame}.scrollIntoView({ block: 'center' })`);
+    await settle(win);
+    const middle = (await js(win, `(() => { const r = ${frame}.querySelector('[data-companion-job-card]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: middle.x, y: middle.y });
+    if (!(await waitInPage(win, shown, 3_000))) return 'hovering a job card did not show its Reply';
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+    // By keyboard: R on the focused card.
+    await js(win, `${frame}.querySelector('[data-companion-job-card]').focus()`);
+    if (!(await waitInPage(win, shown, 3_000))) return 'focusing a job card did not show its Reply';
+    await js(win, `${frame}.querySelector('[data-companion-job-card]').dispatchEvent(new KeyboardEvent('keydown', { key: 'r', code: 'KeyR', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, stripReady, 3_000))) return `R on a focused job card did not start a reply about it in the overview’s box (${String(await js(win, `JSON.stringify({ strip: ${jobStrip}?.innerText ?? null, placeholder: ${mainBox}?.placeholder ?? null, focused: document.activeElement === ${mainBox} })`))})`;
+    await js(win, `${mainBox}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!${jobStrip} && !${mainBox}?.placeholder.startsWith('Reply about')`, 2_000))) return 'Esc did not cancel the reply about the job';
+    await js(win, `${replyButton}.click()`);
+    if (!(await waitInPage(win, stripReady, 3_000))) return 'Reply on the job card did not start a reply about it';
+    await deps.shotBoth('companion-job-reply');
+    const ownBeforeJob = toOwn();
+    await setFieldValue(win, box, 'Run it once more on Windows.');
+    await js(win, `${chat}.querySelector('[data-chat-column] [data-composer-submit]').click()`);
+    if (!(await until(() => toOwn() > ownBeforeJob, 5_000))) return 'the reply about the job did not reach the companion';
+    const jobPrompt = sends().filter((l) => l.sessionId === ownId).at(-1)!.text ?? '';
+    if (!jobPrompt.startsWith(`About the job ${JSON.stringify(jobTitle)}`) || !jobPrompt.split('\n')[0]!.endsWith(`<!-- reply-to job=${third} overview -->`) || !jobPrompt.endsWith('\n\nRun it once more on Windows.')) return `the reply from the card is not about its job and posted in the overview (${JSON.stringify(jobPrompt.slice(0, 200))})`;
+    if (!(await waitInPage(win, `!${jobStrip} && ${mainBox}?.placeholder !== ${JSON.stringify(`Reply about ${jobTitle}`)}`, 2_000))) return 'the message box did not go back to normal after sending the reply about the job';
+    if (toOwn() !== ownBeforeJob + 1) return `the reply about the job was sent ${toOwn() - ownBeforeJob} times`;
+    // In the overview with the job's tag, and in its thread (as Claude Code writes your prompt); no echo for your own words.
+    const jobCount = Number(await js(win, `${card(third)}.dataset.jobCardCount`));
+    const jobReply = record('user', jobPrompt);
+    at = Math.max(at, Date.now());
+    deps.live(ownId, [jobReply]);
+    if (!(await waitInPage(win, `!!${chat}.querySelector('[data-transcript] [data-message-key="${jobReply.uuid}"]')?.closest('[data-transcript-item]')?.querySelector('[data-reply-job-tag="${third}"]') && Number(${card(third)}?.dataset.jobCardCount) === ${jobCount + 1} && !${chat}.querySelector('[data-companion-job-echo="${third}"]')`, 5_000))) return `the reply about the job is not in the overview with its tag, on its card's count, without an echo (${String(await js(win, `JSON.stringify({ inOverview: !!${chat}.querySelector('[data-transcript] [data-message-key="${jobReply.uuid}"]'), count: ${card(third)}?.dataset.jobCardCount, before: ${jobCount}, echo: !!${chat}.querySelector('[data-companion-job-echo="${third}"]') })`))})`;
+    await js(win, `${card(third)}.click()`);
+    if (!(await waitInPage(win, `!!${thread(third)}?.querySelector('[data-message-key="${jobReply.uuid}"]')`, 3_000))) return 'the reply about the job is not in its thread';
+    if (!(await closeThread())) return 'the third job’s thread did not close';
+
     // The job row: All, chips only for live jobs, Jobs ▾ with every job, and no sideways scroll; picking a job opens
     // its thread.
     const liveOnly = `[...${chat}.querySelectorAll('[data-job-chips] [data-job-chip]:not([data-job-chip="all"])')].every((c) => ['needs-you', 'running', 'background', 'unread', 'error'].includes(c.dataset.jobChipStatus))`;
@@ -948,7 +998,7 @@ async function runCompanionReplies(win: BrowserWindow, deps: CompanionsSmoke, id
     if (!(await waitInPage(win, `${panel}.querySelector('[data-companion-panel-session="${first}"]')?.dataset.companionPanelSection === 'done-today' && !!${panel}.querySelector('[data-companion-panel-session="${first}"] [data-lane-bar]')`, 5_000))) return `the finished job’s panel row is not in Done today with its lane bar (${String(await js(win, `${panel}.querySelector('[data-companion-panel-session="${first}"]')?.dataset.companionPanelSection ?? 'none'`))})`;
     await js(win, `${panel}.querySelector('[data-companion-view-leave]').click()`);
     await waitInPage(win, `!${panel}`, 3_000);
-    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread with the report and went; a message from the thread was about its job and stayed in the thread; Reply in the thread quoted the update (read back with its job), ${name}'s answer quoted it, and the quote flashed the update; To the session sent to the second session only and left a row in its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar`;
+    return `ok: three job cards stacked under the message that started them, in three lanes, with no updates in the overview; a new report updated its card in place with NEW, put an echo at the bottom and a Since you looked chip; the echo opened its thread with the report and went; a message from the thread was about its job and stayed in the thread; Reply in the thread quoted the update (read back with its job), ${name}'s answer quoted it, and the quote flashed the update; To the session sent to the second session only and left a row in its thread; Reply on a job card (by hover and by R) wrote about the job in the overview's box, Esc cancelled it, and the message went once, tagged with the job, to the overview and its thread; Jobs ▾ opened a job's thread; the finished job moved to Done today in its panel with its lane bar`;
   } finally {
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-reply-cancel]')?.click()`).catch(() => {});
     await js(win, `document.querySelector('[data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-close], [data-current-session="${ownId}"] [data-companion-thread] [data-companion-thread-back]')?.click()`).catch(() => {});

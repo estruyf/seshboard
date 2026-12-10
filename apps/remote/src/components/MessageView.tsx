@@ -33,6 +33,8 @@ export interface ReplyChat {
   /** When an item came (its message's time). */
   timeOf: (key: string) => number | null;
   onReply: (key: string) => void;
+  /** Reply on a job's card: a reply about the whole job in the overview's message box. Null where you can't send. */
+  onJobReply: ((job: string) => void) | null;
 }
 
 /** What an item needs to show a reply's quote and offer Reply. */

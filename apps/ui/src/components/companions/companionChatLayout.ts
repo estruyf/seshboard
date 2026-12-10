@@ -169,17 +169,20 @@ export function overviewRows(items: readonly RenderItem[], tags: ReadonlyArray<s
     lastAt: number | null;
     line: string | null;
     first: number;
+    /** Its newest message other than yours also posted in the overview (you see that there): what its echo and NEW go by. */
+    newsAt: number | null;
+    newsLine: string | null;
   }
   const stats = new Map<string, Stats>();
   items.forEach((item, i) => {
     const tag = tags[i];
     if (Array.isArray(tag)) {
-      for (const job of tag) if (!stats.has(job)) stats.set(job, { count: 0, latest: null, lastAt: null, line: null, first: i });
+      for (const job of tag) if (!stats.has(job)) stats.set(job, { count: 0, latest: null, lastAt: null, line: null, first: i, newsAt: null, newsLine: null });
       return;
     }
     const job = tag as string | null;
     if (!job) return;
-    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i };
+    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i, newsAt: null, newsLine: null };
     stats.set(job, s);
     // The message that started it in the same turn (a reply that starts it, say) isn't news about it.
     if (!isMessage(item) || item.key === starts.get(job)) return;
@@ -191,11 +194,15 @@ export function overviewRows(items: readonly RenderItem[], tags: ReadonlyArray<s
       s.lastAt = at;
       s.line = messageLine(item);
     }
+    if (at !== null && !alsoPosted(item) && (s.newsAt === null || at >= s.newsAt)) {
+      s.newsAt = at;
+      s.newsLine = messageLine(item);
+    }
   });
 
   const card = (job: string): JobCardRow => {
     const s = stats.get(job)!;
-    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.lastAt !== null && s.lastAt > (seen[job] ?? 0) };
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0) };
   };
 
   // Each job's card goes after its starting message when the overview keeps it; else where its first item was.
@@ -222,8 +229,8 @@ export function overviewRows(items: readonly RenderItem[], tags: ReadonlyArray<s
 
   // Echoes, newest last, each at the time its message came: after the last item that is not newer.
   const echoes = [...stats]
-    .filter(([job, s]) => s.lastAt !== null && s.lastAt > (seen[job] ?? 0))
-    .map(([job, s]): JobEchoRow => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.line, at: s.lastAt!, age: Math.max(0, now - s.lastAt!) }))
+    .filter(([job, s]) => s.newsAt !== null && s.newsAt > (seen[job] ?? 0))
+    .map(([job, s]): JobEchoRow => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.newsLine, at: s.newsAt!, age: Math.max(0, now - s.newsAt!) }))
     .sort((a, b) => a.at - b.at);
   for (const echo of echoes) {
     let at = rows.length;

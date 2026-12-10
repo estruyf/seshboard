@@ -16,7 +16,7 @@ import type { Client } from './Connected.tsx';
 import { ItemView, type ReplyChat } from './MessageView.tsx';
 import { PhoneJobRow, PhoneJobsSheet } from './CompanionJobFilter.tsx';
 import { PhoneQuote, PhoneRelayRow, PhoneReplyStrip, SwipeToReply } from './CompanionReplyParts.tsx';
-import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneSinceYouLooked, type PhoneReplyDraft } from '../lib/companionReplies.ts';
+import { phoneAnswerQuotes, phoneItemFacts, phoneJobs, phoneJobReplyDraft, phoneJobStarts, phoneJobTags, phoneOverview, phoneReplySend, phoneReplyTarget, phoneSeenAfter, phoneBaselineSeen, phoneThreadMessage, phoneSinceYouLooked, type PhoneReplyDraft } from '../lib/companionReplies.ts';
 import { PhoneAlsoPost, PhoneJobCard, PhoneJobEcho, PhoneSinceYouLooked, PhoneThreadHeader } from './CompanionOverview.tsx';
 import { replyExcerpt } from '@seshboard/protocol/remote-client';
 import { ReadSheet } from './ReadSheet.tsx';
@@ -426,6 +426,12 @@ export function SessionView({
           counts: chat.counts,
           timeOf: chat.timeOf,
           onReply: (key) => startReply(key),
+          onJobReply: session?.readOnly
+            ? null
+            : (job) => {
+                setReplyDraft(phoneJobReplyDraft({ sessionId: job, title: chat.titles.get(job) ?? 'A session' }, chat.jobs.find((j) => j.id === job)?.lane ?? 0));
+                setReplyFocus((n) => n + 1);
+              },
         }
       : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);
@@ -1046,7 +1052,7 @@ function Transcript({
                     const job = jobById.get(entry.job);
                     if (!job || !chat) return null;
                     return entry.kind === 'job-card' ? (
-                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={entry.latest} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} />
+                      <PhoneJobCard key={entry.key} job={job} count={entry.count} line={entry.latest} lastAt={entry.lastAt} fresh={entry.fresh} onOpen={() => chat.onFilter(entry.job)} onReply={chat.onJobReply ? () => chat.onJobReply!(entry.job) : undefined} />
                     ) : (
                       <PhoneJobEcho key={entry.key} job={job} line={entry.line} at={entry.at} onOpen={() => chat.onFilter(entry.job)} />
                     );

@@ -133,7 +133,7 @@ import { inlineQuestions, showsInline } from '../../state/companionQuestions.ts'
 import { useCompanionRelays, useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { useRows } from '../../state/rowsStore.ts';
 import { jobStarts, jobTags } from '../companions/companionJobs.ts';
-import { answerQuotes, chatJobs, filterByJob, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
+import { answerQuotes, chatJobs, filterByJob, isJobReply, jobReplyDraft, jumpTarget, relayItem, replySend, replyStrip, replyTargetOf, stepHighlight, threadMessage } from '../companions/companionReplyState.ts';
 import { CompanionChatContext, CompanionItemFrame, ReplyStrip, type CompanionChatValue } from '../companions/CompanionReplyParts.tsx';
 import { overviewRows, threadBesideWidth, threadRoomOf } from '../companions/companionChatLayout.ts';
 import { CompanionOverviewContext, SinceYouLooked, ThreadPane, threadBeside, type CompanionOverviewValue } from '../companions/CompanionOverview.tsx';
@@ -1491,12 +1491,20 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // Picking a job (its card, echo, chip, panel row, the job filter) opens its thread; null closes it.
   const pickJob = useStableCallback((job: string | null) => openThread(job));
   const filterJobsById = useMemo(() => new Map(filterJobs.map((j) => [j.id, j])), [filterJobs]);
+  // Reply on a job's card or echo: a reply about the whole job in the overview's own message box (not its thread's),
+  // sent tagged with the job and posted in the overview too.
+  const replyAboutJob = useStableCallback((job: string) => {
+    const known = filterJobsById.get(job);
+    useCompanionReplies.getState().start(sessionId, jobReplyDraft({ sessionId: job, title: known?.title ?? jobs?.titles.get(job) ?? 'A session' }, known?.lane ?? 0));
+    useDrafts.getState().requestFocus(sessionId);
+  });
   const overviewValue = useMemo<CompanionOverviewValue | null>(
     () =>
       chatCompanion
         ? {
             jobs: filterJobsById,
             open: (job) => openThread(job),
+            reply: replyAboutJob,
             openJob: threadJob,
             nowLine: (job) => {
               // No report yet: its note, else what it was asked.
@@ -1507,7 +1515,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             now: overviewNow,
           }
         : null,
-    [chatCompanion, filterJobsById, threadJob, rows, overviewNow],
+    [chatCompanion, filterJobsById, threadJob, rows, overviewNow, replyAboutJob],
   );
   // "Since you looked": the jobs with something you haven't seen, Needs you first, then the newest.
   const sinceJobs = useMemo(() => {
@@ -1568,7 +1576,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     return false;
   });
   // A reply about the job whose thread is open is written in the thread's box, so its strip shows there.
-  const replyInThread = !!replyDraft && !!threadJob && replyDraft.to.job?.sessionId === threadJob;
+  // A reply about a whole job (its card's Reply) stays in the overview's box, even with that job's thread open.
+  const replyInThread = !!replyDraft && !isJobReply(replyDraft) && !!threadJob && replyDraft.to.job?.sessionId === threadJob;
   const boxTop = useMemo(() => (chatCompanion && replyDraft && !replyInThread ? <ReplyStrip sessionId={sessionId} companion={chatCompanion} /> : undefined), [chatCompanion, replyDraft, sessionId, replyInThread]);
 
   // Find in the conversation (⌘F). Matches come from the messages' text, so rows that aren't

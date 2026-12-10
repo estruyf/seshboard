@@ -1544,7 +1544,7 @@ export const SHORTCUTS = [
     keys: ["r"],
     action: "Reply to the highlighted message",
     section: "composer",
-    context: "In a companion's chat, with a message highlighted and the message box empty",
+    context: "In a companion's chat, with a message highlighted and the message box empty, or a job's card focused",
     note: "The reply quotes it. Esc or × cancels the reply",
     when: inSession,
     where: "composer",

@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, X } from 'lucide-react';
-import { JOB_LANES, jobStatusWord } from '@seshboard/protocol/client';
+import { jobStatusWord } from '@seshboard/protocol/client';
+import { JobReplyButton, jobReplyKey, jobReplyKeys, laneVars } from './JobReply.tsx';
 import { shortAge } from '../../lib/format.ts';
 import { useReducedMotion } from '../../lib/useMedia.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -19,11 +20,7 @@ import { CHIP_DOT, type ChatJob } from './companionReplyState.ts';
  * square.
  */
 
-/** A lane's light and dark values as CSS variables (styles.css picks one by the mode, under `data-lane`). */
-export function laneVars(lane: number): CSSProperties {
-  const { light, dark } = JOB_LANES[((lane % JOB_LANES.length) + JOB_LANES.length) % JOB_LANES.length]!;
-  return { '--lane-light': light, '--lane-dark': dark } as CSSProperties;
-}
+export { laneVars };
 
 /** What the overview's rows need from the session view. */
 export interface CompanionOverviewValue {
@@ -31,6 +28,8 @@ export interface CompanionOverviewValue {
   jobs: ReadonlyMap<string, ChatJob>;
   /** Opens a job's thread. */
   open(job: string): void;
+  /** Starts a reply about a job in the overview's message box (its card's Reply). */
+  reply(job: string): void;
   /** The job whose thread is open, or null. */
   openJob: string | null;
   /** What a job does now, for a card without a report yet (its row's last line). */
@@ -77,12 +76,15 @@ export function JobCard({ row }: { row: JobCardRow }) {
   const line = row.latest ?? overview.nowLine(row.job) ?? 'Started';
   const open = overview.openJob === row.job;
   return (
+    <div className="group/job relative my-0.5" data-job-card-frame={row.job}>
     <button
       type="button"
       onClick={() => overview.open(row.job)}
+      onKeyDown={jobReplyKey(overview.reply, row.job)}
       style={laneVars(job.lane)}
       aria-current={open || undefined}
-      className={`relative my-0.5 flex w-full min-w-0 flex-col gap-0.5 rounded-xl py-2.5 pr-3 pl-4 text-left ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'} ${glow ? 'job-glow' : ''}`}
+      aria-keyshortcuts={jobReplyKeys()}
+      className={`relative flex w-full min-w-0 flex-col gap-0.5 rounded-xl py-2.5 pr-3 pl-4 text-left ${open ? 'bg-selected' : 'bg-text/6 hover:bg-text/10'} ${glow ? 'job-glow' : ''}`}
       data-lane={job.lane}
       data-companion-job-card={row.job}
       data-job-card-count={row.count}
@@ -112,6 +114,8 @@ export function JobCard({ row }: { row: JobCardRow }) {
         )}
       </span>
     </button>
+    <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
+    </div>
   );
 }
 
@@ -122,10 +126,13 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
   const project = useProjects((s) => (job ? s.projects.get(job.root) : undefined));
   if (!overview || !job) return null;
   return (
+    <div className="group/job relative" data-job-echo-frame={row.job}>
     <button
       type="button"
       onClick={() => overview.open(row.job)}
+      onKeyDown={jobReplyKey(overview.reply, row.job)}
       style={laneVars(job.lane)}
+      aria-keyshortcuts={jobReplyKeys()}
       className="relative flex w-full min-w-0 items-center gap-2 rounded-xl bg-text/6 py-1.5 pr-3 pl-4 text-left text-ui hover:bg-text/10"
       data-lane={job.lane}
       data-companion-job-echo={row.job}
@@ -139,6 +146,8 @@ export function JobEcho({ row }: { row: JobEchoRow }) {
       <span className="shrink-0 text-meta text-muted tabular-nums">{shortAge(row.at, overview.now)}</span>
       <span className="shrink-0 text-meta text-link">Open thread</span>
     </button>
+    <JobReplyButton job={row.job} title={job.title} onReply={overview.reply} />
+    </div>
   );
 }
 

@@ -9,7 +9,8 @@ import { useFlash } from '../ui/useFlash.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { companionColorVars } from './companionAsk.ts';
-import { replyStrip, type ReplyRoute } from './companionReplyState.ts';
+import { JobReplyChip } from './JobReply.tsx';
+import { isJobReply, replyStrip, type ReplyRoute } from './companionReplyState.ts';
 
 /*
  * The pieces of replies in a companion's chat (#424, board 10): the quote on a reply, the job chip, the hover toolbar,
@@ -183,6 +184,8 @@ export function ReplyStrip({ sessionId, companion }: { sessionId: string; compan
   const draft = useCompanionReplies((s) => s.drafts.get(sessionId) ?? null);
   if (!draft) return null;
   const { who } = replyStrip(draft, companion.name);
+  // About a whole job, from its card: "↩ Reply about" with the job's lane square and title.
+  if (isJobReply(draft)) return <JobReplyChip job={draft.to.job!.sessionId} title={draft.to.job!.title} lane={draft.lane ?? 0} onCancel={() => useCompanionReplies.getState().cancel(sessionId)} />;
   return (
     <div className="mb-2 flex min-w-0 gap-2 rounded-lg bg-text/6 py-1.5 pr-1 pl-1.5" style={companionColorVars(companion.color)} data-companion-tint data-reply-strip={draft.to.key} data-reply-route={draft.route}>
       <Bar companion />

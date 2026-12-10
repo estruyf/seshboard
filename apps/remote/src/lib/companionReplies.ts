@@ -101,10 +101,21 @@ export interface PhoneReplyDraft {
   to: ReplyTarget;
   update: boolean;
   route: 'companion' | 'session';
+  /** A reply about a whole job from its card: the job's lane, for the strip's square. */
+  lane?: number;
 }
+
+/** A reply about a whole job, from its card's Reply in the overview: quotes nothing, tagged with the job, posted in the overview too. */
+export function phoneJobReplyDraft(job: { sessionId: string; title: string }, lane: number): PhoneReplyDraft {
+  return { to: { key: null, who: 'you', job, excerpt: '' }, update: false, route: 'companion', lane };
+}
+
+/** A draft about a whole job (its card's Reply), not a reply to one message. */
+export const isPhoneJobReply = (draft: PhoneReplyDraft): boolean => draft.to.key === null && draft.to.job !== null;
 
 /** What sending it does: a prompt to the companion with its quote, or your words straight to the session. */
 export function phoneReplySend(draft: PhoneReplyDraft, text: string): { kind: 'companion'; prompt: string } | { kind: 'session'; sessionId: string; text: string; quote: { key: string; excerpt: string } } {
+  if (isPhoneJobReply(draft)) return { kind: 'companion', prompt: phoneThreadMessage(text, draft.to.job!, true) };
   if (draft.route === 'session' && draft.update && draft.to.job && draft.to.key !== null) return { kind: 'session', sessionId: draft.to.job.sessionId, text: text.trim(), quote: { key: draft.to.key, excerpt: draft.to.excerpt } };
   return { kind: 'companion', prompt: writeCompanionReply({ to: draft.to, text }) };
 }
@@ -168,12 +179,13 @@ export type PhoneOverviewRow<R> =
  * job; `starts` each job's starting message, by its key.
  */
 export function phoneOverview<R extends { key: string }>(rows: readonly R[], jobOf: (row: R) => string | null, starts: ReadonlyMap<string, string>, facts: (row: R) => PhoneRowFacts, seen: Readonly<Record<string, number>>): Array<PhoneOverviewRow<R>> {
-  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number }>();
+  // `newsAt`, `newsLine`: its newest message other than yours also posted in the overview, for its echo and NEW.
+  const stats = new Map<string, { count: number; latest: string | null; lastAt: number | null; line: string | null; first: number; newsAt: number | null; newsLine: string | null }>();
   const tags = rows.map(jobOf);
   rows.forEach((row, i) => {
     const job = tags[i];
     if (!job) return;
-    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i };
+    const s = stats.get(job) ?? { count: 0, latest: null, lastAt: null, line: null, first: i, newsAt: null, newsLine: null };
     stats.set(job, s);
     const f = facts(row);
     if (!f.message || row.key === starts.get(job)) return;
@@ -183,10 +195,14 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
       s.lastAt = f.at;
       s.line = f.line;
     }
+    if (f.at !== null && !f.alsoPosted && (s.newsAt === null || f.at >= s.newsAt)) {
+      s.newsAt = f.at;
+      s.newsLine = f.line;
+    }
   });
   const card = (job: string): PhoneOverviewRow<R> => {
     const s = stats.get(job)!;
-    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.lastAt !== null && s.lastAt > (seen[job] ?? 0) };
+    return { kind: 'job-card', key: `job-card:${job}`, job, count: s.count, latest: s.latest, lastAt: s.lastAt, fresh: s.newsAt !== null && s.newsAt > (seen[job] ?? 0) };
   };
   const index = new Map(rows.map((row, i) => [row.key, i]));
   const under = new Map<string, string[]>();
@@ -206,8 +222,8 @@ export function phoneOverview<R extends { key: string }>(rows: readonly R[], job
     for (const j of under.get(row.key) ?? []) out.push(card(j));
   });
   const echoes = [...stats]
-    .filter(([job, s]) => s.lastAt !== null && s.lastAt > (seen[job] ?? 0))
-    .map(([job, s]): PhoneOverviewRow<R> => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.line, at: s.lastAt! }))
+    .filter(([job, s]) => s.newsAt !== null && s.newsAt > (seen[job] ?? 0))
+    .map(([job, s]): PhoneOverviewRow<R> => ({ kind: 'job-echo', key: `job-echo:${job}`, job, line: s.newsLine, at: s.newsAt! }))
     .sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
   for (const echo of echoes) {
     const when = (echo as { at: number }).at;

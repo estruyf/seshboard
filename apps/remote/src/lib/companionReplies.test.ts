@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, writeCompanionReply, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { TranscriptItem } from './steps.ts';
-import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
+import { phoneAnswerQuotes, phoneBaselineSeen, phoneSeenAfter, phoneThreadMessage, phoneItemFacts, phoneJobs, phoneOverview, phoneSinceYouLooked, phoneJobStarts, phoneJobTags, phoneJobReplyDraft, isPhoneJobReply, phoneReplySend, phoneReplyTarget, swipeReplies, type PhoneReplyDraft } from './companionReplies.ts';
 
 const message = (key: string, text: string): TranscriptItem => ({ kind: 'message', key, message: { uuid: key, role: 'user', timestamp: null, parentToolUseId: null, blocks: [{ type: 'text', text }] } as RemoteMessage });
 const text = (key: string, value = 'Noted.'): TranscriptItem => ({ kind: 'text', key, text: value });
@@ -111,8 +111,24 @@ describe('the phone’s overview', () => {
     const job = { sessionId: 'job-a', title: 'A' };
     const items = [message('p1', 'Do both'), run2('r1', 'job-a'), update('u1'), text('a3', 'Done.'), message('u2', writeCompanionReply({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true }))];
     const rows = overview(items);
-    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'u2', 'echo:job-a']);
+    // The echo is for the update (yours is no news), so it sits at the update's time, before your message.
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'echo:job-a', 'u2']);
     expect(rows.filter((r) => r.kind === 'job-echo')).toHaveLength(1);
+  });
+
+  it('shows your reply from a job’s card once, with its job, counts it on the card, and gives it no echo', () => {
+    const job = { sessionId: 'job-a', title: 'A' };
+    const draft = phoneJobReplyDraft(job, 3);
+    expect(isPhoneJobReply(draft)).toBe(true);
+    const out = phoneReplySend(draft, 'Ship it');
+    expect(out.kind).toBe('companion');
+    const prompt = (out as { prompt: string }).prompt;
+    expect(parseCompanionReply(prompt)).toEqual({ to: { key: null, who: 'you', job, excerpt: '' }, text: 'Ship it', overview: true });
+    const items = [message('p1', 'Do both'), run2('r1', 'job-a'), message('u2', prompt)];
+    const rows = overview(items);
+    expect(shape(rows)).toEqual(['p1', 'card:job-a', 'u2']);
+    expect(rows[1]).toMatchObject({ count: 1, lastAt: 40 });
+    expect(phoneReplySend(draft, '/compact')).toEqual({ kind: 'companion', prompt: '/compact' });
   });
 
   it('lists what changed since you looked: needs you first, then the newest', () => {
